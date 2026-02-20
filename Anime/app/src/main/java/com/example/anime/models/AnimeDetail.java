@@ -1,0 +1,26 @@
+package com.example.anime.models;
+
+import java.io.Serializable;
+import java.util.ArrayList;
+import java.util.List;
+
+public class AnimeDetail implements Serializable {
+    private String title;
+    private String poster;
+    private String description;
+    private List<Season> seasons = new ArrayList<>();
+
+    public AnimeDetail() {}
+
+    public String getTitle() { return title; }
+    public void setTitle(String title) { this.title = title; }
+
+    public String getPoster() { return poster; }
+    public void setPoster(String poster) { this.poster = poster; }
+
+    public String getDescription() { return description; }
+    public void setDescription(String description) { this.description = description; }
+
+    public List<Season> getSeasons() { return seasons; }
+    public void setSeasons(List<Season> seasons) { this.seasons = seasons; }
+}

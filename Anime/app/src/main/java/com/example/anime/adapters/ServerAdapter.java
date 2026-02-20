@@ -1,0 +1,223 @@
+package com.example.anime.adapters;
+
+import android.content.Context;
+import android.content.res.ColorStateList;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.TextView;
+
+import androidx.annotation.NonNull;
+import androidx.core.content.ContextCompat;
+import androidx.recyclerview.widget.RecyclerView;
+
+import com.example.anime.R;
+import com.example.anime.models.Server;
+import com.google.android.material.card.MaterialCardView;
+
+import java.util.List;
+
+/**
+ * Adapter para chips horizontales de servidores de video.
+ * Estilo Crunchyroll: chips seleccionables con estado visual (activo/error/normal).
+ */
+public class ServerAdapter extends RecyclerView.Adapter<ServerAdapter.ServerViewHolder> {
+
+    /** Estados posibles de un servidor */
+    public enum ServerState {
+        NORMAL,     // No probado aún
+        SELECTED,   // Seleccionado por el usuario (cargando)
+        ACTIVE,     // Reproduciendo correctamente
+        ERROR       // Falló al cargar
+    }
+
+    private final Context context;
+    private final List<Server> serverList;
+    private final OnServerClickListener listener;
+    private int selectedPosition = -1;
+    private int activePosition = -1;
+    private final java.util.Set<Integer> errorPositions = new java.util.HashSet<>();
+
+    /**
+     * Interface simplificada: solo click en el chip del servidor
+     */
+    public interface OnServerClickListener {
+        void onServerClick(Server server, int position);
+    }
+
+    // Backwards compatibility interface
+    public interface OnServerActionListener {
+        void onWatchClick(Server server);
+        void onDownloadClick(Server server);
+    }
+
+    public ServerAdapter(Context context, List<Server> serverList, OnServerClickListener listener) {
+        this.context = context;
+        this.serverList = serverList;
+        this.listener = listener;
+    }
+
+    // Backwards compatible constructor
+    public ServerAdapter(Context context, List<Server> serverList, OnServerActionListener legacyListener) {
+        this.context = context;
+        this.serverList = serverList;
+        this.listener = (server, position) -> legacyListener.onWatchClick(server);
+    }
+
+    @NonNull
+    @Override
+    public ServerViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+        View view = LayoutInflater.from(context).inflate(R.layout.item_server, parent, false);
+        return new ServerViewHolder(view);
+    }
+
+    @Override
+    public void onBindViewHolder(@NonNull ServerViewHolder holder, int position) {
+        Server server = serverList.get(position);
+
+        // Nombre del servidor
+        holder.tvServerName.setText(
+                server.getNombre() != null ? server.getNombre() : "Servidor " + (position + 1)
+        );
+
+        // Determinar estado visual
+        ServerState state;
+        if (errorPositions.contains(position)) {
+            state = ServerState.ERROR;
+        } else if (position == activePosition) {
+            state = ServerState.ACTIVE;
+        } else if (position == selectedPosition) {
+            state = ServerState.SELECTED;
+        } else {
+            state = ServerState.NORMAL;
+        }
+
+        // Aplicar estilos según estado
+        applyState(holder, state);
+
+        // Click → seleccionar servidor
+        holder.cardServer.setOnClickListener(v -> {
+            int pos = holder.getAdapterPosition();
+            if (pos == RecyclerView.NO_POSITION) return;
+            if (listener != null) {
+                listener.onServerClick(serverList.get(pos), pos);
+            }
+        });
+    }
+
+    /**
+     * Aplica estilos visuales al chip según su estado
+     */
+    private void applyState(ServerViewHolder holder, ServerState state) {
+        switch (state) {
+            case ACTIVE:
+                holder.cardServer.setCardBackgroundColor(
+                        ContextCompat.getColor(context, R.color.chip_active_bg));
+                holder.cardServer.setStrokeColor(
+                        ContextCompat.getColor(context, R.color.chip_active_stroke));
+                holder.cardServer.setStrokeWidth(dpToPx(2));
+                holder.tvServerName.setTextColor(
+                        ContextCompat.getColor(context, R.color.success));
+                holder.viewStatus.setVisibility(View.VISIBLE);
+                holder.viewStatus.setBackgroundTintList(
+                        ColorStateList.valueOf(ContextCompat.getColor(context, R.color.success)));
+                break;
+
+            case SELECTED:
+                holder.cardServer.setCardBackgroundColor(
+                        ContextCompat.getColor(context, R.color.chip_selected_bg));
+                holder.cardServer.setStrokeColor(
+                        ContextCompat.getColor(context, R.color.chip_selected_stroke));
+                holder.cardServer.setStrokeWidth(dpToPx(2));
+                holder.tvServerName.setTextColor(
+                        ContextCompat.getColor(context, R.color.white));
+                holder.viewStatus.setVisibility(View.GONE);
+                break;
+
+            case ERROR:
+                holder.cardServer.setCardBackgroundColor(
+                        ContextCompat.getColor(context, R.color.chip_error_bg));
+                holder.cardServer.setStrokeColor(
+                        ContextCompat.getColor(context, R.color.chip_error_stroke));
+                holder.cardServer.setStrokeWidth(dpToPx(1));
+                holder.tvServerName.setTextColor(
+                        ContextCompat.getColor(context, R.color.error));
+                holder.viewStatus.setVisibility(View.GONE);
+                break;
+
+            default: // NORMAL
+                holder.cardServer.setCardBackgroundColor(
+                        ContextCompat.getColor(context, R.color.card_dark));
+                holder.cardServer.setStrokeColor(
+                        ContextCompat.getColor(context, R.color.divider));
+                holder.cardServer.setStrokeWidth(dpToPx(1));
+                holder.tvServerName.setTextColor(
+                        ContextCompat.getColor(context, R.color.white));
+                holder.viewStatus.setVisibility(View.GONE);
+                break;
+        }
+    }
+
+    // ================== Control de estado público ==================
+
+    /** Marca un servidor como seleccionado (cargando) */
+    public void setSelected(int position) {
+        int prev = selectedPosition;
+        selectedPosition = position;
+        if (prev >= 0) notifyItemChanged(prev);
+        if (position >= 0) notifyItemChanged(position);
+    }
+
+    /** Marca un servidor como activo (reproduciendo) */
+    public void setActive(int position) {
+        int prevActive = activePosition;
+        activePosition = position;
+        selectedPosition = -1; // Quitar estado "cargando"
+        if (prevActive >= 0) notifyItemChanged(prevActive);
+        if (position >= 0) notifyItemChanged(position);
+    }
+
+    /** Marca un servidor como fallido */
+    public void setError(int position) {
+        errorPositions.add(position);
+        if (position == selectedPosition) selectedPosition = -1;
+        notifyItemChanged(position);
+    }
+
+    /** Resetea todos los estados */
+    public void resetStates() {
+        selectedPosition = -1;
+        activePosition = -1;
+        errorPositions.clear();
+        notifyDataSetChanged();
+    }
+
+    public int getActivePosition() {
+        return activePosition;
+    }
+
+    @Override
+    public int getItemCount() {
+        return serverList.size();
+    }
+
+    private int dpToPx(int dp) {
+        return (int) (dp * context.getResources().getDisplayMetrics().density);
+    }
+
+    /**
+     * ViewHolder para chip de servidor
+     */
+    static class ServerViewHolder extends RecyclerView.ViewHolder {
+        MaterialCardView cardServer;
+        View viewStatus;
+        TextView tvServerName;
+
+        ServerViewHolder(@NonNull View itemView) {
+            super(itemView);
+            cardServer = itemView.findViewById(R.id.cardServer);
+            viewStatus = itemView.findViewById(R.id.viewStatus);
+            tvServerName = itemView.findViewById(R.id.tvServerName);
+        }
+    }
+}

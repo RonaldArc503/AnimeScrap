@@ -1,0 +1,32 @@
+<resources>
+    <string name="app_name">JKAnime Scraper</string>
+    <string name="search_hint">Buscar anime…</string>
+    <string name="btn_search">Buscar</string>
+    <string name="latest_episodes">Últimos episodios</string>
+    <string name="search_results">Resultados</string>
+    <string name="servers_available">Servidores</string>
+    <string name="btn_watch">Ver</string>
+    <string name="btn_download">Descargar</string>
+    <string name="btn_fullscreen">Pantalla completa</string>
+    <string name="loading">Cargando…</string>
+    <string name="loading_servers">Cargando servidores…</string>
+    <string name="auto_playing">Reproducción automática…</string>
+    <string name="trying_server">Probando: %s…</string>
+    <string name="playing_server">▶ Reproduciendo: %s</string>
+    <string name="server_failed">%s falló, probando siguiente…</string>
+    <string name="all_servers_failed">Todos los servidores fallaron</string>
+    <string name="error_connection">Error de conexión. Verifica tu internet.</string>
+    <string name="error_parsing">Error al procesar datos. El sitio pudo haber cambiado.</string>
+    <string name="error_cloudflare">Posible bloqueo de Cloudflare. Intenta más tarde.</string>
+    <string name="no_results">No se encontraron resultados.</string>
+    <string name="no_servers">No se encontraron servidores.</string>
+    <string name="disclaimer">Uso personal y educativo. No redistribuir. Respeta los términos de jkanime.net.</string>
+    <string name="download_started">Descarga iniciada…</string>
+    <string name="download_m3u8_warning">Archivo .m3u8 detectado. Usa yt-dlp en PC para descargar.</string>
+    <string name="opening_webview">Abriendo en WebView…</string>
+    <string name="no_synopsis">Sinopsis no disponible.</string>
+    <string name="synopsis_label">Sinopsis</string>
+    <string name="subtitle_language">Japonés Sub. Español</string>
+    <string name="episode">Episodio</string>
+    <string name="select_server">Toca un servidor para reproducir</string>
+</resources>

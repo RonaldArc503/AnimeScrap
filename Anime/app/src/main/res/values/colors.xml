@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Tema principal oscuro estilo anime -->
+    <color name="purple_primary">#6C63FF</color>
+    <color name="purple_dark">#3F3D99</color>
+    <color name="pink_accent">#FF6584</color>
+    <color name="background_dark">#0D0D1A</color>
+    <color name="background">#0D0D1A</color>
+    <color name="surface_dark">#161625</color>
+    <color name="card_dark">#1C1C30</color>
+    <color name="text_primary">#FFFFFF</color>
+    <color name="text_secondary">#9E9EB8</color>
+    <color name="search_bg">#252540</color>
+    <color name="divider">#2A2A45</color>
+    <color name="success">#4CAF50</color>
+    <color name="error">#FF5252</color>
+    <color name="warning">#FFC107</color>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+
+    <!-- Server chip states -->
+    <color name="chip_selected_bg">#6C63FF</color>
+    <color name="chip_selected_stroke">#8B83FF</color>
+    <color name="chip_active_bg">#1B5E20</color>
+    <color name="chip_active_stroke">#4CAF50</color>
+    <color name="chip_error_bg">#4A1C1C</color>
+    <color name="chip_error_stroke">#FF5252</color>
+</resources>
