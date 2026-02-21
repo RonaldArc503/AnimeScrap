@@ -848,26 +848,95 @@ public class JKAnimeScraper {
             }
         }
 
-        // Fallback: buscar enlaces de episodios por toda la página
         if (seasons.isEmpty()) {
-            Elements links = doc.select("a[href]");
+            java.util.LinkedHashSet<Element> candidates = new java.util.LinkedHashSet<>();
+            candidates.addAll(doc.select("a[href]"));
+            candidates.addAll(doc.select("a:matches((?i)capitulo\\s*\\d+), a:matches((?i)^ep\\s*\\d+), a:matches((?i)episodio\\s*\\d+)"));
+            candidates.addAll(doc.select(".episodes a[href], .episode-list a[href], .list-episodios a[href], .episodios a[href], div.episode a[href], li.episode a[href], #capitulos a[href], #caps a[href]"));
+
             java.util.Set<String> seen = new java.util.HashSet<>();
             List<Episode> all = new ArrayList<>();
-            for (Element l : links) {
+
+            Pattern episodePattern = Pattern.compile(".*/[^/]+/(?:episodio-|capitulo-|cap-|episode-|ep-|)(\\d+)/?$", Pattern.CASE_INSENSITIVE);
+            Pattern simpleNumPattern = Pattern.compile(".*/(\\d+)/?$");
+
+            for (Element l : candidates) {
                 String hrefAbs = l.absUrl("href");
-                if (hrefAbs.matches("https?://jkanime\\.net/[^/]+/\\d+/?")) {
+                if (hrefAbs == null || hrefAbs.isEmpty()) continue;
+                Matcher m = episodePattern.matcher(hrefAbs);
+                boolean matched = m.find();
+                if (!matched) {
+                    m = simpleNumPattern.matcher(hrefAbs);
+                    matched = m.find();
+                }
+                if (matched) {
                     if (seen.contains(hrefAbs)) continue;
                     seen.add(hrefAbs);
                     Episode ep = new Episode();
                     ep.setDetailUrl(hrefAbs);
                     String text = l.text().trim();
+                    String epNum = "";
+                    try { epNum = m.group(1); } catch (Exception ignored) {}
+                    if (text == null || text.isEmpty()) {
+                        text = epNum.isEmpty() ? hrefAbs : "Episodio " + epNum;
+                    }
                     ep.setTitle(text);
-                    ep.setEpisodeNumber(extractEpisodeNumber(hrefAbs));
+                    ep.setEpisodeNumber(epNum.isEmpty() ? extractEpisodeNumber(hrefAbs) : "Episodio " + epNum);
                     all.add(ep);
                 }
             }
 
-            // Sort by episode number if possible
+            if (all.isEmpty()) {
+                String base = detailUrl.endsWith("/") ? detailUrl : detailUrl + "/";
+                java.util.Set<String> seenNums = new java.util.HashSet<>();
+                Pattern numPattern = Pattern.compile("(?i)(?:capitulo|episodio|ep)\\s*(\\d+)");
+                Elements numElements = doc.select("[data-episode], [data-ep], [data-capitulo], [data-episodio]");
+                for (Element el : numElements) {
+                    String n = el.attr("data-episode");
+                    if (n.isEmpty()) n = el.attr("data-ep");
+                    if (n.isEmpty()) n = el.attr("data-capitulo");
+                    if (n.isEmpty()) n = el.attr("data-episodio");
+                    if (!n.isEmpty() && seenNums.add(n)) {
+                        Episode ep = new Episode();
+                        ep.setDetailUrl(base + n + "/");
+                        ep.setEpisodeNumber("Episodio " + n);
+                        ep.setTitle("Episodio " + n);
+                        all.add(ep);
+                    }
+                }
+                Elements textElements = doc.select("*:matches((?i)capitulo\\s*\\d+|episodio\\s*\\d+|ep\\s*\\d+)");
+                for (Element el : textElements) {
+                    Matcher mm = numPattern.matcher(el.text());
+                    if (mm.find()) {
+                        String n = mm.group(1);
+                        if (seenNums.add(n)) {
+                            Episode ep = new Episode();
+                            ep.setDetailUrl(base + n + "/");
+                            ep.setEpisodeNumber("Episodio " + n);
+                            ep.setTitle("Episodio " + n);
+                            all.add(ep);
+                        }
+                    }
+                }
+                if (all.isEmpty()) {
+                    Pattern rangePattern = Pattern.compile("(?i)(?:ep|episodio|capitulo)\\s*(\\d+)\\s*[-–]\\s*(\\d+)");
+                    Matcher rm = rangePattern.matcher(doc.text());
+                    if (rm.find()) {
+                        int start = Integer.parseInt(rm.group(1));
+                        int end = Integer.parseInt(rm.group(2));
+                        for (int n = start; n <= end; n++) {
+                            if (seenNums.add(String.valueOf(n))) {
+                                Episode ep = new Episode();
+                                ep.setDetailUrl(base + n + "/");
+                                ep.setEpisodeNumber("Episodio " + n);
+                                ep.setTitle("Episodio " + n);
+                                all.add(ep);
+                            }
+                        }
+                    }
+                }
+            }
+
             all.sort((a,b) -> {
                 try {
                     Integer na = Integer.parseInt(a.getEpisodeNumber().replaceAll("\\D+",""));
@@ -876,7 +945,6 @@ public class JKAnimeScraper {
                 } catch (Exception e){ return 0; }
             });
 
-            // Group into ranges of 12 episodes
             if (!all.isEmpty()) {
                 int perSeason = 12;
                 int seasonIndex = 0;
