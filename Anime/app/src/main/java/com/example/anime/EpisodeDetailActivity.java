@@ -43,7 +43,6 @@ import com.example.anime.network.JKAnimeScraper;
 import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.button.MaterialButton;
 
-import java.io.ByteArrayInputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -52,9 +51,6 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/**
- * Pantalla de episodio con autoplay mejorado y reanudación automática
- */
 public class EpisodeDetailActivity extends AppCompatActivity
         implements ServerAdapter.OnServerClickListener {
 
@@ -105,7 +101,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private Handler controlsHandler = new Handler();
     private Runnable hideControlsRunnable;
 
-    // ===== Handler para actualización de tiempo =====
+    // Handler para actualización de tiempo
     private Handler timeHandler = new Handler();
     private Runnable timeUpdater = new Runnable() {
         @Override
@@ -115,7 +111,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         }
     };
 
-    // ===== Handler para guardar progreso periódicamente =====
+    // Handler para guardar progreso periódicamente
     private Handler progressSaveHandler = new Handler();
     private Runnable progressSaver = new Runnable() {
         @Override
@@ -163,7 +159,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        // Restaurar estado si existe
         if (savedInstanceState != null) {
             exoPlayerPosition = savedInstanceState.getLong("exoPlayerPosition", 0);
             wasExoPlayerPlaying = savedInstanceState.getBoolean("wasExoPlayerPlaying", false);
@@ -213,7 +208,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
         btnExpandPlayer = findViewById(R.id.btnExpandPlayer);
         btnDownload = findViewById(R.id.btnDownload);
 
-        // Inicializar controles personalizados
         customControlsContainer = findViewById(R.id.customControlsContainer);
         btnPlayPause = findViewById(R.id.btnPlayPause);
         btnRewind = findViewById(R.id.btnRewind);
@@ -249,7 +243,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             seekBar.setOnTouchListener((v, event) -> true);
 
             hideControlsRunnable = () -> {
-                if (customControlsContainer != null && isPlaying) {
+                if (customControlsContainer != null) {
                     runOnUiThread(() -> {
                         customControlsContainer.setVisibility(View.GONE);
                         controlsVisible = false;
@@ -271,20 +265,15 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 float x = e.getX();
                 int width = playerContainer.getWidth();
 
-                Log.d(TAG, "DOBLE TAP DETECTADO - X: " + x + ", Width: " + width);
-
                 if (x < width / 3f) {
-                    Log.d(TAG, "⏪ Retroceder 10s");
                     seekBy(-10000);
                     showControlsTemporarily();
                     Toast.makeText(EpisodeDetailActivity.this, "⏪ -10 segundos", Toast.LENGTH_SHORT).show();
                 } else if (x > 2 * width / 3f) {
-                    Log.d(TAG, "⏩ Adelantar 10s");
                     seekBy(10000);
                     showControlsTemporarily();
                     Toast.makeText(EpisodeDetailActivity.this, "⏩ +10 segundos", Toast.LENGTH_SHORT).show();
                 } else {
-                    Log.d(TAG, "⏯️ Play/Pause");
                     togglePlayPause();
                 }
                 return true;
@@ -292,7 +281,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
             @Override
             public boolean onSingleTapConfirmed(MotionEvent e) {
-                Log.d(TAG, "SINGLE TAP - Mostrar/ocultar controles");
                 toggleControls();
                 return true;
             }
@@ -302,7 +290,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
         View.OnTouchListener touchListener = (v, event) -> {
             gestureDetector.onTouchEvent(event);
-
             if (event.getAction() == MotionEvent.ACTION_UP) {
                 v.performClick();
             }
@@ -310,13 +297,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
         };
 
         playerContainer.setOnTouchListener(touchListener);
-
-        if (webViewPlayer != null) {
-            webViewPlayer.setOnTouchListener(touchListener);
-        }
-        if (exoPlayerView != null) {
-            exoPlayerView.setOnTouchListener(touchListener);
-        }
+        if (webViewPlayer != null) webViewPlayer.setOnTouchListener(touchListener);
+        if (exoPlayerView != null) exoPlayerView.setOnTouchListener(touchListener);
 
         playerContainer.setClickable(true);
         playerContainer.setFocusable(true);
@@ -326,10 +308,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
         if (exoPlayer != null) {
             if (exoPlayer.isPlaying()) {
                 exoPlayer.pause();
-                btnPlayPause.setImageResource(android.R.drawable.ic_media_play);
+                if (btnPlayPause != null) btnPlayPause.setImageResource(android.R.drawable.ic_media_play);
             } else {
                 exoPlayer.play();
-                btnPlayPause.setImageResource(android.R.drawable.ic_media_pause);
+                if (btnPlayPause != null) btnPlayPause.setImageResource(android.R.drawable.ic_media_pause);
             }
         } else if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
             webViewPlayer.evaluateJavascript(
@@ -353,12 +335,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
             long currentPosition = exoPlayer.getCurrentPosition();
             long duration = exoPlayer.getDuration();
             long newPosition = currentPosition + millis;
-
             if (newPosition < 0) newPosition = 0;
             if (newPosition > duration) newPosition = duration;
-
-            Log.d(TAG, "Buscando: " + (millis/1000) + "s - De: " + currentPosition/1000 + "s a: " + newPosition/1000 + "s");
-
             exoPlayer.seekTo(newPosition);
             updateTimeDisplay();
             showControlsTemporarily();
@@ -369,34 +347,28 @@ public class EpisodeDetailActivity extends AppCompatActivity
                             "  var videos = document.querySelectorAll('video');" +
                             "  if (videos.length > 0) {" +
                             "    videos[0].currentTime = Math.max(0, Math.min(videos[0].duration, videos[0].currentTime + " + seconds + "));" +
-                            "    console.log('Video seeked by ' + " + seconds + " + ' seconds');" +
                             "  }" +
                             "})();", null);
-
             showControlsTemporarily();
         }
     }
 
     private void toggleControls() {
         if (customControlsContainer == null) return;
-
         if (controlsVisible) {
             customControlsContainer.setVisibility(View.GONE);
             controlsVisible = false;
-            Log.d(TAG, "Controls hidden");
         } else {
             customControlsContainer.setVisibility(View.VISIBLE);
             controlsVisible = true;
             updateTimeDisplay();
             controlsHandler.removeCallbacks(hideControlsRunnable);
             controlsHandler.postDelayed(hideControlsRunnable, 3000);
-            Log.d(TAG, "Controls shown");
         }
     }
 
     private void saveWebViewProgress() {
         if (webViewPlayer == null || animeItem == null) return;
-
         webViewPlayer.evaluateJavascript(
                 "(function() {" +
                         "  var v = document.querySelector('video');" +
@@ -405,15 +377,12 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 value -> {
                     try {
                         if (value == null || value.equals("null")) return;
-
                         float time = Float.parseFloat(value.replace("\"", ""));
                         if (time > 0) {
                             getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
                                     .edit()
                                     .putFloat(animeItem.getDetailUrl(), time)
                                     .apply();
-
-                            Log.d(TAG, "Progreso guardado: " + time);
                         }
                     } catch (Exception e) {
                         Log.e(TAG, "Error guardando progreso", e);
@@ -424,14 +393,12 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private void showControlsTemporarily() {
         if (customControlsContainer == null) return;
-
         runOnUiThread(() -> {
             customControlsContainer.setVisibility(View.VISIBLE);
             controlsVisible = true;
             updateTimeDisplay();
             controlsHandler.removeCallbacks(hideControlsRunnable);
             controlsHandler.postDelayed(hideControlsRunnable, 3000);
-            Log.d(TAG, "Controls shown temporarily");
         });
     }
 
@@ -441,7 +408,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void updateTimeDisplay() {
-        if (exoPlayer != null) {
+        if (exoPlayer != null && tvCurrentTime != null && tvTotalTime != null && seekBar != null) {
             long current = exoPlayer.getCurrentPosition();
             long total = exoPlayer.getDuration();
             tvCurrentTime.setText(formatTime(current));
@@ -465,16 +432,11 @@ public class EpisodeDetailActivity extends AppCompatActivity
         long hours = minutes / 60;
         seconds %= 60;
         minutes %= 60;
-
         if (hours > 0) {
             return String.format("%d:%02d:%02d", hours, minutes, seconds);
         } else {
             return String.format("%02d:%02d", minutes, seconds);
         }
-    }
-
-    private void showToast(String message) {
-        Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
     }
 
     private void setupToolbar() {
@@ -493,7 +455,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
         rvServers.setAdapter(serverAdapter);
     }
 
-    // ================== WEBVIEW CON AUTOPLAY Y SIN MENSAJES ==================
     @SuppressLint("SetJavaScriptEnabled")
     private void setupWebView() {
         WebSettings settings = webViewPlayer.getSettings();
@@ -514,10 +475,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
         webViewPlayer.addJavascriptInterface(new Object() {
             @android.webkit.JavascriptInterface
-            public void onPlayStateChanged(boolean isPlaying) {
+            public void onPlayStateChanged(boolean playing) {
                 runOnUiThread(() -> {
                     if (btnPlayPause != null) {
-                        btnPlayPause.setImageResource(isPlaying ?
+                        btnPlayPause.setImageResource(playing ?
                                 android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play);
                     }
                 });
@@ -527,30 +488,22 @@ public class EpisodeDetailActivity extends AppCompatActivity
         webViewPlayer.setWebChromeClient(new WebChromeClient() {
             @Override
             public void onShowCustomView(View view, CustomViewCallback callback) {
-                if (customView != null) {
-                    callback.onCustomViewHidden();
-                    return;
-                }
+                if (customView != null) { callback.onCustomViewHidden(); return; }
                 customView = view;
                 customViewCallback = callback;
-
                 toolbar.setVisibility(View.GONE);
                 scrollContent.setVisibility(View.GONE);
-
                 FrameLayout decorView = (FrameLayout) getWindow().getDecorView();
                 decorView.addView(customView, new FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT));
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
                 webViewPlayer.setVisibility(View.GONE);
             }
 
             @Override
             public void onHideCustomView() {
                 if (customView == null) return;
-
                 toolbar.setVisibility(View.VISIBLE);
                 scrollContent.setVisibility(View.VISIBLE);
-
                 FrameLayout decorView = (FrameLayout) getWindow().getDecorView();
                 decorView.removeView(customView);
                 customView = null;
@@ -567,22 +520,19 @@ public class EpisodeDetailActivity extends AppCompatActivity
             }
 
             @Override
-            public boolean onJsConfirm(WebView view, String url, String message, final JsResult result) {
-                Log.d(TAG, "Confirm interceptado: " + message);
-                result.confirm(); // Aceptar automáticamente
+            public boolean onJsConfirm(WebView view, String url, String message, JsResult result) {
+                result.confirm();
                 return true;
             }
 
             @Override
             public boolean onJsAlert(WebView view, String url, String message, JsResult result) {
-                Log.d(TAG, "Alert interceptado: " + message);
                 result.confirm();
                 return true;
             }
 
             @Override
             public boolean onJsPrompt(WebView view, String url, String message, String defaultValue, android.webkit.JsPromptResult result) {
-                Log.d(TAG, "Prompt interceptado: " + message);
                 result.confirm();
                 return true;
             }
@@ -597,7 +547,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
         webViewPlayer.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
-                // Bloquear TODOS los diálogos inmediatamente
                 view.evaluateJavascript(
                         "window.confirm = function(){ return true; };" +
                                 "window.alert = function(){};" +
@@ -613,32 +562,26 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 super.onPageFinished(view, url);
                 injectJavaScriptToKillMessages(view);
 
-                // Restaurar progreso guardado
                 if (animeItem != null) {
                     float savedTime = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
                             .getFloat(animeItem.getDetailUrl(), 0);
 
                     view.postDelayed(() -> {
                         if (savedTime > 0) {
-                            // Restaurar posición Y luego hacer play
                             view.evaluateJavascript(
                                     "try {" +
                                             "  var v = document.querySelector('video');" +
-                                            "  if(v) {" +
-                                            "    v.currentTime = " + savedTime + ";" +
-                                            "    v.play();" +
-                                            "  }" +
+                                            "  if(v) { v.currentTime = " + savedTime + "; v.play(); }" +
                                             "} catch(e){}",
                                     null);
                         } else {
-                            // Episodio nuevo - forzar play desde inicio
                             view.evaluateJavascript(
                                     "try {" +
                                             "  document.querySelectorAll('video').forEach(function(v){ v.play(); });" +
                                             "} catch(e){}",
                                     null);
                         }
-                    }, 1500); // delay para que el video esté listo
+                    }, 1500);
                 }
 
                 pageLoadedSuccessfully = true;
@@ -659,9 +602,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 String host = request.getUrl().getHost();
-                if (host != null && isDomainAllowed(host)) {
-                    return false;
-                }
+                if (host != null && isDomainAllowed(host)) return false;
                 return true;
             }
 
@@ -677,85 +618,103 @@ public class EpisodeDetailActivity extends AppCompatActivity
         String js =
                 "(function() {" +
                         "  try {" +
-                        // Bloquear diálogos definitivamente
                         "    window.confirm = function(){ return true; };" +
                         "    window.alert = function(){};" +
                         "    window.prompt = function(){ return ''; };" +
                         "    window.open = function(){ return null; };" +
 
-                        // CSS para matar overlays oscuros de forma permanente
+                        // CSS agresivo
                         "    var style = document.createElement('style');" +
-                        "    style.id = 'kill-overlay-style';" +
+                        "    style.id = 'kill-controls-style';" +
                         "    style.textContent = '" +
+                        "      .jw-controls, .jw-controlbar, .jw-button-container," +
+                        "      .jw-display-icon-container, .jw-nextup-container," +
+                        "      .jw-logo, .jw-title, .jw-captions," +
+                        "      .plyr__controls, .plyr__control," +
+                        "      .vjs-control-bar, .vjs-big-play-button, .vjs-loading-spinner," +
+                        "      .fp-controls, .fp-ui, .fp-bar," +
+                        "      .controlBar, .control-bar, .player-controls," +
+                        "      .video-controls, .media-controls, .controls-wrapper," +
+                        "      [class*=\"controlbar\"], [class*=\"ControlBar\"]," +
+                        "      [class*=\"control-bar\"], [class*=\"controls\"]," +
+                        "      [id*=\"controlbar\"], [id*=\"controls\"] {" +
+                        "        display: none !important;" +
+                        "        visibility: hidden !important;" +
+                        "        opacity: 0 !important;" +
+                        "        pointer-events: none !important;" +
+                        "        height: 0 !important;" +
+                        "      }" +
                         "      [style*=\"position: fixed\"], [style*=\"position:fixed\"] {" +
                         "        background: transparent !important;" +
                         "        background-color: transparent !important;" +
                         "        pointer-events: none !important;" +
                         "      }" +
-                        "      body > div:not(:has(video)):not(:has(iframe)) {" +
-                        "        display: none !important;" +
-                        "      }" +
                         "    ';" +
-                        "    if (!document.getElementById('kill-overlay-style')) {" +
+                        "    if (!document.getElementById('kill-controls-style')) {" +
                         "      document.head.appendChild(style);" +
                         "    }" +
 
-                        // Función para eliminar overlays oscuros
-                        "    function killOverlays() {" +
-                        "      var all = document.querySelectorAll('body > *');" +
-                        "      all.forEach(function(el) {" +
-                        "        if (el.tagName === 'SCRIPT' || el.tagName === 'STYLE' || " +
-                        "            el.tagName === 'VIDEO' || el.tagName === 'IFRAME') return;" +
+                        // Función principal
+                        "    function killAll() {" +
+                        // Quitar controles del video HTML5
+                        "      document.querySelectorAll('video').forEach(function(v) {" +
+                        "        v.removeAttribute('controls');" +
+                        "        v.controls = false;" +
+                        "      });" +
+                        // Quitar overlays oscuros
+                        "      document.querySelectorAll('body > *').forEach(function(el) {" +
+                        "        if (['SCRIPT','STYLE','VIDEO','IFRAME'].indexOf(el.tagName) >= 0) return;" +
                         "        if (el.querySelector('video') || el.querySelector('iframe')) return;" +
                         "        var cs = window.getComputedStyle(el);" +
-                        "        var bg = cs.backgroundColor;" +
-                        "        var pos = cs.position;" +
-                        "        var z = parseInt(cs.zIndex) || 0;" +
-                        "        var isOverlay = (pos === 'fixed' || pos === 'absolute') && z > 10;" +
-                        "        var isDark = bg && (" +
-                        "          bg === 'rgb(0, 0, 0)' || " +
-                        "          bg.startsWith('rgba(0, 0, 0') || " +
-                        "          bg.startsWith('rgba(0,0,0'));" +
-                        "        if (isOverlay || isDark) {" +
-                        "          el.style.display = 'none';" +
+                        "        var bg = cs.backgroundColor || '';" +
+                        "        if ((cs.position === 'fixed' || cs.position === 'absolute') &&" +
+                        "            parseInt(cs.zIndex) > 10 &&" +
+                        "            (bg === 'rgb(0, 0, 0)' || bg.startsWith('rgba(0, 0, 0') || bg.startsWith('rgba(0,0,0'))) {" +
                         "          el.remove();" +
                         "        }" +
                         "      });" +
-
-                        // También buscar en depth
-                        "      document.querySelectorAll('div, section').forEach(function(el) {" +
-                        "        if (el.querySelector('video') || el.querySelector('iframe')) return;" +
+                        // Ocultar cualquier elemento con zIndex > 999 que no tenga video/iframe
+                        "      document.querySelectorAll('*').forEach(function(el) {" +
+                        "        if (el.querySelector('video') || el.querySelector('iframe') ||" +
+                        "            el.tagName === 'VIDEO' || el.tagName === 'IFRAME') return;" +
                         "        var cs = window.getComputedStyle(el);" +
                         "        if ((cs.position === 'fixed' || cs.position === 'absolute') &&" +
-                        "            parseInt(cs.zIndex) > 999 &&" +
-                        "            !el.querySelector('video')) {" +
-                        "          el.remove();" +
+                        "            parseInt(cs.zIndex) > 999) {" +
+                        "          el.style.display = 'none';" +
+                        "          el.style.visibility = 'hidden';" +
                         "        }" +
                         "      });" +
                         "    }" +
 
-                        // Ejecutar ahora y con Observer
-                        "    killOverlays();" +
-                        "    var observer = new MutationObserver(killOverlays);" +
-                        "    observer.observe(document.body, { childList: true, subtree: true });" +
+                        "    killAll();" +
 
-                        // Reintentos agresivos durante los primeros 10 segundos
+                        // Observer para re-aplicar cuando el player modifique el DOM
+                        "    var observer = new MutationObserver(function(mutations) {" +
+                        "      killAll();" +
+                        "    });" +
+                        "    observer.observe(document.documentElement, {" +
+                        "      childList: true," +
+                        "      subtree: true," +
+                        "      attributes: true," +
+                        "      attributeFilter: ['controls', 'class', 'style']" +
+                        "    });" +
+
+                        // Intervalo agresivo los primeros 15 segundos
                         "    var count = 0;" +
                         "    var interval = setInterval(function() {" +
-                        "      killOverlays();" +
+                        "      killAll();" +
                         "      count++;" +
-                        "      if (count >= 20) clearInterval(interval);" +
+                        "      if (count >= 30) clearInterval(interval);" +
                         "    }, 500);" +
 
-                        "  } catch(e) { console.log('Error overlay killer:', e); }" +
+                        "  } catch(e) { console.log('killAll error:', e); }" +
                         "})();";
 
         view.evaluateJavascript(js, null);
-
-        // También ejecutar inmediatamente con postDelayed para capturar overlays tardíos
         view.postDelayed(() -> view.evaluateJavascript(js, null), 500);
         view.postDelayed(() -> view.evaluateJavascript(js, null), 1500);
         view.postDelayed(() -> view.evaluateJavascript(js, null), 3000);
+        view.postDelayed(() -> view.evaluateJavascript(js, null), 6000);
     }
 
     private boolean isDomainAllowed(String host) {
@@ -768,15 +727,12 @@ public class EpisodeDetailActivity extends AppCompatActivity
         return false;
     }
 
-    // ================== CARGA DE DATOS ==================
     private void displayAnimeInfo() {
         tvTitle.setText(animeItem.getTitulo());
         tvEpisode.setText(animeItem.getEpisodio());
-
         if (getSupportActionBar() != null) {
             getSupportActionBar().setTitle(animeItem.getTitulo());
         }
-
         if (animeItem.getImagenUrl() != null && !animeItem.getImagenUrl().isEmpty()) {
             Glide.with(this).load(animeItem.getImagenUrl())
                     .placeholder(R.drawable.ic_launcher_foreground)
@@ -793,16 +749,13 @@ public class EpisodeDetailActivity extends AppCompatActivity
         executor.execute(() -> {
             try {
                 JKAnimeScraper.EpisodeData data = JKAnimeScraper.getEpisodeData(animeItem.getDetailUrl());
-
                 mainHandler.post(() -> {
                     progressBar.setVisibility(View.GONE);
-
                     if (data.sinopsis != null && !data.sinopsis.isEmpty()) {
                         tvSynopsis.setText(data.sinopsis);
                     } else {
                         tvSynopsis.setText(R.string.no_synopsis);
                     }
-
                     if (data.servers.isEmpty()) {
                         tvServersLabel.setText(R.string.no_servers);
                         tvLoadingStatus.setText(R.string.no_servers);
@@ -812,7 +765,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
                         serverList.addAll(sorted);
                         serverAdapter.notifyDataSetChanged();
                         tvServersLabel.setText(getString(R.string.servers_available) + " (" + serverList.size() + ")");
-
                         if (currentServerIndex >= 0 && currentServerIndex < serverList.size()) {
                             playServer(currentServerIndex);
                         } else {
@@ -834,7 +786,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private List<Server> sortServersByPriority(List<Server> servers) {
         List<Server> sorted = new ArrayList<>();
         List<Server> remaining = new ArrayList<>(servers);
-
         for (String priority : SERVER_PRIORITY) {
             for (int i = remaining.size() - 1; i >= 0; i--) {
                 Server s = remaining.get(i);
@@ -903,7 +854,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
         webViewPlayer.setVisibility(View.VISIBLE);
 
-        // Bloquear diálogos ANTES de cargar
         webViewPlayer.evaluateJavascript(
                 "window.confirm=function(){return true;};" +
                         "window.alert=function(){};" +
@@ -924,12 +874,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
         try {
             Uri uri = Uri.parse(url);
             Uri.Builder builder = uri.buildUpon();
-
             builder.appendQueryParameter("autoplay", "1");
             builder.appendQueryParameter("muted", "0");
             builder.appendQueryParameter("playsinline", "1");
             builder.appendQueryParameter("autostart", "1");
-
             return builder.build().toString();
         } catch (Exception e) {
             return url;
@@ -939,13 +887,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private void playWithExoPlayer(String videoUrl) {
         if (webViewPlayer != null) webViewPlayer.setVisibility(View.GONE);
 
-        if (exoPlayer != null) {
-            exoPlayer.release();
-        }
+        if (exoPlayer != null) exoPlayer.release();
 
-        exoPlayer = new androidx.media3.exoplayer.ExoPlayer.Builder(this)
-                .build();
-
+        exoPlayer = new androidx.media3.exoplayer.ExoPlayer.Builder(this).build();
         exoPlayerView.setPlayer(exoPlayer);
         exoPlayerView.setVisibility(View.VISIBLE);
         exoPlayerView.setUseController(false);
@@ -960,14 +904,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
         exoPlayer.setMediaItem(mediaItem);
         exoPlayer.prepare();
 
-        if (exoPlayerPosition > 0) {
-            exoPlayer.seekTo(exoPlayerPosition);
-        }
+        if (exoPlayerPosition > 0) exoPlayer.seekTo(exoPlayerPosition);
 
-        exoPlayer.setPlayWhenReady(true); // Siempre autoplay
-        if (btnPlayPause != null) {
-            btnPlayPause.setImageResource(android.R.drawable.ic_media_pause);
-        }
+        exoPlayer.setPlayWhenReady(true);
+        if (btnPlayPause != null) btnPlayPause.setImageResource(android.R.drawable.ic_media_pause);
 
         showControlsTemporarily();
         startTimeUpdater();
@@ -995,23 +935,17 @@ public class EpisodeDetailActivity extends AppCompatActivity
         if (btnPlayPause != null) {
             btnPlayPause.setImageResource(android.R.drawable.ic_media_pause);
         }
-        showControlsTemporarily();
 
-        // Iniciar guardado periódico del progreso
-        if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
-            progressSaveHandler.removeCallbacks(progressSaver);
-            progressSaveHandler.postDelayed(progressSaver, 5000);
-        }
+        // Mostrar controles brevemente y luego ocultarlos
+        showControlsTemporarily();
     }
 
     private void onServerLoadFailed() {
         if (currentServerIndex < 0) return;
         cancelTimeout();
-
         serverAdapter.setError(currentServerIndex);
         Toast.makeText(this, String.format(getString(R.string.server_failed),
                 serverList.get(currentServerIndex).getNombre()), Toast.LENGTH_SHORT).show();
-
         tryNextServer();
     }
 
@@ -1053,22 +987,16 @@ public class EpisodeDetailActivity extends AppCompatActivity
         serverAdapter.setSelected(position);
         exoPlayerPosition = 0;
         wasExoPlayerPlaying = false;
-
-        // Limpiar localStorage y prevenir diálogos al cambiar de servidor
         if (webViewPlayer != null) {
             webViewPlayer.evaluateJavascript(
-                    "try { window.confirm = function(){return true;}; } catch(e){}",
-                    null
-            );
+                    "try { window.confirm = function(){return true;}; } catch(e){}", null);
         }
-
         playServer(position);
     }
 
     private void openInBrowser() {
         try {
-            String url = animeItem.getDetailUrl();
-            Intent browserIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            Intent browserIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(animeItem.getDetailUrl()));
             startActivity(browserIntent);
         } catch (Exception e) {
             Toast.makeText(this, "No se pudo abrir el navegador", Toast.LENGTH_SHORT).show();
@@ -1078,7 +1006,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private void toggleFullscreen() {
         if (getResources().getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT) {
             setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
-
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
             getWindow().getDecorView().setSystemUiVisibility(
                     View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY |
@@ -1088,23 +1015,17 @@ public class EpisodeDetailActivity extends AppCompatActivity
                             View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN |
                             View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
             );
-
             toolbar.setVisibility(View.GONE);
             scrollContent.setVisibility(View.GONE);
-
             ViewGroup.LayoutParams params = playerContainer.getLayoutParams();
             params.height = ViewGroup.LayoutParams.MATCH_PARENT;
             playerContainer.setLayoutParams(params);
-
         } else {
             setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
-
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
             getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
-
             toolbar.setVisibility(View.VISIBLE);
             scrollContent.setVisibility(View.VISIBLE);
-
             ViewGroup.LayoutParams params = playerContainer.getLayoutParams();
             params.height = dpToPx(220);
             playerContainer.setLayoutParams(params);
@@ -1114,8 +1035,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private int dpToPx(int dp) {
         return (int) (dp * getResources().getDisplayMetrics().density);
     }
-
-    // ================== GUARDAR Y RESTAURAR POSICIÓN ==================
 
     @Override
     protected void onPause() {
@@ -1139,13 +1058,11 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     @Override
     protected void onResume() {
-        super.onResume(); // <-- SIEMPRE primero
+        super.onResume();
 
         // Restaurar ExoPlayer
         if (exoPlayer != null) {
-            if (exoPlayerPosition > 0) {
-                exoPlayer.seekTo(exoPlayerPosition);
-            }
+            if (exoPlayerPosition > 0) exoPlayer.seekTo(exoPlayerPosition);
             exoPlayer.play();
             startTimeUpdater();
         }
@@ -1170,6 +1087,14 @@ public class EpisodeDetailActivity extends AppCompatActivity
                                 "  });" +
                                 "} catch(e){}", null);
 
+                // Quitar controls del video
+                webViewPlayer.evaluateJavascript(
+                        "try {" +
+                                "  document.querySelectorAll('video').forEach(function(v){" +
+                                "    v.removeAttribute('controls'); v.controls = false;" +
+                                "  });" +
+                                "} catch(e){}", null);
+
                 // Restaurar posición y hacer play
                 if (animeItem != null) {
                     float savedTime = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
@@ -1191,54 +1116,41 @@ public class EpisodeDetailActivity extends AppCompatActivity
     @Override
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
-
         outState.putLong("exoPlayerPosition", exoPlayerPosition);
         outState.putBoolean("wasExoPlayerPlaying", wasExoPlayerPlaying);
         outState.putInt("currentServerIndex", currentServerIndex);
-
-        if (animeItem != null) {
-            outState.putSerializable("animeItem", animeItem);
-        }
+        if (animeItem != null) outState.putSerializable("animeItem", animeItem);
     }
 
     @Override
     protected void onRestoreInstanceState(Bundle savedInstanceState) {
         super.onRestoreInstanceState(savedInstanceState);
-
         if (savedInstanceState != null) {
             exoPlayerPosition = savedInstanceState.getLong("exoPlayerPosition", 0);
             wasExoPlayerPlaying = savedInstanceState.getBoolean("wasExoPlayerPlaying", false);
             currentServerIndex = savedInstanceState.getInt("currentServerIndex", -1);
-
             AnimeItem savedItem = (AnimeItem) savedInstanceState.getSerializable("animeItem");
-            if (savedItem != null && animeItem == null) {
-                animeItem = savedItem;
-            }
+            if (savedItem != null && animeItem == null) animeItem = savedItem;
         }
     }
 
     @Override
     public void onBackPressed() {
         if (customView != null) {
-            if (customViewCallback != null) {
-                customViewCallback.onCustomViewHidden();
-            }
+            if (customViewCallback != null) customViewCallback.onCustomViewHidden();
             FrameLayout decorView = (FrameLayout) getWindow().getDecorView();
             decorView.removeView(customView);
             customView = null;
             customViewCallback = null;
             webViewPlayer.setVisibility(View.VISIBLE);
-
             toolbar.setVisibility(View.VISIBLE);
             scrollContent.setVisibility(View.VISIBLE);
             return;
         }
-
         if (getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE) {
             toggleFullscreen();
             return;
         }
-
         if (webViewPlayer != null && webViewPlayer.canGoBack()) {
             webViewPlayer.goBack();
             return;
@@ -1249,7 +1161,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-
         if (newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE) {
             ViewGroup.LayoutParams params = playerContainer.getLayoutParams();
             params.height = ViewGroup.LayoutParams.MATCH_PARENT;
@@ -1268,9 +1179,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             webViewPlayer.stopLoading();
             webViewPlayer.destroy();
         }
-        if (exoPlayer != null) {
-            exoPlayer.release();
-        }
+        if (exoPlayer != null) exoPlayer.release();
         executor.shutdown();
         super.onDestroy();
     }
