@@ -5,6 +5,7 @@
   - Info del anime debajo
   - Selector de servidores como chips horizontales
   - Sinopsis colapsable
+  - Controles personalizados sobre el video
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
@@ -13,7 +14,7 @@
     android:layout_height="match_parent"
     android:orientation="vertical"
     android:background="@color/background_dark"
-    tools:context=".EpisodeDetailActivity">
+    tools:context=".activities.EpisodeDetailActivity">
 
     <!-- Toolbar con botón atrás -->
     <com.google.android.material.appbar.MaterialToolbar
@@ -25,38 +26,51 @@
         app:navigationIconTint="@color/white" />
 
     <!-- ===== REPRODUCTOR DE VIDEO (16:9 arriba) ===== -->
+    <!-- ===== REPRODUCTOR DE VIDEO (16:9 arriba) ===== -->
     <FrameLayout
         android:id="@+id/playerContainer"
         android:layout_width="match_parent"
         android:layout_height="220dp"
-        android:background="@color/black">
+        android:background="@color/black"
+        android:foreground="@null">  <!-- Quitar cualquier foreground -->
 
-
-        <!-- PlayerView de ExoPlayer (controles nativos) -->
+        <!-- PlayerView de ExoPlayer - CONFIGURADO PARA CUBRIR TODO -->
         <androidx.media3.ui.PlayerView
             android:id="@+id/exoPlayerView"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:background="@color/black"
             android:visibility="gone"
-            app:show_buffering="when_playing" />
+            app:resize_mode="fill"
+        app:show_buffering="when_playing"
+        app:use_controller="false"
+        android:scaleType="centerCrop"/>
 
-        <!-- WebView del reproductor (fallback) -->
+        <!-- WebView del reproductor - CONFIGURADO PARA CUBRIR TODO -->
         <WebView
             android:id="@+id/webViewPlayer"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:visibility="gone" />
 
+        <!-- ===== CONTROLES PERSONALIZADOS ===== -->
+        <include
+            android:id="@+id/customControlsContainer"
+            layout="@layout/custom_player_controls"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom"
+            android:visibility="gone" />
 
-        <!-- Overlay de carga sobre el reproductor -->
+        <!-- Overlay de carga -->
         <LinearLayout
             android:id="@+id/loadingOverlay"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:orientation="vertical"
             android:gravity="center"
-            android:background="@color/black">
+            android:background="@color/black"
+            android:visibility="gone">  <!-- Por defecto gone, se muestra cuando carga -->
 
             <ProgressBar
                 android:id="@+id/progressPlayer"

@@ -23,6 +23,21 @@
             android:orientation="vertical"
             android:padding="16dp">
 
+            <ProgressBar
+                android:id="@+id/progressDetail"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_gravity="center"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/tvDetailError"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textColor="@color/error"
+                android:visibility="gone"
+                android:paddingTop="8dp" />
+
             <ImageView
                 android:id="@+id/ivAnimeImage"
                 android:layout_width="match_parent"

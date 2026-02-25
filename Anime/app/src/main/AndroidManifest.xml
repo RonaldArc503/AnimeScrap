@@ -47,6 +47,14 @@
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:parentActivityName=".EpisodeDetailActivity" />
 
+        <activity
+            android:name=".SearchActivity"
+            android:parentActivityName=".MainActivity" />
+
+        <activity
+            android:name=".AnimeDetailActivity"
+            android:parentActivityName=".MainActivity" />
+
     </application>
 
 </manifest>

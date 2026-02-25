@@ -11,6 +11,9 @@ import java.io.Serializable;
  */
 public class AnimeItem implements Serializable {
 
+    // 0=Lunes, 1=Martes, ..., 6=Domingo
+    private int dayOfWeek = 0;
+
     private String titulo;
     private String episodio;
     private String imagenUrl;
@@ -20,11 +23,19 @@ public class AnimeItem implements Serializable {
     public AnimeItem() {
     }
 
-    public AnimeItem(String titulo, String episodio, String imagenUrl, String detailUrl) {
+    public AnimeItem(String titulo, String episodio, String imagenUrl, String detailUrl, int dayOfWeek) {
         this.titulo = titulo;
         this.episodio = episodio;
         this.imagenUrl = imagenUrl;
         this.detailUrl = detailUrl;
+        this.dayOfWeek = dayOfWeek;
+    }
+    public int getDayOfWeek() {
+        return dayOfWeek;
+    }
+
+    public void setDayOfWeek(int dayOfWeek) {
+        this.dayOfWeek = dayOfWeek;
     }
 
     // ================== Getters y Setters ==================

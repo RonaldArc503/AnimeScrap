@@ -5,9 +5,11 @@ import android.os.Bundle;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.fragment.app.Fragment;
+import android.content.Intent;
 
 import com.example.anime.SearchFragment;
 import com.example.anime.ProfileFragment;
+import com.example.anime.SearchActivity;
 
 import com.google.android.material.bottomnavigation.BottomNavigationView;
 
@@ -35,7 +37,10 @@ public class MainActivity extends AppCompatActivity {
             Fragment f = null;
             int id = item.getItemId();
             if (id == R.id.nav_search) {
-                f = new SearchFragment();
+                // Abrir SearchActivity en lugar de usar el fragment vacío
+                Intent i = new Intent(MainActivity.this, SearchActivity.class);
+                startActivity(i);
+                return true;
             } else if (id == R.id.nav_calendar) {
                 f = new CalendarFragment();
             } else if (id == R.id.nav_home) {

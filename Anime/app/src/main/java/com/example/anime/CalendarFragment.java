@@ -10,6 +10,9 @@ import android.view.ViewGroup;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.widget.Spinner;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -19,29 +22,35 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.example.anime.adapters.AnimeAdapter;
 import com.example.anime.models.AnimeItem;
+import com.example.anime.models.AnimeSchedule;
 import com.example.anime.network.JKAnimeScraper;
 import com.example.anime.activities.EpisodeDetailActivity;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class CalendarFragment extends Fragment implements AnimeAdapter.OnAnimeClickListener {
 
+    private Spinner spinnerDay;
     private TextView tvCalendarTitle;
     private ProgressBar progressCalendar;
     private RecyclerView rvCalendar;
-
     private AnimeAdapter adapter;
     private final List<AnimeItem> animeList = new ArrayList<>();
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
+    // Cache del calendario completo
+    private Map<String, List<AnimeSchedule>> fullScheduleCache;
+    private boolean isLoading = false;
+
     @Nullable
     @Override
     public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container, @Nullable Bundle savedInstanceState) {
-        return inflater.inflate(R.layout.fragment_calendar, container, false);
+        return inflater.inflate(R.layout.fragment_calendar_week, container, false);
     }
 
     @Override
@@ -51,51 +60,125 @@ public class CalendarFragment extends Fragment implements AnimeAdapter.OnAnimeCl
         tvCalendarTitle = view.findViewById(R.id.tvCalendarTitle);
         progressCalendar = view.findViewById(R.id.progressCalendar);
         rvCalendar = view.findViewById(R.id.rvCalendar);
+        spinnerDay = view.findViewById(R.id.spinnerDay);
 
         adapter = new AnimeAdapter(requireContext(), animeList, this);
         rvCalendar.setLayoutManager(new GridLayoutManager(requireContext(), 2));
         rvCalendar.setAdapter(adapter);
 
-        if (tvCalendarTitle != null) {
-            tvCalendarTitle.setText("Calendario");
-        }
+        tvCalendarTitle.setText("Calendario de Emisión");
 
-        loadCalendar();
+        // Configurar spinner con días de la semana
+        String[] dias = {"Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"};
+        ArrayAdapter<String> dayAdapter = new ArrayAdapter<>(requireContext(), android.R.layout.simple_spinner_item, dias);
+        dayAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spinnerDay.setAdapter(dayAdapter);
+
+        spinnerDay.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (!isLoading) {
+                    loadScheduleForDay(position);
+                }
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {}
+        });
+
+        // Cargar el calendario completo al iniciar
+        loadFullSchedule();
     }
 
-    private void loadCalendar() {
-        showLoading(true);
+    /**
+     * Carga el calendario completo una sola vez y cachea
+     */
+    private void loadFullSchedule() {
+        if (isLoading) return;
+
+        isLoading = true;
+        progressCalendar.setVisibility(View.VISIBLE);
+
         executor.execute(() -> {
             try {
-                List<AnimeItem> items = JKAnimeScraper.fetchLatestEpisodes();
+                // Usar el nuevo método que obtiene el calendario real
+                Map<String, List<AnimeSchedule>> schedule = JKAnimeScraper.fetchFullSchedule();
+
                 mainHandler.post(() -> {
-                    showLoading(false);
-                    if (items.isEmpty()) {
-                        Toast.makeText(requireContext(), R.string.no_results, Toast.LENGTH_SHORT).show();
-                    }
-                    animeList.clear();
-                    animeList.addAll(items);
-                    adapter.notifyDataSetChanged();
+                    fullScheduleCache = schedule;
+                    isLoading = false;
+                    progressCalendar.setVisibility(View.GONE);
+
+                    // Cargar el día seleccionado actualmente (por defecto Lunes = posición 0)
+                    int currentDay = spinnerDay.getSelectedItemPosition();
+                    displayDaySchedule(currentDay);
                 });
             } catch (Exception e) {
                 mainHandler.post(() -> {
-                    showLoading(false);
-                    String message = e.getMessage();
-                    if (message != null && message.contains("403")) {
-                        Toast.makeText(requireContext(), R.string.error_cloudflare, Toast.LENGTH_LONG).show();
-                    } else if (message != null && (message.contains("connect") || message.contains("timeout"))) {
-                        Toast.makeText(requireContext(), R.string.error_connection, Toast.LENGTH_LONG).show();
-                    } else {
-                        Toast.makeText(requireContext(), getString(R.string.error_parsing) + "\n" + message, Toast.LENGTH_LONG).show();
-                    }
+                    isLoading = false;
+                    progressCalendar.setVisibility(View.GONE);
+                    Toast.makeText(requireContext(),
+                            "Error cargando calendario: " + e.getMessage(),
+                            Toast.LENGTH_LONG).show();
                 });
             }
         });
     }
 
-    private void showLoading(boolean show) {
-        progressCalendar.setVisibility(show ? View.VISIBLE : View.GONE);
-        rvCalendar.setVisibility(show ? View.GONE : View.VISIBLE);
+    /**
+     * Carga el calendario para un día específico (callback del spinner)
+     */
+    private void loadScheduleForDay(int dayIndex) {
+        if (fullScheduleCache != null) {
+            // Si ya tenemos el cache, mostrar directamente
+            displayDaySchedule(dayIndex);
+        } else {
+            // Si no, mostrar loading y esperar
+            progressCalendar.setVisibility(View.VISIBLE);
+            // loadFullSchedule() ya está corriendo o se llamará
+        }
+    }
+
+    /**
+     * Muestra el calendario para un día específico usando el cache
+     */
+    private void displayDaySchedule(int dayIndex) {
+        if (fullScheduleCache == null || fullScheduleCache.isEmpty()) {
+            animeList.clear();
+            adapter.notifyDataSetChanged();
+            return;
+        }
+
+        String[] dayNames = {"Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"};
+        String selectedDay = dayNames[dayIndex];
+
+        List<AnimeSchedule> dayAnimes = fullScheduleCache.get(selectedDay);
+
+        // Convertir AnimeSchedule a AnimeItem para el adapter
+        List<AnimeItem> items = new ArrayList<>();
+        if (dayAnimes != null && !dayAnimes.isEmpty()) {
+            for (AnimeSchedule as : dayAnimes) {
+                AnimeItem item = new AnimeItem();
+                item.setTitulo(as.title);
+                item.setImagenUrl(as.imageUrl);
+                item.setDetailUrl(as.detailUrl);
+                item.setDayOfWeek(dayIndex);
+                // Opcional: establecer episodio si está disponible
+                items.add(item);
+            }
+        }
+
+        // Actualizar UI
+        animeList.clear();
+        animeList.addAll(items);
+        adapter.notifyDataSetChanged();
+
+        // Mostrar mensaje si no hay animes
+        if (items.isEmpty()) {
+            Toast.makeText(requireContext(),
+                    "No hay animes programados para " + selectedDay,
+                    Toast.LENGTH_SHORT).show();
+        }
     }
 
     @Override
