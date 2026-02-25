@@ -288,6 +288,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
         gestureDetector.setIsLongpressEnabled(false);
 
+        // TouchListener genérico para playerContainer y exoPlayerView
         View.OnTouchListener touchListener = (v, event) -> {
             gestureDetector.onTouchEvent(event);
             if (event.getAction() == MotionEvent.ACTION_UP) {
@@ -297,11 +298,24 @@ public class EpisodeDetailActivity extends AppCompatActivity
         };
 
         playerContainer.setOnTouchListener(touchListener);
-        if (webViewPlayer != null) webViewPlayer.setOnTouchListener(touchListener);
-        if (exoPlayerView != null) exoPlayerView.setOnTouchListener(touchListener);
-
         playerContainer.setClickable(true);
         playerContainer.setFocusable(true);
+
+        if (exoPlayerView != null) {
+            exoPlayerView.setOnTouchListener(touchListener);
+        }
+
+        // *** FIX CLAVE: WebView usa su propio listener que consume el evento
+        // sin pasarlo al WebView, evitando que los controles nativos se activen ***
+        if (webViewPlayer != null) {
+            webViewPlayer.setOnTouchListener((v, event) -> {
+                gestureDetector.onTouchEvent(event);
+                if (event.getAction() == MotionEvent.ACTION_UP) {
+                    v.performClick();
+                }
+                return true; // <-- true = el WebView NO recibe el toque
+            });
+        }
     }
 
     private void togglePlayPause() {
@@ -623,7 +637,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
                         "    window.prompt = function(){ return ''; };" +
                         "    window.open = function(){ return null; };" +
 
-                        // CSS agresivo
                         "    var style = document.createElement('style');" +
                         "    style.id = 'kill-controls-style';" +
                         "    style.textContent = '" +
@@ -634,10 +647,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
                         "      .vjs-control-bar, .vjs-big-play-button, .vjs-loading-spinner," +
                         "      .fp-controls, .fp-ui, .fp-bar," +
                         "      .controlBar, .control-bar, .player-controls," +
-                        "      .video-controls, .media-controls, .controls-wrapper," +
-                        "      [class*=\"controlbar\"], [class*=\"ControlBar\"]," +
-                        "      [class*=\"control-bar\"], [class*=\"controls\"]," +
-                        "      [id*=\"controlbar\"], [id*=\"controls\"] {" +
+                        "      .video-controls, .media-controls, .controls-wrapper {" +
                         "        display: none !important;" +
                         "        visibility: hidden !important;" +
                         "        opacity: 0 !important;" +
@@ -654,14 +664,11 @@ public class EpisodeDetailActivity extends AppCompatActivity
                         "      document.head.appendChild(style);" +
                         "    }" +
 
-                        // Función principal
                         "    function killAll() {" +
-                        // Quitar controles del video HTML5
                         "      document.querySelectorAll('video').forEach(function(v) {" +
                         "        v.removeAttribute('controls');" +
                         "        v.controls = false;" +
                         "      });" +
-                        // Quitar overlays oscuros
                         "      document.querySelectorAll('body > *').forEach(function(el) {" +
                         "        if (['SCRIPT','STYLE','VIDEO','IFRAME'].indexOf(el.tagName) >= 0) return;" +
                         "        if (el.querySelector('video') || el.querySelector('iframe')) return;" +
@@ -673,7 +680,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
                         "          el.remove();" +
                         "        }" +
                         "      });" +
-                        // Ocultar cualquier elemento con zIndex > 999 que no tenga video/iframe
                         "      document.querySelectorAll('*').forEach(function(el) {" +
                         "        if (el.querySelector('video') || el.querySelector('iframe') ||" +
                         "            el.tagName === 'VIDEO' || el.tagName === 'IFRAME') return;" +
@@ -688,7 +694,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
                         "    killAll();" +
 
-                        // Observer para re-aplicar cuando el player modifique el DOM
                         "    var observer = new MutationObserver(function(mutations) {" +
                         "      killAll();" +
                         "    });" +
@@ -699,7 +704,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
                         "      attributeFilter: ['controls', 'class', 'style']" +
                         "    });" +
 
-                        // Intervalo agresivo los primeros 15 segundos
                         "    var count = 0;" +
                         "    var interval = setInterval(function() {" +
                         "      killAll();" +
@@ -936,7 +940,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
             btnPlayPause.setImageResource(android.R.drawable.ic_media_pause);
         }
 
-        // Mostrar controles brevemente y luego ocultarlos
         showControlsTemporarily();
     }
 
