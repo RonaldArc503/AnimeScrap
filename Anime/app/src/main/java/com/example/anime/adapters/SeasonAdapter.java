@@ -37,6 +37,11 @@ public class SeasonAdapter extends RecyclerView.Adapter<SeasonAdapter.VH> {
     public void onBindViewHolder(@NonNull VH holder, int position) {
         Season s = seasons.get(position);
         holder.tvSeasonTitle.setText(s.getName() == null ? "" : s.getName());
+
+        // Episode count in header
+        int count = s.getEpisodes() != null ? s.getEpisodes().size() : 0;
+        holder.tvSeasonEpisodeCount.setText(count + " eps");
+
         // setup inner RecyclerView
         holder.rvEpisodes.setLayoutManager(new LinearLayoutManager(ctx, LinearLayoutManager.VERTICAL, false));
         holder.rvEpisodes.setAdapter(new EpisodeAdapter(ctx, s.getEpisodes(), episodeClick));
@@ -45,10 +50,12 @@ public class SeasonAdapter extends RecyclerView.Adapter<SeasonAdapter.VH> {
     @Override public int getItemCount() { return seasons.size(); }
 
     static class VH extends RecyclerView.ViewHolder {
-        TextView tvSeasonTitle; RecyclerView rvEpisodes;
+        TextView tvSeasonTitle, tvSeasonEpisodeCount;
+        RecyclerView rvEpisodes;
         VH(@NonNull View itemView) {
             super(itemView);
             tvSeasonTitle = itemView.findViewById(R.id.tvSeasonTitle);
+            tvSeasonEpisodeCount = itemView.findViewById(R.id.tvSeasonEpisodeCount);
             rvEpisodes = itemView.findViewById(R.id.rvEpisodes);
         }
     }

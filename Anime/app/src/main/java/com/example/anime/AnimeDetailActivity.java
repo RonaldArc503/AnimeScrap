@@ -10,10 +10,12 @@ import android.widget.Toast;
 
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.cardview.widget.CardView;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.bumptech.glide.Glide;
+import com.google.android.material.appbar.CollapsingToolbarLayout;
 import com.example.anime.adapters.SeasonAdapter;
 import com.example.anime.activities.EpisodeDetailActivity;
 import com.example.anime.models.AnimeDetail;
@@ -26,36 +28,54 @@ import java.util.List;
 public class AnimeDetailActivity extends AppCompatActivity {
 
     private ImageView ivAnimeImage;
-    private TextView tvTitle, tvSynopsis;
+    private TextView tvTitle, tvSynopsis, tvEpisodeCount, tvDetailError;
     private RecyclerView rvSeasons;
     private ProgressBar progress;
-    private TextView tvDetailError;
+    private CardView cardSynopsis;
+    private View layoutEpisodeInfo;
+    private CollapsingToolbarLayout collapsingToolbar;
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_anime_detail);
 
-        ivAnimeImage = findViewById(R.id.ivAnimeImage);
-        tvTitle = findViewById(R.id.tvAnimeTitle);
-        tvSynopsis = findViewById(R.id.tvAnimeSynopsis);
-        rvSeasons = findViewById(R.id.rvSeasons);
-        progress = findViewById(R.id.progressDetail);
-        tvDetailError = findViewById(R.id.tvDetailError);
+        // ── Toolbar con flecha de regreso ──
+        androidx.appcompat.widget.Toolbar toolbar = findViewById(R.id.toolbar);
+        collapsingToolbar = findViewById(R.id.collapsingToolbar);
+        setSupportActionBar(toolbar);
+        if (getSupportActionBar() != null) {
+            getSupportActionBar().setDisplayHomeAsUpEnabled(true);
+            getSupportActionBar().setDisplayShowTitleEnabled(false);
+        }
+        toolbar.setNavigationOnClickListener(v -> finish());
+        collapsingToolbar.setTitle("");
 
-        Intent intent = getIntent();
-        String detailUrl = intent.getStringExtra("detailUrl");
+        // ── Bind views ──
+        ivAnimeImage    = findViewById(R.id.ivAnimeImage);
+        tvTitle         = findViewById(R.id.tvAnimeTitle);
+        tvSynopsis      = findViewById(R.id.tvAnimeSynopsis);
+        tvEpisodeCount  = findViewById(R.id.tvEpisodeCount);
+        rvSeasons       = findViewById(R.id.rvSeasons);
+        progress        = findViewById(R.id.progressDetail);
+        tvDetailError   = findViewById(R.id.tvDetailError);
+        cardSynopsis    = findViewById(R.id.cardSynopsis);
+        layoutEpisodeInfo = findViewById(R.id.layoutEpisodeInfo);
+
+        rvSeasons.setLayoutManager(new LinearLayoutManager(this));
+
+        // ── Obtener URL ──
+        String detailUrl = getIntent().getStringExtra("detailUrl");
         if (detailUrl == null || detailUrl.isEmpty()) {
             Toast.makeText(this, "No se recibió la URL de detalle", Toast.LENGTH_SHORT).show();
             finish();
             return;
         }
 
-        rvSeasons.setLayoutManager(new LinearLayoutManager(this));
-
-        // Cargar detalle en background
+        // ── Cargar detalle ──
         progress.setVisibility(View.VISIBLE);
         tvDetailError.setVisibility(View.GONE);
+
         AnimeDetailScraper.fetch(this, detailUrl, new AnimeDetailScraper.DetailCallback() {
             @Override
             public void onResult(AnimeDetail detail) {
@@ -77,22 +97,65 @@ public class AnimeDetailActivity extends AppCompatActivity {
     }
 
     private void bindDetail(AnimeDetail detail) {
-        if (detail.getTitle() != null) tvTitle.setText(detail.getTitle());
-        if (detail.getPoster() != null && !detail.getPoster().isEmpty()) {
-            Glide.with(this).load(detail.getPoster()).placeholder(R.drawable.ic_launcher_foreground).into(ivAnimeImage);
+        // ── Título ──
+        if (detail.getTitle() != null) {
+            tvTitle.setText(detail.getTitle());
+            collapsingToolbar.setTitle(detail.getTitle());
         }
-        if (detail.getDescription() != null) tvSynopsis.setText(detail.getDescription());
 
+        // ── Imagen ──
+        if (detail.getPoster() != null && !detail.getPoster().isEmpty()) {
+            Glide.with(this)
+                    .load(detail.getPoster())
+                    .placeholder(R.drawable.ic_launcher_foreground)
+                    .into(ivAnimeImage);
+        }
+
+        // ── Sinopsis ──
+        if (detail.getDescription() != null && !detail.getDescription().isEmpty()) {
+            tvSynopsis.setText(detail.getDescription());
+            cardSynopsis.setVisibility(View.VISIBLE);
+        }
+
+        // ── Episodios ──
         List<Season> seasons = detail.getSeasons();
-        if (seasons == null || seasons.isEmpty()) return;
+        if (seasons == null || seasons.isEmpty()) {
+            tvDetailError.setText("No se encontraron episodios");
+            tvDetailError.setVisibility(View.VISIBLE);
+            return;
+        }
+
+        // Conteo total de episodios
+        int totalEps = 0;
+        for (Season s : seasons) {
+            totalEps += s.getEpisodes().size();
+        }
+        if (totalEps > 0) {
+            tvEpisodeCount.setText(totalEps + " Episodios");
+            layoutEpisodeInfo.setVisibility(View.VISIBLE);
+        }
+
+        // Datos para navegación al episodio
+        final String animeTitle  = detail.getTitle()  != null ? detail.getTitle()  : "";
+        final String animePoster = detail.getPoster()  != null ? detail.getPoster()  : "";
 
         SeasonAdapter sa = new SeasonAdapter(this, seasons, episode -> {
-            // Abrir EpisodeDetailActivity
-            if (episode != null) {
-                Intent i = new Intent(AnimeDetailActivity.this, EpisodeDetailActivity.class);
-                i.putExtra("episode_url", episode.getDetailUrl());
-                startActivity(i);
-            }
+            if (episode == null || episode.getDetailUrl() == null) return;
+
+            com.example.anime.models.AnimeItem epItem = new com.example.anime.models.AnimeItem(
+                    animeTitle,
+                    episode.getTitle() != null ? episode.getTitle()
+                            : (episode.getEpisodeNumber() != null
+                            ? "Episodio " + episode.getEpisodeNumber() : "Episodio"),
+                    animePoster,
+                    episode.getDetailUrl(),
+                    0
+            );
+
+            Intent i = new Intent(AnimeDetailActivity.this,
+                    com.example.anime.activities.EpisodeDetailActivity.class);
+            i.putExtra("anime_item", epItem);
+            startActivity(i);
         });
         rvSeasons.setAdapter(sa);
     }

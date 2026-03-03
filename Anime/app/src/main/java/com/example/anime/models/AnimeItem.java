@@ -14,6 +14,9 @@ public class AnimeItem implements Serializable {
     // 0=Lunes, 1=Martes, ..., 6=Domingo
     private int dayOfWeek = 0;
 
+    /** true = serie de anime completa, false = episodio individual */
+    private boolean isAnime = false;
+
     private String titulo;
     private String episodio;
     private String imagenUrl;
@@ -36,6 +39,14 @@ public class AnimeItem implements Serializable {
 
     public void setDayOfWeek(int dayOfWeek) {
         this.dayOfWeek = dayOfWeek;
+    }
+
+    public boolean isAnime() {
+        return isAnime;
+    }
+
+    public void setAnime(boolean anime) {
+        isAnime = anime;
     }
 
     // ================== Getters y Setters ==================

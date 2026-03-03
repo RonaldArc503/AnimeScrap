@@ -15,6 +15,13 @@
     <color name="success">#4CAF50</color>
     <color name="error">#FF5252</color>
     <color name="warning">#FFC107</color>
+
+    <!-- Genre accent colors -->
+    <color name="genre_accion">#FF4444</color>
+    <color name="genre_romance">#FF69B4</color>
+    <color name="genre_ficcion">#2196F3</color>
+    <color name="genre_drama">#FF9800</color>
+    <color name="genre_comedia">#4CAF50</color>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
 
