@@ -7,8 +7,10 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.LayoutInflater;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.graphics.Typeface;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
@@ -52,9 +54,72 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     private static final String[][] GENRES = {
             {"Acción", "accion"},
             {"Romance", "romance"},
-            {"Ficción", "sci-fi"},
+            {"Aventura", "aventura"},
+            {"Fantasía", "fantasia"},
+            {"Comedia", "comedia"},
             {"Drama", "drama"},
-            {"Comedia", "comedia"}
+            {"Sci-Fi", "sci-fi"},
+            {"Sobrenatural", "sobrenatural"},
+            {"Isekai", "isekai"},
+            {"Shounen", "shounen"},
+            {"Seinen", "seinen"},
+            {"Misterio", "misterio"},
+            {"Terror", "terror"},
+            {"Magia", "magia"},
+            {"Mecha", "mecha"},
+            {"Deportes", "deportes"},
+            {"Militar", "militar"},
+            {"Psicológico", "psicologico"},
+            {"Thriller", "thriller"},
+            {"Harem", "harem"},
+            {"Ecchi", "ecchi"},
+            {"Colegial", "colegial"},
+            {"Histórico", "historico"},
+            {"Demonios", "demonios"},
+            {"Vampiros", "vampiros"},
+            {"Super Poderes", "super-poderes"},
+            {"Música", "musica"},
+            {"Parodia", "parodia"},
+            {"Shoujo", "shoujo"},
+            {"Josei", "josei"},
+            {"Space", "space"},
+            {"Samurai", "samurai"},
+            {"Artes Marciales", "artes-marciales"},
+            {"Policial", "policial"},
+            {"Dementia", "dementia"},
+            {"Autos", "autos"},
+            {"Juegos", "juegos"},
+            {"Niños", "nios"},
+            {"Shoujo Ai", "shoujo-ai"},
+            {"Shounen Ai", "shounen-ai"},
+            {"Yaoi", "yaoi"},
+            {"Yuri", "yuri"},
+            {"Cosas de la vida", "cosas-de-la-vida"},
+            {"Español Latino", "latino"},
+    };
+
+    // Paleta de colores para los géneros (se repite cíclicamente)
+    private static final int[] GENRE_COLORS = {
+            0xFFFF4444, // Rojo
+            0xFFFF69B4, // Rosa
+            0xFF2196F3, // Azul
+            0xFFFF9800, // Naranja
+            0xFF4CAF50, // Verde
+            0xFF9C27B0, // Púrpura
+            0xFFE91E63, // Rosa fuerte
+            0xFF00BCD4, // Cian
+            0xFF8BC34A, // Verde claro
+            0xFFFFEB3B, // Amarillo
+            0xFF3F51B5, // Índigo
+            0xFFFF5722, // Naranja oscuro
+            0xFF009688, // Teal
+            0xFF673AB7, // Púrpura oscuro
+            0xFF795548, // Marrón
+            0xFFCDDC39, // Lima
+            0xFF03A9F4, // Azul claro
+            0xFFFFC107, // Ámbar
+            0xFF607D8B, // Gris azulado
+            0xFFAA66CC, // Violeta
     };
 
     // Vistas del buscador
@@ -67,12 +132,22 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     private LinearLayout sectionRecent;
     private LinearLayout sectionSearchResults;
 
-    // Secciones de género
-    private LinearLayout[] genreSections = new LinearLayout[5];
-    private RecyclerView[] genreRvs = new RecyclerView[5];
-    private AnimeAdapter[] genreAdapters = new AnimeAdapter[5];
+    // Cantidad inicial de géneros a mostrar (el resto se carga con "Ver más")
+    private static final int INITIAL_GENRE_COUNT = 10;
+    private static final int GENRE_BATCH_SIZE = 3;
+    private static final int GENRE_BATCH_DELAY_MS = 600;
+
+    // Secciones de género (creadas dinámicamente)
+    private LinearLayout genreContainer;
+    private LinearLayout[] genreSections;
+    private RecyclerView[] genreRvs;
+    private AnimeAdapter[] genreAdapters;
     @SuppressWarnings("unchecked")
-    private List<AnimeItem>[] genreLists = new List[5];
+    private List<AnimeItem>[] genreLists;
+    private int genresCreatedCount = 0; // Cuántos géneros se han construido en UI
+    private int genresLoadedUpTo = 0;   // Hasta dónde se ha lanzado carga de red
+    private MaterialButton btnLoadMoreGenres;
+    private RecyclerView.RecycledViewPool sharedPool;
 
     // RecyclerViews
     private RecyclerView rvContinueWatching;
@@ -96,7 +171,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     // Lista completa de recientes cargada
     private List<AnimeItem> allRecentItems = new ArrayList<>();
 
-    private final ExecutorService executor = Executors.newFixedThreadPool(3);
+    private final ExecutorService executor = Executors.newFixedThreadPool(4);
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     @Nullable
@@ -133,18 +208,37 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         tvSearchResultsTitle = view.findViewById(R.id.tvSearchResultsTitle);
         tvCloseSearch = view.findViewById(R.id.tvCloseSearch);
 
-        // Bind genre sections
-        genreSections[0] = view.findViewById(R.id.sectionGenreAccion);
-        genreSections[1] = view.findViewById(R.id.sectionGenreRomance);
-        genreSections[2] = view.findViewById(R.id.sectionGenreFiccion);
-        genreSections[3] = view.findViewById(R.id.sectionGenreDrama);
-        genreSections[4] = view.findViewById(R.id.sectionGenreComedia);
+        // Build genre sections dynamically — only build INITIAL_GENRE_COUNT at startup
+        genreContainer = view.findViewById(R.id.genreContainer);
+        int genreCount = GENRES.length;
+        genreSections = new LinearLayout[genreCount];
+        genreRvs = new RecyclerView[genreCount];
+        genreAdapters = new AnimeAdapter[genreCount];
+        genreLists = new List[genreCount];
+        sharedPool = new RecyclerView.RecycledViewPool();
+        sharedPool.setMaxRecycledViews(0, 20);
 
-        genreRvs[0] = view.findViewById(R.id.rvGenreAccion);
-        genreRvs[1] = view.findViewById(R.id.rvGenreRomance);
-        genreRvs[2] = view.findViewById(R.id.rvGenreFiccion);
-        genreRvs[3] = view.findViewById(R.id.rvGenreDrama);
-        genreRvs[4] = view.findViewById(R.id.rvGenreComedia);
+        int initialCount = Math.min(INITIAL_GENRE_COUNT, genreCount);
+        for (int i = 0; i < initialCount; i++) {
+            createGenreSection(i, GENRES[i][0]);
+        }
+        genresCreatedCount = initialCount;
+
+        // Botón "Ver más categorías"
+        if (genreCount > INITIAL_GENRE_COUNT) {
+            btnLoadMoreGenres = new MaterialButton(requireContext());
+            btnLoadMoreGenres.setText("Ver más categorías");
+            btnLoadMoreGenres.setTextColor(0xFFFFFFFF);
+            btnLoadMoreGenres.setBackgroundColor(0xFF6C63FF);
+            btnLoadMoreGenres.setCornerRadius(dpToPx(8));
+            LinearLayout.LayoutParams btnParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            btnParams.setMargins(dpToPx(16), dpToPx(12), dpToPx(16), dpToPx(12));
+            btnParams.gravity = Gravity.CENTER_HORIZONTAL;
+            btnLoadMoreGenres.setLayoutParams(btnParams);
+            genreContainer.addView(btnLoadMoreGenres);
+            btnLoadMoreGenres.setOnClickListener(v -> loadMoreGenres());
+        }
     }
 
     private void setupAdapters() {
@@ -153,20 +247,18 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         rvContinueWatching.setLayoutManager(
                 new LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false));
         rvContinueWatching.setAdapter(adapterContinue);
+        rvContinueWatching.setHasFixedSize(true);
 
         // Recientes — horizontal scroll
         adapterRecent = new AnimeAdapter(requireContext(), listRecent, this);
         rvRecent.setLayoutManager(
                 new LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false));
         rvRecent.setAdapter(adapterRecent);
+        rvRecent.setHasFixedSize(true);
 
-        // Géneros — cada uno horizontal scroll
-        for (int i = 0; i < 5; i++) {
-            genreLists[i] = new ArrayList<>();
-            genreAdapters[i] = new AnimeAdapter(requireContext(), genreLists[i], this);
-            genreRvs[i].setLayoutManager(
-                    new LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false));
-            genreRvs[i].setAdapter(genreAdapters[i]);
+        // Géneros — solo configurar los que ya se crearon
+        for (int i = 0; i < genresCreatedCount; i++) {
+            setupGenreRecyclerView(i);
         }
 
         // Resultados búsqueda — grid 2 columnas
@@ -345,11 +437,37 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     // ==================== LISTAS POR GÉNERO ====================
 
     /**
-     * Carga las 5 listas de género en paralelo.
-     * Cada género obtiene sus animes de jkanime.net/genero/{slug}/
+     * Configura un RecyclerView de género individual.
+     */
+    private void setupGenreRecyclerView(int i) {
+        genreLists[i] = new ArrayList<>();
+        genreAdapters[i] = new AnimeAdapter(requireContext(), genreLists[i], this);
+        genreRvs[i].setLayoutManager(
+                new LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false));
+        genreRvs[i].setAdapter(genreAdapters[i]);
+        genreRvs[i].setHasFixedSize(true);
+        genreRvs[i].setRecycledViewPool(sharedPool);
+        genreRvs[i].setItemViewCacheSize(4);
+        genreRvs[i].setNestedScrollingEnabled(false);
+    }
+
+    /**
+     * Carga géneros en lotes escalonados para evitar saturar el hilo principal.
+     * Solo carga hasta genresCreatedCount (los que tienen UI creada).
      */
     private void loadGenreSections() {
-        for (int i = 0; i < GENRES.length; i++) {
+        int limit = Math.min(genresCreatedCount, GENRES.length);
+        loadGenreBatch(0, limit);
+    }
+
+    /**
+     * Carga un lote de GENRE_BATCH_SIZE géneros y programa el siguiente lote.
+     */
+    private void loadGenreBatch(int startIndex, int limit) {
+        if (!isAdded() || startIndex >= limit) return;
+        int end = Math.min(startIndex + GENRE_BATCH_SIZE, limit);
+
+        for (int i = startIndex; i < end; i++) {
             final int index = i;
             final String genreSlug = GENRES[i][1];
             executor.execute(() -> {
@@ -358,7 +476,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                     mainHandler.post(() -> {
                         if (!isAdded()) return;
                         genreLists[index].clear();
-                        int count = Math.min(20, items.size());
+                        int count = Math.min(15, items.size());
                         if (count > 0) genreLists[index].addAll(items.subList(0, count));
                         genreAdapters[index].notifyDataSetChanged();
                         genreSections[index].setVisibility(
@@ -372,6 +490,43 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                 }
             });
         }
+        genresLoadedUpTo = end;
+
+        // Programar siguiente lote con delay
+        if (end < limit) {
+            mainHandler.postDelayed(() -> loadGenreBatch(end, limit), GENRE_BATCH_DELAY_MS);
+        }
+    }
+
+    /**
+     * Carga más categorías al presionar "Ver más categorías".
+     */
+    private void loadMoreGenres() {
+        if (!isAdded()) return;
+        int genreCount = GENRES.length;
+
+        // Crear las secciones de UI restantes
+        int newEnd = Math.min(genresCreatedCount + INITIAL_GENRE_COUNT, genreCount);
+        for (int i = genresCreatedCount; i < newEnd; i++) {
+            createGenreSection(i, GENRES[i][0]);
+            setupGenreRecyclerView(i);
+        }
+        int prevCreated = genresCreatedCount;
+        genresCreatedCount = newEnd;
+
+        // Mover el botón al final del container
+        if (btnLoadMoreGenres != null) {
+            genreContainer.removeView(btnLoadMoreGenres);
+            if (newEnd < genreCount) {
+                genreContainer.addView(btnLoadMoreGenres);
+                btnLoadMoreGenres.setText("Ver más categorías (" + (genreCount - newEnd) + " restantes)");
+            } else {
+                btnLoadMoreGenres = null; // Ya no hay más
+            }
+        }
+
+        // Cargar datos de los nuevos géneros en lotes
+        loadGenreBatch(prevCreated, newEnd);
     }
 
     // ==================== BÚSQUEDA ====================
@@ -466,6 +621,78 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
             intent.putExtra("anime_item", item);
             startActivity(intent);
         }
+    }
+
+    // ==================== CREACIÓN DINÁMICA DE SECCIONES DE GÉNERO ====================
+
+    /**
+     * Crea programáticamente una sección de género (header + RecyclerView + divider)
+     * y la agrega al genreContainer.
+     */
+    private void createGenreSection(int index, String genreName) {
+        Context ctx = requireContext();
+        int accentColor = GENRE_COLORS[index % GENRE_COLORS.length];
+
+        // Contenedor de la sección
+        LinearLayout section = new LinearLayout(ctx);
+        section.setOrientation(LinearLayout.VERTICAL);
+        section.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        section.setVisibility(View.GONE);
+
+        // Header row
+        LinearLayout header = new LinearLayout(ctx);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        int pad16 = dpToPx(16);
+        header.setPadding(pad16, dpToPx(14), pad16, dpToPx(10));
+
+        // Barra de color acento
+        View bar = new View(ctx);
+        LinearLayout.LayoutParams barParams = new LinearLayout.LayoutParams(dpToPx(4), dpToPx(20));
+        barParams.setMarginEnd(dpToPx(10));
+        bar.setLayoutParams(barParams);
+        bar.setBackgroundColor(accentColor);
+        header.addView(bar);
+
+        // Título del género
+        TextView title = new TextView(ctx);
+        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        title.setLayoutParams(titleParams);
+        title.setText(genreName);
+        title.setTextColor(0xFFFFFFFF);
+        title.setTextSize(16);
+        title.setTypeface(title.getTypeface(), Typeface.BOLD);
+        header.addView(title);
+
+        section.addView(header);
+
+        // RecyclerView para los animes
+        RecyclerView rv = new RecyclerView(ctx);
+        rv.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        int pad12 = dpToPx(12);
+        rv.setPadding(pad12, 0, pad12, 0);
+        rv.setClipToPadding(false);
+        section.addView(rv);
+
+        // Divider
+        View divider = new View(ctx);
+        LinearLayout.LayoutParams divParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(1));
+        divParams.setMargins(pad16, dpToPx(12), pad16, 0);
+        divider.setLayoutParams(divParams);
+        divider.setBackgroundColor(0xFF2A2A45);
+        section.addView(divider);
+
+        genreContainer.addView(section);
+        genreSections[index] = section;
+        genreRvs[index] = rv;
+    }
+
+    private int dpToPx(int dp) {
+        return (int) (dp * getResources().getDisplayMetrics().density + 0.5f);
     }
 
     // ==================== UTILS ====================

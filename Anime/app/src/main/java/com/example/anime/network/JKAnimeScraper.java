@@ -35,7 +35,7 @@ public class JKAnimeScraper {
     private static final String TAG = "JKAnimeScraper";
     private static final String BASE_URL = "https://jkanime.net/";
     private static final String SEARCH_URL = "https://jkanime.net/buscar/";
-    private static final String CALENDARIO_URL = "https://jkanime.net/calendario/";
+    private static final String CALENDARIO_URL = "https://jkanime.net/horario";
 
     private static final String USER_AGENT =
             "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
@@ -55,8 +55,12 @@ public class JKAnimeScraper {
             Document doc = Jsoup.connect(CALENDARIO_URL).userAgent(USER_AGENT).timeout(TIMEOUT_MS).get();
             Log.d(TAG, "Calendar HTML length: " + doc.html().length());
 
+            // ── Estrategia 0: estructura de jkanime.net/horario (div.box.semana) ──
+            boolean found = tryHorarioStrategy(doc, scheduleMap);
+            if (!found) {
             // ── Estrategia 1: tabs con id/data de día (ej. <div id="lunes" class="tab-pane">) ──
-            boolean found = tryTabStrategy(doc, scheduleMap);
+            found = tryTabStrategy(doc, scheduleMap);
+            }
             if (!found) {
                 // ── Estrategia 2: contenedor wrapper con heading + tarjetas adyacentes ──
                 found = tryContainerStrategy(doc, scheduleMap);
@@ -74,6 +78,72 @@ public class JKAnimeScraper {
         }
 
         return scheduleMap;
+    }
+
+    /** Estrategia 0: estructura específica de jkanime.net/horario con div.box.semana */
+    private static boolean tryHorarioStrategy(Document doc, Map<String, List<AnimeSchedule>> scheduleMap) {
+        Elements dayBoxes = doc.select("div.box.semana");
+        if (dayBoxes.isEmpty()) {
+            // Fallback: intentar con la estructura alternativa
+            dayBoxes = doc.select("div.horarybox div.box");
+            if (dayBoxes.isEmpty()) return false;
+        }
+
+        for (Element dayBox : dayBoxes) {
+            // Extraer nombre del día del h2
+            Element h2 = dayBox.selectFirst("h2");
+            if (h2 == null) continue;
+            String day = detectDayFromText(h2.text());
+            if (day == null) continue;
+
+            List<AnimeSchedule> list = scheduleMap.get(day);
+            if (list == null) continue;
+
+            // Cada anime está en div.box.img o div.cajas > div
+            Elements animeItems = dayBox.select("div.box.img, div.cajas > div");
+            if (animeItems.isEmpty()) animeItems = dayBox.select("div.cajas a[href]");
+
+            Set<String> seenUrls = new HashSet<>();
+            for (Element item : animeItems) {
+                try {
+                    // Título: h3 o img[title] o a[title] o div.box.img[title]
+                    String title = "";
+                    Element h3 = item.selectFirst("h3");
+                    if (h3 != null) title = h3.text().trim();
+                    if (title.isEmpty()) {
+                        title = item.attr("title").trim();
+                    }
+                    if (title.isEmpty()) {
+                        Element img = item.selectFirst("img");
+                        if (img != null) title = img.attr("title").trim();
+                    }
+                    if (title.isEmpty()) {
+                        Element a = item.selectFirst("a[href]");
+                        if (a != null) title = a.attr("title").trim();
+                    }
+                    if (title.isEmpty()) continue;
+
+                    // URL
+                    String url = "";
+                    Element linkEl = item.selectFirst("a[href]");
+                    if (linkEl != null) url = linkEl.absUrl("href");
+                    if (url.isEmpty() || seenUrls.contains(url)) continue;
+                    seenUrls.add(url);
+
+                    // Imagen
+                    String imageUrl = "";
+                    Element imgEl = item.selectFirst("img");
+                    if (imgEl != null) {
+                        imageUrl = imgEl.absUrl("src");
+                        if (imageUrl.isEmpty()) imageUrl = imgEl.absUrl("data-src");
+                        if (imageUrl.isEmpty()) imageUrl = imgEl.attr("src");
+                    }
+
+                    list.add(new AnimeSchedule(day, title, imageUrl, url));
+                } catch (Exception ignored) {}
+            }
+        }
+        return countScheduleItems(scheduleMap) > 0;
     }
 
     /** Estrategia 1: estructura de tabs con id/data que contiene el nombre del día */
@@ -383,6 +453,19 @@ public class JKAnimeScraper {
         List<Server> servers = new ArrayList<>();
         String html = doc.html();
 
+        // ── Detectar si la página es LATINO ──
+        // jkanime pone "LATINO" en el título y "Espanol latino" en el selector de idioma
+        boolean isPageLatino = false;
+        String htmlLower = html.toLowerCase();
+        if (data.titulo != null && data.titulo.toUpperCase().contains("LATINO")) {
+            isPageLatino = true;
+        }
+        if (!isPageLatino && (htmlLower.contains("espanol latino") || htmlLower.contains("español latino"))) {
+            isPageLatino = true;
+        }
+        data.isLatino = isPageLatino;
+        Log.d(TAG, "Episode page isLatino: " + isPageLatino + " for " + episodeUrl);
+
         // Patrón 1: video[N] = '<iframe src="URL">'
         Pattern p1 = Pattern.compile(
                 "video\\[\\d+\\]\\s*=\\s*['\"]<iframe[^>]*src\\s*=\\s*['\"]([^'\"]+)['\"][^>]*>",
@@ -448,6 +531,25 @@ public class JKAnimeScraper {
             String url = m6.group(0);
             if (!isDuplicateServer(servers, url)) {
                 servers.add(new Server(identifyServer(url), url));
+            }
+        }
+
+        // ── Si la página es Latino, relabeling servidores Filemoon/StreamWish ──
+        if (isPageLatino) {
+            for (Server s : servers) {
+                String name = s.getNombre();
+                if (name != null) {
+                    // Relabel servidores que dicen "(Sub)" a "(Latino)" en contexto latino
+                    if (name.equals("FILEMOON (Sub)")) s.setNombre("FILEMOON (Latino)");
+                    else if (name.equals("STREAMWISH (Sub)")) s.setNombre("STREAMWISH (Latino)");
+                    else if (name.equals("STREAMTAPE (Sub)")) s.setNombre("STREAMTAPE (Latino)");
+                    else if (name.equals("VOE (Sub)")) s.setNombre("VOE (Latino)");
+                    else if (name.equals("Vidhide (Sub)")) s.setNombre("Vidhide (Latino)");
+                    else if (name.equals("Mp4upload (Sub)")) s.setNombre("Mp4upload (Latino)");
+                    else if (name.equals("Mixdrop (Sub)")) s.setNombre("Mixdrop (Latino)");
+                    else if (name.equals("Doodstream (Sub)")) s.setNombre("Doodstream (Latino)");
+                    else if (name.equals("Servidor")) s.setNombre("Servidor (Latino)");
+                }
             }
         }
 
@@ -719,7 +821,9 @@ public class JKAnimeScraper {
 
         if (titulo.isEmpty() && imageUrl.isEmpty()) return null; // ignorar resultados vacíos
 
-        return new AnimeItem(titulo, "", imageUrl, detailUrl, 0);
+        AnimeItem item = new AnimeItem(titulo, "", imageUrl, detailUrl, 0);
+        item.setAnime(true); // Los resultados de búsqueda son animes, no episodios
+        return item;
     }
 
 
@@ -857,6 +961,7 @@ public class JKAnimeScraper {
     public static class EpisodeData {
         public String titulo = "";
         public String sinopsis = "";
+        public boolean isLatino = false;
         public List<Server> servers = new ArrayList<>();
     }
 }

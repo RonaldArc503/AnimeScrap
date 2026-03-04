@@ -17,6 +17,9 @@ public class AnimeItem implements Serializable {
     /** true = serie de anime completa, false = episodio individual */
     private boolean isAnime = false;
 
+    /** true = tiene audio en español latino */
+    private boolean hasLatino = false;
+
     private String titulo;
     private String episodio;
     private String imagenUrl;
@@ -47,6 +50,14 @@ public class AnimeItem implements Serializable {
 
     public void setAnime(boolean anime) {
         isAnime = anime;
+    }
+
+    public boolean isHasLatino() {
+        return hasLatino;
+    }
+
+    public void setHasLatino(boolean hasLatino) {
+        this.hasLatino = hasLatino;
     }
 
     // ================== Getters y Setters ==================

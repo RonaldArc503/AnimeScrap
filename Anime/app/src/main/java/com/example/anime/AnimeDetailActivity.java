@@ -28,7 +28,7 @@ import java.util.List;
 public class AnimeDetailActivity extends AppCompatActivity {
 
     private ImageView ivAnimeImage;
-    private TextView tvTitle, tvSynopsis, tvEpisodeCount, tvDetailError;
+    private TextView tvTitle, tvSynopsis, tvEpisodeCount, tvDetailError, tvLatinoBadge;
     private RecyclerView rvSeasons;
     private ProgressBar progress;
     private CardView cardSynopsis;
@@ -61,8 +61,12 @@ public class AnimeDetailActivity extends AppCompatActivity {
         tvDetailError   = findViewById(R.id.tvDetailError);
         cardSynopsis    = findViewById(R.id.cardSynopsis);
         layoutEpisodeInfo = findViewById(R.id.layoutEpisodeInfo);
+        tvLatinoBadge   = findViewById(R.id.tvLatinoBadge);
 
         rvSeasons.setLayoutManager(new LinearLayoutManager(this));
+        rvSeasons.setHasFixedSize(false);
+        rvSeasons.setItemViewCacheSize(4);
+        rvSeasons.setNestedScrollingEnabled(false);
 
         // ── Obtener URL ──
         String detailUrl = getIntent().getStringExtra("detailUrl");
@@ -115,6 +119,13 @@ public class AnimeDetailActivity extends AppCompatActivity {
         if (detail.getDescription() != null && !detail.getDescription().isEmpty()) {
             tvSynopsis.setText(detail.getDescription());
             cardSynopsis.setVisibility(View.VISIBLE);
+        }
+
+        // ── Badge Latino ──
+        if (detail.isHasLatino()) {
+            tvLatinoBadge.setVisibility(View.VISIBLE);
+        } else {
+            tvLatinoBadge.setVisibility(View.GONE);
         }
 
         // ── Episodios ──

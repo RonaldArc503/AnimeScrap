@@ -8,6 +8,7 @@ public class AnimeDetail implements Serializable {
     private String title;
     private String poster;
     private String description;
+    private boolean hasLatino = false;
     private List<Season> seasons = new ArrayList<>();
 
     public AnimeDetail() {}
@@ -20,6 +21,9 @@ public class AnimeDetail implements Serializable {
 
     public String getDescription() { return description; }
     public void setDescription(String description) { this.description = description; }
+
+    public boolean isHasLatino() { return hasLatino; }
+    public void setHasLatino(boolean hasLatino) { this.hasLatino = hasLatino; }
 
     public List<Season> getSeasons() { return seasons; }
     public void setSeasons(List<Season> seasons) { this.seasons = seasons; }

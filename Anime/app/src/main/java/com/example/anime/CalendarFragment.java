@@ -24,7 +24,7 @@ import com.example.anime.adapters.AnimeAdapter;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.models.AnimeSchedule;
 import com.example.anime.network.JKAnimeScraper;
-import com.example.anime.activities.EpisodeDetailActivity;
+import com.example.anime.AnimeDetailActivity;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -163,7 +163,7 @@ public class CalendarFragment extends Fragment implements AnimeAdapter.OnAnimeCl
                 item.setImagenUrl(as.imageUrl);
                 item.setDetailUrl(as.detailUrl);
                 item.setDayOfWeek(dayIndex);
-                // Opcional: establecer episodio si está disponible
+                item.setAnime(true); // Son animes del calendario, no episodios
                 items.add(item);
             }
         }
@@ -183,8 +183,9 @@ public class CalendarFragment extends Fragment implements AnimeAdapter.OnAnimeCl
 
     @Override
     public void onAnimeClick(AnimeItem item) {
-        Intent intent = new Intent(requireContext(), EpisodeDetailActivity.class);
-        intent.putExtra("anime_item", item);
+        // Abrir detalle del anime (temporadas/episodios), no detalle de episodio
+        Intent intent = new Intent(requireContext(), AnimeDetailActivity.class);
+        intent.putExtra("detailUrl", item.getDetailUrl());
         startActivity(intent);
     }
 

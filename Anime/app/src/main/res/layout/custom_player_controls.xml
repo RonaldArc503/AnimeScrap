@@ -5,92 +5,97 @@
     android:layout_height="wrap_content"
     android:layout_gravity="bottom"
     android:orientation="vertical"
-    android:padding="8dp"
-    android:background="#CC000000"
+    android:paddingHorizontal="6dp"
+    android:paddingTop="0dp"
+    android:paddingBottom="2dp"
+    android:background="#99000000"
     android:visibility="gone"
     android:elevation="10dp">
 
-    <!-- Barra de progreso más delgada -->
-    <ProgressBar
-        android:id="@+id/seekBar"
-        style="?android:attr/progressBarStyleHorizontal"
-        android:layout_width="match_parent"
-        android:layout_height="3dp"
-        android:max="100"
-        android:progress="0"
-        android:progressTint="@color/purple_primary"
-        android:progressBackgroundTint="#66FFFFFF" />
-
+    <!-- Fila: tiempo actual | seekbar | tiempo total -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
         android:orientation="horizontal"
-        android:gravity="center_vertical">
+        android:gravity="center_vertical"
+        android:layout_marginBottom="-4dp">
 
-        <!-- Tiempo actual - más pequeño -->
         <TextView
             android:id="@+id/tvCurrentTime"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:textColor="@color/white"
-            android:textSize="12sp"
+            android:textSize="10sp"
+            android:fontFamily="sans-serif-medium"
             android:text="00:00"
-            android:paddingStart="4dp"
             android:paddingEnd="4dp" />
 
-        <View
+        <SeekBar
+            android:id="@+id/seekBar"
             android:layout_width="0dp"
-            android:layout_height="1dp"
-            android:layout_weight="1" />
+            android:layout_height="24dp"
+            android:layout_weight="1"
+            android:max="1000"
+            android:progress="0"
+            android:progressTint="@color/purple_primary"
+            android:progressBackgroundTint="#55FFFFFF"
+            android:thumbTint="@color/purple_primary"
+            android:paddingStart="0dp"
+            android:paddingEnd="0dp"
+            android:minHeight="2dp"
+            android:maxHeight="3dp" />
 
-        <!-- Botones de control más pequeños -->
-        <ImageButton
-            android:id="@+id/btnRewind"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
-            android:background="@drawable/control_button_bg"
-            android:src="@drawable/ic_rewind_10"
-            android:tint="@color/white"
-            android:padding="8dp"
-            android:layout_marginHorizontal="2dp"/>
-
-        <ImageButton
-            android:id="@+id/btnPlayPause"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:background="@drawable/control_button_bg"
-            android:src="@android:drawable/ic_media_play"
-            android:tint="@color/white"
-            android:padding="10dp"
-            android:layout_marginHorizontal="2dp"/>
-
-        <ImageButton
-            android:id="@+id/btnForward"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
-            android:background="@drawable/control_button_bg"
-            android:src="@drawable/ic_forward_10"
-            android:tint="@color/white"
-            android:padding="8dp"
-            android:layout_marginHorizontal="2dp"/>
-
-        <View
-            android:layout_width="0dp"
-            android:layout_height="1dp"
-            android:layout_weight="1" />
-
-        <!-- Tiempo total -->
         <TextView
             android:id="@+id/tvTotalTime"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:textColor="@color/white"
-            android:textSize="12sp"
+            android:textColor="#AAFFFFFF"
+            android:textSize="10sp"
+            android:fontFamily="sans-serif-medium"
             android:text="00:00"
-            android:paddingStart="4dp"
-            android:paddingEnd="4dp" />
+            android:paddingStart="4dp" />
+    </LinearLayout>
 
+    <!-- Fila: botones centrados -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="32dp"
+        android:orientation="horizontal"
+        android:gravity="center">
+
+        <ImageButton
+            android:id="@+id/btnRewind"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:src="@drawable/ic_rewind_10"
+            android:tint="@color/white"
+            android:scaleType="centerInside"
+            android:padding="6dp"
+            android:contentDescription="Retroceder 10s" />
+
+        <ImageButton
+            android:id="@+id/btnPlayPause"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:src="@android:drawable/ic_media_play"
+            android:tint="@color/white"
+            android:scaleType="centerInside"
+            android:padding="6dp"
+            android:layout_marginHorizontal="16dp"
+            android:contentDescription="Reproducir / Pausar" />
+
+        <ImageButton
+            android:id="@+id/btnForward"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:src="@drawable/ic_forward_10"
+            android:tint="@color/white"
+            android:scaleType="centerInside"
+            android:padding="6dp"
+            android:contentDescription="Adelantar 10s" />
     </LinearLayout>
 
 </LinearLayout>

@@ -21,16 +21,25 @@ public class SeasonAdapter extends RecyclerView.Adapter<SeasonAdapter.VH> {
     private final Context ctx;
     private final List<Season> seasons;
     private final EpisodeAdapter.OnEpisodeClick episodeClick;
+    private final RecyclerView.RecycledViewPool episodePool;
 
     public SeasonAdapter(Context ctx, List<Season> seasons, EpisodeAdapter.OnEpisodeClick listener) {
         this.ctx = ctx; this.seasons = seasons; this.episodeClick = listener;
+        this.episodePool = new RecyclerView.RecycledViewPool();
     }
 
     @NonNull
     @Override
     public VH onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
         View v = LayoutInflater.from(ctx).inflate(R.layout.item_season, parent, false);
-        return new VH(v);
+        VH holder = new VH(v);
+        // Configurar inner RecyclerView una sola vez en create, no en bind
+        holder.rvEpisodes.setLayoutManager(new LinearLayoutManager(ctx, LinearLayoutManager.VERTICAL, false));
+        holder.rvEpisodes.setHasFixedSize(true);
+        holder.rvEpisodes.setRecycledViewPool(episodePool);
+        holder.rvEpisodes.setItemViewCacheSize(4);
+        holder.rvEpisodes.setNestedScrollingEnabled(false);
+        return holder;
     }
 
     @Override
@@ -39,12 +48,17 @@ public class SeasonAdapter extends RecyclerView.Adapter<SeasonAdapter.VH> {
         holder.tvSeasonTitle.setText(s.getName() == null ? "" : s.getName());
 
         // Episode count in header
-        int count = s.getEpisodes() != null ? s.getEpisodes().size() : 0;
-        holder.tvSeasonEpisodeCount.setText(count + " eps");
+        List<com.example.anime.models.Episode> episodes = s.getEpisodes();
+        int totalCount = episodes != null ? episodes.size() : 0;
+        holder.tvSeasonEpisodeCount.setText(totalCount + " eps");
 
-        // setup inner RecyclerView
-        holder.rvEpisodes.setLayoutManager(new LinearLayoutManager(ctx, LinearLayoutManager.VERTICAL, false));
-        holder.rvEpisodes.setAdapter(new EpisodeAdapter(ctx, s.getEpisodes(), episodeClick));
+        // Reusar adapter si es posible, no recrear en cada bind
+        EpisodeAdapter existingAdapter = (EpisodeAdapter) holder.rvEpisodes.getAdapter();
+        if (existingAdapter != null) {
+            existingAdapter.updateEpisodes(episodes);
+        } else {
+            holder.rvEpisodes.setAdapter(new EpisodeAdapter(ctx, episodes, episodeClick));
+        }
     }
 
     @Override public int getItemCount() { return seasons.size(); }

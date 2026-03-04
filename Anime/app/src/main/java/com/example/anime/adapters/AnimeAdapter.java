@@ -25,6 +25,12 @@ import java.util.List;
  */
 public class AnimeAdapter extends RecyclerView.Adapter<AnimeAdapter.AnimeViewHolder> {
 
+    // Cached Glide options — avoid allocating per-bind
+    private static final RequestOptions GLIDE_OPTIONS = new RequestOptions()
+            .placeholder(R.drawable.ic_launcher_foreground)
+            .error(R.drawable.ic_launcher_foreground)
+            .transform(new CenterCrop(), new RoundedCorners(12));
+
     private final Context context;
     private final List<AnimeItem> animeList;
     private final OnAnimeClickListener listener;
@@ -59,16 +65,19 @@ public class AnimeAdapter extends RecyclerView.Adapter<AnimeAdapter.AnimeViewHol
         // Número de episodio
         holder.tvEpisode.setText(item.getEpisodio() != null ? item.getEpisodio() : "");
 
+        // Badge LAT
+        if (holder.tvLatBadge != null) {
+            holder.tvLatBadge.setVisibility(item.isHasLatino() ? View.VISIBLE : View.GONE);
+        }
+
         // Cargar imagen con Glide (maneja caché, placeholder y errores)
         if (item.getImagenUrl() != null && !item.getImagenUrl().isEmpty()) {
-            Glide.with(context)
+            Glide.with(holder.ivThumbnail)
                     .load(item.getImagenUrl())
-                    .apply(new RequestOptions()
-                            .placeholder(R.drawable.ic_launcher_foreground)
-                            .error(R.drawable.ic_launcher_foreground)
-                            .transform(new CenterCrop(), new RoundedCorners(12)))
+                    .apply(GLIDE_OPTIONS)
                     .into(holder.ivThumbnail);
         } else {
+            Glide.with(holder.ivThumbnail).clear(holder.ivThumbnail);
             holder.ivThumbnail.setImageResource(R.drawable.ic_launcher_foreground);
         }
 
@@ -101,12 +110,14 @@ public class AnimeAdapter extends RecyclerView.Adapter<AnimeAdapter.AnimeViewHol
         ImageView ivThumbnail;
         TextView tvTitle;
         TextView tvEpisode;
+        TextView tvLatBadge;
 
         AnimeViewHolder(@NonNull View itemView) {
             super(itemView);
             ivThumbnail = itemView.findViewById(R.id.ivThumbnail);
             tvTitle = itemView.findViewById(R.id.tvTitle);
             tvEpisode = itemView.findViewById(R.id.tvEpisode);
+            tvLatBadge = itemView.findViewById(R.id.tvLatBadge);
         }
     }
 }

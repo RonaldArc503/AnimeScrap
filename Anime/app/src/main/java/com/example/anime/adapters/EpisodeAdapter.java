@@ -21,11 +21,19 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.VH> {
     }
 
     private final Context ctx;
-    private final List<Episode> episodes;
+    private List<Episode> episodes;
     private final OnEpisodeClick listener;
 
     public EpisodeAdapter(Context ctx, List<Episode> episodes, OnEpisodeClick listener) {
         this.ctx = ctx; this.episodes = episodes; this.listener = listener;
+    }
+
+    /**
+     * Actualiza la lista de episodios y refresca el adapter.
+     */
+    public void updateEpisodes(List<Episode> newEpisodes) {
+        this.episodes = newEpisodes;
+        notifyDataSetChanged();
     }
 
     @NonNull

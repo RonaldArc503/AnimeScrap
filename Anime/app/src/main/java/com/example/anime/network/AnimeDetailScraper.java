@@ -147,6 +147,35 @@ public class AnimeDetailScraper {
         if (desc != null && !desc.trim().isEmpty()) detail.setDescription(desc.trim());
         else Log.w(TAG, "No synopsis found for " + sourceUrl);
 
+        // ── AUDIO LATINO ─────────────────────────────────────────────────────
+        // jkanime muestra "Idiomas: Japonés , Español Latino" en el detalle
+        String rawHtmlFull = doc.html();
+        boolean latino = false;
+        // Estrategia 1: buscar "Idiomas" seguido de "Latino" en el HTML crudo
+        if (rawHtmlFull != null) {
+            java.util.regex.Matcher mLat = java.util.regex.Pattern
+                    .compile("Idiomas[^<]{0,200}(Latino|Español\\s*Latino)",
+                            java.util.regex.Pattern.CASE_INSENSITIVE)
+                    .matcher(rawHtmlFull);
+            if (mLat.find()) latino = true;
+        }
+        // Estrategia 2: buscar "LATINO" en el título de la página
+        if (!latino) {
+            Element titleTag = doc.selectFirst("title");
+            if (titleTag != null && titleTag.text().toUpperCase().contains("LATINO")) {
+                latino = true;
+            }
+        }
+        // Estrategia 3: buscar selectores de idioma "Espanol latino"
+        if (!latino && rawHtmlFull != null) {
+            if (rawHtmlFull.toLowerCase().contains("espanol latino")
+                    || rawHtmlFull.toLowerCase().contains("español latino")) {
+                latino = true;
+            }
+        }
+        detail.setHasLatino(latino);
+        Log.d(TAG, "Latino audio detected: " + latino + " for " + sourceUrl);
+
         // ── EPISODIOS ────────────────────────────────────────────────────────
         // jkanime pagina episodios vía AJAX (16 por página).
         // Estrategia: extraer el slug y el número máximo de episodio,
