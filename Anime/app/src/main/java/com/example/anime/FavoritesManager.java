@@ -1,0 +1,98 @@
+package com.example.anime;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import com.example.anime.models.AnimeItem;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Gestiona la lista de animes favoritos usando SharedPreferences con JSON.
+ */
+public class FavoritesManager {
+
+    private static final String PREFS_NAME = "anime_favorites";
+    private static final String KEY_FAVORITES = "favorites_list";
+
+    private FavoritesManager() {}
+
+    /** Agrega un anime a favoritos (ignora duplicados por URL). */
+    public static void addFavorite(Context ctx, AnimeItem item) {
+        List<AnimeItem> list = getFavorites(ctx);
+        String url = item.getDetailUrl();
+        if (url == null || url.isEmpty()) return;
+        for (AnimeItem f : list) {
+            if (url.equals(f.getDetailUrl())) return; // ya existe
+        }
+        list.add(item);
+        save(ctx, list);
+    }
+
+    /** Quita un anime de favoritos por URL. */
+    public static void removeFavorite(Context ctx, AnimeItem item) {
+        String url = item.getDetailUrl();
+        if (url == null) return;
+        List<AnimeItem> list = getFavorites(ctx);
+        list.removeIf(f -> url.equals(f.getDetailUrl()));
+        save(ctx, list);
+    }
+
+    /** Devuelve true si el anime ya está en favoritos. */
+    public static boolean isFavorite(Context ctx, AnimeItem item) {
+        String url = item.getDetailUrl();
+        if (url == null || url.isEmpty()) return false;
+        for (AnimeItem f : getFavorites(ctx)) {
+            if (url.equals(f.getDetailUrl())) return true;
+        }
+        return false;
+    }
+
+    /** Devuelve la lista completa de favoritos guardados. */
+    public static List<AnimeItem> getFavorites(Context ctx) {
+        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        String json = prefs.getString(KEY_FAVORITES, "[]");
+        List<AnimeItem> list = new ArrayList<>();
+        try {
+            JSONArray arr = new JSONArray(json);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject obj = arr.getJSONObject(i);
+                AnimeItem a = new AnimeItem();
+                a.setTitulo(obj.optString("titulo", ""));
+                a.setImagenUrl(obj.optString("imagenUrl", ""));
+                a.setDetailUrl(obj.optString("detailUrl", ""));
+                a.setEpisodio(obj.optString("episodio", ""));
+                a.setSinopsis(obj.optString("sinopsis", ""));
+                a.setAnime(true);
+                list.add(a);
+            }
+        } catch (Exception ignored) {}
+        return list;
+    }
+
+    /** Versión pública del count sin leer toda la lista. */
+    public static int count(Context ctx) {
+        return getFavorites(ctx).size();
+    }
+
+    private static void save(Context ctx, List<AnimeItem> list) {
+        JSONArray arr = new JSONArray();
+        for (AnimeItem item : list) {
+            try {
+                JSONObject obj = new JSONObject();
+                obj.put("titulo",    item.getTitulo()    != null ? item.getTitulo()    : "");
+                obj.put("imagenUrl", item.getImagenUrl() != null ? item.getImagenUrl() : "");
+                obj.put("detailUrl", item.getDetailUrl() != null ? item.getDetailUrl() : "");
+                obj.put("episodio",  item.getEpisodio()  != null ? item.getEpisodio()  : "");
+                obj.put("sinopsis",  item.getSinopsis()  != null ? item.getSinopsis()  : "");
+                arr.put(obj);
+            } catch (Exception ignored) {}
+        }
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putString(KEY_FAVORITES, arr.toString()).apply();
+    }
+}

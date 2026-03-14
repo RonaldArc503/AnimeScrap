@@ -30,8 +30,9 @@
         android:paddingStart="12dp"
         android:paddingEnd="8dp" />
 
-    <!-- Play icon -->
+    <!-- Play icon / Watched check -->
     <ImageView
+        android:id="@+id/ivEpAction"
         android:layout_width="20dp"
         android:layout_height="20dp"
         android:src="@drawable/ic_play_arrow_small"

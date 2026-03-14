@@ -27,6 +27,7 @@ import com.example.anime.network.JKAnimeScraper;
 import com.example.anime.AnimeDetailActivity;
 
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
@@ -86,6 +87,9 @@ public class CalendarFragment extends Fragment implements AnimeAdapter.OnAnimeCl
             public void onNothingSelected(AdapterView<?> parent) {}
         });
 
+        // Seleccionar el día real de la semana
+        spinnerDay.setSelection(getTodayIndex());
+
         // Cargar el calendario completo al iniciar
         loadFullSchedule();
     }
@@ -109,7 +113,7 @@ public class CalendarFragment extends Fragment implements AnimeAdapter.OnAnimeCl
                     isLoading = false;
                     progressCalendar.setVisibility(View.GONE);
 
-                    // Cargar el día seleccionado actualmente (por defecto Lunes = posición 0)
+                    // Cargar el día seleccionado actualmente
                     int currentDay = spinnerDay.getSelectedItemPosition();
                     displayDaySchedule(currentDay);
                 });
@@ -187,6 +191,24 @@ public class CalendarFragment extends Fragment implements AnimeAdapter.OnAnimeCl
         Intent intent = new Intent(requireContext(), AnimeDetailActivity.class);
         intent.putExtra("detailUrl", item.getDetailUrl());
         startActivity(intent);
+    }
+
+    /**
+     * Convierte Calendar.DAY_OF_WEEK (1=Dom..7=Sáb) al índice del spinner (0=Lun..6=Dom).
+     */
+    private int getTodayIndex() {
+        int dow = Calendar.getInstance().get(Calendar.DAY_OF_WEEK);
+        // Calendar: 1=Sun,2=Mon,...,7=Sat  →  Spinner: 0=Lun,1=Mar,...,5=Sáb,6=Dom
+        switch (dow) {
+            case Calendar.MONDAY:    return 0;
+            case Calendar.TUESDAY:   return 1;
+            case Calendar.WEDNESDAY: return 2;
+            case Calendar.THURSDAY:  return 3;
+            case Calendar.FRIDAY:    return 4;
+            case Calendar.SATURDAY:  return 5;
+            case Calendar.SUNDAY:    return 6;
+            default:                 return 0;
+        }
     }
 
     @Override

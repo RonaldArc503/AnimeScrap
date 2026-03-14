@@ -39,6 +39,7 @@ import com.bumptech.glide.Glide;
 import com.example.anime.AnimeDetailActivity;
 import com.example.anime.HomeFragment;
 import com.example.anime.R;
+import com.example.anime.WatchedManager;
 import com.example.anime.adapters.ServerAdapter;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.models.Server;
@@ -124,7 +125,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     // Controles personalizados
     private View customControlsContainer;
+    private ImageButton btnPlayerBack;
     private ImageButton btnPlayPause;
+    private ImageButton btnSkipOpening;
     private ImageButton btnRewind;
     private ImageButton btnForward;
     private TextView tvCurrentTime;
@@ -170,6 +173,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private boolean wasExoPlayerPlaying = false;
 
     private GestureDetector gestureDetector;
+    private boolean isFullscreenMode = false;
 
     // PUNTO 1: flag para evitar múltiples triggers de auto-next
     private boolean autoNextTriggered = false;
@@ -265,6 +269,13 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
         customControlsContainer = findViewById(R.id.customControlsContainer);
         btnPlayPause = findViewById(R.id.btnPlayPause);
+        btnPlayerBack = findViewById(R.id.btnPlayerBack);
+        if (btnPlayerBack != null) btnPlayerBack.setOnClickListener(v -> {
+            if (getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) {
+                toggleFullscreen();
+            }
+        });
+        btnSkipOpening = findViewById(R.id.btnSkipOpening);
         btnRewind = findViewById(R.id.btnRewind);
         btnForward = findViewById(R.id.btnForward);
         tvCurrentTime = findViewById(R.id.tvCurrentTime);
@@ -493,7 +504,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         }
     }
 
-    /** Checker periódico para ExoPlayer: muestra overlay y auto-next 30s antes del final */
+    /** Checker periódico para ExoPlayer: muestra overlay y auto-next 80s antes del final */
     private void startExoPlayerEndChecker() {
         nextEpisodeCountdownHandler.removeCallbacksAndMessages(null);
         final Runnable[] checker = {null};
@@ -503,11 +514,13 @@ public class EpisodeDetailActivity extends AppCompatActivity
             long duration = exoPlayer.getDuration();
             if (duration > 0 && duration != Long.MIN_VALUE) {
                 long remaining = (duration - current) / 1000; // segundos restantes
-                if (remaining <= 60 && remaining > 0 && !nextEpisodeOverlayShown) {
+                if (remaining <= 100 && remaining > 0 && !nextEpisodeOverlayShown) {
                     showNextEpisodeOverlay((int) remaining);
-                }
-                if (remaining <= 60 && remaining > 0 && nextEpisodeOverlayShown) {
+                } else if (remaining <= 100 && remaining > 0 && nextEpisodeOverlayShown) {
                     updateNextEpisodeCountdown((int) remaining);
+                } else if (remaining > 100 && nextEpisodeOverlayShown) {
+                    // Usuario retrocedió: ocultar overlay
+                    hideNextEpisodeOverlay();
                 }
                 // Auto-next cuando quedan 2 segundos o menos
                 if (remaining <= 2 && !autoNextTriggered) {
@@ -538,7 +551,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
                             "  if(!v.duration || isNaN(v.duration)) return 'playing,0';" +
                             "  var remain = v.duration - v.currentTime;" +
                             "  if(remain <= 2) return 'ending,' + Math.floor(remain);" +
-                            "  if(remain <= 60) return 'near,' + Math.floor(remain);" +
+                            "  if(remain <= 100) return 'near,' + Math.floor(remain);" +
                             "  return 'playing,' + Math.floor(remain);" +
                             "})();",
                     result -> {
@@ -559,6 +572,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
                             mainHandler.post(() -> showNextEpisodeOverlay(remaining));
                         } else if (state.equals("near") && nextEpisodeOverlayShown) {
                             mainHandler.post(() -> updateNextEpisodeCountdown(remaining));
+                        } else if (state.equals("playing") && nextEpisodeOverlayShown) {
+                            // Usuario retrocedió: ocultar overlay
+                            mainHandler.post(() -> hideNextEpisodeOverlay());
                         }
 
                         if (!autoNextTriggered) {
@@ -595,8 +611,11 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 animeItem.getDayOfWeek()
         );
 
+        boolean wasFullscreen = isFullscreenMode;
+
         cancelTimeout();
         webViewEndHandler.removeCallbacksAndMessages(null);
+        webViewProgressHandler.removeCallbacksAndMessages(null);
         nextEpisodeCountdownHandler.removeCallbacksAndMessages(null);
         hideNextEpisodeOverlay();
         exoPlayerPosition = 0;
@@ -608,7 +627,11 @@ public class EpisodeDetailActivity extends AppCompatActivity
         nextEpisodeOverlayShown = false;
 
         if (exoPlayer != null) { exoPlayer.release(); exoPlayer = null; }
-        if (webViewPlayer != null) webViewPlayer.loadUrl("about:blank");
+        if (webViewPlayer != null) {
+            webViewPlayer.loadUrl("about:blank");
+            // Reset WebView zoom to prevent zoom accumulation in fullscreen
+            webViewPlayer.setInitialScale(0);
+        }
         serverList.clear();
         serverAdapter.notifyDataSetChanged();
 
@@ -617,6 +640,11 @@ public class EpisodeDetailActivity extends AppCompatActivity
         parseEpisodeUrl();
         displayAnimeInfo();
         loadEpisodeData();
+
+        // Re-apply fullscreen state if we were in fullscreen
+        if (wasFullscreen) {
+            applyFullscreenLayout();
+        }
 
         if (scrollContent != null) scrollContent.smoothScrollTo(0, 0);
     }
@@ -629,6 +657,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
         if (customControlsContainer != null) {
             btnPlayPause = findViewById(R.id.btnPlayPause);
+            btnSkipOpening = findViewById(R.id.btnSkipOpening);
             btnRewind = findViewById(R.id.btnRewind);
             btnForward = findViewById(R.id.btnForward);
             tvCurrentTime = findViewById(R.id.tvCurrentTime);
@@ -636,6 +665,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
             seekBar = findViewById(R.id.seekBar);
 
             btnPlayPause.setOnClickListener(v -> togglePlayPause());
+            if (btnSkipOpening != null) btnSkipOpening.setOnClickListener(v -> {
+                seekBy(87000);
+                Toast.makeText(this, "Opening saltado OP", Toast.LENGTH_SHORT).show();
+            });
             btnRewind.setOnClickListener(v -> seekBy(-10000));
             btnForward.setOnClickListener(v -> seekBy(10000));
 
@@ -674,14 +707,15 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 if (customControlsContainer != null) {
                     runOnUiThread(() -> {
                         customControlsContainer.setVisibility(View.GONE);
+                        if (btnPlayerBack != null) btnPlayerBack.setVisibility(View.GONE);
                         controlsVisible = false;
                     });
                 }
             };
 
-            customControlsContainer.setVisibility(View.VISIBLE);
-            controlsVisible = true;
-            startControlsTimer();
+            customControlsContainer.setVisibility(View.GONE);
+            if (btnPlayerBack != null) btnPlayerBack.setVisibility(View.GONE);
+            controlsVisible = false;
         }
     }
 
@@ -771,11 +805,14 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private void toggleControls() {
         if (customControlsContainer == null) return;
+        boolean isLandscape = getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
         if (controlsVisible) {
             customControlsContainer.setVisibility(View.GONE);
+            if (btnPlayerBack != null) btnPlayerBack.setVisibility(View.GONE);
             controlsVisible = false;
         } else {
             customControlsContainer.setVisibility(View.VISIBLE);
+            if (btnPlayerBack != null) btnPlayerBack.setVisibility(isLandscape ? View.VISIBLE : View.GONE);
             controlsVisible = true;
             updateTimeDisplay();
             controlsHandler.removeCallbacks(hideControlsRunnable);
@@ -785,8 +822,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private void showControlsTemporarily() {
         if (customControlsContainer == null) return;
+        boolean isLandscape = getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
         runOnUiThread(() -> {
             customControlsContainer.setVisibility(View.VISIBLE);
+            if (btnPlayerBack != null) btnPlayerBack.setVisibility(isLandscape ? View.VISIBLE : View.GONE);
             controlsVisible = true;
             updateTimeDisplay();
             controlsHandler.removeCallbacks(hideControlsRunnable);
@@ -1069,7 +1108,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
                         "video::-webkit-media-controls-fullscreen-button" +
                         "{display:none!important;visibility:hidden!important;opacity:0!important;" +
                         "pointer-events:none!important;height:0!important;max-height:0!important;" +
-                        "overflow:hidden!important;transform:translateY(100%)!important;}";
+                        "overflow:hidden!important;transform:translateY(100%)!important;}" +
+                        // Ensure all videos never zoom/crop — subtitles must stay visible
+                        "video{object-fit:contain!important;max-width:100vw!important;max-height:100vh!important;transform:none!important;}" +
+                        "html,body{overflow:hidden!important;}";
 
         String js = "(function(){" +
                 "try{" +
@@ -1241,6 +1283,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
                         } else {
                             autoPlayBestServer();
                         }
+                        // Precalentar caché del SIGUIENTE episodio en background
+                        prefetchNextEpisode();
                     }
                 });
             } catch (Exception e) {
@@ -1250,6 +1294,27 @@ public class EpisodeDetailActivity extends AppCompatActivity
                     tvLoadingStatus.setText(R.string.error_connection);
                     Toast.makeText(this, "Error: " + e.getMessage(), Toast.LENGTH_LONG).show();
                 });
+            }
+        });
+    }
+
+    /**
+     * Precalienta la caché del episodio siguiente.
+     * Se llama en background después de que los servidores del episodio actual cargaron.
+     * Así cuando el usuario toque "Siguiente" la carga es instantánea.
+     */
+    private void prefetchNextEpisode() {
+        if (currentEpisodeNumber <= 0 || animeBaseUrl.isEmpty()) return;
+        int nextEp = currentEpisodeNumber + 1;
+        String nextUrl = animeBaseUrl + nextEp + "/";
+        // Usar un executor separado y de baja prioridad para no interferir con la reproducción
+        executor.execute(() -> {
+            try {
+                JKAnimeScraper.getEpisodeData(nextUrl);
+                Log.d(TAG, "Prefetch completado para episodio " + nextEp);
+            } catch (Exception e) {
+                // Silencioso: el usuario podría estar en el último episodio
+                Log.d(TAG, "Prefetch irrelevante para eps " + nextEp + ": " + e.getMessage());
             }
         });
     }
@@ -1353,6 +1418,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
         if (exoPlayerView != null) exoPlayerView.setVisibility(View.GONE);
         if (webViewPlayer == null) return;
 
+        // Reset WebView zoom to prevent zoom issues when loading in fullscreen
+        webViewPlayer.setInitialScale(0);
         webViewPlayer.setVisibility(View.VISIBLE);
 
         // Inyección específica para cada servidor
@@ -1379,7 +1446,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
                             "  var style = document.createElement('style');" +
                             "  style.textContent = '" +
                             "    #player, .player, .video-player { background: black !important; }" +
-                            "    video { width: 100% !important; height: 100% !important; }" +
+                            "    video { width: 100% !important; height: 100% !important; object-fit: contain !important; }" +
                             "  ';" +
                             "  document.head.appendChild(style);" +
                             "} catch(e){}";
@@ -1417,12 +1484,21 @@ public class EpisodeDetailActivity extends AppCompatActivity
         // Iniciar monitor de progreso para WebView
         startWebViewProgressMonitor();
 
-        // Reintentar inyección después de carga
+        // Reintentar inyección después de carga — maintain object-fit:contain to preserve subtitles
         webViewPlayer.postDelayed(() -> {
             webViewPlayer.evaluateJavascript(
                     "try { " +
-                            "  document.querySelectorAll('video').forEach(v => { v.style.width='100%'; v.style.height='100%'; });" +
-                            "  document.querySelectorAll('.jw-video').forEach(v => { v.style.width='100%'; v.style.height='100%'; });" +
+                            "  document.querySelectorAll('video').forEach(v => {" +
+                            "    v.style.setProperty('width','100%','important');" +
+                            "    v.style.setProperty('height','100%','important');" +
+                            "    v.style.setProperty('object-fit','contain','important');" +
+                            "    v.style.setProperty('transform','none','important');" +
+                            "  });" +
+                            "  document.querySelectorAll('.jw-video').forEach(v => {" +
+                            "    v.style.setProperty('width','100%','important');" +
+                            "    v.style.setProperty('height','100%','important');" +
+                            "    v.style.setProperty('object-fit','contain','important');" +
+                            "  });" +
                             "} catch(e){}", null);
         }, 2000);
 
@@ -1480,6 +1556,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
         if (exoPlayerPosition > 0) exoPlayer.seekTo(exoPlayerPosition);
         exoPlayer.setPlayWhenReady(true);
+        if (animeItem != null) WatchedManager.markWatched(this, animeItem.getDetailUrl());
 
         if (btnPlayPause != null) btnPlayPause.setImageResource(android.R.drawable.ic_media_pause);
 
@@ -1505,6 +1582,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private void onServerLoadSuccess() {
         if (currentServerIndex < 0 || currentServerIndex >= serverList.size()) return;
         isPlaying = true;
+        if (animeItem != null) WatchedManager.markWatched(this, animeItem.getDetailUrl());
         loadingOverlay.setVisibility(View.GONE);
         btnFullscreen.setVisibility(View.VISIBLE);
         serverAdapter.setActive(currentServerIndex);
@@ -1570,17 +1648,11 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private void toggleFullscreen() {
         if (getResources().getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT) {
+            isFullscreenMode = true;
             setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
-            getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
-            getWindow().getDecorView().setSystemUiVisibility(
-                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN |
-                            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE |
-                            View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
-            toolbar.setVisibility(View.GONE);
-            scrollContent.setVisibility(View.GONE);
-            playerContainer.getLayoutParams().height = ViewGroup.LayoutParams.MATCH_PARENT;
-            playerContainer.requestLayout();
+            applyFullscreenLayout();
         } else {
+            isFullscreenMode = false;
             setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
             getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
@@ -1588,7 +1660,22 @@ public class EpisodeDetailActivity extends AppCompatActivity
             scrollContent.setVisibility(View.VISIBLE);
             playerContainer.getLayoutParams().height = dpToPx(220);
             playerContainer.requestLayout();
+            if (btnPlayerBack != null) btnPlayerBack.setVisibility(View.GONE);
         }
+    }
+
+    /** Applies fullscreen layout without changing orientation */
+    private void applyFullscreenLayout() {
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        getWindow().getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN |
+                        View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE |
+                        View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        toolbar.setVisibility(View.GONE);
+        scrollContent.setVisibility(View.GONE);
+        playerContainer.getLayoutParams().height = ViewGroup.LayoutParams.MATCH_PARENT;
+        playerContainer.requestLayout();
+        if (btnPlayerBack != null) btnPlayerBack.setVisibility(View.GONE);
     }
 
     private int dpToPx(int dp) { return (int) (dp * getResources().getDisplayMetrics().density); }
@@ -1685,6 +1772,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
         if (newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE) {
             playerContainer.getLayoutParams().height = ViewGroup.LayoutParams.MATCH_PARENT;
             playerContainer.requestLayout();
+        }
+        if (newConfig.orientation == Configuration.ORIENTATION_PORTRAIT) {
+            isFullscreenMode = false;
         }
     }
 

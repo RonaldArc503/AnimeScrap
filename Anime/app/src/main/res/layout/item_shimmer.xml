@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Single skeleton card used inside shimmer container -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="100dp"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:layout_marginStart="8dp"
+    android:layout_marginEnd="8dp">
+
+    <!-- Thumbnail placeholder -->
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="130dp"
+        android:background="#2a2a2a"
+        android:layout_marginBottom="6dp" />
+
+    <!-- Title placeholder -->
+    <View
+        android:layout_width="80dp"
+        android:layout_height="10dp"
+        android:background="#2a2a2a"
+        android:layout_marginBottom="4dp" />
+
+    <!-- Subtitle placeholder -->
+    <View
+        android:layout_width="55dp"
+        android:layout_height="8dp"
+        android:background="#1e1e1e" />
+
+</LinearLayout>

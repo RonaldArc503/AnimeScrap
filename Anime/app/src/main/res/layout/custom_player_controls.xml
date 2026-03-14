@@ -5,7 +5,7 @@
     android:layout_height="wrap_content"
     android:layout_gravity="bottom"
     android:orientation="vertical"
-    android:paddingHorizontal="6dp"
+    android:paddingHorizontal="10dp"
     android:paddingTop="0dp"
     android:paddingBottom="2dp"
     android:background="#99000000"
@@ -18,22 +18,22 @@
         android:layout_height="wrap_content"
         android:orientation="horizontal"
         android:gravity="center_vertical"
-        android:layout_marginBottom="-4dp">
+        android:layout_marginBottom="0dp">
 
         <TextView
             android:id="@+id/tvCurrentTime"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:textColor="@color/white"
-            android:textSize="10sp"
+            android:textSize="12sp"
             android:fontFamily="sans-serif-medium"
             android:text="00:00"
-            android:paddingEnd="4dp" />
+            android:paddingEnd="6dp" />
 
         <SeekBar
             android:id="@+id/seekBar"
             android:layout_width="0dp"
-            android:layout_height="24dp"
+            android:layout_height="20dp"
             android:layout_weight="1"
             android:max="1000"
             android:progress="0"
@@ -42,60 +42,74 @@
             android:thumbTint="@color/purple_primary"
             android:paddingStart="0dp"
             android:paddingEnd="0dp"
-            android:minHeight="2dp"
-            android:maxHeight="3dp" />
+            android:minHeight="3dp"
+            android:maxHeight="4dp" />
 
         <TextView
             android:id="@+id/tvTotalTime"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:textColor="#AAFFFFFF"
-            android:textSize="10sp"
+            android:textSize="12sp"
             android:fontFamily="sans-serif-medium"
             android:text="00:00"
-            android:paddingStart="4dp" />
+            android:paddingStart="6dp" />
     </LinearLayout>
 
     <!-- Fila: botones centrados -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="32dp"
+        android:layout_height="36dp"
         android:orientation="horizontal"
         android:gravity="center">
 
+        <!-- Saltar opening: separado 30dp del grupo central -->
+        <ImageButton
+            android:id="@+id/btnSkipOpening"
+            android:layout_width="42dp"
+            android:layout_height="42dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:src="@drawable/ic_skip_opening"
+            android:tint="@color/white"
+            android:scaleType="centerInside"
+            android:padding="7dp"
+            android:layout_marginEnd="30dp"
+            android:contentDescription="Saltar opening (90s)" />
+
         <ImageButton
             android:id="@+id/btnRewind"
-            android:layout_width="32dp"
-            android:layout_height="32dp"
+            android:layout_width="42dp"
+            android:layout_height="42dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:src="@drawable/ic_rewind_10"
             android:tint="@color/white"
             android:scaleType="centerInside"
-            android:padding="6dp"
+            android:padding="7dp"
             android:contentDescription="Retroceder 10s" />
 
         <ImageButton
             android:id="@+id/btnPlayPause"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:src="@android:drawable/ic_media_play"
             android:tint="@color/white"
             android:scaleType="centerInside"
-            android:padding="6dp"
-            android:layout_marginHorizontal="16dp"
+            android:padding="7dp"
+            android:layout_marginHorizontal="18dp"
             android:contentDescription="Reproducir / Pausar" />
 
         <ImageButton
             android:id="@+id/btnForward"
-            android:layout_width="32dp"
-            android:layout_height="32dp"
+            android:layout_width="42dp"
+            android:layout_height="42dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:src="@drawable/ic_forward_10"
             android:tint="@color/white"
             android:scaleType="centerInside"
-            android:padding="6dp"
+            android:padding="7dp"
             android:contentDescription="Adelantar 10s" />
+
     </LinearLayout>
 
 </LinearLayout>

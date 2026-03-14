@@ -18,11 +18,11 @@ import java.io.IOException;
 import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Random;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -42,7 +42,16 @@ public class JKAnimeScraper {
                     "(KHTML, like Gecko) Chrome/120.0.6099.230 Mobile Safari/537.36";
 
     private static final int TIMEOUT_MS = 20000;
-    private static final Random random = new Random();
+
+    // In-memory cache for AnimeDetail (TTL: 10 minutes)
+    private static final Map<String, AnimeDetail> detailCache = new HashMap<>();
+    private static final Map<String, Long> detailCacheTime = new HashMap<>();
+    private static final long DETAIL_CACHE_TTL_MS = 10 * 60 * 1000L;
+
+    // In-memory cache for EpisodeData (TTL: 5 minutes)
+    private static final Map<String, EpisodeData> episodeCache = new HashMap<>();
+    private static final Map<String, Long> episodeCacheTime = new HashMap<>();
+    private static final long EPISODE_CACHE_TTL_MS = 5 * 60 * 1000L;
 
     // ================== CALENDARIO ==================
 
@@ -287,7 +296,6 @@ public class JKAnimeScraper {
      * @param genreSlug slug del género, ej: "accion", "romance", "sci-fi", "drama", "comedia"
      */
     public static List<AnimeItem> fetchAnimesByGenre(String genreSlug) throws IOException {
-        randomDelay();
         String url = BASE_URL + "genero/" + genreSlug + "/";
         Log.d(TAG, "Fetching genre animes from: " + url);
 
@@ -375,30 +383,70 @@ public class JKAnimeScraper {
 
     // ================== ÚLTIMOS EPISODIOS ==================
 
+    /**
+     * Obtiene los últimos episodios desde la página de inicio.
+     * Carga hasta 5 páginas para cubrir los episodios desde el domingo más reciente.
+     * jkanime soporta paginación vía: https://jkanime.net/, /page/2/, /page/3/ ...
+     */
     public static List<AnimeItem> fetchLatestEpisodes() throws IOException {
-        randomDelay();
-        Document doc = configureConnection(BASE_URL).get();
         List<AnimeItem> items = new ArrayList<>();
+        Set<String> seenUrls = new HashSet<>();
+        int MAX_PAGES   = 5;   // ~ una semana completa
+        int MAX_ITEMS   = 120; // techo total para no saturar
 
-        Elements cards = doc.select("div.trending__anime div.card");
-        if (cards.isEmpty()) cards = doc.select("div.card:has(div.d-thumb)");
-
-        for (Element card : cards) {
+        for (int page = 1; page <= MAX_PAGES; page++) {
             try {
-                AnimeItem item = parseHomeCard(card);
-                if (item != null) items.add(item);
-            } catch (Exception ignored) {}
-            if (items.size() >= 30) break;
+                String url = (page == 1) ? BASE_URL : BASE_URL + "page/" + page + "/";
+                Document doc = configureConnection(url).get();
+
+                // Selector principal: sección trending del home
+                Elements cards = doc.select("div.trending__anime div.card");
+                // Selector alternativo: cualquier card con miniatura
+                if (cards.isEmpty()) cards = doc.select("div.card:has(div.d-thumb)");
+                // Selector de respaldo más amplio
+                if (cards.isEmpty()) cards = doc.select(".col-12 .card, .col-sm-6 .card, .col-md-4 .card");
+
+                if (cards.isEmpty()) {
+                    Log.d(TAG, "Page " + page + ": no cards found, stopping");
+                    break; // No hay más contenido: salir del loop
+                }
+
+                int addedThisPage = 0;
+                for (Element card : cards) {
+                    try {
+                        AnimeItem item = parseHomeCard(card);
+                        if (item != null && item.getDetailUrl() != null
+                                && !seenUrls.contains(item.getDetailUrl())) {
+                            seenUrls.add(item.getDetailUrl());
+                            items.add(item);
+                            addedThisPage++;
+                        }
+                    } catch (Exception ignored) {}
+                    if (items.size() >= MAX_ITEMS) break;
+                }
+
+                Log.d(TAG, "Page " + page + ": added " + addedThisPage + " eps (total=" + items.size() + ")");
+
+                if (items.size() >= MAX_ITEMS) break;
+
+                // Si la página trajo menos de 5 items nuevos, probablemente no hay más páginas
+                if (addedThisPage < 5) break;
+
+            } catch (IOException e) {
+                // Página 1: propagar el error. Páginas 2+: simplemente detener
+                if (page == 1) throw e;
+                Log.d(TAG, "Page " + page + " no disponible, deteniendo: " + e.getMessage());
+                break;
+            }
         }
 
+        Log.d(TAG, "fetchLatestEpisodes total: " + items.size());
         return items;
     }
 
     // ================== BÚSQUEDA POR TÍTULO ====================
 
     public static List<AnimeItem> searchAnime(String query) throws IOException {
-        randomDelay();
-
         // FIX: NO añadir "latino" — jkanime busca por título exacto
         String encodedQuery = URLEncoder.encode(query.trim(), "UTF-8");
         String searchUrl = SEARCH_URL + encodedQuery + "/";
@@ -440,7 +488,13 @@ public class JKAnimeScraper {
     // ================== DATOS DE EPISODIO ==================
 
     public static EpisodeData getEpisodeData(String episodeUrl) throws IOException {
-        randomDelay();
+        // Check in-memory cache first
+        Long cachedTime = episodeCacheTime.get(episodeUrl);
+        if (cachedTime != null && (System.currentTimeMillis() - cachedTime) < EPISODE_CACHE_TTL_MS) {
+            EpisodeData cached = episodeCache.get(episodeUrl);
+            if (cached != null) return cached;
+        }
+
         Document doc = configureConnection(episodeUrl).get();
         EpisodeData data = new EpisodeData();
 
@@ -554,6 +608,11 @@ public class JKAnimeScraper {
         }
 
         data.servers = servers;
+
+        // Store in episode cache
+        episodeCache.put(episodeUrl, data);
+        episodeCacheTime.put(episodeUrl, System.currentTimeMillis());
+
         return data;
     }
 
@@ -701,7 +760,15 @@ public class JKAnimeScraper {
     }
 
     public static AnimeDetail getAnimeDetail(String detailUrl) throws IOException {
-        randomDelay();
+        // Check in-memory cache first
+        Long cachedTime = detailCacheTime.get(detailUrl);
+        if (cachedTime != null && (System.currentTimeMillis() - cachedTime) < DETAIL_CACHE_TTL_MS) {
+            AnimeDetail cached = detailCache.get(detailUrl);
+            if (cached != null) {
+                Log.d(TAG, "AnimeDetail cache hit: " + detailUrl);
+                return cached;
+            }
+        }
         Document doc = configureConnection(detailUrl).get();
         AnimeDetail detail = new AnimeDetail();
 
@@ -738,7 +805,20 @@ public class JKAnimeScraper {
             seasons.add(defaultSeason);
         }
         detail.setSeasons(seasons);
+
+        // Store in cache
+        detailCache.put(detailUrl, detail);
+        detailCacheTime.put(detailUrl, System.currentTimeMillis());
+
         return detail;
+    }
+
+    /** Clears both AnimeDetail and EpisodeData in-memory caches (e.g. on pull-to-refresh). */
+    public static void clearDetailCache() {
+        detailCache.clear();
+        detailCacheTime.clear();
+        episodeCache.clear();
+        episodeCacheTime.clear();
     }
 
     // ================== MÉTODOS AUXILIARES ==================
@@ -826,11 +906,6 @@ public class JKAnimeScraper {
         return item;
     }
 
-
-    private static void randomDelay() {
-        try { Thread.sleep(500 + random.nextInt(1000)); }
-        catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-    }
 
     private static org.jsoup.Connection configureConnection(String url) {
         return Jsoup.connect(url).userAgent(USER_AGENT).timeout(TIMEOUT_MS).followRedirects(true);

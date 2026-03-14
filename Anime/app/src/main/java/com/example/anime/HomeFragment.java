@@ -14,6 +14,7 @@ import android.graphics.Typeface;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
+import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
@@ -21,10 +22,16 @@ import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.widget.NestedScrollView;
 import androidx.fragment.app.Fragment;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
+
+import com.google.android.material.floatingactionbutton.FloatingActionButton;
+
+import com.facebook.shimmer.ShimmerFrameLayout;
 
 import com.example.anime.adapters.AnimeAdapter;
 import com.example.anime.models.AnimeItem;
@@ -48,7 +55,8 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     // Prefs para historial de "continuar viendo"
     private static final String PREFS_HISTORY = "watch_history";
     private static final String KEY_HISTORY = "history_urls";
-    private static final int MAX_HISTORY = 10;
+    private static final String KEY_RECENT_CACHE = "home_cache_recent";
+    private static final int MAX_HISTORY = 30;
 
     // Géneros a mostrar: {nombre visible, slug URL}
     private static final String[][] GENRES = {
@@ -125,7 +133,17 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     // Vistas del buscador
     private EditText editTextSearch;
     private MaterialButton btnSearch;
+    private ImageButton ibClearSearch;
     private ProgressBar progressBar;
+
+    // Pull-to-refresh, scroll-to-top FAB, error view
+    private SwipeRefreshLayout swipeRefresh;
+    private FloatingActionButton fabScrollTop;
+    private NestedScrollView nestedScrollView;
+    private LinearLayout errorView;
+    private TextView tvErrorMessage;
+    private MaterialButton btnRetry;
+    private ShimmerFrameLayout shimmerRecent;
 
     // Secciones
     private LinearLayout sectionContinueWatching;
@@ -195,6 +213,13 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         editTextSearch = view.findViewById(R.id.editTextSearch);
         btnSearch = view.findViewById(R.id.btnSearch);
         progressBar = view.findViewById(R.id.progressBar);
+        swipeRefresh = view.findViewById(R.id.swipeRefresh);
+        fabScrollTop = view.findViewById(R.id.fabScrollTop);
+        nestedScrollView = view.findViewById(R.id.nestedScrollView);
+        errorView = view.findViewById(R.id.errorView);
+        tvErrorMessage = view.findViewById(R.id.tvErrorMessage);
+        btnRetry = view.findViewById(R.id.btnRetry);
+        shimmerRecent = view.findViewById(R.id.shimmerRecent);
 
         sectionContinueWatching = view.findViewById(R.id.sectionContinueWatching);
         sectionRecent = view.findViewById(R.id.sectionRecent);
@@ -207,6 +232,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         tvClearHistory = view.findViewById(R.id.tvClearHistory);
         tvSearchResultsTitle = view.findViewById(R.id.tvSearchResultsTitle);
         tvCloseSearch = view.findViewById(R.id.tvCloseSearch);
+        ibClearSearch = view.findViewById(R.id.ibClearSearch);
 
         // Build genre sections dynamically — only build INITIAL_GENRE_COUNT at startup
         genreContainer = view.findViewById(R.id.genreContainer);
@@ -244,17 +270,21 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     private void setupAdapters() {
         // Continuar viendo — horizontal, tarjetas pequeñas
         adapterContinue = new AnimeAdapter(requireContext(), listContinue, this);
-        rvContinueWatching.setLayoutManager(
-                new LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false));
+        LinearLayoutManager llmContinue = new LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false);
+        llmContinue.setInitialPrefetchItemCount(4);
+        rvContinueWatching.setLayoutManager(llmContinue);
         rvContinueWatching.setAdapter(adapterContinue);
         rvContinueWatching.setHasFixedSize(true);
+        rvContinueWatching.setItemAnimator(null);
 
         // Recientes — horizontal scroll
         adapterRecent = new AnimeAdapter(requireContext(), listRecent, this);
-        rvRecent.setLayoutManager(
-                new LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false));
+        LinearLayoutManager llmRecent = new LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false);
+        llmRecent.setInitialPrefetchItemCount(4);
+        rvRecent.setLayoutManager(llmRecent);
         rvRecent.setAdapter(adapterRecent);
         rvRecent.setHasFixedSize(true);
+        rvRecent.setItemAnimator(null);
 
         // Géneros — solo configurar los que ya se crearon
         for (int i = 0; i < genresCreatedCount; i++) {
@@ -265,10 +295,29 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         adapterSearch = new AnimeAdapter(requireContext(), listSearch, this);
         rvSearchResults.setLayoutManager(new GridLayoutManager(requireContext(), 2));
         rvSearchResults.setAdapter(adapterSearch);
+        rvSearchResults.setItemAnimator(null);
     }
 
     private void setupListeners() {
         btnSearch.setOnClickListener(v -> performSearch());
+
+        // Botón X: limpiar texto de búsqueda
+        if (ibClearSearch != null) {
+            ibClearSearch.setOnClickListener(v -> {
+                editTextSearch.setText("");
+                ibClearSearch.setVisibility(View.GONE);
+            });
+        }
+
+        // Mostrar/ocultar X según si hay texto
+        editTextSearch.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int st, int c, int a) {}
+            @Override public void onTextChanged(CharSequence s, int st, int b, int c) {
+                if (ibClearSearch != null)
+                    ibClearSearch.setVisibility(s.length() > 0 ? View.VISIBLE : View.GONE);
+            }
+            @Override public void afterTextChanged(android.text.Editable s) {}
+        });
 
         editTextSearch.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_SEARCH) {
@@ -279,15 +328,40 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         });
 
         tvClearHistory.setOnClickListener(v -> clearHistory());
-
         tvCloseSearch.setOnClickListener(v -> closeSearch());
+
+        // Pull-to-refresh: clear caches and reload
+        swipeRefresh.setColorSchemeResources(R.color.purple_primary);
+        swipeRefresh.setOnRefreshListener(() -> {
+            JKAnimeScraper.clearDetailCache();
+            errorView.setVisibility(View.GONE);
+            loadContent();
+            mainHandler.postDelayed(() -> swipeRefresh.setRefreshing(false), 3000);
+        });
+
+        // Scroll-to-top FAB visibility
+        nestedScrollView.setOnScrollChangeListener(
+                (NestedScrollView.OnScrollChangeListener) (v, scrollX, scrollY, oldX, oldY) -> {
+                    fabScrollTop.setVisibility(scrollY > 600 ? View.VISIBLE : View.GONE);
+                });
+        fabScrollTop.setOnClickListener(v ->
+                nestedScrollView.smoothScrollTo(0, 0));
+
+        // Retry button
+        btnRetry.setOnClickListener(v -> {
+            errorView.setVisibility(View.GONE);
+            loadContent();
+        });
     }
 
     private void loadContent() {
         // 1. Cargar historial local (instantáneo, sin red)
         loadContinueWatching();
 
-        // 2. Cargar episodios recientes desde la red
+        // 2. Mostrar recientes desde caché de disco mientras carga la red
+        loadCachedRecents();
+
+        // 3. Cargar episodios recientes de la red (actualiza lo anterior)
         loadRecentEpisodes();
 
         // 3. Cargar listas por género
@@ -405,21 +479,70 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         return url;
     }
 
+    // ==================== CACHÉ DE RECIENTES EN DISCO ====================
+
+    /** Carga episodios recientes desde SharedPreferences para mostrarlos al instante. */
+    private void loadCachedRecents() {
+        SharedPreferences prefs = requireContext().getSharedPreferences(PREFS_HISTORY, Context.MODE_PRIVATE);
+        String raw = prefs.getString(KEY_RECENT_CACHE, "");
+        if (raw.isEmpty()) return;
+        List<AnimeItem> cached = new ArrayList<>();
+        for (String entry : raw.split("\\|\\|")) {
+            String[] p = entry.split("\\|");
+            if (p.length >= 4) cached.add(new AnimeItem(p[0], p[1], p[2], p[3], 0));
+        }
+        if (!cached.isEmpty()) {
+            listRecent.clear();
+            listRecent.addAll(cached.subList(0, Math.min(30, cached.size())));
+            adapterRecent.notifyDataSetChanged();
+            sectionRecent.setVisibility(View.VISIBLE);
+        }
+    }
+
+    /** Guarda la lista de recientes en SharedPreferences para la próxima apertura. */
+    private void saveRecentCache(List<AnimeItem> items) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < Math.min(30, items.size()); i++) {
+            AnimeItem it = items.get(i);
+            if (i > 0) sb.append("||");
+            sb.append(it.getTitulo() != null ? it.getTitulo() : "").append("|");
+            sb.append(it.getEpisodio() != null ? it.getEpisodio() : "").append("|");
+            sb.append(it.getImagenUrl() != null ? it.getImagenUrl() : "").append("|");
+            sb.append(it.getDetailUrl() != null ? it.getDetailUrl() : "");
+        }
+        requireContext().getSharedPreferences(PREFS_HISTORY, Context.MODE_PRIVATE)
+                .edit().putString(KEY_RECENT_CACHE, sb.toString()).apply();
+    }
+
     // ==================== EPISODIOS RECIENTES ====================
 
     private void loadRecentEpisodes() {
         showLoading(true);
+        // Show shimmer while loading
+        if (shimmerRecent != null) {
+            shimmerRecent.setVisibility(View.VISIBLE);
+            shimmerRecent.startShimmer();
+            rvRecent.setVisibility(View.GONE);
+        }
         executor.execute(() -> {
             try {
                 List<AnimeItem> items = JKAnimeScraper.fetchLatestEpisodes();
                 mainHandler.post(() -> {
                     showLoading(false);
+                    if (shimmerRecent != null) {
+                        shimmerRecent.stopShimmer();
+                        shimmerRecent.setVisibility(View.GONE);
+                        rvRecent.setVisibility(View.VISIBLE);
+                    }
                     allRecentItems.clear();
                     allRecentItems.addAll(items);
 
-                    // Mostrar los primeros 10 en la sección "Recientes"
+                    // Persistir en disco para próxima apertura (respuesta instantánea)
+                    saveRecentCache(items);
+
+                    // Mostrar los primeros 30 en la sección "Recientes"
                     listRecent.clear();
-                    int recentCount = Math.min(10, items.size());
+                    int recentCount = Math.min(30, items.size());
                     if (recentCount > 0) listRecent.addAll(items.subList(0, recentCount));
                     adapterRecent.notifyDataSetChanged();
 
@@ -428,6 +551,11 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
             } catch (Exception e) {
                 mainHandler.post(() -> {
                     showLoading(false);
+                    if (shimmerRecent != null) {
+                        shimmerRecent.stopShimmer();
+                        shimmerRecent.setVisibility(View.GONE);
+                        rvRecent.setVisibility(View.VISIBLE);
+                    }
                     handleError(e);
                 });
             }
@@ -442,13 +570,15 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     private void setupGenreRecyclerView(int i) {
         genreLists[i] = new ArrayList<>();
         genreAdapters[i] = new AnimeAdapter(requireContext(), genreLists[i], this);
-        genreRvs[i].setLayoutManager(
-                new LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false));
+        LinearLayoutManager llm = new LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false);
+        llm.setInitialPrefetchItemCount(4);
+        genreRvs[i].setLayoutManager(llm);
         genreRvs[i].setAdapter(genreAdapters[i]);
         genreRvs[i].setHasFixedSize(true);
         genreRvs[i].setRecycledViewPool(sharedPool);
         genreRvs[i].setItemViewCacheSize(4);
         genreRvs[i].setNestedScrollingEnabled(false);
+        genreRvs[i].setItemAnimator(null);
     }
 
     /**
@@ -552,6 +682,8 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
             if (section != null) section.setVisibility(View.GONE);
         }
         sectionContinueWatching.setVisibility(View.GONE);
+        // Ocultar botón "Ver más categorías" durante la búsqueda
+        if (btnLoadMoreGenres != null) btnLoadMoreGenres.setVisibility(View.GONE);
         sectionSearchResults.setVisibility(View.VISIBLE);
         tvSearchResultsTitle.setText("Resultados: \"" + query + "\"");
 
@@ -582,9 +714,14 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     private void closeSearch() {
         // Limpiar búsqueda y volver a secciones normales
         editTextSearch.setText("");
+        if (ibClearSearch != null) ibClearSearch.setVisibility(View.GONE);
         sectionSearchResults.setVisibility(View.GONE);
         listSearch.clear();
         adapterSearch.notifyDataSetChanged();
+
+        // Restaurar botón "Ver más categorías" si correspondía
+        if (btnLoadMoreGenres != null && genresLoadedUpTo < GENRES.length)
+            btnLoadMoreGenres.setVisibility(View.VISIBLE);
 
         // Restaurar secciones
         if (!listContinue.isEmpty()) sectionContinueWatching.setVisibility(View.VISIBLE);
@@ -698,19 +835,27 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     // ==================== UTILS ====================
 
     private void showLoading(boolean show) {
+        if (!show && swipeRefresh != null) swipeRefresh.setRefreshing(false);
         progressBar.setVisibility(show ? View.VISIBLE : View.GONE);
     }
 
     private void handleError(Exception e) {
         if (!isAdded()) return;
         String message = e.getMessage();
+        String userMsg;
         if (message != null && message.contains("403")) {
-            Toast.makeText(requireContext(), R.string.error_cloudflare, Toast.LENGTH_LONG).show();
+            userMsg = getString(R.string.error_cloudflare);
         } else if (message != null && (message.contains("connect") || message.contains("timeout"))) {
-            Toast.makeText(requireContext(), R.string.error_connection, Toast.LENGTH_LONG).show();
+            userMsg = getString(R.string.error_connection);
         } else {
-            Toast.makeText(requireContext(),
-                    getString(R.string.error_parsing) + "\n" + message, Toast.LENGTH_LONG).show();
+            userMsg = getString(R.string.error_parsing) + (message != null ? ": " + message : "");
+        }
+        // Show inline error view with retry button
+        if (errorView != null) {
+            tvErrorMessage.setText(userMsg);
+            errorView.setVisibility(View.VISIBLE);
+        } else {
+            Toast.makeText(requireContext(), userMsg, Toast.LENGTH_LONG).show();
         }
     }
 

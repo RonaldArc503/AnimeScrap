@@ -41,7 +41,7 @@
             android:layout_height="match_parent"
             android:background="@color/black"
             android:visibility="gone"
-            app:resize_mode="fill"
+            app:resize_mode="fit"
         app:show_buffering="when_playing"
         app:use_controller="false"
         android:scaleType="centerCrop"/>
@@ -62,6 +62,21 @@
             android:layout_gravity="bottom"
             android:visibility="gone"
             android:elevation="10dp" />
+
+        <!-- Botón regresar estilo Crunchyroll (top-start del player) -->
+        <ImageButton
+            android:id="@+id/btnPlayerBack"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_gravity="top|start"
+            android:layout_margin="8dp"
+            android:padding="6dp"
+            android:src="@drawable/ic_arrow_back"
+            android:background="#55000000"
+            android:tint="@color/white"
+            android:contentDescription="Regresar"
+            android:visibility="gone"
+            android:elevation="11dp" />
 
         <!-- Overlay de carga -->
         <LinearLayout

@@ -16,7 +16,9 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.bumptech.glide.Glide;
 import com.google.android.material.appbar.CollapsingToolbarLayout;
+import com.google.android.material.floatingactionbutton.FloatingActionButton;
 import com.example.anime.adapters.SeasonAdapter;
+import com.example.anime.models.AnimeItem;
 import com.example.anime.activities.EpisodeDetailActivity;
 import com.example.anime.models.AnimeDetail;
 import com.example.anime.models.Episode;
@@ -34,6 +36,9 @@ public class AnimeDetailActivity extends AppCompatActivity {
     private CardView cardSynopsis;
     private View layoutEpisodeInfo;
     private CollapsingToolbarLayout collapsingToolbar;
+    private FloatingActionButton fabFavorite;
+    private String detailUrl;
+    private com.example.anime.adapters.SeasonAdapter seasonAdapter;
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
@@ -68,8 +73,10 @@ public class AnimeDetailActivity extends AppCompatActivity {
         rvSeasons.setItemViewCacheSize(4);
         rvSeasons.setNestedScrollingEnabled(false);
 
+        fabFavorite = findViewById(R.id.fabFavorite);
+
         // ── Obtener URL ──
-        String detailUrl = getIntent().getStringExtra("detailUrl");
+        detailUrl = getIntent().getStringExtra("detailUrl");
         if (detailUrl == null || detailUrl.isEmpty()) {
             Toast.makeText(this, "No se recibió la URL de detalle", Toast.LENGTH_SHORT).show();
             finish();
@@ -150,7 +157,21 @@ public class AnimeDetailActivity extends AppCompatActivity {
         final String animeTitle  = detail.getTitle()  != null ? detail.getTitle()  : "";
         final String animePoster = detail.getPoster()  != null ? detail.getPoster()  : "";
 
-        SeasonAdapter sa = new SeasonAdapter(this, seasons, episode -> {
+        // ── Botón favorito ──
+        final AnimeItem favItem = new AnimeItem(animeTitle, "", animePoster, detailUrl, 0);
+        updateFabIcon(favItem);
+        fabFavorite.setOnClickListener(v -> {
+            if (FavoritesManager.isFavorite(this, favItem)) {
+                FavoritesManager.removeFavorite(this, favItem);
+                Toast.makeText(this, "Eliminado de favoritos", Toast.LENGTH_SHORT).show();
+            } else {
+                FavoritesManager.addFavorite(this, favItem);
+                Toast.makeText(this, "Agregado a favoritos ♥", Toast.LENGTH_SHORT).show();
+            }
+            updateFabIcon(favItem);
+        });
+
+        seasonAdapter = new SeasonAdapter(this, seasons, episode -> {
             if (episode == null || episode.getDetailUrl() == null) return;
 
             com.example.anime.models.AnimeItem epItem = new com.example.anime.models.AnimeItem(
@@ -168,6 +189,20 @@ public class AnimeDetailActivity extends AppCompatActivity {
             i.putExtra("anime_item", epItem);
             startActivity(i);
         });
-        rvSeasons.setAdapter(sa);
+        rvSeasons.setAdapter(seasonAdapter);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (seasonAdapter != null) seasonAdapter.notifyDataSetChanged();
+    }
+
+    private void updateFabIcon(AnimeItem item) {
+        if (FavoritesManager.isFavorite(this, item)) {
+            fabFavorite.setImageResource(R.drawable.ic_favorite);
+        } else {
+            fabFavorite.setImageResource(R.drawable.ic_favorite_border);
+        }
     }
 }

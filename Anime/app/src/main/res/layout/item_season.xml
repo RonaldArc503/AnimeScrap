@@ -51,4 +51,17 @@
         android:layout_height="wrap_content"
         android:nestedScrollingEnabled="false" />
 
+    <!-- "Ver todos" button (hidden when all episodes visible) -->
+    <TextView
+        android:id="@+id/tvShowAllEpisodes"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:paddingVertical="12dp"
+        android:textColor="@color/purple_primary"
+        android:textSize="14sp"
+        android:textStyle="bold"
+        android:background="?attr/selectableItemBackground"
+        android:visibility="gone" />
+
 </LinearLayout>

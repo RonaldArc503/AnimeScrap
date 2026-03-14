@@ -4,12 +4,14 @@ import android.content.Context;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ImageView;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.example.anime.R;
+import com.example.anime.WatchedManager;
 import com.example.anime.models.Episode;
 
 import java.util.List;
@@ -61,6 +63,18 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.VH> {
         }
         holder.tvTitle.setText(title);
 
+        // Watched state
+        boolean watched = WatchedManager.isWatched(ctx, e.getDetailUrl());
+        if (watched) {
+            holder.tvTitle.setTextColor(ctx.getColor(R.color.text_secondary));
+            holder.tvNumber.setAlpha(0.45f);
+            holder.ivEpAction.setImageResource(R.drawable.ic_episode_watched);
+        } else {
+            holder.tvTitle.setTextColor(ctx.getColor(R.color.white));
+            holder.tvNumber.setAlpha(1.0f);
+            holder.ivEpAction.setImageResource(R.drawable.ic_play_arrow_small);
+        }
+
         holder.itemView.setOnClickListener(v -> {
             if (listener != null) listener.onEpisodeClick(e);
         });
@@ -70,10 +84,12 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.VH> {
 
     static class VH extends RecyclerView.ViewHolder {
         TextView tvTitle, tvNumber;
+        ImageView ivEpAction;
         VH(@NonNull View itemView) {
             super(itemView);
             tvTitle = itemView.findViewById(R.id.tvEpTitle);
             tvNumber = itemView.findViewById(R.id.tvEpNumber);
+            ivEpAction = itemView.findViewById(R.id.ivEpAction);
         }
     }
 }
