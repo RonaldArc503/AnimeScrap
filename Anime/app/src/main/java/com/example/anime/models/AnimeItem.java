@@ -1,6 +1,8 @@
 package com.example.anime.models;
 
 import java.io.Serializable;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Modelo que representa un item de anime (episodio reciente o resultado de búsqueda).
@@ -25,6 +27,15 @@ public class AnimeItem implements Serializable {
     private String imagenUrl;
     private String detailUrl;
     private String sinopsis;
+    
+    /** true = anime doblado de latinoyt.com */
+    private boolean isDublado = false;
+    
+    /** Fuente del anime: "jkanime" o "latinoyt" */
+    private String fuente = "jkanime";
+    
+    /** URLs de temporadas adicionales del mismo anime (para evitar duplicados en búsqueda) */
+    private List<String> seasonUrls = new ArrayList<>();
 
     public AnimeItem() {
     }
@@ -100,6 +111,53 @@ public class AnimeItem implements Serializable {
 
     public void setSinopsis(String sinopsis) {
         this.sinopsis = sinopsis;
+    }
+
+    public boolean isDublado() {
+        return isDublado;
+    }
+
+    public void setDublado(boolean dublado) {
+        isDublado = dublado;
+    }
+
+    public String getFuente() {
+        return fuente;
+    }
+
+    public void setFuente(String fuente) {
+        this.fuente = fuente;
+    }
+
+    public List<String> getSeasonUrls() {
+        return seasonUrls;
+    }
+
+    public void setSeasonUrls(List<String> seasonUrls) {
+        this.seasonUrls = seasonUrls != null ? seasonUrls : new ArrayList<>();
+    }
+
+    public void addSeasonUrl(String url) {
+        if (url != null && !url.isEmpty()) {
+            this.seasonUrls.add(url);
+        }
+    }
+
+    // Aliases para compatibilidad
+    public void setPortada(String portada) {
+        this.imagenUrl = portada;
+    }
+
+    public String getPortada() {
+        return imagenUrl;
+    }
+
+    public void setDescripcion(String descripcion) {
+        this.sinopsis = descripcion;
+    }
+
+    public String getDescripcion() {
+        return sinopsis;
     }
 
     @Override

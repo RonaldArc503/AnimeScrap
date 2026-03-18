@@ -25,6 +25,7 @@ import com.example.anime.models.Episode;
 import com.example.anime.models.Season;
 import com.example.anime.network.AnimeDetailScraper;
 
+import java.util.ArrayList;
 import java.util.List;
 
 public class AnimeDetailActivity extends AppCompatActivity {
@@ -39,6 +40,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
     private FloatingActionButton fabFavorite;
     private String detailUrl;
     private com.example.anime.adapters.SeasonAdapter seasonAdapter;
+    private List<String> seasonUrls = new ArrayList<>();  // URLs adicionales de temporadas
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
@@ -75,8 +77,20 @@ public class AnimeDetailActivity extends AppCompatActivity {
 
         fabFavorite = findViewById(R.id.fabFavorite);
 
-        // ── Obtener URL ──
+        // ── Obtener URL e información de item ──
         detailUrl = getIntent().getStringExtra("detailUrl");
+        
+        // Intentar obtener AnimeItem con seasonUrls
+        try {
+            AnimeItem animeItem = (AnimeItem) getIntent().getSerializableExtra("animeItem");
+            if (animeItem != null && animeItem.getSeasonUrls() != null) {
+                seasonUrls = animeItem.getSeasonUrls();
+                android.util.Log.d("AnimeDetailActivity", "Received " + seasonUrls.size() + " season URLs");
+            }
+        } catch (Exception e) {
+            android.util.Log.w("AnimeDetailActivity", "Could not get animeItem: " + e.getMessage());
+        }
+        
         if (detailUrl == null || detailUrl.isEmpty()) {
             Toast.makeText(this, "No se recibió la URL de detalle", Toast.LENGTH_SHORT).show();
             finish();
@@ -91,14 +105,40 @@ public class AnimeDetailActivity extends AppCompatActivity {
             @Override
             public void onResult(AnimeDetail detail) {
                 runOnUiThread(() -> {
+                    // Check if activity is still valid before updating UI
+                    if (isDestroyed()) {
+                        return;
+                    }
                     progress.setVisibility(View.GONE);
                     bindDetail(detail);
+                    
+                    // Combinar temporadas del Intent + las detectadas automáticamente en AnimeDetail
+                    List<String> allSeasonUrls = new ArrayList<>();
+                    if (!seasonUrls.isEmpty()) {
+                        allSeasonUrls.addAll(seasonUrls);
+                    }
+                    if (detail.getSeasonUrls() != null && !detail.getSeasonUrls().isEmpty()) {
+                        for (String url : detail.getSeasonUrls()) {
+                            if (!allSeasonUrls.contains(url)) {
+                                allSeasonUrls.add(url);
+                            }
+                        }
+                    }
+                    
+                    // Cargar todas las temporadas adicionales
+                    if (!allSeasonUrls.isEmpty()) {
+                        seasonUrls = allSeasonUrls;  // Actualizar la lista local
+                        loadAdditionalSeasons(detail);
+                    }
                 });
             }
 
             @Override
             public void onError(Exception e) {
                 runOnUiThread(() -> {
+                    if (isDestroyed()) {
+                        return;
+                    }
                     progress.setVisibility(View.GONE);
                     tvDetailError.setText("Error cargando detalle: " + e.getMessage());
                     tvDetailError.setVisibility(View.VISIBLE);
@@ -195,7 +235,40 @@ public class AnimeDetailActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (seasonAdapter != null) seasonAdapter.notifyDataSetChanged();
+        // Recargar datos para mostrar nuevos episodios
+        if (detailUrl != null && !detailUrl.isEmpty()) {
+            progress.setVisibility(View.VISIBLE);
+            tvDetailError.setVisibility(View.GONE);
+            
+            AnimeDetailScraper.fetch(this, detailUrl, new AnimeDetailScraper.DetailCallback() {
+                @Override
+                public void onResult(AnimeDetail detail) {
+                    runOnUiThread(() -> {
+                        // Check if activity is still valid before updating UI
+                        if (isDestroyed()) {
+                            return;
+                        }
+                        progress.setVisibility(View.GONE);
+                        bindDetail(detail);
+                    });
+                }
+
+                @Override
+                public void onError(Exception e) {
+                    runOnUiThread(() -> {
+                        if (isDestroyed()) {
+                            return;
+                        }
+                        progress.setVisibility(View.GONE);
+                        // Solo mostrar error si es crítico, sino usar datos anteriores
+                        if (seasonAdapter == null) {
+                            tvDetailError.setText("Error actualizando: " + e.getMessage());
+                            tvDetailError.setVisibility(View.VISIBLE);
+                        }
+                    });
+                }
+            });
+        }
     }
 
     private void updateFabIcon(AnimeItem item) {
@@ -203,6 +276,52 @@ public class AnimeDetailActivity extends AppCompatActivity {
             fabFavorite.setImageResource(R.drawable.ic_favorite);
         } else {
             fabFavorite.setImageResource(R.drawable.ic_favorite_border);
+        }
+    }
+
+    /**
+     * Carga episodios de temporadas adicionales y los agrega al detalle actual
+     */
+    private void loadAdditionalSeasons(AnimeDetail mainDetail) {
+        for (String seasonUrl : seasonUrls) {
+            if (seasonUrl == null || seasonUrl.isEmpty()) continue;
+            
+            AnimeDetailScraper.fetch(this, seasonUrl, new AnimeDetailScraper.DetailCallback() {
+                @Override
+                public void onResult(AnimeDetail seasonDetail) {
+                    // Check if activity is still valid before updating UI
+                    if (isDestroyed()) {
+                        android.util.Log.d("AnimeDetailActivity", "Activity destroyed, skipping season update");
+                        return;
+                    }
+                    
+                    if (seasonDetail != null && seasonDetail.getSeasons() != null) {
+                        // Agregar las temporadas al detalle principal
+                        mainDetail.getSeasons().addAll(seasonDetail.getSeasons());
+                        
+                        // Actualizar el adapter
+                        if (seasonAdapter != null) {
+                            seasonAdapter.notifyDataSetChanged();
+                        }
+                        
+                        // Actualizar conteo de episodios
+                        int totalEps = 0;
+                        for (Season s : mainDetail.getSeasons()) {
+                            totalEps += s.getEpisodes().size();
+                        }
+                        if (totalEps > 0) {
+                            tvEpisodeCount.setText(totalEps + " Episodios");
+                        }
+                        
+                        android.util.Log.d("AnimeDetailActivity", "Additional season loaded, total episodes: " + totalEps);
+                    }
+                }
+
+                @Override
+                public void onError(Exception e) {
+                    android.util.Log.w("AnimeDetailActivity", "Error loading additional season: " + e.getMessage());
+                }
+            });
         }
     }
 }

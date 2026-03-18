@@ -5,11 +5,13 @@ import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageView;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.example.anime.ProgressManager;
 import com.example.anime.R;
 import com.example.anime.WatchedManager;
 import com.example.anime.models.Episode;
@@ -63,16 +65,31 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.VH> {
         }
         holder.tvTitle.setText(title);
 
-        // Watched state
+        // Watched state and progress
         boolean watched = WatchedManager.isWatched(ctx, e.getDetailUrl());
+        int progressPercent = ProgressManager.getProgressPercent(ctx, e.getDetailUrl());
+
         if (watched) {
+            // Completamente visto
             holder.tvTitle.setTextColor(ctx.getColor(R.color.text_secondary));
             holder.tvNumber.setAlpha(0.45f);
             holder.ivEpAction.setImageResource(R.drawable.ic_episode_watched);
+            holder.ivEpAction.setVisibility(View.VISIBLE);
+            holder.progressCircular.setVisibility(View.GONE);
+        } else if (progressPercent > 0) {
+            // En progreso - mostrar círculo con progreso
+            holder.tvTitle.setTextColor(ctx.getColor(R.color.white));
+            holder.tvNumber.setAlpha(1.0f);
+            holder.ivEpAction.setVisibility(View.GONE);
+            holder.progressCircular.setProgress(progressPercent);
+            holder.progressCircular.setVisibility(View.VISIBLE);
         } else {
+            // No iniciado
             holder.tvTitle.setTextColor(ctx.getColor(R.color.white));
             holder.tvNumber.setAlpha(1.0f);
             holder.ivEpAction.setImageResource(R.drawable.ic_play_arrow_small);
+            holder.ivEpAction.setVisibility(View.VISIBLE);
+            holder.progressCircular.setVisibility(View.GONE);
         }
 
         holder.itemView.setOnClickListener(v -> {
@@ -85,11 +102,13 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.VH> {
     static class VH extends RecyclerView.ViewHolder {
         TextView tvTitle, tvNumber;
         ImageView ivEpAction;
+        ProgressBar progressCircular;
         VH(@NonNull View itemView) {
             super(itemView);
             tvTitle = itemView.findViewById(R.id.tvEpTitle);
             tvNumber = itemView.findViewById(R.id.tvEpNumber);
             ivEpAction = itemView.findViewById(R.id.ivEpAction);
+            progressCircular = itemView.findViewById(R.id.progressCircular);
         }
     }
 }

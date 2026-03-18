@@ -36,6 +36,7 @@ import com.facebook.shimmer.ShimmerFrameLayout;
 import com.example.anime.adapters.AnimeAdapter;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.network.JKAnimeScraper;
+import com.example.anime.network.LatinoYTScraper;
 import com.google.android.material.button.MaterialButton;
 
 import java.util.ArrayList;
@@ -131,9 +132,6 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     };
 
     // Vistas del buscador
-    private EditText editTextSearch;
-    private MaterialButton btnSearch;
-    private ImageButton ibClearSearch;
     private ProgressBar progressBar;
 
     // Pull-to-refresh, scroll-to-top FAB, error view
@@ -144,11 +142,14 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     private TextView tvErrorMessage;
     private MaterialButton btnRetry;
     private ShimmerFrameLayout shimmerRecent;
+    private ShimmerFrameLayout shimmerDublados;
+    private ShimmerFrameLayout shimmerDubladosGeneral;
 
     // Secciones
     private LinearLayout sectionContinueWatching;
     private LinearLayout sectionRecent;
-    private LinearLayout sectionSearchResults;
+    private LinearLayout sectionDublados;
+    private LinearLayout sectionDubladosGeneral;
 
     // Cantidad inicial de géneros a mostrar (el resto se carga con "Ver más")
     private static final int INITIAL_GENRE_COUNT = 10;
@@ -170,21 +171,22 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     // RecyclerViews
     private RecyclerView rvContinueWatching;
     private RecyclerView rvRecent;
-    private RecyclerView rvSearchResults;
+    private RecyclerView rvDublados;
+    private RecyclerView rvDubladosGeneral;
 
     // Labels
     private TextView tvClearHistory;
-    private TextView tvSearchResultsTitle;
-    private TextView tvCloseSearch;
 
     // Adapters y listas
     private AnimeAdapter adapterContinue;
     private AnimeAdapter adapterRecent;
-    private AnimeAdapter adapterSearch;
+    private AnimeAdapter adapterDublados;
+    private AnimeAdapter adapterDubladosGeneral;
 
     private List<AnimeItem> listContinue = new ArrayList<>();
     private List<AnimeItem> listRecent = new ArrayList<>();
-    private List<AnimeItem> listSearch = new ArrayList<>();
+    private List<AnimeItem> listDublados = new ArrayList<>();
+    private List<AnimeItem> listDubladosGeneral = new ArrayList<>();
 
     // Lista completa de recientes cargada
     private List<AnimeItem> allRecentItems = new ArrayList<>();
@@ -210,8 +212,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     }
 
     private void bindViews(View view) {
-        editTextSearch = view.findViewById(R.id.editTextSearch);
-        btnSearch = view.findViewById(R.id.btnSearch);
+        shimmerDubladosGeneral = view.findViewById(R.id.shimmerDubladosGeneral);
         progressBar = view.findViewById(R.id.progressBar);
         swipeRefresh = view.findViewById(R.id.swipeRefresh);
         fabScrollTop = view.findViewById(R.id.fabScrollTop);
@@ -220,19 +221,20 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         tvErrorMessage = view.findViewById(R.id.tvErrorMessage);
         btnRetry = view.findViewById(R.id.btnRetry);
         shimmerRecent = view.findViewById(R.id.shimmerRecent);
+        shimmerDublados = view.findViewById(R.id.shimmerDublados);
+        shimmerDubladosGeneral = view.findViewById(R.id.shimmerDubladosGeneral);
 
         sectionContinueWatching = view.findViewById(R.id.sectionContinueWatching);
         sectionRecent = view.findViewById(R.id.sectionRecent);
-        sectionSearchResults = view.findViewById(R.id.sectionSearchResults);
+        sectionDublados = view.findViewById(R.id.sectionDublados);
+        sectionDubladosGeneral = view.findViewById(R.id.sectionDubladosGeneral);
 
         rvContinueWatching = view.findViewById(R.id.rvContinueWatching);
         rvRecent = view.findViewById(R.id.rvRecent);
-        rvSearchResults = view.findViewById(R.id.rvSearchResults);
+        rvDublados = view.findViewById(R.id.rvDublados);
+        rvDubladosGeneral = view.findViewById(R.id.rvDubladosGeneral);
 
         tvClearHistory = view.findViewById(R.id.tvClearHistory);
-        tvSearchResultsTitle = view.findViewById(R.id.tvSearchResultsTitle);
-        tvCloseSearch = view.findViewById(R.id.tvCloseSearch);
-        ibClearSearch = view.findViewById(R.id.ibClearSearch);
 
         // Build genre sections dynamically — only build INITIAL_GENRE_COUNT at startup
         genreContainer = view.findViewById(R.id.genreContainer);
@@ -270,6 +272,10 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     private void setupAdapters() {
         // Continuar viendo — horizontal, tarjetas pequeñas
         adapterContinue = new AnimeAdapter(requireContext(), listContinue, this);
+        adapterContinue.setOnWatchedListener(item -> {
+            // Cuando se marca un episodio como visto, recargar la lista
+            loadContinueWatching();
+        });
         LinearLayoutManager llmContinue = new LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false);
         llmContinue.setInitialPrefetchItemCount(4);
         rvContinueWatching.setLayoutManager(llmContinue);
@@ -286,49 +292,31 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         rvRecent.setHasFixedSize(true);
         rvRecent.setItemAnimator(null);
 
+        // Doblados — horizontal scroll
+        adapterDublados = new AnimeAdapter(requireContext(), listDublados, this);
+        LinearLayoutManager llmDublados = new LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false);
+        llmDublados.setInitialPrefetchItemCount(4);
+        rvDublados.setLayoutManager(llmDublados);
+        rvDublados.setAdapter(adapterDublados);
+        rvDublados.setHasFixedSize(true);
+        rvDublados.setItemAnimator(null);
+
+        // Doblados general — grid 2 columnas
+        adapterDubladosGeneral = new AnimeAdapter(requireContext(), listDubladosGeneral, this);
+        GridLayoutManager glmDubladosGeneral = new GridLayoutManager(requireContext(), 2);
+        rvDubladosGeneral.setLayoutManager(glmDubladosGeneral);
+        rvDubladosGeneral.setAdapter(adapterDubladosGeneral);
+        rvDubladosGeneral.setHasFixedSize(false);
+        rvDubladosGeneral.setItemAnimator(null);
+
         // Géneros — solo configurar los que ya se crearon
         for (int i = 0; i < genresCreatedCount; i++) {
             setupGenreRecyclerView(i);
         }
-
-        // Resultados búsqueda — grid 2 columnas
-        adapterSearch = new AnimeAdapter(requireContext(), listSearch, this);
-        rvSearchResults.setLayoutManager(new GridLayoutManager(requireContext(), 2));
-        rvSearchResults.setAdapter(adapterSearch);
-        rvSearchResults.setItemAnimator(null);
     }
 
     private void setupListeners() {
-        btnSearch.setOnClickListener(v -> performSearch());
-
-        // Botón X: limpiar texto de búsqueda
-        if (ibClearSearch != null) {
-            ibClearSearch.setOnClickListener(v -> {
-                editTextSearch.setText("");
-                ibClearSearch.setVisibility(View.GONE);
-            });
-        }
-
-        // Mostrar/ocultar X según si hay texto
-        editTextSearch.addTextChangedListener(new android.text.TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int st, int c, int a) {}
-            @Override public void onTextChanged(CharSequence s, int st, int b, int c) {
-                if (ibClearSearch != null)
-                    ibClearSearch.setVisibility(s.length() > 0 ? View.VISIBLE : View.GONE);
-            }
-            @Override public void afterTextChanged(android.text.Editable s) {}
-        });
-
-        editTextSearch.setOnEditorActionListener((v, actionId, event) -> {
-            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
-                performSearch();
-                return true;
-            }
-            return false;
-        });
-
         tvClearHistory.setOnClickListener(v -> clearHistory());
-        tvCloseSearch.setOnClickListener(v -> closeSearch());
 
         // Pull-to-refresh: clear caches and reload
         swipeRefresh.setColorSchemeResources(R.color.purple_primary);
@@ -364,7 +352,11 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         // 3. Cargar episodios recientes de la red (actualiza lo anterior)
         loadRecentEpisodes();
 
-        // 3. Cargar listas por género
+        // 4. Cargar animes doblados de latinoyt.com
+        loadDubladosPopulares();
+        loadDubladosGeneral();
+
+        // 5. Cargar listas por género
         loadGenreSections();
     }
 
@@ -403,6 +395,37 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         adapterContinue.notifyDataSetChanged();
         sectionContinueWatching.setVisibility(View.GONE);
         Toast.makeText(requireContext(), "Historial limpiado", Toast.LENGTH_SHORT).show();
+    }
+
+    /**
+     * Remueve un episodio específico del historial de "continuar viendo".
+     */
+    public static void removeFromHistory(Context context, AnimeItem item) {
+        if (item == null || item.getDetailUrl() == null) return;
+
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_HISTORY, Context.MODE_PRIVATE);
+        String raw = prefs.getString(KEY_HISTORY, "");
+
+        List<String> entries = new ArrayList<>();
+        if (!raw.isEmpty()) {
+            for (String e : raw.split("\\|\\|")) {
+                if (e.trim().isEmpty()) continue;
+                String[] parts = e.split("\\|");
+                if (parts.length >= 4) {
+                    // Comparar URLs exactas o URLs base si son del mismo anime
+                    String existingUrl = parts[3];
+                    String itemUrl = item.getDetailUrl();
+                    String existingBase = getAnimeBaseUrl(existingUrl);
+                    String itemBase = getAnimeBaseUrl(itemUrl);
+                    // Si NO es el mismo episodio/anime, conservar
+                    if (!existingBase.equals(itemBase) && !existingUrl.equals(itemUrl)) {
+                        entries.add(e);
+                    }
+                }
+            }
+        }
+
+        prefs.edit().putString(KEY_HISTORY, String.join("||", entries)).apply();
     }
 
     /**
@@ -456,15 +479,28 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
 
     /**
      * Extrae la URL base del anime sin el número de episodio.
-     * Ej: https://jkanime.net/bleach/367/ → https://jkanime.net/bleach/
-     * Ej: https://jkanime.net/bleach/ → https://jkanime.net/bleach/
+     * Detecta varios patrones de episodios:
+     * - Ej: https://jkanime.net/bleach/367/ → https://jkanime.net/bleach/
+     * - Ej: https://latinoyt.com/anime/nina-capitulo-1/ → https://latinoyt.com/anime/nina/
+     * - Ej: https://jkanime.net/bleach/ → https://jkanime.net/bleach/
      */
     private static String getAnimeBaseUrl(String url) {
         if (url == null) return "";
         try {
             // Quitar trailing slash
             String trimmed = url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
-            // Intentar extraer número al final
+            
+            // Primero intentar quitar patrones de episodios como "capitulo-123", "ep-123", "episodio-123"
+            // Usando regex que elimina -capitulo-\d+, -episodio-\d+, -ep-\d+, etc.
+            String withoutEpisode = trimmed.replaceAll("(-[a-z]*[eé]p(?:isodio)?-?\\d+)$", "");
+            
+            // Si cambió la URL, esa es la base
+            if (!withoutEpisode.equals(trimmed)) {
+                if (!withoutEpisode.endsWith("/")) withoutEpisode += "/";
+                return withoutEpisode;
+            }
+            
+            // Si no, intentar quitar números al final (patrón: https://jkanime.net/bleach/367/)
             int lastSlash = trimmed.lastIndexOf('/');
             if (lastSlash > 0) {
                 String lastSegment = trimmed.substring(lastSlash + 1);
@@ -538,7 +574,10 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                     allRecentItems.addAll(items);
 
                     // Persistir en disco para próxima apertura (respuesta instantánea)
-                    saveRecentCache(items);
+                    // Check if fragment is still attached before accessing context
+                    if (isAdded()) {
+                        saveRecentCache(items);
+                    }
 
                     // Mostrar los primeros 30 en la sección "Recientes"
                     listRecent.clear();
@@ -557,6 +596,86 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                         rvRecent.setVisibility(View.VISIBLE);
                     }
                     handleError(e);
+                });
+            }
+        });
+    }
+
+    // ==================== ANIMES DOBLADOS (LATINO) ====================
+
+    private void loadDubladosPopulares() {
+        if (shimmerDublados != null) {
+            shimmerDublados.setVisibility(View.VISIBLE);
+            shimmerDublados.startShimmer();
+            rvDublados.setVisibility(View.GONE);
+        }
+        executor.execute(() -> {
+            try {
+                List<AnimeItem> items = LatinoYTScraper.fetchPopularDublados();
+                mainHandler.post(() -> {
+                    if (shimmerDublados != null) {
+                        shimmerDublados.stopShimmer();
+                        shimmerDublados.setVisibility(View.GONE);
+                        rvDublados.setVisibility(View.VISIBLE);
+                    }
+                    listDublados.clear();
+                    if (!items.isEmpty()) {
+                        int dubladosCount = Math.min(30, items.size());
+                        listDublados.addAll(items.subList(0, dubladosCount));
+                        adapterDublados.notifyDataSetChanged();
+                        sectionDublados.setVisibility(View.VISIBLE);
+                    } else {
+                        sectionDublados.setVisibility(View.GONE);
+                    }
+                });
+            } catch (Exception e) {
+                mainHandler.post(() -> {
+                    if (shimmerDublados != null) {
+                        shimmerDublados.stopShimmer();
+                        shimmerDublados.setVisibility(View.GONE);
+                        rvDublados.setVisibility(View.VISIBLE);
+                    }
+                    // No mostrar error, solo ocultar la sección
+                    sectionDublados.setVisibility(View.GONE);
+                    android.util.Log.w("HomeFragment", "Error loading popular dubbed animes: " + e.getMessage());
+                });
+            }
+        });
+    }
+
+    private void loadDubladosGeneral() {
+        if (shimmerDubladosGeneral != null) {
+            shimmerDubladosGeneral.setVisibility(View.VISIBLE);
+            shimmerDubladosGeneral.startShimmer();
+            rvDubladosGeneral.setVisibility(View.GONE);
+        }
+        executor.execute(() -> {
+            try {
+                List<AnimeItem> items = LatinoYTScraper.fetchGeneralDublados();
+                mainHandler.post(() -> {
+                    if (shimmerDubladosGeneral != null) {
+                        shimmerDubladosGeneral.stopShimmer();
+                        shimmerDubladosGeneral.setVisibility(View.GONE);
+                        rvDubladosGeneral.setVisibility(View.VISIBLE);
+                    }
+                    listDubladosGeneral.clear();
+                    if (!items.isEmpty()) {
+                        listDubladosGeneral.addAll(items);
+                        adapterDubladosGeneral.notifyDataSetChanged();
+                        sectionDubladosGeneral.setVisibility(View.VISIBLE);
+                    } else {
+                        sectionDubladosGeneral.setVisibility(View.GONE);
+                    }
+                });
+            } catch (Exception e) {
+                mainHandler.post(() -> {
+                    if (shimmerDubladosGeneral != null) {
+                        shimmerDubladosGeneral.stopShimmer();
+                        shimmerDubladosGeneral.setVisibility(View.GONE);
+                        rvDubladosGeneral.setVisibility(View.VISIBLE);
+                    }
+                    sectionDubladosGeneral.setVisibility(View.GONE);
+                    android.util.Log.w("HomeFragment", "Error loading general dubbed animes: " + e.getMessage());
                 });
             }
         });
@@ -659,88 +778,6 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         loadGenreBatch(prevCreated, newEnd);
     }
 
-    // ==================== BÚSQUEDA ====================
-
-    private void performSearch() {
-        String query = editTextSearch.getText().toString().trim();
-        if (query.isEmpty()) {
-            Toast.makeText(requireContext(), "Escribe un nombre de anime", Toast.LENGTH_SHORT).show();
-            return;
-        }
-
-        // Ocultar teclado
-        InputMethodManager imm = (InputMethodManager)
-                requireActivity().getSystemService(Context.INPUT_METHOD_SERVICE);
-        if (imm != null && requireActivity().getCurrentFocus() != null) {
-            imm.hideSoftInputFromWindow(
-                    requireActivity().getCurrentFocus().getWindowToken(), 0);
-        }
-
-        // Ocultar secciones normales, mostrar resultados
-        sectionRecent.setVisibility(View.GONE);
-        for (LinearLayout section : genreSections) {
-            if (section != null) section.setVisibility(View.GONE);
-        }
-        sectionContinueWatching.setVisibility(View.GONE);
-        // Ocultar botón "Ver más categorías" durante la búsqueda
-        if (btnLoadMoreGenres != null) btnLoadMoreGenres.setVisibility(View.GONE);
-        sectionSearchResults.setVisibility(View.VISIBLE);
-        tvSearchResultsTitle.setText("Resultados: \"" + query + "\"");
-
-        showLoading(true);
-
-        executor.execute(() -> {
-            try {
-                List<AnimeItem> items = JKAnimeScraper.searchAnime(query);
-                mainHandler.post(() -> {
-                    showLoading(false);
-                    listSearch.clear();
-                    listSearch.addAll(items);
-                    adapterSearch.notifyDataSetChanged();
-                    if (items.isEmpty()) {
-                        Toast.makeText(requireContext(), "Sin resultados para: " + query,
-                                Toast.LENGTH_SHORT).show();
-                    }
-                });
-            } catch (Exception e) {
-                mainHandler.post(() -> {
-                    showLoading(false);
-                    handleError(e);
-                });
-            }
-        });
-    }
-
-    private void closeSearch() {
-        // Limpiar búsqueda y volver a secciones normales
-        editTextSearch.setText("");
-        if (ibClearSearch != null) ibClearSearch.setVisibility(View.GONE);
-        sectionSearchResults.setVisibility(View.GONE);
-        listSearch.clear();
-        adapterSearch.notifyDataSetChanged();
-
-        // Restaurar botón "Ver más categorías" si correspondía
-        if (btnLoadMoreGenres != null && genresLoadedUpTo < GENRES.length)
-            btnLoadMoreGenres.setVisibility(View.VISIBLE);
-
-        // Restaurar secciones
-        if (!listContinue.isEmpty()) sectionContinueWatching.setVisibility(View.VISIBLE);
-        if (!listRecent.isEmpty()) sectionRecent.setVisibility(View.VISIBLE);
-        for (int i = 0; i < genreSections.length; i++) {
-            if (genreSections[i] != null && genreLists[i] != null && !genreLists[i].isEmpty()) {
-                genreSections[i].setVisibility(View.VISIBLE);
-            }
-        }
-
-        // Ocultar teclado
-        InputMethodManager imm = (InputMethodManager)
-                requireActivity().getSystemService(Context.INPUT_METHOD_SERVICE);
-        if (imm != null && requireActivity().getCurrentFocus() != null) {
-            imm.hideSoftInputFromWindow(
-                    requireActivity().getCurrentFocus().getWindowToken(), 0);
-        }
-    }
-
     // ==================== CLICK EN ANIME ====================
 
     @Override
@@ -749,6 +786,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
             // Es un anime completo → abrir AnimeDetailActivity (muestra temporadas y episodios)
             Intent intent = new Intent(requireContext(), AnimeDetailActivity.class);
             intent.putExtra("detailUrl", item.getDetailUrl());
+            intent.putExtra("animeItem", item);  // Pasar el item completo con seasonUrls
             startActivity(intent);
         } else {
             // Es un episodio → guardar en historial y abrir EpisodeDetailActivity

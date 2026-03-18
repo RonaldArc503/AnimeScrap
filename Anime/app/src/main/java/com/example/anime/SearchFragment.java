@@ -25,6 +25,7 @@ import com.example.anime.adapters.AnimeAdapter;
 import com.example.anime.adapters.SearchListAdapter;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.network.JKAnimeScraper;
+import com.example.anime.network.LatinoYTScraper;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -124,7 +125,37 @@ public class SearchFragment extends Fragment implements AnimeAdapter.OnAnimeClic
 
         executor.execute(() -> {
             try {
-                List<AnimeItem> results = JKAnimeScraper.searchAnime(q);
+                List<AnimeItem> results = new ArrayList<>();
+                
+                // Intentar primero en latinoyt.com (TODOS los resultados - todas las temporadas)
+                try {
+                    List<AnimeItem> latinoResults = com.example.anime.network.LatinoYTScraper.searchAnimeAllResults(q);
+                    if (!latinoResults.isEmpty()) {
+                        for (AnimeItem item : latinoResults) {
+                            item.setDublado(true);
+                            item.setFuente("latinoyt");
+                        }
+                        results.addAll(latinoResults);
+                        android.util.Log.d("SearchFragment", "Found " + latinoResults.size() + " latinoyt results");
+                    }
+                } catch (Exception e) {
+                    android.util.Log.w("SearchFragment", "LatinoYT search failed: " + e.getMessage());
+                }
+                
+                // Buscar en jkanime también (no solo como fallback) — estos también se muestran
+                try {
+                    List<AnimeItem> jkanimeResults = JKAnimeScraper.searchAnime(q);
+                    if (!jkanimeResults.isEmpty()) {
+                        for (AnimeItem item : jkanimeResults) {
+                            item.setDublado(false);
+                            item.setFuente("jkanime");
+                        }
+                        results.addAll(jkanimeResults);
+                        android.util.Log.d("SearchFragment", "Found " + jkanimeResults.size() + " jkanime results");
+                    }
+                } catch (Exception e) {
+                    android.util.Log.w("SearchFragment", "JKAnime search failed: " + e.getMessage());
+                }
                 mainHandler.post(() -> {
                     if (!isAdded()) return;
                     progress.setVisibility(View.GONE);
@@ -152,6 +183,7 @@ public class SearchFragment extends Fragment implements AnimeAdapter.OnAnimeClic
     public void onAnimeClick(AnimeItem item) {
         Intent i = new Intent(requireContext(), AnimeDetailActivity.class);
         i.putExtra("detailUrl", item.getDetailUrl());
+        i.putExtra("animeItem", item);  // Pasar el item completo con seasonUrls
         i.putExtra("isAnime", true);
         startActivity(i);
     }

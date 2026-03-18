@@ -142,8 +142,8 @@ public class ScheduleWebRenderer {
         value = value.replaceAll("\\\\u003C", "<");
         value = value.replaceAll("\\\\u003E", ">");
         value = value.replaceAll("\\\\u0026", "&");
-        value = value.replaceAll("\\\\/", "/");
-        value = value.replaceAll("\\\\\\\\", "\\");
+        value = value.replace("\\/", "/");  // FIX: use replace() instead of replaceAll() to avoid regex issues
+        value = value.replace("\\\\", "\\");  // FIX: use replace() instead of replaceAll() for backslash
         return value;
     }
 

@@ -190,6 +190,7 @@ public class CalendarFragment extends Fragment implements AnimeAdapter.OnAnimeCl
         // Abrir detalle del anime (temporadas/episodios), no detalle de episodio
         Intent intent = new Intent(requireContext(), AnimeDetailActivity.class);
         intent.putExtra("detailUrl", item.getDetailUrl());
+        intent.putExtra("animeItem", item);  // Pasar el item completo con seasonUrls
         startActivity(intent);
     }
 

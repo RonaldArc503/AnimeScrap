@@ -22,6 +22,7 @@ import com.example.anime.adapters.AnimeAdapter;
 import com.example.anime.adapters.SearchListAdapter;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.network.JKAnimeScraper;
+import com.example.anime.network.LatinoYTScraper;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -113,7 +114,38 @@ public class SearchActivity extends AppCompatActivity implements AnimeAdapter.On
 
         executor.execute(() -> {
             try {
-                List<AnimeItem> results = JKAnimeScraper.searchAnime(q);
+                List<AnimeItem> results = new ArrayList<>();
+                
+                // Intentar primero en latinoyt.com (TODOS los resultados - todas las temporadas)
+                try {
+                    List<AnimeItem> latinoResults = LatinoYTScraper.searchAnimeAllResults(q);
+                    if (!latinoResults.isEmpty()) {
+                        for (AnimeItem item : latinoResults) {
+                            item.setDublado(true);
+                            item.setFuente("latinoyt");
+                        }
+                        results.addAll(latinoResults);
+                        android.util.Log.d("SearchActivity", "Found " + latinoResults.size() + " latinoyt results");
+                    }
+                } catch (Exception e) {
+                    android.util.Log.w("SearchActivity", "Error searching latinoyt: " + e.getMessage());
+                }
+                
+                // Buscar en jkanime también (no solo como fallback) — estos también se muestran
+                try {
+                    List<AnimeItem> jkanimeResults = JKAnimeScraper.searchAnime(q);
+                    if (!jkanimeResults.isEmpty()) {
+                        for (AnimeItem item : jkanimeResults) {
+                            item.setDublado(false);
+                            item.setFuente("jkanime");
+                        }
+                        results.addAll(jkanimeResults);
+                        android.util.Log.d("SearchActivity", "Found " + jkanimeResults.size() + " jkanime results");
+                    }
+                } catch (Exception e) {
+                    android.util.Log.w("SearchActivity", "Error searching jkanime: " + e.getMessage());
+                }
+                
                 mainHandler.post(() -> {
                     progress.setVisibility(View.GONE);
                     if (results.isEmpty()) {
@@ -138,6 +170,7 @@ public class SearchActivity extends AppCompatActivity implements AnimeAdapter.On
     public void onAnimeClick(AnimeItem item) {
         Intent i = new Intent(this, AnimeDetailActivity.class);
         i.putExtra("detailUrl", item.getDetailUrl());
+        i.putExtra("animeItem", item);  // Pasar el item completo con seasonUrls
         i.putExtra("isAnime", true);
         startActivity(i);
     }

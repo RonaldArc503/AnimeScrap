@@ -42,61 +42,6 @@
                     android:orientation="vertical"
                     android:paddingBottom="80dp">
 
-                    <!-- BUSCADOR -->
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="horizontal"
-                        android:paddingStart="16dp"
-                        android:paddingEnd="16dp"
-                        android:paddingTop="8dp"
-                        android:paddingBottom="16dp"
-                        android:gravity="center_vertical">
-
-                        <EditText
-                            android:id="@+id/editTextSearch"
-                            android:layout_width="0dp"
-                            android:layout_height="48dp"
-                            android:layout_weight="1"
-                            android:hint="@string/search_hint"
-                            android:inputType="text"
-                            android:textColor="@color/white"
-                            android:textColorHint="@color/text_secondary"
-                            android:background="@drawable/edit_text_bg"
-                            android:paddingStart="16dp"
-                            android:paddingEnd="16dp"
-                            android:textSize="14sp"
-                            android:imeOptions="actionSearch"
-                            android:maxLines="1"
-                            android:singleLine="true"
-                            tools:ignore="Autofill" />
-
-                        <!-- Botón X para borrar lo escrito (visible sólo con texto) -->
-                        <ImageButton
-                            android:id="@+id/ibClearSearch"
-                            android:layout_width="36dp"
-                            android:layout_height="36dp"
-                            android:layout_marginStart="4dp"
-                            android:src="@android:drawable/ic_menu_close_clear_cancel"
-                            android:background="?attr/selectableItemBackgroundBorderless"
-                            android:visibility="gone"
-                            android:tint="@color/text_secondary"
-                            android:contentDescription="Borrar búsqueda" />
-
-                        <com.google.android.material.button.MaterialButton
-                            android:id="@+id/btnSearch"
-                            android:layout_width="48dp"
-                            android:layout_height="48dp"
-                            android:layout_marginStart="8dp"
-                            android:padding="0dp"
-                            app:cornerRadius="12dp"
-                            app:icon="@android:drawable/ic_menu_search"
-                            app:iconSize="22dp"
-                            app:iconGravity="textStart"
-                            android:text="" />
-
-                    </LinearLayout>
-
                     <!-- ProgressBar global -->
                     <ProgressBar
                         android:id="@+id/progressBar"
@@ -262,20 +207,12 @@
 
                     </LinearLayout>
 
-                    <!-- CONTENEDOR DINAMICO DE GENEROS -->
+                    <!-- ANIMES DOBLADOS (LATINO) -->
                     <LinearLayout
-                        android:id="@+id/genreContainer"
+                        android:id="@+id/sectionDublados"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:orientation="vertical" />
-
-                    <!-- RESULTADOS DE BUSQUEDA -->
-                    <LinearLayout
-                        android:id="@+id/sectionSearchResults"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="vertical"
-                        android:visibility="gone">
+                        android:orientation="vertical">
 
                         <LinearLayout
                             android:layout_width="match_parent"
@@ -283,51 +220,116 @@
                             android:orientation="horizontal"
                             android:paddingStart="16dp"
                             android:paddingEnd="16dp"
-                            android:paddingTop="8dp"
+                            android:paddingTop="14dp"
                             android:paddingBottom="10dp"
                             android:gravity="center_vertical">
 
                             <View
                                 android:layout_width="4dp"
                                 android:layout_height="20dp"
-                                android:background="@color/warning"
+                                android:background="@color/pink_accent"
                                 android:layout_marginEnd="10dp" />
 
                             <TextView
-                                android:id="@+id/tvSearchResultsTitle"
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
                                 android:layout_weight="1"
-                                android:text="Resultados"
+                                android:text="Doblajes Populares"
                                 android:textColor="@color/white"
                                 android:textSize="16sp"
                                 android:textStyle="bold" />
 
+                        </LinearLayout>
+
+                        <include
+                            android:id="@+id/shimmerDublados"
+                            layout="@layout/shimmer_row" />
+
+                        <androidx.recyclerview.widget.RecyclerView
+                            android:id="@+id/rvDublados"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:paddingStart="12dp"
+                            android:paddingEnd="12dp"
+                            android:clipToPadding="false"
+                            android:orientation="horizontal"
+                            app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager" />
+
+                        <View
+                            android:layout_width="match_parent"
+                            android:layout_height="1dp"
+                            android:background="@color/divider"
+                            android:layout_marginStart="16dp"
+                            android:layout_marginEnd="16dp"
+                            android:layout_marginTop="12dp" />
+
+                    </LinearLayout>
+
+                    <!-- LISTA GENERAL DOBLADOS -->
+                    <LinearLayout
+                        android:id="@+id/sectionDubladosGeneral"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal"
+                            android:paddingStart="16dp"
+                            android:paddingEnd="16dp"
+                            android:paddingTop="14dp"
+                            android:paddingBottom="10dp"
+                            android:gravity="center_vertical">
+
+                            <View
+                                android:layout_width="4dp"
+                                android:layout_height="20dp"
+                                android:background="@color/purple_primary"
+                                android:layout_marginEnd="10dp" />
+
                             <TextView
-                                android:id="@+id/tvCloseSearch"
-                                android:layout_width="wrap_content"
+                                android:layout_width="0dp"
                                 android:layout_height="wrap_content"
-                                android:text="X Cerrar"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="12sp"
-                                android:paddingStart="8dp"
-                                android:paddingEnd="8dp"
-                                android:paddingTop="4dp"
-                                android:paddingBottom="4dp"
-                                android:background="?attr/selectableItemBackgroundBorderless" />
+                                android:layout_weight="1"
+                                android:text="Doblados Latino"
+                                android:textColor="@color/white"
+                                android:textSize="16sp"
+                                android:textStyle="bold" />
 
                         </LinearLayout>
 
+                        <include
+                            android:id="@+id/shimmerDubladosGeneral"
+                            layout="@layout/shimmer_row" />
+
                         <androidx.recyclerview.widget.RecyclerView
-                            android:id="@+id/rvSearchResults"
+                            android:id="@+id/rvDubladosGeneral"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:paddingStart="8dp"
-                            android:paddingEnd="8dp"
+                            android:paddingStart="12dp"
+                            android:paddingEnd="12dp"
                             android:clipToPadding="false"
-                            android:nestedScrollingEnabled="false" />
+                            android:orientation="horizontal"
+                            app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager" />
+
+                        <View
+                            android:layout_width="match_parent"
+                            android:layout_height="1dp"
+                            android:background="@color/divider"
+                            android:layout_marginStart="16dp"
+                            android:layout_marginEnd="16dp"
+                            android:layout_marginTop="12dp" />
 
                     </LinearLayout>
+
+                    <!-- CONTENEDOR DINAMICO DE GENEROS -->
+                    <LinearLayout
+                        android:id="@+id/genreContainer"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical" />
+
 
                 </LinearLayout>
 

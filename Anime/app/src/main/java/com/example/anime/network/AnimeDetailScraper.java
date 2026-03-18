@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.util.Log;
 
 import com.example.anime.models.AnimeDetail;
+import com.example.anime.models.AnimeItem;
 import com.example.anime.models.Episode;
 import com.example.anime.models.Season;
 
@@ -14,7 +15,10 @@ import org.jsoup.nodes.Element;
 import org.jsoup.select.Elements;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 public class AnimeDetailScraper {
     private static final String TAG = "AnimeDetailScraper";
@@ -35,8 +39,9 @@ public class AnimeDetailScraper {
     public static void fetch(Activity activity, String detailUrl, int timeoutMs, DetailCallback callback) {
         new Thread(() -> {
             try {
-                Log.d(TAG, "Fetching detail URL: " + detailUrl);
-                Connection.Response resp = Jsoup.connect(detailUrl)
+                String normalizedUrl = normalizeDetailUrl(detailUrl);
+                Log.d(TAG, "Fetching detail URL: " + normalizedUrl + " (from: " + detailUrl + ")");
+                Connection.Response resp = Jsoup.connect(normalizedUrl)
                         .userAgent(USER_AGENT)
                         .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
                         .header("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
@@ -53,23 +58,27 @@ public class AnimeDetailScraper {
 
                 Document doc = resp.parse();
                 Log.d(TAG, "HTML length (initial): " + (doc.html() != null ? doc.html().length() : 0));
-                AnimeDetail detail = parseDetailDoc(doc, detailUrl);
+                AnimeDetail detail = parseDetailDoc(doc, normalizedUrl);
 
                 if (detail.getSeasons() == null || detail.getSeasons().isEmpty() ||
                         detail.getSeasons().get(0).getEpisodes().isEmpty()) {
                     // fallback to WebView render
-                    ScheduleWebRenderer.renderRaw(activity, detailUrl, timeoutMs, new ScheduleWebRenderer.RawCallback() {
+                    ScheduleWebRenderer.renderRaw(activity, normalizedUrl, timeoutMs, new ScheduleWebRenderer.RawCallback() {
                         @Override
                         public void onHtml(String rawHtml) {
                             try {
                                 Document d2 = Jsoup.parse(rawHtml);
-                                d2.setBaseUri(detailUrl);
+                                d2.setBaseUri(normalizedUrl);
                                 Log.d(TAG, "HTML length (rendered): " + (d2.html() != null ? d2.html().length() : 0));
-                                AnimeDetail dd = parseDetailDoc(d2, detailUrl);
+                                AnimeDetail dd = parseDetailDoc(d2, normalizedUrl);
                                 if (dd.getSeasons() == null || dd.getSeasons().isEmpty() ||
                                         dd.getSeasons().get(0).getEpisodes().isEmpty()) {
                                     callback.onError(new Exception("No episodes found after render"));
                                 } else {
+                                    // Detectar temporadas adicionales si es LatinoYT
+                                    if (normalizedUrl.contains("latinoyt.com")) {
+                                        detectLatinoYTSeasons(dd, normalizedUrl);
+                                    }
                                     callback.onResult(dd);
                                 }
                             } catch (Exception e) {
@@ -83,6 +92,10 @@ public class AnimeDetailScraper {
                         }
                     });
                 } else {
+                    // Detectar temporadas adicionales si es LatinoYT
+                    if (normalizedUrl.contains("latinoyt.com")) {
+                        detectLatinoYTSeasons(detail, normalizedUrl);
+                    }
                     callback.onResult(detail);
                 }
 
@@ -148,59 +161,62 @@ public class AnimeDetailScraper {
         else Log.w(TAG, "No synopsis found for " + sourceUrl);
 
         // ── AUDIO LATINO ─────────────────────────────────────────────────────
-        // jkanime muestra "Idiomas: Japonés , Español Latino" en el detalle
-        String rawHtmlFull = doc.html();
-        boolean latino = false;
-        // Estrategia 1: buscar "Idiomas" seguido de "Latino" en el HTML crudo
-        if (rawHtmlFull != null) {
-            java.util.regex.Matcher mLat = java.util.regex.Pattern
-                    .compile("Idiomas[^<]{0,200}(Latino|Español\\s*Latino)",
-                            java.util.regex.Pattern.CASE_INSENSITIVE)
-                    .matcher(rawHtmlFull);
-            if (mLat.find()) latino = true;
-        }
-        // Estrategia 2: buscar "LATINO" en el título de la página
-        if (!latino) {
-            Element titleTag = doc.selectFirst("title");
-            if (titleTag != null && titleTag.text().toUpperCase().contains("LATINO")) {
-                latino = true;
-            }
-        }
-        // Estrategia 3: buscar selectores de idioma "Espanol latino"
-        if (!latino && rawHtmlFull != null) {
-            if (rawHtmlFull.toLowerCase().contains("espanol latino")
-                    || rawHtmlFull.toLowerCase().contains("español latino")) {
-                latino = true;
-            }
-        }
+        // IMPORTANTE: Solo LatinoYT tiene DOBLAJE real (Doblado)
+        // JKAnime y otros servidores tienen SUBTÍTULOS (Subtitulado)
+        // No confiar en etiquetas HTML de JKAnime que dicen "Español Latino" - eso es incorrecto
+        boolean latino = sourceUrl != null && sourceUrl.toLowerCase().contains("latinoyt.com");
         detail.setHasLatino(latino);
-        Log.d(TAG, "Latino audio detected: " + latino + " for " + sourceUrl);
+        Log.d(TAG, "Latino audio detected: " + latino + " for " + sourceUrl + " (only LatinoYT has dubbed content)");
 
         // ── EPISODIOS ────────────────────────────────────────────────────────
-        // jkanime pagina episodios vía AJAX (16 por página).
-        // Estrategia: extraer el slug y el número máximo de episodio,
-        // luego generar TODAS las URLs programáticamente.
         List<Season> seasons = new ArrayList<>();
         String slug = extractSlugFromUrl(sourceUrl);
-        int maxEp = findMaxEpisodeNumber(doc, slug);
+        String baseDomain = extractBaseDomain(sourceUrl);
 
-        Log.d(TAG, "Slug: '" + slug + "', Max episode detected: " + maxEp);
-
-        if (maxEp > 0 && slug != null && !slug.isEmpty()) {
-            Season season = new Season("Temporada 1");
-            for (int i = 1; i <= maxEp; i++) {
-                Episode e = new Episode();
-                e.setTitle("Episodio " + i);
-                e.setEpisodeNumber(String.valueOf(i));
-                e.setDetailUrl("https://jkanime.net/" + slug + "/" + i + "/");
-                e.setEpisodeNumberInt(i);
-                season.getEpisodes().add(e);
+        int totalEpisodes = 0;
+        if (baseDomain.contains("latinoyt.com")) {
+            // En LatinoYT algunos títulos muestran "Episodios: N" pero no todos están publicados.
+            // Priorizar enlaces reales detectados en HTML para evitar URLs 404.
+            List<Episode> latinoEpisodes = extractLatinoYTEpisodes(doc, slug);
+            if (!latinoEpisodes.isEmpty()) {
+                Season season = new Season("Temporada 1");
+                season.getEpisodes().addAll(latinoEpisodes);
+                seasons.add(season);
+                totalEpisodes = latinoEpisodes.size();
+                Log.d(TAG, "LatinoYT episodios reales detectados: " + totalEpisodes);
             }
-            seasons.add(season);
         }
 
-        Log.d(TAG, "Total episodes generated: " + maxEp + " for " + sourceUrl);
-        if (maxEp <= 0) Log.e(TAG, "No episodes detected for " + sourceUrl);
+        if (seasons.isEmpty()) {
+            // Fallback para JKAnime y para casos donde no se pudo detectar lista real.
+            int maxEp = findMaxEpisodeNumber(doc, slug);
+            Log.d(TAG, "Slug: '" + slug + "', Max episode detected: " + maxEp);
+
+            if (maxEp > 0 && slug != null && !slug.isEmpty()) {
+                Season season = new Season("Temporada 1");
+                for (int i = 1; i <= maxEp; i++) {
+                    Episode e = new Episode();
+                    e.setTitle("Episodio " + i);
+                    e.setEpisodeNumber(String.valueOf(i));
+
+                    String episodeUrl;
+                    if (baseDomain.contains("latinoyt.com")) {
+                        episodeUrl = "https://latinoyt.com/anime/" + slug + "-capitulo-" + i + "/";
+                    } else {
+                        episodeUrl = "https://jkanime.net/" + slug + "/" + i + "/";
+                    }
+
+                    e.setDetailUrl(episodeUrl);
+                    e.setEpisodeNumberInt(i);
+                    season.getEpisodes().add(e);
+                }
+                seasons.add(season);
+                totalEpisodes = maxEp;
+            }
+        }
+
+        Log.d(TAG, "Total episodes generated: " + totalEpisodes + " for " + sourceUrl);
+        if (totalEpisodes <= 0) Log.e(TAG, "No episodes detected for " + sourceUrl);
 
         detail.setSeasons(seasons);
         return detail;
@@ -211,13 +227,37 @@ public class AnimeDetailScraper {
     /** Extrae el slug del anime desde una URL (ej: "https://jkanime.net/one-piece/" → "one-piece") */
     private static String extractSlugFromUrl(String url) {
         if (url == null) return null;
-        String path = url.replaceAll("https?://jkanime\\.net/?", "");
+        
+        // Maneja ambos: jkanime.net y latinoyt.com
+        String path = url;
+        if (path.contains("jkanime.net")) {
+            path = path.replaceAll("https?://jkanime\\.net/?", "");
+        } else if (path.contains("latinoyt.com")) {
+            path = path.replaceAll("https?://latinoyt\\.com/anime/?", "");
+        } else {
+            // Fallback: extrae el primer segmento después del dominio
+            path = path.replaceAll("https?://[^/]+/?", "");
+        }
+        
         if (path.isEmpty()) return null;
         String[] parts = path.split("/");
         if (parts.length > 0 && !parts[0].isEmpty()) {
             return parts[0];
         }
         return null;
+    }
+
+    /** Extrae el dominio base de una URL */
+    private static String extractBaseDomain(String url) {
+        if (url == null) return "";
+        if (url.contains("jkanime.net")) return "jkanime.net";
+        if (url.contains("latinoyt.com")) return "latinoyt.com";
+        // Extrae dominio genérico
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("https?://([^/]+)")
+                .matcher(url);
+        if (m.find()) return m.group(1);
+        return "";
     }
 
     /**
@@ -228,6 +268,21 @@ public class AnimeDetailScraper {
         int max = 0;
         // Usar HTML crudo para capturar contenido en <option>, data-attrs, scripts, etc.
         String rawHtml = doc.html();
+
+        // ── Estrategia 0 (LatinoYT): URLs tipo /anime/slug-capitulo-123/ ──
+        if (slug != null && !slug.isEmpty()) {
+            java.util.regex.Pattern p0 = java.util.regex.Pattern.compile(
+                    "/anime/" + java.util.regex.Pattern.quote(slug) + "-capitulo-(\\d+)/",
+                    java.util.regex.Pattern.CASE_INSENSITIVE);
+            java.util.regex.Matcher m0 = p0.matcher(rawHtml);
+            while (m0.find()) {
+                try {
+                    int n = Integer.parseInt(m0.group(1));
+                    if (n > max && n < 10000) max = n;
+                } catch (Exception ignored) {}
+            }
+            Log.d(TAG, "findMaxEp strategy 0 (latinoyt slug-capitulo-N): " + max);
+        }
 
         // ── Estrategia 1: buscar URLs /{slug}/{número}/ en TODO el HTML ──
         if (slug != null && !slug.isEmpty()) {
@@ -301,11 +356,197 @@ public class AnimeDetailScraper {
             Log.d(TAG, "findMaxEp strategy 5 (Ep X-Y in body text): " + max);
         }
 
+        // ── Estrategia 6: buscar URLs tipo /capitulo-N/ en HTML crudo ──
+        if (max == 0) {
+            java.util.regex.Matcher m6 = java.util.regex.Pattern
+                    .compile("/capitulo-(\\d+)/", java.util.regex.Pattern.CASE_INSENSITIVE)
+                    .matcher(rawHtml);
+            while (m6.find()) {
+                try {
+                    int n = Integer.parseInt(m6.group(1));
+                    if (n > max && n < 10000) max = n;
+                } catch (Exception ignored) {}
+            }
+            if (max > 0) {
+                Log.d(TAG, "findMaxEp strategy 6 (capitulo-N URLs): " + max);
+            }
+        }
+
+        // ── Estrategia 7: buscar palabras clave "capitulo", "episode", "ep" seguidas de número ──
+        if (max == 0) {
+            java.util.regex.Matcher m7 = java.util.regex.Pattern
+                    .compile("(?:capitulo|chapter|episode|ep[\\s\\.]?)\\s*[:#\\-]?\\s*(\\d{1,4})", 
+                             java.util.regex.Pattern.CASE_INSENSITIVE)
+                    .matcher(rawHtml);
+            while (m7.find()) {
+                try {
+                    int n = Integer.parseInt(m7.group(1));
+                    if (n > 0 && n < 10000 && n > max) max = n;
+                } catch (Exception ignored) {}
+            }
+            if (max > 0) {
+                Log.d(TAG, "findMaxEp strategy 7 (keyword patterns): " + max);
+            }
+        }
+
+        // ── Estrategia 8: buscar en opciones de select/dropdown ──
+        if (max == 0) {
+            Elements options = doc.select("option, li[data-ep], div[data-episode]");
+            for (Element opt : options) {
+                String text = opt.text() + " " + opt.attr("value") + " " + opt.attr("data-ep") + " " + opt.attr("data-episode");
+                java.util.regex.Matcher m8 = java.util.regex.Pattern
+                        .compile("(\\d{1,4})")
+                        .matcher(text);
+                while (m8.find()) {
+                    try {
+                        int n = Integer.parseInt(m8.group(1));
+                        if (n > 0 && n < 10000 && n > max) max = n;
+                    } catch (Exception ignored) {}
+                }
+            }
+            if (max > 0) {
+                Log.d(TAG, "findMaxEp strategy 8 (select/dropdown options): " + max);
+            }
+        }
+
+        // ── Estrategia 9: Si aún no encontramos nada pero el HTML es largo, asumir que existe el anime ──
+        if (max == 0 && rawHtml.length() > 50000) {
+            // La página cargó contenido significativo, probablemente tiene al menos 1 episodio
+            // Isso es un fallback para animes que existen pero no tenemos forma de detectar ep count
+            max = 1;
+            Log.d(TAG, "findMaxEp strategy 9 (fallback - page loaded with content): " + max);
+        }
+
         return max;
+    }
+
+    private static List<Episode> extractLatinoYTEpisodes(Document doc, String slug) {
+        List<Episode> episodes = new ArrayList<>();
+        if (doc == null || slug == null || slug.isEmpty()) return episodes;
+
+        Map<Integer, String> byEpisode = new LinkedHashMap<>();
+
+        java.util.regex.Pattern episodePattern = java.util.regex.Pattern.compile(
+                "https?://[^\\s\"']+/anime/" + java.util.regex.Pattern.quote(slug) +
+                        "-(?:capitulo|episodio)-(\\d+)/?",
+                java.util.regex.Pattern.CASE_INSENSITIVE);
+
+        for (Element a : doc.select("a[href*='/anime/']")) {
+            String href = a.absUrl("href");
+            if (href == null || href.isEmpty()) continue;
+            String clean = href.split("[#?]", 2)[0];
+            if (!clean.endsWith("/")) clean += "/";
+
+            java.util.regex.Matcher m = episodePattern.matcher(clean);
+            if (m.find()) {
+                try {
+                    int ep = Integer.parseInt(m.group(1));
+                    if (ep > 0 && ep < 10000 && !byEpisode.containsKey(ep)) {
+                        byEpisode.put(ep, clean);
+                    }
+                } catch (Exception ignored) { }
+            }
+        }
+
+        String rawHtml = doc.html();
+        java.util.regex.Pattern rawPattern = java.util.regex.Pattern.compile(
+                "(?:https?://[^\\s\"']+)?/anime/" + java.util.regex.Pattern.quote(slug) +
+                        "-(?:capitulo|episodio)-(\\d+)/?",
+                java.util.regex.Pattern.CASE_INSENSITIVE);
+        java.util.regex.Matcher rawMatcher = rawPattern.matcher(rawHtml);
+        while (rawMatcher.find()) {
+            try {
+                int ep = Integer.parseInt(rawMatcher.group(1));
+                if (ep <= 0 || ep >= 10000 || byEpisode.containsKey(ep)) continue;
+                String match = rawMatcher.group();
+                String fullUrl = match.startsWith("http") ? match : ("https://latinoyt.com" + match);
+                fullUrl = fullUrl.split("[#?]", 2)[0];
+                if (!fullUrl.endsWith("/")) fullUrl += "/";
+                byEpisode.put(ep, fullUrl);
+            } catch (Exception ignored) { }
+        }
+
+        if (byEpisode.isEmpty()) return episodes;
+
+        List<Integer> ordered = new ArrayList<>(byEpisode.keySet());
+        Collections.sort(ordered);
+        for (Integer ep : ordered) {
+            Episode e = new Episode();
+            e.setEpisodeNumber(String.valueOf(ep));
+            e.setEpisodeNumberInt(ep);
+            e.setTitle("Episodio " + ep);
+            e.setDetailUrl(byEpisode.get(ep));
+            episodes.add(e);
+        }
+        return episodes;
     }
 
     private static String cleanText(String t) {
         if (t == null) return "";
         return t.replaceAll("\\s+", " ").trim();
+    }
+
+    private static String normalizeDetailUrl(String url) {
+        if (url == null) return "";
+        String normalized = url.trim();
+        if (!normalized.endsWith("/")) normalized += "/";
+
+        // LatinoYT episodio -> detalle anime
+        if (normalized.contains("latinoyt.com/anime/")) {
+            java.util.regex.Matcher m = java.util.regex.Pattern
+                    .compile("(https?://[^/]+/anime/)([^/]+)/?", java.util.regex.Pattern.CASE_INSENSITIVE)
+                    .matcher(normalized);
+            if (m.find()) {
+                String slug = m.group(2)
+                        .replaceAll("-capitulo-[0-9]+$", "")
+                        .replaceAll("-episodio-[0-9]+$", "");
+                return m.group(1) + slug + "/";
+            }
+        }
+
+        // JKAnime episodio -> detalle anime
+        try {
+            String trimmed = normalized.endsWith("/") ? normalized.substring(0, normalized.length() - 1) : normalized;
+            int lastSlash = trimmed.lastIndexOf('/');
+            if (lastSlash > 0) {
+                String tail = trimmed.substring(lastSlash + 1);
+                if (tail.matches("\\d+")) {
+                    return trimmed.substring(0, lastSlash + 1);
+                }
+            }
+        } catch (Exception ignored) { }
+
+        return normalized;
+    }
+
+    /**
+     * Detecta todas las temporadas disponibles de un anime en LatinoYT.
+     * Se ejecuta después de parseDetailDoc para llenar el campo seasonUrls.
+     */
+    private static void detectLatinoYTSeasons(AnimeDetail detail, String currentUrl) {
+        if (detail == null || detail.getTitle() == null) return;
+
+        try {
+            // Buscar el anime en LatinoYT para encontrar todas sus temporadas
+            List<AnimeItem> searchResults = LatinoYTScraper.searchAnimeAllResults(detail.getTitle());
+            
+            if (searchResults != null && !searchResults.isEmpty()) {
+                // El primer resultado agrupado por título debería ser el correcto
+                AnimeItem mainItem = searchResults.get(0);
+                
+                // Agregar las seasonUrls encontradas
+                if (mainItem.getSeasonUrls() != null) {
+                    for (String seasonUrl : mainItem.getSeasonUrls()) {
+                        // No agregar la URL actual (ya está siendo procesada)
+                        if (seasonUrl != null && !seasonUrl.isEmpty() && !seasonUrl.equals(currentUrl)) {
+                            detail.addSeasonUrl(seasonUrl);
+                            Log.d(TAG, "Added season URL from search: " + seasonUrl);
+                        }
+                    }
+                }
+            }
+        } catch (Exception e) {
+            Log.d(TAG, "Could not detect additional seasons: " + e.getMessage());
+        }
     }
 }

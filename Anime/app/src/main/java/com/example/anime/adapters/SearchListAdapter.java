@@ -57,6 +57,15 @@ public class SearchListAdapter extends RecyclerView.Adapter<SearchListAdapter.VH
         h.tvTitle.setText(item.getTitulo() != null ? item.getTitulo() : "Sin título");
         String ep = item.getEpisodio();
         h.tvEpisode.setText(ep != null && !ep.isEmpty() ? ep : "Anime");
+        
+        // Mostrar indicador: Doblado o Subtitulado
+        if (item.isDublado()) {
+            h.tvSubtitle.setText("🎬 Doblado (LatinoYT)");
+            h.tvSubtitle.setTextColor(ctx.getResources().getColor(R.color.purple_primary, null));
+        } else {
+            h.tvSubtitle.setText("📝 Subtitulado (JKAnime)");
+            h.tvSubtitle.setTextColor(ctx.getResources().getColor(R.color.pink_accent, null));
+        }
 
         if (item.getImagenUrl() != null && !item.getImagenUrl().isEmpty()) {
             Glide.with(h.ivThumbnail)
@@ -77,12 +86,13 @@ public class SearchListAdapter extends RecyclerView.Adapter<SearchListAdapter.VH
 
     static class VH extends RecyclerView.ViewHolder {
         ImageView ivThumbnail;
-        TextView tvTitle, tvEpisode;
+        TextView tvTitle, tvEpisode, tvSubtitle;
         VH(@NonNull View itemView) {
             super(itemView);
             ivThumbnail = itemView.findViewById(R.id.ivThumbnail);
             tvTitle     = itemView.findViewById(R.id.tvTitle);
             tvEpisode   = itemView.findViewById(R.id.tvEpisode);
+            tvSubtitle  = itemView.findViewById(R.id.tvSubtitle);
         }
     }
 }

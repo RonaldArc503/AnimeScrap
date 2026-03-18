@@ -10,6 +10,7 @@ public class AnimeDetail implements Serializable {
     private String description;
     private boolean hasLatino = false;
     private List<Season> seasons = new ArrayList<>();
+    private List<String> seasonUrls = new ArrayList<>();  // URLs de temporadas adicionales detectadas
 
     public AnimeDetail() {}
 
@@ -27,4 +28,8 @@ public class AnimeDetail implements Serializable {
 
     public List<Season> getSeasons() { return seasons; }
     public void setSeasons(List<Season> seasons) { this.seasons = seasons; }
+
+    public List<String> getSeasonUrls() { return seasonUrls; }
+    public void setSeasonUrls(List<String> seasonUrls) { this.seasonUrls = seasonUrls != null ? seasonUrls : new ArrayList<>(); }
+    public void addSeasonUrl(String url) { if (url != null && !url.isEmpty()) this.seasonUrls.add(url); }
 }

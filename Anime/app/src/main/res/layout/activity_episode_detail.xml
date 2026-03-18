@@ -105,20 +105,6 @@
 
         </LinearLayout>
 
-        <!-- Botón de expandir a pantalla completa -->
-        <ImageView
-            android:id="@+id/btnFullscreen"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:layout_gravity="end|bottom"
-            android:layout_margin="8dp"
-            android:padding="8dp"
-            android:src="@android:drawable/ic_menu_crop"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="Pantalla completa"
-            android:visibility="gone"
-            app:tint="@color/white" />
-
         <!-- Netflix-style "Siguiente episodio" overlay -->
         <LinearLayout
             android:id="@+id/layoutNextEpisodeOverlay"
@@ -304,6 +290,15 @@
                     android:textAllCaps="true"
                     android:letterSpacing="0.05"
                     android:layout_marginBottom="8dp" />
+
+                <!-- Spinner de servidores LATINO -->
+                <Spinner
+                    android:id="@+id/spinnerServers"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginBottom="8dp"
+                    android:background="@color/surface_dark"
+                    android:padding="12dp" />
 
                 <!-- ProgressBar de carga de servidores -->
                 <ProgressBar

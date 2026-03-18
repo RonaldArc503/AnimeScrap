@@ -30,13 +30,34 @@
         android:paddingStart="12dp"
         android:paddingEnd="8dp" />
 
-    <!-- Play icon / Watched check -->
-    <ImageView
-        android:id="@+id/ivEpAction"
-        android:layout_width="20dp"
-        android:layout_height="20dp"
-        android:src="@drawable/ic_play_arrow_small"
-        android:contentDescription="Play"
-        android:layout_marginEnd="4dp" />
+    <!-- Star icon or progress indicator container -->
+    <FrameLayout
+        android:layout_width="32dp"
+        android:layout_height="32dp"
+        android:layout_marginEnd="4dp">
+
+        <!-- Watch icon (shown when watched or not started) -->
+        <ImageView
+            android:id="@+id/ivEpAction"
+            android:layout_width="20dp"
+            android:layout_height="20dp"
+            android:src="@drawable/ic_play_arrow_small"
+            android:contentDescription="Play"
+            android:layout_gravity="center" />
+
+        <!-- Circular progress (shown when in progress) -->
+        <ProgressBar
+            android:id="@+id/progressCircular"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:layout_gravity="center"
+            android:visibility="gone"
+            android:indeterminate="false"
+            android:max="100"
+            android:progress="0"
+            android:progressDrawable="@drawable/circular_progress"
+            style="@android:style/Widget.ProgressBar.Horizontal" />
+
+    </FrameLayout>
 
 </LinearLayout>

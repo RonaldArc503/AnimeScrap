@@ -44,6 +44,7 @@ public class AnimeAdapter extends RecyclerView.Adapter<AnimeAdapter.AnimeViewHol
     private final Context context;
     private final List<AnimeItem> animeList;
     private final OnAnimeClickListener listener;
+    private OnWatchedListener watchedListener;
 
     /**
      * Interface para manejar clicks en items de anime
@@ -52,10 +53,22 @@ public class AnimeAdapter extends RecyclerView.Adapter<AnimeAdapter.AnimeViewHol
         void onAnimeClick(AnimeItem item);
     }
 
+    /**
+     * Interface para manejar cuando un episodio se marca como visto
+     */
+    public interface OnWatchedListener {
+        void onWatched(AnimeItem item);
+    }
+
     public AnimeAdapter(Context context, List<AnimeItem> animeList, OnAnimeClickListener listener) {
         this.context = context;
         this.animeList = animeList;
         this.listener = listener;
+    }
+
+    /** Establecer el listener para cuando se marca como visto */
+    public void setOnWatchedListener(OnWatchedListener listener) {
+        this.watchedListener = listener;
     }
 
     @NonNull
@@ -75,9 +88,9 @@ public class AnimeAdapter extends RecyclerView.Adapter<AnimeAdapter.AnimeViewHol
         // Número de episodio
         holder.tvEpisode.setText(item.getEpisodio() != null ? item.getEpisodio() : "");
 
-        // Badge LAT
+        // Badge LAT - mostrar solo si es doblado (LatinoYT)
         if (holder.tvLatBadge != null) {
-            holder.tvLatBadge.setVisibility(item.isHasLatino() ? View.VISIBLE : View.GONE);
+            holder.tvLatBadge.setVisibility(item.isDublado() ? View.VISIBLE : View.GONE);
         }
 
         // Ícono del botón menú según estado de favorito
@@ -115,6 +128,7 @@ public class AnimeAdapter extends RecyclerView.Adapter<AnimeAdapter.AnimeViewHol
         // Solo mostrar "Ir al Anime" si el item es un episodio (no un anime completo)
         if (!item.isAnime()) {
             popup.getMenu().add(0, 1, 1, "🎬 Ir al Anime");
+            popup.getMenu().add(0, 2, 2, "✓ Marcar como visto");
         }
         popup.setOnMenuItemClickListener(menuItem -> {
             if (menuItem.getItemId() == 1) {
@@ -124,6 +138,21 @@ public class AnimeAdapter extends RecyclerView.Adapter<AnimeAdapter.AnimeViewHol
                 intent.putExtra("detailUrl", animeUrl);
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 context.startActivity(intent);
+            } else if (menuItem.getItemId() == 2) {
+                // Marcar como visto - quitar de "Continuar viendo"
+                try {
+                    Class<?> homeFragmentClass = Class.forName("com.example.anime.HomeFragment");
+                    java.lang.reflect.Method removeMethod = homeFragmentClass.getMethod("removeFromHistory", 
+                            Context.class, com.example.anime.models.AnimeItem.class);
+                    removeMethod.invoke(null, context, item);
+                    Toast.makeText(context, "Marcado como visto", Toast.LENGTH_SHORT).show();
+                    // Notificar al listener si existe
+                    if (watchedListener != null) {
+                        watchedListener.onWatched(item);
+                    }
+                } catch (Exception e) {
+                    Toast.makeText(context, "Error al marcar como visto", Toast.LENGTH_SHORT).show();
+                }
             } else {
                 if (FavoritesManager.isFavorite(context, item)) {
                     FavoritesManager.removeFavorite(context, item);
