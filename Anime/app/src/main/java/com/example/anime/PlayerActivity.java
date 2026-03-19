@@ -125,6 +125,9 @@ public class PlayerActivity extends AppCompatActivity {
             // LatinoYT
             "latinoyt.com",
 
+            // Adscore (necesario para LatinoYT)
+            "adsco.re", "c.adsco.re",
+
             // CDNs comunes
             "googleapis.com", "gstatic.com", "cloudflare.com",
             "cdn.jsdelivr.net", "unpkg.com",
@@ -200,7 +203,12 @@ public class PlayerActivity extends AppCompatActivity {
             "trymattresspro.com", "jnbhi.com",
             "aire25.es", "globalshopperu.com", "haciendavillasara.com",
             "sommerimquartier.de", "costaaraucania.cl",
-            "ldmusical.com.mx", "tonatiuh.es", "wordle.cl"
+            "ldmusical.com.mx", "tonatiuh.es", "wordle.cl",
+            "s8ey.com", "srvqck27.com",
+
+            // Bot detection services
+            "datadome.co", "datadome.net", "datadome.io",
+            "perimeterx.com", "challengecdn.io"
     ));
 
     private static boolean isAdDomain(String host) {
@@ -295,8 +303,8 @@ public class PlayerActivity extends AppCompatActivity {
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
 
         settings.setUserAgentString(
-                "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
-                        "(KHTML, like Gecko) Chrome/120.0.6099.230 Mobile Safari/537.36"
+                "Mozilla/5.0 (Linux; Android 14; Pixel 8 Pro) AppleWebKit/537.36 " +
+                        "(KHTML, like Gecko) Chrome/124.0.6367.179 Mobile Safari/537.36"
         );
 
         webView.setWebChromeClient(new WebChromeClient() {
@@ -349,7 +357,7 @@ public class PlayerActivity extends AppCompatActivity {
                                 "  window.noAds=true;window.isAdBlockEnabled=false;" +
                                 "  try{localStorage.setItem('plmsg',JSON.stringify({value:true,expiry:Date.now()+864e5}));}catch(e){}" +
                                 "  navigator.serviceWorker={controller:null,ready:Promise.resolve({active:null,controller:null}),register:function(){return Promise.reject()},getRegistrations:function(){return Promise.resolve([])}}" +
-                                "  var blockedDomains=['trymattresspro.com','jnbhi.com','aire25.es','globalshopperu.com','haciendavillasara.com','sommerimquartier.de','costaaraucania.cl','ldmusical.com.mx','tonatiuh.es','wordle.cl'];" +
+                                "  var blockedDomains=['trymattresspro.com','jnbhi.com','aire25.es','globalshopperu.com','haciendavillasara.com','sommerimquartier.de','costaaraucania.cl','ldmusical.com.mx','tonatiuh.es','wordle.cl','s8ey.com','srvqck27.com','xml-eu-v4.srvqck27.com','datadome.co','perimeterx.com'];" +
                                 "  var origFetch=window.fetch;" +
                                 "  window.fetch=function(url){" +
                                 "    if(typeof url==='string'){" +
@@ -376,6 +384,10 @@ public class PlayerActivity extends AppCompatActivity {
                                 // para no romper players que esperan un objeto de la ventana popup
                                 "  window.open=function(url,target,features){" +
                                 "    console.log('window.open bloqueado: '+(url||''));" +
+                                "    var isSuspicious=(url&&(url.includes('casino')||url.includes('bet')||url.includes('kasyno')||blockedDomains.some(d=>url.includes(d))));" +
+                                "    if(isSuspicious||!url){" +
+                                "      return {closed:true,close:function(){},focus:function(){},blur:function(){},location:{href:url||''}};" +
+                                "    }" +
                                 "    return {closed:false,close:function(){},focus:function(){},blur:function(){},location:{href:url||''}};" +
                                 "  };" +
                                 "  document.addEventListener('click',function(e){" +
@@ -387,9 +399,32 @@ public class PlayerActivity extends AppCompatActivity {
                                 "      }" +
                                 "    }" +
                                 "  },true);" +
+                                "  " +
+                                "  var origPostMessage=window.postMessage;" +
+                                "  window.postMessage=function(message,targetOrigin,transfer){" +
+                                "    try{" +
+                                "      if(targetOrigin==='https://f75s.com'||targetOrigin==='*'){" +
+                                "        return origPostMessage.call(this,message,'*',transfer);" +
+                                "      }" +
+                                "    }catch(e){}" +
+                                "    return origPostMessage.apply(this,arguments);" +
+                                "  };" +
+                                "  " +
                                 "  var s=document.createElement('style');" +
-                                "  s.innerHTML='html,body{overflow:auto!important;display:block!important;visibility:visible!important;}[style*=\"position: fixed\"],[style*=\"position: absolute\"],.swal2-container,.modal-backdrop,iframe[src*=\"ad\"],a[href*=\"casino\"],a[href*=\"betting\"]{display:none!important;}';" +
+                                "  s.innerHTML='html,body{overflow:auto!important;display:block!important;visibility:visible!important;height:auto!important;}[style*=\"position: fixed\"],[style*=\"position: absolute\"],.swal2-container,.modal-backdrop,iframe[src*=\"ad\"],a[href*=\"casino\"],a[href*=\"betting\"],div[id*=\"popup\"],div[id*=\"modal\"],div[id*=\"overlay\"]{display:none!important;}';" +
                                 "  document.head.appendChild(s);" +
+                                "  " +
+                                "  var origSetTimeout=window.setTimeout;" +
+                                "  window.setTimeout=function(fn,delay){" +
+                                "    if(typeof fn==='string' && (fn.includes('popup')||fn.includes('modal')||fn.includes('overlay'))){return;}"+
+                                "    return origSetTimeout.apply(this,arguments);" +
+                                "  };" +
+                                "  " +
+                                "  var origSetInterval=window.setInterval;" +
+                                "  window.setInterval=function(fn,delay){" +
+                                "    if(typeof fn==='string' && (fn.includes('popup')||fn.includes('modal')||fn.includes('overlay'))){return;}"+
+                                "    return origSetInterval.apply(this,arguments);" +
+                                "  };" +
                                 "})();", null);
             }
 
@@ -447,6 +482,117 @@ public class PlayerActivity extends AppCompatActivity {
                                 "  document.documentElement.style.overflow='auto';" +
                                 "})();", null);
 
+                // INYECTAR VIEWPORT META TAG
+                view.evaluateJavascript(
+                        "(function(){" +
+                                "  var viewport=document.querySelector('meta[name=\"viewport\"]');"+
+                                "  if(!viewport){viewport=document.createElement('meta');viewport.name='viewport';document.head.appendChild(viewport);}"+
+                                "  viewport.content='width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no,viewport-fit=cover';"+
+                                "})();", null);
+                
+                // SCROLL A (0,0) PARA ASEGURAR POSICIÓN CORRECTA
+                view.evaluateJavascript(
+                        "(function(){" +
+                                "  function scrollTop(){"+
+                                "    window.scrollX=0;window.scrollY=0;"+
+                                "    document.documentElement.scrollTop=0;document.documentElement.scrollLeft=0;"+
+                                "    document.body.scrollTop=0;document.body.scrollLeft=0;"+
+                                "    if(window.visualViewport){window.visualViewport.pageTop=0;window.visualViewport.pageLeft=0;}"+
+                                "  }"+
+                                "  scrollTop();"+
+                                "  setTimeout(scrollTop,50);"+
+                                "  setTimeout(scrollTop,100);"+
+                                "})();", null);
+                
+                // CSS INTELIGENTE para FileMoon fullscreen - NO DESTRUYE ESTRUCTURA
+                view.evaluateJavascript(
+                        "(function(){" +
+                                "  var style=document.createElement('style');"+
+                                "  style.innerHTML='"+
+                                // Viewport y layout base
+                                "    html{width:100%!important;height:100%!important;margin:0!important;padding:0!important;overflow:hidden!important;background:#000!important;}"+
+                                "    body{width:100%!important;height:100%!important;margin:0!important;padding:0!important;overflow:hidden!important;background:#000!important;position:relative!important;}"+
+                                // Remover scroll
+                                "    html,body{overflow:hidden!important;-webkit-overflow-scrolling:touch!important;}"+
+                                // Contenedores principales fullscreen
+                                "    #root,#app,#__next,#player,.player-container,.video-container,.embed-container{"+
+                                "      width:100%!important;height:100%!important;margin:0!important;padding:0!important;"+
+                                "      position:absolute!important;top:0!important;left:0!important;z-index:10!important;"+
+                                "      display:flex!important;align-items:center!important;justify-content:center!important;"+
+                                "    }"+
+                                // iframes y videos FULLSCREEN - SIN ESTRUCTURA MODIFICADA
+                                "    iframe{width:100%!important;height:100%!important;margin:0!important;padding:0!important;"+
+                                "           position:absolute!important;top:0!important;left:0!important;"+
+                                "           z-index:9999!important;max-width:100%!important;max-height:100%!important;border:none!important;}"+
+                                "    video{width:100%!important;height:100%!important;margin:0!important;padding:0!important;"+
+                                "          position:absolute!important;top:0!important;left:0!important;z-index:9998!important;"+
+                                "          max-width:100%!important;max-height:100%!important;}"+
+                                // Esconder elementos UI innecesarios SOLO
+                                "    header,footer,.header,.footer,.controls,.topbar,.navbar,nav,[id*=\"menu\"],[id*=\"nav\"]{"+
+                                "      display:none!important;visibility:hidden!important;position:absolute!important;left:-9999px!important;"+
+                                "    }"+
+                                "    .ad,.ads,.advertisement,[id*=\"ad-\"],[id*=\"popup\"],[id*=\"overlay\"],[id*=\"modal\"]{"+
+                                "      display:none!important;visibility:hidden!important;width:0!important;height:0!important;"+
+                                "    }"+
+                                "  ';"+
+                                "  var head=document.head || document.getElementsByTagName('head')[0];"+
+                                "  head.appendChild(style);"+
+                                // Preparar root container
+                                "  setTimeout(function(){"+
+                                "    var root=document.querySelector('#root') || document.querySelector('#app') || document.querySelector('#__next') || document.body;"+
+                                "    if(root){"+
+                                "      root.style.cssText='width:100%!important;height:100%!important;margin:0!important;padding:0!important;position:fixed!important;top:0!important;left:0!important;overflow:hidden!important;z-index:10;';"+
+                                "    }"+
+                                "    var iframes=document.querySelectorAll('iframe');"+
+                                "    for(var i=0;i<iframes.length;i++){"+
+                                "      iframes[i].style.cssText='width:100%!important;height:100%!important;position:fixed!important;top:0!important;left:0!important;margin:0!important;padding:0!important;z-index:9999!important;border:none!important;';"+
+                                "    }"+
+                                "  },100);"+
+                                "})();", null);
+                
+                // LIMPIEZA: Eliminar elementos que no sean video/iframe cada 200ms
+                view.evaluateJavascript(
+                        "(function(){"+
+                                "  function cleanupDOM(){"+
+                                "    try{"+
+                                "      var body=document.body;"+
+                                "      var kids=body.querySelectorAll('*');"+
+                                "      kids.forEach(function(el){"+
+                                "        var tag=el.tagName.toLowerCase();"+
+                                "        if(tag!=='iframe'&&tag!=='video'&&tag!=='script'&&tag!=='style'&&tag!=='canvas'){"+
+                                "          if(!el.querySelector('video')&&!el.querySelector('iframe')){"+
+                                "            if(el.classList&&(el.classList.contains('modal')||el.classList.contains('popup')||el.classList.contains('menu')||el.classList.contains('nav')||el.classList.contains('ad')||el.id.toLowerCase().includes('ad'))){"+
+                                "              el.style.display='none!important';"+
+                                "              el.style.visibility='hidden!important';"+
+                                "            }"+
+                                "          }"+
+                                "        }"+
+                                "      });"+
+                                "    }catch(e){}"+
+                                "  }"+
+                                "  setInterval(cleanupDOM,200);"+
+                                "  cleanupDOM();"+
+                                "})();", null);
+
+
+
+                
+                // ANTI-SCROLL: Prevenir scroll y mantener posición en (0,0)
+                view.evaluateJavascript(
+                        "(function(){" +
+                                "  function preventScroll(e){e.preventDefault();}"+
+                                "  function resetScroll(){"+
+                                "    window.scrollX=0;window.scrollY=0;"+
+                                "    document.documentElement.scrollTop=0;document.documentElement.scrollLeft=0;"+
+                                "    document.body.scrollTop=0;document.body.scrollLeft=0;"+
+                                "  }"+
+                                "  document.addEventListener('touchmove',preventScroll,{passive:false});"+
+                                "  document.addEventListener('scroll',function(e){resetScroll();},true);"+
+                                "  window.addEventListener('scroll',resetScroll);"+
+                                "  document.documentElement.style.overflowY='hidden';"+
+                                "  document.body.style.overflowY='hidden';"+
+                                "  setInterval(resetScroll,100);"+
+                                "})();", null);
                 view.evaluateJavascript(
                         "(function(){" +
                                 "  var blocked=['ddos-guard.io','antibot.net','fpjs.io','doubleclick.net'];" +
@@ -470,43 +616,148 @@ public class PlayerActivity extends AppCompatActivity {
                 view.evaluateJavascript(
                         "(function(){" +
                                 "  try{localStorage.setItem('plmsg',JSON.stringify({value:true,expiry:Date.now()+864e5}));}catch(e){}" +
-                                "  function killOverlays(){" +
-                                "    var overlays='div[style*=\"position: fixed\"],div[style*=\"position: absolute\"]," +
-                                "      .swal2-container,.swal2-backdrop,.swal-overlay,.swal-modal," +
-                                "      [class*=\"blockdiv\"],[class*=\"block_\"],[class*=\"modal-backdrop\"]," +
-                                "      [class*=\"modal-dialog\"],[id*=\"adzone\"],[id*=\"popup\"]," +
-                                "      [id*=\"overlay\"],[id*=\"modal\"],[id*=\"msg\"],[id*=\"message\"]," +
-                                "      [id*=\"announcement\"],[class*=\"countdown\"],[class*=\"timer\"]," +
-                                "      [class*=\"wait\"],[class*=\"advertisement\"],[class*=\"advert-\"]," +
-                                "      [class*=\"sponsor-\"],[class*=\"promo-\"],[class*=\"notice\"]," +
-                                "      [class*=\"banner\"]:not([class*=\"player\"]),[class*=\"ad-\"]:not([class*=\"video\"])';" +
-                                "    try{document.querySelectorAll(overlays).forEach(function(e){" +
-                                "      if(!e.querySelector('video')&&!e.querySelector('[class*=\"player\"]')){" +
-                                "        e.style.cssText='display:none!important;opacity:0!important;pointer-events:none!important;';" +
+                                "  " +
+                                "  function killAllPopups(){" +
+                                "    var selectors=[" +
+                                "      'div[style*=\"position: fixed\"],div[style*=\"position: absolute\"]," +
+                                "      div[style*=\"z-index\"],'," +
+                                "      '.swal2-container,.swal2-backdrop,.swal-overlay,.swal-modal," +
+                                "      .noty_container,.nt-notif,.toastr,'," +
+                                "      '[class*=\"blockdiv\"],[class*=\"block_\"],[class*=\"modal-backdrop\"]," +
+                                "      [class*=\"modal-dialog\"],[class*=\"close-btn\"],[class*=\"close-button\"],'," +
+                                "      '[id*=\"adzone\"],[id*=\"popup\"],[id*=\"overlay\"],[id*=\"modal\"]," +
+                                "      [id*=\"fullscreen-popup\"],[id*=\"layer\"],[id*=\"mask\"],'," +
+                                "      '[id*=\"msg\"],[id*=\"message\"],[id*=\"announcement\"],[id*=\"notification\"],'," +
+                                "      '[class*=\"countdown\"],[class*=\"timer\"],[class*=\"wait\"]," +
+                                "      [class*=\"advertisement\"],[class*=\"advert-\"],[class*=\"sponsor-\"],'," +
+                                "      '[class*=\"promo-\"],[class*=\"notice\"],[class*=\"banner\"]:not([class*=\"player\"]),'," +
+                                "      '[class*=\"ad-\"]:not([class*=\"video\"])'," +
+                                "      '.popup,.popup-overlay,.popup-container,.popup-wrapper,'," +
+                                "      '.modal,.modal-overlay,.modal-container,.modal-bg,'," +
+                                "      'div[onclick*=\"close\"],div[onclick*=\"skip\"],iframe[src*=\"ad\"],iframe[src*=\"doubleclick\"]'," +
+                                "      ].join(',');" +
+                                "    try{" +
+                                "      document.querySelectorAll(selectors).forEach(function(e){" +
+                                "        if(e && !e.contains(document.querySelector('video')))" +
+                                "          && !e.contains(document.querySelector('[class*=\"player\"]'))){" +
+                                "          e.style.cssText='display:none!important;visibility:hidden!important;width:0!important;height:0!important;" +
+                                "            position:absolute!important;left:-9999px!important;opacity:0!important;pointer-events:none!important;z-index:-999!important;';" +
+                                "          try{e.remove();}catch(r){}" +
+                                "        }" +
+                                "      });" +
+                                "    }catch(e){}" +
+                                "    document.body.style.cssText='overflow:auto!important;display:block!important;visibility:visible!important;height:auto!important;width:auto!important;';" +
+                                "    document.documentElement.style.cssText='overflow:auto!important;height:auto!important;';" +
+                                "    document.querySelectorAll('body > *').forEach(function(el){" +
+                                "      if(el.style.position==='fixed'||el.style.position==='absolute'){" +
+                                "        var zindex=parseInt(window.getComputedStyle(el).zIndex)||0;" +
+                                "        if(zindex>100 && !el.contains(document.querySelector('video'))){" +
+                                "          el.style.display='none!important';" +
+                                "        }" +
                                 "      }" +
-                                "    });}catch(e){}" +
-                                "    try{document.querySelectorAll('iframe').forEach(function(i){" +
-                                "      var s=(i.src||'').toLowerCase();" +
-                                "      if(s.includes('doubleclick')||s.includes('googleads')){i.remove();}" +
-                                "    });}catch(e){}" +
-                                "    document.body.style.cssText='overflow:auto!important;display:block!important;visibility:visible!important;';" +
-                                "    document.documentElement.style.overflow='auto';" +
+                                "    });" +
                                 "  }" +
-                                "  function forcePlay(){" +
-                                "    killOverlays();" +
-                                "    try{var p=jwplayer();if(p&&p.play){p.play();}}catch(e){}" +
-                                "    try{var v=document.querySelector('video');if(v){v.play();}}catch(e){}" +
+                                "  " +
+                                "  function aggressiveCloseButtons(){" +
+                                "    var closeSelectors=[" +
+                                "      '.close,.close-btn,.close-button,.close-icon,.close-modal,.close-popup," +
+                                "      button[onclick*=\"close\"],button[onclick*=\"skip\"],button[onclick*=\"hide\"]," +
+                                "      button.close,.swal2-close,.swal2-confirm,.swal-button,a[onclick*=\"close\"]," +
+                                "      [class*=\"close\"],.btn-close,input[value*=\"close\"],input[value*=\"skip\"]" +
+                                "      ];" +
+                                "    try{" +
+                                "      document.querySelectorAll(closeSelectors.join(',')).forEach(function(btn){" +
+                                "        try{" +
+                                "          if(btn.offsetParent!==null || btn.offsetHeight > 0){" +
+                                "            btn.click();" +
+                                "            btn.dispatchEvent(new Event('click',{bubbles:true}));" +
+                                "          }" +
+                                "        }catch(e){}" +
+                                "      });" +
+                                "    }catch(e){}" +
                                 "  }" +
-                                "  function clickCloseButtons(){" +
-                                "    try{document.querySelectorAll('.swal2-confirm,.swal2-close,.swal-button,.close,.close-modal,.close-popup,button[onclick*=\"close\"]').forEach(function(b){" +
-                                "      try{b.click();}catch(e){}" +
-                                "    });}catch(e){}" +
+                                "  " +
+                                "  function forceAutoplay(){" +
+                                "    try{" +
+                                "      if(typeof jwplayer==='function'){" +
+                                "        try{var p=jwplayer();if(p&&typeof p.play==='function'){p.play();return;}}catch(e){}" +
+                                "        try{var instances=jwplayer.getInstances();if(instances.length>0){instances[0].play();return;}}catch(e){}" +
+                                "      }" +
+                                "    }catch(e){}" +
+                                "    try{" +
+                                "      var videos=document.querySelectorAll('video');" +
+                                "      if(videos.length>0){" +
+                                "        var v=videos[0];" +
+                                "        if(v.paused){" +
+                                "          v.muted=true;" +
+                                "          var playPromise=v.play();" +
+                                "          if(playPromise!==undefined){playPromise.catch(function(error){});}" +
+                                "        }" +
+                                "      }" +
+                                "    }catch(e){}" +
                                 "  }" +
-                                "  var obs=new MutationObserver(function(){killOverlays();clickCloseButtons();});" +
-                                "  if(document.body)obs.observe(document.body,{childList:true,subtree:true,attributes:true});" +
-                                "  var n=0;" +
-                                "  var iv=setInterval(function(){forcePlay();clickCloseButtons();n++;if(n>200)clearInterval(iv);},150);" +
-                                "  setTimeout(function(){obs.disconnect();},60000);" +
+                                "  " +
+                                "  function removeBlockingElements(){" +
+                                "    try{" +
+                                "      var problematicCSS=['pointer-events:none','display:none','visibility:hidden','height:0','width:0'];" +
+                                "      document.querySelectorAll('*').forEach(function(el){" +
+                                "        var style=window.getComputedStyle(el);" +
+                                "        if((style.pointerEvents==='none'||style.display==='none'||style.visibility==='hidden')" +
+                                "          && !el.closest('video') && !el.closest('[class*=\"player\"]')){" +
+                                "          if(!el.textContent.includes('video')){" +
+                                "            el.style.display='block!important';" +
+                                "            el.style.visibility='visible!important';" +
+                                "            el.style.pointerEvents='auto!important';" +
+                                "          }" +
+                                "        }" +
+                                "      });" +
+                                "    }catch(e){}" +
+                                "  }" +
+                                "  " +
+                                "  var mutationObserver=new MutationObserver(function(mutations){" +
+                                "    killAllPopups();" +
+                                "    aggressiveCloseButtons();" +
+                                "    removeBlockingElements();" +
+                                "    forceAutoplay();" +
+                                "  });" +
+                                "  " +
+                                "  if(document.body){" +
+                                "    mutationObserver.observe(document.documentElement,{" +
+                                "      childList:true," +
+                                "      subtree:true," +
+                                "      attributes:true," +
+                                "      attributeFilter:['style','class','id','onclick','data-action']" +
+                                "    });" +
+                                "  }" +
+                                "  " +
+                                "  var iterationCount=0;" +
+                                "  var maxIterations=400;" +
+                                "  var blockingInterval=setInterval(function(){" +
+                                "    killAllPopups();" +
+                                "    aggressiveCloseButtons();" +
+                                "    removeBlockingElements();" +
+                                "    forceAutoplay();" +
+                                "    " +
+                                "    document.querySelectorAll('header,footer,nav,aside,.navbar,.header,.footer,.menu,.sidebar,[class*=\"nav\"],[class*=\"menu\"]').forEach(function(el){"+
+                                "      el.style.display='none!important';"+
+                                "    });"+
+                                "    " +
+                                "    document.querySelectorAll('video,iframe,[class*=\"player\"],[class*=\"video\"]').forEach(function(el){"+
+                                "      el.style.position='fixed!important';"+
+                                "      el.style.top='0!important';"+
+                                "      el.style.left='0!important';"+
+                                "      el.style.width='100vw!important';"+
+                                "      el.style.height='100vh!important';"+
+                                "      el.style.zIndex='9999!important';"+
+                                "      el.style.margin='0!important';"+
+                                "      el.style.padding='0!important';"+
+                                "    });"+
+                                "    " +
+                                "    iterationCount++;" +
+                                "    if(iterationCount>=maxIterations){clearInterval(blockingInterval);}" +
+                                "  },100);" +
+                                "  " +
+                                "  setTimeout(function(){mutationObserver.disconnect();clearInterval(blockingInterval);},120000);" +
                                 "})();", null);
 
                 view.evaluateJavascript(
@@ -520,6 +771,28 @@ public class PlayerActivity extends AppCompatActivity {
                                 "    if(typeof hideMsj==='function'){ hideMsj(1440); }"+
                                 "    var msj=document.getElementById('msjad');"+
                                 "    if(msj){ msj.style.display='none'; }"+
+                                "  }catch(e){}"+
+                                "})();", null);
+
+                view.evaluateJavascript(
+                        "(function(){"+
+                                "  try{"+
+                                "    window._adscore_disabled=true;"+
+                                "    window.COMSCORE_DISABLED=true;"+
+                                "    window.adblock=true;"+
+                                "  }catch(e){}"+
+                                "  try{"+
+                                "    var origXHRSend=XMLHttpRequest.prototype.send;"+
+                                "    XMLHttpRequest.prototype.send=function(data){"+
+                                "      if(this.__proto__.constructor.name==='XMLHttpRequest'){"+
+                                "        var url=(this._url||'').toLowerCase();"+
+                                "        if(url.includes('adscore')||url.includes('datadome')||url.includes('perimeterx')){"+
+                                "          this.onload=null;this.onerror=null;"+
+                                "          return;"+
+                                "        }"+
+                                "      }"+
+                                "      return origXHRSend.apply(this,arguments);"+
+                                "    };"+
                                 "  }catch(e){}"+
                                 "})();", null);
             }
@@ -763,6 +1036,30 @@ public class PlayerActivity extends AppCompatActivity {
         try {
             Uri u = Uri.parse(url);
             String host = u.getHost() != null ? u.getHost().toLowerCase() : "";
+            
+            // FIX: Convertir URLs de descarga /d/ a embed /e/ en filemoon para evitar ads
+            if (host.contains("filemoon")) {
+                String path = u.getPath() != null ? u.getPath() : "";
+                if (path.startsWith("/d/")) {
+                    // Convertir a ruta canónica /e/{id} para evitar abrir la app web completa
+                    String rawId = path.substring(3);
+                    int slashIdx = rawId.indexOf('/');
+                    String fileId = slashIdx > 0 ? rawId.substring(0, slashIdx) : rawId;
+                    String embedPath = "/e/" + fileId;
+                    Uri.Builder builder = new Uri.Builder()
+                            .scheme(u.getScheme())
+                            .authority(u.getAuthority())
+                            .path(embedPath);
+                    for (String param : u.getQueryParameterNames()) {
+                        builder.appendQueryParameter(param, u.getQueryParameter(param));
+                    }
+                    url = builder.build().toString();
+                    Log.d(TAG, "Filemoon /d/ → /e/: " + url);
+                }
+            }
+            
+            u = Uri.parse(url);
+            host = u.getHost() != null ? u.getHost().toLowerCase() : "";
             boolean likelySupportsAutoplay =
                     host.contains("wish") || host.contains("voe") ||
                             host.contains("filemoon") || host.contains("mixdrop") ||

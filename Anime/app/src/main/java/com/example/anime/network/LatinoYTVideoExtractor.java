@@ -141,6 +141,7 @@ public class LatinoYTVideoExtractor {
 
             Elements options = select.select("option[value]");
             for (Element option : options) {
+                String optionName = option.text() != null ? option.text().trim().toLowerCase() : "";
                 String encodedValue = option.attr("value");
                 if (encodedValue.isEmpty()) continue;
 
@@ -148,7 +149,11 @@ public class LatinoYTVideoExtractor {
 
                 try {
                     String decodedHtml = decodeBase64Safely(encodedValue);
-                    url = extractUrlFromDecodedHtml(decodedHtml, episodeUrl);
+                    if (optionName.contains("descargar")) {
+                        url = extractPreferredDownloadUrl(decodedHtml, episodeUrl);
+                    } else {
+                        url = extractUrlFromDecodedHtml(decodedHtml, episodeUrl);
+                    }
                 } catch (IllegalArgumentException e) {
                     Log.d(TAG, "Base64 decode failed: " + e.getMessage() + ", trying fallbacks");
                     if (encodedValue.startsWith("http")) {
@@ -188,6 +193,7 @@ public class LatinoYTVideoExtractor {
             int serverIndex = 0;
             for (Element option : options) {
                 String serverName = option.text();
+                String serverNameLower = serverName != null ? serverName.trim().toLowerCase() : "";
                 String encodedValue = option.attr("value");
                 if (encodedValue.isEmpty() || serverName.isEmpty()) continue;
                 if (serverName.equalsIgnoreCase("Elige un Servidor")) continue;
@@ -198,7 +204,11 @@ public class LatinoYTVideoExtractor {
                 try {
                     String decodedHtml = decodeBase64Safely(encodedValue);
                     // FIX BUG 1: pasar episodeUrl para resolver URLs relativas correctamente
-                    url = extractUrlFromDecodedHtml(decodedHtml, episodeUrl);
+                    if (serverNameLower.contains("descargar")) {
+                        url = extractPreferredDownloadUrl(decodedHtml, episodeUrl);
+                    } else {
+                        url = extractUrlFromDecodedHtml(decodedHtml, episodeUrl);
+                    }
                     if (url != null && !url.isEmpty()) {
                         Log.d(TAG, "Base64 decode success for: " + serverName);
                     }
@@ -309,6 +319,21 @@ public class LatinoYTVideoExtractor {
                 String url = matcher.group(1);
                 if (!url.isEmpty() && !isAdUrl(url)) {
                     url = resolveUrl(url, episodeUrl);
+                    url = normalizeFileMoonUrl(url);
+                    if (url != null) return url;
+                }
+            }
+
+            // Priorizar FileMoon si existe en bloque HTML (especialmente opción Descargar)
+            Pattern moonHrefPattern = Pattern.compile(
+                    "href\\s*=\\s*[\"']([^\"']*filemoon[^\"']*)[\"']",
+                    Pattern.CASE_INSENSITIVE);
+            matcher = moonHrefPattern.matcher(html);
+            while (matcher.find()) {
+                String url = matcher.group(1);
+                if (!url.isEmpty() && !isAdUrl(url)) {
+                    url = resolveUrl(url, episodeUrl);
+                    url = normalizeFileMoonUrl(url);
                     if (url != null) return url;
                 }
             }
@@ -322,6 +347,7 @@ public class LatinoYTVideoExtractor {
                 if (!url.isEmpty() && !isAdUrl(url) &&
                         (url.contains(".mp4") || url.contains(".m3u8") || url.contains("embed"))) {
                     url = resolveUrl(url, episodeUrl);
+                    url = normalizeFileMoonUrl(url);
                     if (url != null) return url;
                 }
             }
@@ -329,6 +355,60 @@ public class LatinoYTVideoExtractor {
             Log.w(TAG, "Error extracting URL from decoded HTML: " + e.getMessage());
         }
         return null;
+    }
+
+    /**
+     * Para bloques de opción "Descargar", prioriza explícitamente el enlace de Moon.
+     */
+    private static String extractPreferredDownloadUrl(String html, String episodeUrl) {
+        try {
+            Pattern moonHrefPattern = Pattern.compile(
+                    "href\\s*=\\s*[\"']([^\"']*filemoon[^\"']*)[\"']",
+                    Pattern.CASE_INSENSITIVE);
+            Matcher moonMatcher = moonHrefPattern.matcher(html);
+            while (moonMatcher.find()) {
+                String moonUrl = moonMatcher.group(1);
+                if (moonUrl == null || moonUrl.isEmpty() || isAdUrl(moonUrl)) continue;
+                moonUrl = resolveUrl(moonUrl, episodeUrl);
+                moonUrl = normalizeFileMoonUrl(moonUrl);
+                if (moonUrl != null && !moonUrl.isEmpty()) return moonUrl;
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Error extracting preferred Moon URL: " + e.getMessage());
+        }
+        return extractUrlFromDecodedHtml(html, episodeUrl);
+    }
+
+    /**
+     * Convierte enlaces de FileMoon a formato canónico /d/{id} para priorizar
+     * extracción estable de media directa y reducir bloqueos por autoplay en embed.
+     */
+    private static String normalizeFileMoonUrl(String url) {
+        if (url == null || url.isEmpty()) return url;
+        String lower = url.toLowerCase();
+        if (!lower.contains("filemoon") && !lower.contains("moonplayer")) {
+            return url;
+        }
+
+        try {
+            java.net.URI parsed = new java.net.URI(url);
+            String path = parsed.getPath() != null ? parsed.getPath() : "";
+            if (path.startsWith("/d/") || path.startsWith("/e/")) {
+                String afterPrefix = path.substring(3);
+                int slashIndex = afterPrefix.indexOf('/');
+                String fileId = slashIndex > 0 ? afterPrefix.substring(0, slashIndex) : afterPrefix;
+                if (!fileId.isEmpty()) {
+                    String scheme = parsed.getScheme() != null ? parsed.getScheme() : "https";
+                    String authority = parsed.getAuthority() != null ? parsed.getAuthority() : parsed.getHost();
+                    if (authority != null && !authority.isEmpty()) {
+                        return scheme + "://" + authority + "/d/" + fileId;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            // Si no se puede normalizar, usar URL original
+        }
+        return url;
     }
 
     /**

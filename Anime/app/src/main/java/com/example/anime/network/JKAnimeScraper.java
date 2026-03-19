@@ -620,6 +620,26 @@ public class JKAnimeScraper {
 
         Log.d(TAG, "Total servers found: " + servers.size() + " for " + episodeUrl);
 
+        // ── PROCESAR URLs FileMoon /d/ para extraer video directo ──
+        // FileMoon en modo descarga (/d/) no tiene ads, pero muestra interfaz web
+        // Extraer URL de video directo para mejor reproducción
+        for (int i = 0; i < servers.size(); i++) {
+            Server s = servers.get(i);
+            if (s.getEmbedUrl() != null && s.getEmbedUrl().contains("filemoon") && s.getEmbedUrl().contains("/d/")) {
+                try {
+                    Log.d(TAG, "Extracting direct video from FileMoon /d/: " + s.getEmbedUrl());
+                    String directUrl = FileMoonVideoExtractor.extractVideoUrl(s.getEmbedUrl());
+                    if (directUrl != null && !directUrl.isEmpty()) {
+                        s.setEmbedUrl(directUrl);
+                        Log.d(TAG, "FileMoon /d/ → Direct URL: " + directUrl);
+                    }
+                } catch (Exception e) {
+                    Log.w(TAG, "Error extracting FileMoon direct URL: " + e.getMessage());
+                    // Mantener URL original si falla
+                }
+            }
+        }
+
         // ── Relabeling para páginas Latino ──
         if (isPageLatino) {
             for (Server s : servers) {
@@ -885,6 +905,31 @@ public class JKAnimeScraper {
 
     public static String extractDirectVideoUrl(String embedUrl) {
         try {
+            if (embedUrl != null) {
+                String lower = embedUrl.toLowerCase();
+                if ((lower.contains("filemoon") || lower.contains("moonplayer")) &&
+                        (lower.contains("/d/") || lower.contains("/e/"))) {
+                    // Mantener la URL original (/d/ o /e/) para no romper la extracción dedicada.
+                    // FileMoonVideoExtractor ya convierte internamente a /d/ cuando conviene.
+                    // Prioridad alta: extracción dedicada para FileMoon antes del parseo genérico.
+                    try {
+                        String directFromFileMoon = FileMoonVideoExtractor.extractVideoUrl(embedUrl);
+                        if (directFromFileMoon != null && !directFromFileMoon.isEmpty()) {
+                            String normalized = normalizeUrl(directFromFileMoon);
+                            String nl = normalized.toLowerCase();
+                            if (nl.contains(".m3u8") || nl.contains(".mp4") || nl.contains(".mkv") || nl.contains(".webm") ||
+                                    nl.contains("/hls") || nl.contains("master.m3u8") || nl.contains("index.m3u8")) {
+                                Log.d(TAG, "✓ Direct URL from FileMoonVideoExtractor: " + normalized);
+                                return normalized;
+                            }
+                            Log.d(TAG, "FileMoon extractor returned non-media URL, continuing fallback parse: " + normalized);
+                        }
+                    } catch (Exception fmEx) {
+                        Log.w(TAG, "FileMoon dedicated extraction failed, fallback to generic parser: " + fmEx.getMessage());
+                    }
+                }
+            }
+
             Log.d(TAG, "Extrayendo video directo de: " + embedUrl);
 
             Document doc = Jsoup.connect(embedUrl)

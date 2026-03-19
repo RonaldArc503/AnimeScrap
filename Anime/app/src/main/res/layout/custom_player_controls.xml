@@ -120,7 +120,7 @@
 
         </LinearLayout>
 
-        <!-- Botón pantalla completa alineado a la derecha -->
+        <!-- Boton pantalla completa alineado a la derecha -->
         <ImageButton
             android:id="@+id/btnFullscreen"
             android:layout_width="38dp"
