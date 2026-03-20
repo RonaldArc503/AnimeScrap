@@ -68,7 +68,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private String animeEpisodeUrlSuffix = "/";
 
     private static final String PREFS_NAME = "video_progress";
+    private static final String PREF_KEY_PROGRESS_MS_PREFIX = "progress_ms_";
+    private static final String PREF_KEY_PROGRESS_SEC_PREFIX = "progress_sec_";
     private static final String TAG = "EpisodeDetail";
+    private static final long PLAYBACK_REVEAL_DELAY_MS = 550L;
     private static final List<String> SERVER_PRIORITY = Arrays.asList(
             "ZOPlayer (Latino)",
             "STREAMWISH (Latino)",
@@ -194,6 +197,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private android.webkit.WebChromeClient.CustomViewCallback customViewCallback;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Runnable revealPlaybackRunnable = () -> {
+        if (loadingOverlay != null) loadingOverlay.setVisibility(View.GONE);
+        if (btnFullscreen != null) btnFullscreen.setVisibility(View.VISIBLE);
+    };
     
     // FIX ERROR 4: Contador de reintentos para timeout adaptativo
     private int serverRetryCount = 0;
@@ -337,11 +344,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         customControlsContainer = findViewById(R.id.customControlsContainer);
         btnPlayPause = findViewById(R.id.btnPlayPause);
         btnPlayerBack = findViewById(R.id.btnPlayerBack);
-        if (btnPlayerBack != null) btnPlayerBack.setOnClickListener(v -> {
-            if (getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) {
-                toggleFullscreen();
-            }
-        });
+        if (btnPlayerBack != null) btnPlayerBack.setOnClickListener(v -> persistProgressAndFinish());
         btnSkipOpening = findViewById(R.id.btnSkipOpening);
         btnRewind = findViewById(R.id.btnRewind);
         btnForward = findViewById(R.id.btnForward);
@@ -990,9 +993,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
                         "}catch(e){}})();",
                     null);
                 if (animeItem != null) {
-                    float savedTime = getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getFloat(animeItem.getDetailUrl(), 0);
+                    long savedMs = getSavedProgressMs();
+                    double savedTime = savedMs / 1000.0;
                     view.postDelayed(() -> {
-                        if (savedTime > 0) {
+                        if (savedMs > 0) {
                             view.evaluateJavascript("try{var v=document.querySelector('video');if(v){v.currentTime=" + savedTime + ";var p=v.play();if(p&&p.catch){p.catch(function(){});}}}catch(e){}", null);
                         } else {
                             view.evaluateJavascript("try{document.querySelectorAll('video').forEach(function(v){var p=v.play();if(p&&p.catch){p.catch(function(){});}});}catch(e){}", null);
@@ -1570,6 +1574,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         if (position == 0) serverRetryCount = 0;
         
         Server server = serverList.get(position);
+        mainHandler.removeCallbacks(revealPlaybackRunnable);
         attemptedAutoServerIndexes.add(position);
         currentServerIndex = position; isPlaying = false; pageLoadedSuccessfully = false; autoNextTriggered = false; nextEpisodeOverlayShown = false;
         currentServerStartedAtMs = System.currentTimeMillis();
@@ -1812,14 +1817,17 @@ public class EpisodeDetailActivity extends AppCompatActivity
         setupExoPlayerAutoNext(exoPlayer);
         exoPlayer.setMediaItem(new androidx.media3.common.MediaItem.Builder().setUri(Uri.parse(videoUrl)).build());
         exoPlayer.prepare();
-        if (exoPlayerPosition > 0) exoPlayer.seekTo(exoPlayerPosition);
+        long savedMs = getSavedProgressMs();
+        long targetPositionMs = Math.max(exoPlayerPosition, savedMs);
+        if (targetPositionMs > 0) exoPlayer.seekTo(targetPositionMs);
         exoPlayer.setPlayWhenReady(true);
         if (animeItem != null) WatchedManager.markWatched(this, animeItem.getDetailUrl());
         if (btnPlayPause != null) btnPlayPause.setImageResource(android.R.drawable.ic_media_pause);
 
         showControlsTemporarily(); startTimeUpdater();
-        loadingOverlay.setVisibility(View.GONE);
-        if (btnFullscreen != null) btnFullscreen.setVisibility(View.VISIBLE);
+        loadingOverlay.setVisibility(View.VISIBLE);
+        mainHandler.removeCallbacks(revealPlaybackRunnable);
+        mainHandler.postDelayed(revealPlaybackRunnable, PLAYBACK_REVEAL_DELAY_MS);
         serverAdapter.setActive(currentServerIndex);
         String serverName = serverList.get(currentServerIndex).getNombre();
         tvCurrentServer.setText(String.format(getString(R.string.playing_server), serverName));
@@ -1938,6 +1946,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
             applyFullscreenLayout();
             applyWebViewFullscreenStyles(true);
             triggerWebVideoFullscreenIfPossible();
+            if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
+                webViewPlayer.postDelayed(this::forceWebAudioUnmuteOnce, 450);
+                webViewPlayer.postDelayed(this::forceWebAudioUnmuteOnce, 1200);
+            }
             updateFullscreenButtonIcon();
         } else {
             isFullscreenMode = false;
@@ -1973,7 +1985,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
                             "if(byseFsBtn){try{byseFsBtn.click();}catch(e){}}" +
                             "var v=document.querySelector('video');" +
                             "if(v){" +
-                            "  try{v.muted=true;var p=v.play();if(p&&p.catch){p.catch(function(){});}}catch(e){}" +
+                            "  try{if(v.muted){v.muted=false;v.defaultMuted=false;v.removeAttribute('muted');}var p=v.play();if(p&&p.catch){p.catch(function(){});}}catch(e){}" +
                             "  var fs=v.requestFullscreen||v.webkitRequestFullscreen||v.mozRequestFullScreen||v.msRequestFullscreen;" +
                             "  if(fs){try{fs.call(v);}catch(e){}}" +
                             "  return 'video';" +
@@ -2045,10 +2057,87 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private int dpToPx(int dp) { return (int)(dp * getResources().getDisplayMetrics().density); }
 
+    private String getProgressMsKey() {
+        if (animeItem == null || animeItem.getDetailUrl() == null) return null;
+        return PREF_KEY_PROGRESS_MS_PREFIX + animeItem.getDetailUrl();
+    }
+
+    private String getProgressSecKey() {
+        if (animeItem == null || animeItem.getDetailUrl() == null) return null;
+        return PREF_KEY_PROGRESS_SEC_PREFIX + animeItem.getDetailUrl();
+    }
+
+    private void saveProgressMs(long progressMs) {
+        if (progressMs <= 0) return;
+        String msKey = getProgressMsKey();
+        String secKey = getProgressSecKey();
+        if (msKey == null || secKey == null) return;
+
+        float seconds = progressMs / 1000f;
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .edit()
+                .putLong(msKey, progressMs)
+                .putFloat(secKey, seconds)
+                .putFloat(animeItem.getDetailUrl(), seconds)
+                .apply();
+    }
+
+    private long getSavedProgressMs() {
+        if (animeItem == null || animeItem.getDetailUrl() == null) return 0L;
+        android.content.SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        String msKey = getProgressMsKey();
+        if (msKey != null) {
+            long ms = prefs.getLong(msKey, 0L);
+            if (ms > 0) return ms;
+        }
+
+        String secKey = getProgressSecKey();
+        float seconds = 0f;
+        if (secKey != null) seconds = prefs.getFloat(secKey, 0f);
+        if (seconds <= 0f) seconds = prefs.getFloat(animeItem.getDetailUrl(), 0f);
+        return seconds > 0f ? (long) (seconds * 1000f) : 0L;
+    }
+
+    private void persistProgressAndFinish() {
+        if (exoPlayer != null) {
+            try {
+                exoPlayerPosition = exoPlayer.getCurrentPosition();
+                saveProgressMs(exoPlayerPosition);
+            } catch (Exception ignored) {}
+        }
+
+        if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
+            webViewPlayer.evaluateJavascript(
+                    "(function(){try{var v=document.querySelector('video');if(v&&isFinite(v.currentTime)){return Math.floor(v.currentTime*1000);}return 0;}catch(e){return 0;}})();",
+                    value -> {
+                        try {
+                            if (value != null && !"null".equals(value)) {
+                                long ms = Long.parseLong(value.replace("\"", ""));
+                                if (ms > 0) saveProgressMs(ms);
+                            }
+                        } catch (Exception ignored) {}
+                        finish();
+                    }
+            );
+            return;
+        }
+
+        finish();
+    }
+
     private void saveWebViewProgress() {
         if (webViewPlayer == null || animeItem == null) return;
-        webViewPlayer.evaluateJavascript("(function(){var v=document.querySelector('video');return v?v.currentTime:0;})();",
-                value -> { try { if (value != null && !value.equals("null")) { float t = Float.parseFloat(value.replace("\"","")); if (t > 0) getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit().putFloat(animeItem.getDetailUrl(), t).apply(); } } catch (Exception ignored) {} });
+        webViewPlayer.evaluateJavascript(
+                "(function(){try{var v=document.querySelector('video');if(v&&isFinite(v.currentTime)){return Math.floor(v.currentTime*1000);}return 0;}catch(e){return 0;}})();",
+                value -> {
+                    try {
+                        if (value != null && !"null".equals(value)) {
+                            long ms = Long.parseLong(value.replace("\"", ""));
+                            if (ms > 0) saveProgressMs(ms);
+                        }
+                    } catch (Exception ignored) {}
+                }
+        );
     }
 
     @Override protected void onPause() {
@@ -2067,8 +2156,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 webViewPlayer.evaluateJavascript("try{document.querySelectorAll('div').forEach(function(el){if(!el.querySelector('video')){var c=window.getComputedStyle(el);if((c.position==='fixed'||c.position==='absolute')&&(c.backgroundColor.includes('rgba(0,0,0,')||c.backgroundColor.includes('rgb(0,0,0)'))&&parseInt(c.zIndex)>100){el.remove();}}});}catch(e){}", null);
                 webViewPlayer.evaluateJavascript("try{document.querySelectorAll('video').forEach(function(v){v.removeAttribute('controls');v.controls=false;});}catch(e){}", null);
                 if (animeItem != null) {
-                    float t = getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getFloat(animeItem.getDetailUrl(), 0);
-                    if (t > 0) webViewPlayer.evaluateJavascript("try{var v=document.querySelector('video');if(v){v.currentTime=" + t + ";v.play();}}catch(e){}", null);
+                    long tMs = getSavedProgressMs();
+                    double t = tMs / 1000.0;
+                    if (tMs > 0) webViewPlayer.evaluateJavascript("try{var v=document.querySelector('video');if(v){v.currentTime=" + t + ";v.play();}}catch(e){}", null);
                     else webViewPlayer.evaluateJavascript("try{document.querySelectorAll('video').forEach(function(v){v.play();});}catch(e){}", null);
                 }
             }, 800);
@@ -2100,9 +2190,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             webViewPlayer.setVisibility(View.VISIBLE); toolbar.setVisibility(View.VISIBLE); scrollContent.setVisibility(View.VISIBLE);
             return;
         }
-        if (getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE) { toggleFullscreen(); return; }
-        if (webViewPlayer != null && webViewPlayer.canGoBack()) { webViewPlayer.goBack(); return; }
-        super.onBackPressed();
+        persistProgressAndFinish();
     }
 
     @Override public void onConfigurationChanged(Configuration newConfig) {
@@ -2125,6 +2213,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         stopTimeUpdater(); progressSaveHandler.removeCallbacks(progressSaver);
         webViewEndHandler.removeCallbacksAndMessages(null); nextEpisodeCountdownHandler.removeCallbacksAndMessages(null);
         webPlaybackProbeHandler.removeCallbacksAndMessages(null);
+        mainHandler.removeCallbacks(revealPlaybackRunnable);
         cancelTimeout();
         if (webViewPlayer != null) { ViewGroup p = (ViewGroup) webViewPlayer.getParent(); if (p != null) p.removeView(webViewPlayer); webViewPlayer.stopLoading(); webViewPlayer.destroy(); }
         if (exoPlayer != null) exoPlayer.release();
@@ -2183,8 +2272,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
             forceWebAudioUnmuteOnce();
         }
         if (animeItem != null) WatchedManager.markWatched(this, animeItem.getDetailUrl());
-        loadingOverlay.setVisibility(View.GONE);
-        if (btnFullscreen != null) btnFullscreen.setVisibility(View.VISIBLE);
+        loadingOverlay.setVisibility(View.VISIBLE);
+        mainHandler.removeCallbacks(revealPlaybackRunnable);
+        mainHandler.postDelayed(revealPlaybackRunnable, PLAYBACK_REVEAL_DELAY_MS);
         serverAdapter.setActive(currentServerIndex);
         tvCurrentServer.setText(String.format(getString(R.string.playing_server), serverList.get(currentServerIndex).getNombre()));
         tvCurrentServer.setTextColor(getColor(R.color.success)); tvCurrentServer.setVisibility(View.VISIBLE);
