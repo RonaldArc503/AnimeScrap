@@ -570,7 +570,13 @@ public class PlayerActivity extends AppCompatActivity {
                                 "      });"+
                                 "    }catch(e){}"+
                                 "  }"+
-                                "  setInterval(cleanupDOM,200);"+
+                                "  if(window.__cleanupIv){clearInterval(window.__cleanupIv);}"+
+                                "  var cleanupRuns=0;"+
+                                "  window.__cleanupIv=setInterval(function(){"+
+                                "    cleanupDOM();"+
+                                "    cleanupRuns++;"+
+                                "    if(cleanupRuns>=120){clearInterval(window.__cleanupIv);window.__cleanupIv=null;}"+
+                                "  },400);"+
                                 "  cleanupDOM();"+
                                 "})();", null);
 
@@ -591,7 +597,13 @@ public class PlayerActivity extends AppCompatActivity {
                                 "  window.addEventListener('scroll',resetScroll);"+
                                 "  document.documentElement.style.overflowY='hidden';"+
                                 "  document.body.style.overflowY='hidden';"+
-                                "  setInterval(resetScroll,100);"+
+                                "  if(window.__resetIv){clearInterval(window.__resetIv);}"+
+                                "  var resetRuns=0;"+
+                                "  window.__resetIv=setInterval(function(){"+
+                                "    resetScroll();"+
+                                "    resetRuns++;"+
+                                "    if(resetRuns>=120){clearInterval(window.__resetIv);window.__resetIv=null;}"+
+                                "  },250);"+
                                 "})();", null);
                 view.evaluateJavascript(
                         "(function(){" +
@@ -731,7 +743,7 @@ public class PlayerActivity extends AppCompatActivity {
                                 "  }" +
                                 "  " +
                                 "  var iterationCount=0;" +
-                                "  var maxIterations=400;" +
+                                "  var maxIterations=140;" +
                                 "  var blockingInterval=setInterval(function(){" +
                                 "    killAllPopups();" +
                                 "    aggressiveCloseButtons();" +
@@ -755,9 +767,9 @@ public class PlayerActivity extends AppCompatActivity {
                                 "    " +
                                 "    iterationCount++;" +
                                 "    if(iterationCount>=maxIterations){clearInterval(blockingInterval);}" +
-                                "  },100);" +
+                                "  },160);" +
                                 "  " +
-                                "  setTimeout(function(){mutationObserver.disconnect();clearInterval(blockingInterval);},120000);" +
+                                "  setTimeout(function(){mutationObserver.disconnect();clearInterval(blockingInterval);},45000);" +
                                 "})();", null);
 
                 view.evaluateJavascript(
