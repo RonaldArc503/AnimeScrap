@@ -487,20 +487,22 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     private static String getAnimeBaseUrl(String url) {
         if (url == null) return "";
         try {
-            // Quitar trailing slash
-            String trimmed = url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
-            
-            // Primero intentar quitar patrones de episodios como "capitulo-123", "ep-123", "episodio-123"
-            // Usando regex que elimina -capitulo-\d+, -episodio-\d+, -ep-\d+, etc.
-            String withoutEpisode = trimmed.replaceAll("(-[a-z]*[eé]p(?:isodio)?-?\\d+)$", "");
-            
-            // Si cambió la URL, esa es la base
+            // Limpiar query/hash y trailing slash
+            String clean = url.trim();
+            int qIndex = clean.indexOf('?');
+            if (qIndex >= 0) clean = clean.substring(0, qIndex);
+            int hIndex = clean.indexOf('#');
+            if (hIndex >= 0) clean = clean.substring(0, hIndex);
+            String trimmed = clean.endsWith("/") ? clean.substring(0, clean.length() - 1) : clean;
+
+            // LatinoYT/otros: slug-capitulo-12, slug-episodio-12, slug-ep-12
+            String withoutEpisode = trimmed.replaceFirst("(?i)-(?:cap(?:i|í)?tulo|episodio|ep)-\\d+$", "");
             if (!withoutEpisode.equals(trimmed)) {
                 if (!withoutEpisode.endsWith("/")) withoutEpisode += "/";
                 return withoutEpisode;
             }
-            
-            // Si no, intentar quitar números al final (patrón: https://jkanime.net/bleach/367/)
+
+            // JKAnime: https://jkanime.net/bleach/367/
             int lastSlash = trimmed.lastIndexOf('/');
             if (lastSlash > 0) {
                 String lastSegment = trimmed.substring(lastSlash + 1);

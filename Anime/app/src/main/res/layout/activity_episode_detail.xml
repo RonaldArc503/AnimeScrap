@@ -78,6 +78,39 @@
             android:visibility="gone"
             android:elevation="11dp" />
 
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|end"
+            android:layout_marginTop="8dp"
+            android:layout_marginEnd="8dp"
+            android:orientation="horizontal"
+            android:id="@+id/layoutPlayerEpisodeNav"
+            android:elevation="11dp">
+
+            <ImageButton
+                android:id="@+id/btnPlayerPrevEpisode"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:padding="6dp"
+                android:src="@drawable/ic_atras"
+                android:background="#55000000"
+                android:tint="@color/white"
+                android:contentDescription="Episodio anterior"
+                android:layout_marginEnd="6dp" />
+
+            <ImageButton
+                android:id="@+id/btnPlayerNextEpisode"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:padding="6dp"
+                android:src="@drawable/ic_siguiente"
+                android:background="#55000000"
+                android:tint="@color/white"
+                android:contentDescription="Episodio siguiente" />
+
+        </LinearLayout>
+
         <!-- Overlay de carga -->
         <LinearLayout
             android:id="@+id/loadingOverlay"

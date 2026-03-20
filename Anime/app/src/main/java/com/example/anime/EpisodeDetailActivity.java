@@ -70,8 +70,11 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private static final String PREFS_NAME = "video_progress";
     private static final String PREF_KEY_PROGRESS_MS_PREFIX = "progress_ms_";
     private static final String PREF_KEY_PROGRESS_SEC_PREFIX = "progress_sec_";
+    private static final String PREF_KEY_SUCCESS_SERVER_URL_PREFIX = "success_server_url_";
+    private static final String PREF_KEY_SUCCESS_SERVER_NAME_PREFIX = "success_server_name_";
     private static final String TAG = "EpisodeDetail";
     private static final long PLAYBACK_REVEAL_DELAY_MS = 550L;
+    private static final long SERVER_PRELOAD_DELAY_MS = 500L;
     private static final List<String> SERVER_PRIORITY = Arrays.asList(
             "ZOPlayer (Latino)",
             "STREAMWISH (Latino)",
@@ -117,11 +120,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
         }
     }
     
-    // TIMEOUT MEJORADO: adaptativo y más generoso con servidores lentos
-    // FileMoon, Streamwish, VOE tienden a ser lentos, necesitan más tiempo
-    private static final long SERVER_TIMEOUT_BASE_MS = 18000;  // 18 segundos base (aumentado para FileMoon)
-    private static final long SERVER_TIMEOUT_SLOW_SERVERS_MS = 25000;  // 25s para FileMoon/Streamwish/VOE
-    private static final long SERVER_TIMEOUT_INCREMENT_MS = 4000;  // +4s por reintento (aumentado)
+    // Timeout agresivo: max 4-5s por servidor antes de pasar al siguiente.
+    private static final long SERVER_TIMEOUT_BASE_MS = 5000;
+    private static final long SERVER_TIMEOUT_SLOW_SERVERS_MS = 5000;
+    private static final long SERVER_TIMEOUT_INCREMENT_MS = 500;
     
     private static final String USER_AGENT =
             "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
@@ -154,6 +156,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
     // Controles personalizados
     private View customControlsContainer;
     private ImageButton btnPlayerBack;
+    private ImageButton btnPlayerPrevEpisode;
+    private ImageButton btnPlayerNextEpisode;
     private ImageButton btnPlayPause;
     private ImageButton btnSkipOpening;
     private ImageButton btnRewind;
@@ -179,8 +183,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private Runnable progressSaver = new Runnable() {
         @Override
         public void run() {
-            saveWebViewProgress();
-            progressSaveHandler.postDelayed(this, 5000);
+            saveCurrentProgressSnapshot();
+            progressSaveHandler.postDelayed(this, 1000);
         }
     };
 
@@ -344,7 +348,17 @@ public class EpisodeDetailActivity extends AppCompatActivity
         customControlsContainer = findViewById(R.id.customControlsContainer);
         btnPlayPause = findViewById(R.id.btnPlayPause);
         btnPlayerBack = findViewById(R.id.btnPlayerBack);
+        btnPlayerPrevEpisode = findViewById(R.id.btnPlayerPrevEpisode);
+        btnPlayerNextEpisode = findViewById(R.id.btnPlayerNextEpisode);
         if (btnPlayerBack != null) btnPlayerBack.setOnClickListener(v -> persistProgressAndFinish());
+        if (btnPlayerPrevEpisode != null) {
+            btnPlayerPrevEpisode.setOnClickListener(v -> {
+                if (currentEpisodeNumber > 1) navigateToEpisode(currentEpisodeNumber - 1);
+            });
+        }
+        if (btnPlayerNextEpisode != null) {
+            btnPlayerNextEpisode.setOnClickListener(v -> checkAndNavigateNext(false));
+        }
         btnSkipOpening = findViewById(R.id.btnSkipOpening);
         btnRewind = findViewById(R.id.btnRewind);
         btnForward = findViewById(R.id.btnForward);
@@ -426,6 +440,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
         if (currentEpisodeNumber <= 0 || animeBaseUrl.isEmpty()) {
             if (btnPrevEpisode != null) { btnPrevEpisode.setEnabled(false); btnPrevEpisode.setAlpha(0.4f); }
             if (btnNextEpisode != null) { btnNextEpisode.setEnabled(false); btnNextEpisode.setAlpha(0.4f); }
+            if (btnPlayerPrevEpisode != null) { btnPlayerPrevEpisode.setEnabled(false); btnPlayerPrevEpisode.setAlpha(0.4f); }
+            if (btnPlayerNextEpisode != null) { btnPlayerNextEpisode.setEnabled(false); btnPlayerNextEpisode.setAlpha(0.4f); }
             return;
         }
         if (btnPrevEpisode != null) {
@@ -433,12 +449,20 @@ public class EpisodeDetailActivity extends AppCompatActivity
             btnPrevEpisode.setEnabled(hasPrev);
             btnPrevEpisode.setAlpha(hasPrev ? 1.0f : 0.4f);
             btnPrevEpisode.setOnClickListener(v -> { if (hasPrev) navigateToEpisode(currentEpisodeNumber - 1); });
+            if (btnPlayerPrevEpisode != null) {
+                btnPlayerPrevEpisode.setEnabled(hasPrev);
+                btnPlayerPrevEpisode.setAlpha(hasPrev ? 1.0f : 0.4f);
+            }
         }
         if (btnNextEpisode != null) {
             btnNextEpisode.setEnabled(true);
             btnNextEpisode.setAlpha(1.0f);
             btnNextEpisode.setText("Siguiente ▶");
             btnNextEpisode.setOnClickListener(v -> checkAndNavigateNext(false));
+        }
+        if (btnPlayerNextEpisode != null) {
+            btnPlayerNextEpisode.setEnabled(true);
+            btnPlayerNextEpisode.setAlpha(1.0f);
         }
     }
 
@@ -450,6 +474,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
             btnNextEpisode.setEnabled(false);
             btnNextEpisode.setText("...");
         }
+        if (!isAutomatic && btnPlayerNextEpisode != null) {
+            btnPlayerNextEpisode.setEnabled(false);
+            btnPlayerNextEpisode.setAlpha(0.4f);
+        }
         executor.execute(() -> {
             boolean exists = episodeExists(nextUrl);
             mainHandler.post(() -> {
@@ -458,12 +486,20 @@ public class EpisodeDetailActivity extends AppCompatActivity
                         btnNextEpisode.setEnabled(true);
                         btnNextEpisode.setText("Siguiente ▶");
                     }
+                    if (!isAutomatic && btnPlayerNextEpisode != null) {
+                        btnPlayerNextEpisode.setEnabled(true);
+                        btnPlayerNextEpisode.setAlpha(1.0f);
+                    }
                     navigateToEpisode(nextEp);
                 } else {
                     if (btnNextEpisode != null) {
                         btnNextEpisode.setEnabled(false);
                         btnNextEpisode.setAlpha(0.4f);
                         btnNextEpisode.setText("Siguiente ▶");
+                    }
+                    if (btnPlayerNextEpisode != null) {
+                        btnPlayerNextEpisode.setEnabled(false);
+                        btnPlayerNextEpisode.setAlpha(0.4f);
                     }
                     Toast.makeText(this,
                             isAutomatic ? "No hay más episodios disponibles"
@@ -491,17 +527,20 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 }
                 webViewPlayer.evaluateJavascript(
                         "(function(){var v=document.querySelector('video');" +
-                        "if(!v||!v.duration||isNaN(v.duration))return '0,0';" +
-                        "return v.currentTime+','+v.duration;})();",
+                        "if(!v)return '0,0,1';" +
+                        "var d=(v.duration&&isFinite(v.duration))?v.duration:0;" +
+                        "return v.currentTime+','+d+','+(v.paused?1:0);})();",
                         result -> {
                             if (webViewPlayer == null) return;
                             if (result != null && !result.equals("null") && !result.isEmpty()) {
                                 try {
                                     String clean = result.replace("\"", "");
                                     String[] parts = clean.split(",");
-                                    if (parts.length == 2) {
+                                    if (parts.length >= 2) {
                                         float current = Float.parseFloat(parts[0]);
                                         float duration = Float.parseFloat(parts[1]);
+                                        boolean paused = parts.length >= 3 && "1".equals(parts[2]);
+                                        runOnUiThread(() -> setPlayPauseIcon(!paused));
                                         if (duration > 0 && current >= 0) {
                                             if (current > lastKnownWebCurrentTimeSec + 0.1f) {
                                                 lastKnownWebCurrentTimeSec = current;
@@ -570,13 +609,35 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override
             public void onIsPlayingChanged(boolean isPlayingNow) {
                 runOnUiThread(() -> {
-                    if (btnPlayPause != null)
-                        btnPlayPause.setImageResource(isPlayingNow ?
-                                android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play);
+                    setPlayPauseIcon(isPlayingNow);
                     updateTimeDisplay();
                 });
             }
         });
+    }
+
+    private void setPlayPauseIcon(boolean isPlayingNow) {
+        if (btnPlayPause == null) return;
+        btnPlayPause.setImageResource(isPlayingNow
+                ? android.R.drawable.ic_media_pause
+                : android.R.drawable.ic_media_play);
+    }
+
+    private void syncPlayPauseIconFromCurrentPlayer() {
+        if (exoPlayer != null) {
+            setPlayPauseIcon(exoPlayer.isPlaying());
+            return;
+        }
+        if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
+            webViewPlayer.evaluateJavascript(
+                    "(function(){try{var v=document.querySelector('video');if(!v)return '0';return v.paused?'0':'1';}catch(e){return '0';}})();",
+                    value -> {
+                        try {
+                            boolean playing = value != null && value.replace("\"", "").trim().equals("1");
+                            runOnUiThread(() -> setPlayPauseIcon(playing));
+                        } catch (Exception ignored) {}
+                    });
+        }
     }
 
     private void fallbackToWebView() {
@@ -662,6 +723,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void navigateToEpisode(int episodeNumber) {
+        saveCurrentProgressSnapshot();
+
         String newUrl = buildEpisodeUrl(episodeNumber);
         AnimeItem newItem = new AnimeItem(
                 animeItem.getTitulo(), "Episodio " + episodeNumber,
@@ -695,6 +758,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             applyFullscreenLayout();
             applyWebViewFullscreenStyles(true);
             updateFullscreenButtonIcon();
+            scheduleFullscreenReapply();
         }
         if (scrollContent != null) scrollContent.smoothScrollTo(0, 0);
     }
@@ -744,12 +808,16 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 if (customControlsContainer != null) runOnUiThread(() -> {
                     customControlsContainer.setVisibility(View.GONE);
                     if (btnPlayerBack != null) btnPlayerBack.setVisibility(View.GONE);
+                    if (btnPlayerPrevEpisode != null) btnPlayerPrevEpisode.setVisibility(View.GONE);
+                    if (btnPlayerNextEpisode != null) btnPlayerNextEpisode.setVisibility(View.GONE);
                     controlsVisible = false;
                 });
             };
 
             customControlsContainer.setVisibility(View.GONE);
             if (btnPlayerBack != null) btnPlayerBack.setVisibility(View.GONE);
+            if (btnPlayerPrevEpisode != null) btnPlayerPrevEpisode.setVisibility(View.GONE);
+            if (btnPlayerNextEpisode != null) btnPlayerNextEpisode.setVisibility(View.GONE);
             controlsVisible = false;
         }
     }
@@ -758,8 +826,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
         gestureDetector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
             @Override public boolean onDoubleTap(MotionEvent e) {
                 float x = e.getX(); int width = playerContainer.getWidth();
-                if (x < width / 3f) { seekBy(-10000); showControlsTemporarily(); Toast.makeText(EpisodeDetailActivity.this, "⏪ -10s", Toast.LENGTH_SHORT).show(); }
-                else if (x > 2 * width / 3f) { seekBy(10000); showControlsTemporarily(); Toast.makeText(EpisodeDetailActivity.this, "⏩ +10s", Toast.LENGTH_SHORT).show(); }
+                if (x < width / 3f) { seekBy(-10000); showControlsTemporarily(); }
+                else if (x > 2 * width / 3f) { seekBy(10000); showControlsTemporarily(); }
                 else togglePlayPause();
                 return true;
             }
@@ -784,8 +852,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private void togglePlayPause() {
         if (exoPlayer != null) {
-            if (exoPlayer.isPlaying()) { exoPlayer.pause(); if (btnPlayPause != null) btnPlayPause.setImageResource(android.R.drawable.ic_media_play); }
-            else { exoPlayer.play(); if (btnPlayPause != null) btnPlayPause.setImageResource(android.R.drawable.ic_media_pause); }
+            if (exoPlayer.isPlaying()) { exoPlayer.pause(); setPlayPauseIcon(false); }
+            else { exoPlayer.play(); setPlayPauseIcon(true); }
         } else if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
             webViewPlayer.evaluateJavascript(
                     "(function(){var v=document.querySelectorAll('video');" +
@@ -810,10 +878,14 @@ public class EpisodeDetailActivity extends AppCompatActivity
         if (controlsVisible) {
             customControlsContainer.setVisibility(View.GONE);
             if (btnPlayerBack != null) btnPlayerBack.setVisibility(View.GONE);
+            if (btnPlayerPrevEpisode != null) btnPlayerPrevEpisode.setVisibility(View.GONE);
+            if (btnPlayerNextEpisode != null) btnPlayerNextEpisode.setVisibility(View.GONE);
             controlsVisible = false;
         } else {
             customControlsContainer.setVisibility(View.VISIBLE);
             if (btnPlayerBack != null) btnPlayerBack.setVisibility(isLandscape ? View.VISIBLE : View.GONE);
+            if (btnPlayerPrevEpisode != null) btnPlayerPrevEpisode.setVisibility(isLandscape ? View.VISIBLE : View.GONE);
+            if (btnPlayerNextEpisode != null) btnPlayerNextEpisode.setVisibility(isLandscape ? View.VISIBLE : View.GONE);
             controlsVisible = true; updateTimeDisplay();
             controlsHandler.removeCallbacks(hideControlsRunnable);
             controlsHandler.postDelayed(hideControlsRunnable, 3000);
@@ -826,9 +898,23 @@ public class EpisodeDetailActivity extends AppCompatActivity
         runOnUiThread(() -> {
             customControlsContainer.setVisibility(View.VISIBLE);
             if (btnPlayerBack != null) btnPlayerBack.setVisibility(isLandscape ? View.VISIBLE : View.GONE);
+            if (btnPlayerPrevEpisode != null) btnPlayerPrevEpisode.setVisibility(isLandscape ? View.VISIBLE : View.GONE);
+            if (btnPlayerNextEpisode != null) btnPlayerNextEpisode.setVisibility(isLandscape ? View.VISIBLE : View.GONE);
             controlsVisible = true; updateTimeDisplay();
             controlsHandler.removeCallbacks(hideControlsRunnable);
             controlsHandler.postDelayed(hideControlsRunnable, 3000);
+        });
+    }
+
+    private void hidePlayerControlsImmediate() {
+        if (customControlsContainer == null) return;
+        runOnUiThread(() -> {
+            controlsHandler.removeCallbacks(hideControlsRunnable);
+            customControlsContainer.setVisibility(View.GONE);
+            if (btnPlayerBack != null) btnPlayerBack.setVisibility(View.GONE);
+            if (btnPlayerPrevEpisode != null) btnPlayerPrevEpisode.setVisibility(View.GONE);
+            if (btnPlayerNextEpisode != null) btnPlayerNextEpisode.setVisibility(View.GONE);
+            controlsVisible = false;
         });
     }
 
@@ -940,7 +1026,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         webViewPlayer.addJavascriptInterface(new Object() {
             @android.webkit.JavascriptInterface
             public void onPlayStateChanged(boolean playing) {
-                runOnUiThread(() -> { if (btnPlayPause != null) btnPlayPause.setImageResource(playing ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play); });
+                runOnUiThread(() -> setPlayPauseIcon(playing));
             }
         }, "Android");
 
@@ -1006,6 +1092,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 pageLoadedSuccessfully = true;
                 forceWebAutoplayLoop(view);
                 ensureWebPlaybackStarts(view);
+                if (isFullscreenMode) {
+                    scheduleFullscreenReapply();
+                }
             }
             @Override public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
                 super.onReceivedError(view, errorCode, description, failingUrl);
@@ -1242,12 +1331,12 @@ public class EpisodeDetailActivity extends AppCompatActivity
                         if (isMoonServer && (state.equals("ready-paused") || state.equals("iframe-ready") || state.equals("loading"))) {
                             forceWebAutoplayLoop(view);
                         }
-                if (attempts[0] < (isMoonServer ? 14 : 8)) {
-                            mainHandler.postDelayed(verifier[0], 1200);
+                if (attempts[0] < 4) {
+                            mainHandler.postDelayed(verifier[0], 1000);
                         }
                     });
         };
-        mainHandler.postDelayed(verifier[0], 1000);
+        mainHandler.postDelayed(verifier[0], 600);
     }
 
     private void forceWebAutoplayLoop(WebView view) {
@@ -1470,6 +1559,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
         serverAdapter.notifyDataSetChanged();
         tvServersLabel.setText(getString(R.string.servers_available) + " (" + serverList.size() + ")");
 
+        if (currentServerIndex < 0 || currentServerIndex >= serverList.size()) {
+            currentServerIndex = getSavedSuccessfulServerIndex();
+        }
+
         if (currentServerIndex >= 0 && currentServerIndex < serverList.size()) playServer(currentServerIndex);
         else autoPlayBestServer();
         prefetchNextEpisode();
@@ -1585,6 +1678,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         webPlaybackProbeHandler.removeCallbacksAndMessages(null);
         currentPlaybackHost = "";
         hideNextEpisodeOverlay();
+        hidePlayerControlsImmediate();
         serverAdapter.setSelected(position);
         tvLoadingStatus.setText(String.format(getString(R.string.trying_server), server.getNombre()));
         loadingOverlay.setVisibility(View.VISIBLE); progressPlayer.setVisibility(View.VISIBLE);
@@ -1604,7 +1698,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 try { directUrl = JKAnimeScraper.extractDirectVideoUrl(server.getEmbedUrl()); } catch (Exception ignored) {}
             }
             final String finalUrl = directUrl;
-            mainHandler.post(() -> {
+            mainHandler.postDelayed(() -> {
                 String lowerName = server.getNombre() != null ? server.getNombre().toLowerCase() : "";
                 String lowerEmbed = server.getEmbedUrl() != null ? server.getEmbedUrl().toLowerCase() : "";
                 boolean isMoonServer = lowerName.contains("moon") || lowerName.contains("descargar")
@@ -1636,7 +1730,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
                         }, 3000);
                     }
                 }
-            });
+            }, SERVER_PRELOAD_DELAY_MS);
         });
     }
 
@@ -1687,6 +1781,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
         startTimeout();
         startWebPlaybackProbe();
+        startProgressAutoSave();
     }
 
     private void simulateUserTapOnWebViewCenter(boolean oneShot) {
@@ -1824,16 +1919,22 @@ public class EpisodeDetailActivity extends AppCompatActivity
         if (animeItem != null) WatchedManager.markWatched(this, animeItem.getDetailUrl());
         if (btnPlayPause != null) btnPlayPause.setImageResource(android.R.drawable.ic_media_pause);
 
-        showControlsTemporarily(); startTimeUpdater();
+        hidePlayerControlsImmediate(); startTimeUpdater();
         loadingOverlay.setVisibility(View.VISIBLE);
         mainHandler.removeCallbacks(revealPlaybackRunnable);
         mainHandler.postDelayed(revealPlaybackRunnable, PLAYBACK_REVEAL_DELAY_MS);
+        saveSuccessfulServerPreference();
         serverAdapter.setActive(currentServerIndex);
         String serverName = serverList.get(currentServerIndex).getNombre();
         tvCurrentServer.setText(String.format(getString(R.string.playing_server), serverName));
         tvCurrentServer.setTextColor(getColor(R.color.success)); tvCurrentServer.setVisibility(View.VISIBLE);
-        if (serverName.contains("Latino")) Toast.makeText(this, "▶ Reproduciendo en español latino", Toast.LENGTH_SHORT).show();
         maybeAutoEnterFullscreen();
+        if (isFullscreenMode) {
+            scheduleFullscreenReapply();
+        }
+        syncPlayPauseIconFromCurrentPlayer();
+        mainHandler.postDelayed(this::syncPlayPauseIconFromCurrentPlayer, 350);
+        startProgressAutoSave();
     }
 
     private void maybeAutoEnterFullscreen() {
@@ -1867,59 +1968,37 @@ public class EpisodeDetailActivity extends AppCompatActivity
         }
     }
 
-    // TIMEOUT ADAPTATIVO mejorado - detecta servidores lentos
+    // Timeout agresivo con failover rapido (4-5s)
     private void startTimeout() {
         cancelTimeout();
-        
-        // Determinar timeout según el servidor
+
         long baseTimeout = SERVER_TIMEOUT_BASE_MS;
         String tempServerName = "";
-        
+
         try {
             if (currentServerIndex >= 0 && currentServerIndex < serverList.size()) {
                 tempServerName = serverList.get(currentServerIndex).getNombre().toLowerCase();
-                
-                // Servidores lentos necesitan más tiempo
-                if (tempServerName.contains("filemoon") || tempServerName.contains("streamwish") || 
+
+                if (tempServerName.contains("filemoon") || tempServerName.contains("streamwish") ||
                     tempServerName.contains("voe") || tempServerName.contains("moon")) {
                     baseTimeout = SERVER_TIMEOUT_SLOW_SERVERS_MS;
-                    Log.d(TAG, "SLOW SERVER DETECTED: " + tempServerName + " - usando timeout de 25s");
-                }
-                // Moon suele cargar por iframe cruzado (f75s) y tarda más en reportar estado
-                if (tempServerName.contains("moon") || tempServerName.contains("descargar")) {
-                    baseTimeout = Math.max(baseTimeout, 45000);
-                    Log.d(TAG, "MOON SERVER DETECTED: " + tempServerName + " - usando timeout de 45s");
+                    Log.d(TAG, "FAST FAILOVER: " + tempServerName + " timeout=" + baseTimeout + "ms");
                 }
             }
         } catch (Exception e) {
             Log.e(TAG, "Error determining server timeout: " + e.getMessage());
         }
-        
-        // Variables final para usar en la lambda
-        long adaptiveTimeout = baseTimeout + (serverRetryCount * SERVER_TIMEOUT_INCREMENT_MS);
+
+        long adaptiveTimeout = Math.min(5500, baseTimeout + (serverRetryCount * SERVER_TIMEOUT_INCREMENT_MS));
         final String serverName = tempServerName;
         final long finalAdaptiveTimeout = adaptiveTimeout;
-        
-        Log.d(TAG, "Starting timeout: " + (adaptiveTimeout / 1000) + "s for retry #" + serverRetryCount + 
+
+        Log.d(TAG, "Starting timeout: " + finalAdaptiveTimeout + "ms for retry #" + serverRetryCount +
                   " (server: " + serverName + ")");
-        
+
         timeoutRunnable = () -> {
             if (!isPlaying) {
-                long now = System.currentTimeMillis();
-                if (lastWebPlaybackProgressAt > 0 && (now - lastWebPlaybackProgressAt) < 12000) {
-                    Log.d(TAG, "Timeout extendido: hay progreso reciente de video");
-                    timeoutHandler.postDelayed(timeoutRunnable, 10000);
-                    return;
-                }
-
-                if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE && pageLoadedSuccessfully) {
-                    Log.d(TAG, "Timeout deferido: WebView cargado, reforzando autoplay antes de fallar");
-                    forceWebAutoplayLoop(webViewPlayer);
-                    timeoutHandler.postDelayed(timeoutRunnable, 8000);
-                    return;
-                }
-
-                Log.w(TAG, "Timeout triggered after " + (finalAdaptiveTimeout / 1000) + "s for server: " + serverName);
+                Log.w(TAG, "Timeout triggered after " + finalAdaptiveTimeout + "ms for server: " + serverName);
                 onServerLoadFailed();
             }
         };
@@ -2051,20 +2130,211 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE |
                 View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
         toolbar.setVisibility(View.GONE); scrollContent.setVisibility(View.GONE);
-        playerContainer.getLayoutParams().height = ViewGroup.LayoutParams.MATCH_PARENT; playerContainer.requestLayout();
+        ViewGroup.LayoutParams lp = playerContainer.getLayoutParams();
+        lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+        lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
+        playerContainer.setLayoutParams(lp);
+        playerContainer.requestLayout();
         if (btnPlayerBack != null) btnPlayerBack.setVisibility(View.GONE);
+    }
+
+    private void scheduleFullscreenReapply() {
+        if (!isFullscreenMode) return;
+
+        Runnable pass = () -> {
+            if (!isFullscreenMode || isFinishing() || isDestroyed()) return;
+            applyFullscreenLayout();
+            forcePlayerSurfacesToFullscreen();
+            if (exoPlayerView != null && exoPlayerView.getVisibility() == View.VISIBLE) {
+                exoPlayerView.setResizeMode(androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT);
+                exoPlayerView.requestLayout();
+            }
+            if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
+                applyWebViewFullscreenStyles(true);
+                triggerWebVideoFullscreenIfPossible();
+                if (isCurrentServerAlphaLike()) {
+                    applyAlphaFullscreenHack();
+                }
+            }
+        };
+
+        mainHandler.post(pass);
+        mainHandler.postDelayed(pass, 250);
+        mainHandler.postDelayed(pass, 900);
+        mainHandler.postDelayed(pass, 1500);
+    }
+
+    private void forcePlayerSurfacesToFullscreen() {
+        if (playerContainer == null) return;
+
+        if (webViewPlayer != null) {
+            ViewGroup.LayoutParams wlp = webViewPlayer.getLayoutParams();
+            if (wlp != null) {
+                wlp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+                wlp.height = ViewGroup.LayoutParams.MATCH_PARENT;
+                webViewPlayer.setLayoutParams(wlp);
+            }
+            webViewPlayer.requestLayout();
+        }
+
+        if (exoPlayerView != null) {
+            ViewGroup.LayoutParams elp = exoPlayerView.getLayoutParams();
+            if (elp != null) {
+                elp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+                elp.height = ViewGroup.LayoutParams.MATCH_PARENT;
+                exoPlayerView.setLayoutParams(elp);
+            }
+            exoPlayerView.requestLayout();
+        }
+    }
+
+    private boolean isCurrentServerAlphaLike() {
+        if (currentServerIndex < 0 || currentServerIndex >= serverList.size()) return false;
+        try {
+            Server s = serverList.get(currentServerIndex);
+            String name = s.getNombre() == null ? "" : s.getNombre().toLowerCase();
+            String url = s.getEmbedUrl() == null ? "" : s.getEmbedUrl().toLowerCase();
+            return name.contains("alpha") || url.contains("latinoyt.com/new/play/") || url.contains("burstcloud");
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private void applyAlphaFullscreenHack() {
+        if (webViewPlayer == null || webViewPlayer.getVisibility() != View.VISIBLE) return;
+        String js = "(function(){try{" +
+                "var css='html,body,#root,#content,#pembed,#embed_holder,.player-embed,.video-content,.wrapper{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;margin:0!important;padding:0!important;overflow:hidden!important;background:#000!important;}'+" +
+                "'#pembed iframe,#embed_holder iframe,iframe,video{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;transform:none!important;object-fit:contain!important;background:#000!important;}';" +
+                "var st=document.getElementById('__alpha_fs_fix');if(!st){st=document.createElement('style');st.id='__alpha_fs_fix';document.head.appendChild(st);}st.textContent=css;" +
+                "var v=document.querySelector('video');if(v){try{v.style.setProperty('width','100vw','important');v.style.setProperty('height','100vh','important');v.style.setProperty('max-width','100vw','important');v.style.setProperty('max-height','100vh','important');}catch(e){}}" +
+                "var ifr=document.querySelector('#pembed iframe,#embed_holder iframe,iframe');if(ifr){try{ifr.style.setProperty('width','100vw','important');ifr.style.setProperty('height','100vh','important');ifr.style.setProperty('max-width','100vw','important');ifr.style.setProperty('max-height','100vh','important');}catch(e){}}" +
+                "}catch(e){}})();";
+
+        webViewPlayer.evaluateJavascript(js, null);
+        webViewPlayer.postDelayed(() -> {
+            if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
+                webViewPlayer.evaluateJavascript(js, null);
+            }
+        }, 600);
     }
 
     private int dpToPx(int dp) { return (int)(dp * getResources().getDisplayMetrics().density); }
 
     private String getProgressMsKey() {
-        if (animeItem == null || animeItem.getDetailUrl() == null) return null;
-        return PREF_KEY_PROGRESS_MS_PREFIX + animeItem.getDetailUrl();
+        String episodeIdentity = getNormalizedEpisodeIdentity();
+        if (episodeIdentity == null) return null;
+        return PREF_KEY_PROGRESS_MS_PREFIX + episodeIdentity;
     }
 
     private String getProgressSecKey() {
+        String episodeIdentity = getNormalizedEpisodeIdentity();
+        if (episodeIdentity == null) return null;
+        return PREF_KEY_PROGRESS_SEC_PREFIX + episodeIdentity;
+    }
+
+    private String getNormalizedEpisodeIdentity() {
         if (animeItem == null || animeItem.getDetailUrl() == null) return null;
-        return PREF_KEY_PROGRESS_SEC_PREFIX + animeItem.getDetailUrl();
+        String clean = animeItem.getDetailUrl().trim();
+        int qIndex = clean.indexOf('?');
+        if (qIndex >= 0) clean = clean.substring(0, qIndex);
+        int hIndex = clean.indexOf('#');
+        if (hIndex >= 0) clean = clean.substring(0, hIndex);
+        while (clean.endsWith("/")) clean = clean.substring(0, clean.length() - 1);
+        return clean;
+    }
+
+    private void saveCurrentProgressSnapshot() {
+        if (animeItem == null) return;
+
+        if (exoPlayer != null) {
+            try {
+                long current = exoPlayer.getCurrentPosition();
+                if (current > 0) saveProgressMs(current);
+            } catch (Exception ignored) {}
+            return;
+        }
+
+        if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
+            if (lastKnownWebCurrentTimeSec > 0f) {
+                saveProgressMs((long) (lastKnownWebCurrentTimeSec * 1000f));
+            }
+            saveWebViewProgress();
+        }
+    }
+
+    private void startProgressAutoSave() {
+        progressSaveHandler.removeCallbacks(progressSaver);
+        progressSaveHandler.postDelayed(progressSaver, 1000);
+    }
+
+    private String getSuccessfulServerUrlKey() {
+        if (animeItem == null || animeItem.getDetailUrl() == null) return null;
+        return PREF_KEY_SUCCESS_SERVER_URL_PREFIX + animeItem.getDetailUrl();
+    }
+
+    private String getSuccessfulServerNameKey() {
+        if (animeItem == null || animeItem.getDetailUrl() == null) return null;
+        return PREF_KEY_SUCCESS_SERVER_NAME_PREFIX + animeItem.getDetailUrl();
+    }
+
+    private String normalizeServerUrl(String url) {
+        if (url == null) return "";
+        String clean = url.trim().toLowerCase();
+        int q = clean.indexOf('?');
+        if (q >= 0) clean = clean.substring(0, q);
+        int h = clean.indexOf('#');
+        if (h >= 0) clean = clean.substring(0, h);
+        while (clean.endsWith("/")) clean = clean.substring(0, clean.length() - 1);
+        return clean;
+    }
+
+    private void saveSuccessfulServerPreference() {
+        if (animeItem == null || currentServerIndex < 0 || currentServerIndex >= serverList.size()) return;
+        String urlKey = getSuccessfulServerUrlKey();
+        String nameKey = getSuccessfulServerNameKey();
+        if (urlKey == null || nameKey == null) return;
+
+        Server server = serverList.get(currentServerIndex);
+        String embedUrl = server.getEmbedUrl() == null ? "" : server.getEmbedUrl();
+        String name = server.getNombre() == null ? "" : server.getNombre();
+
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .edit()
+                .putString(urlKey, embedUrl)
+                .putString(nameKey, name)
+                .apply();
+    }
+
+    private int getSavedSuccessfulServerIndex() {
+        if (animeItem == null || serverList.isEmpty()) return -1;
+        String urlKey = getSuccessfulServerUrlKey();
+        String nameKey = getSuccessfulServerNameKey();
+        if (urlKey == null || nameKey == null) return -1;
+
+        android.content.SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        String savedUrl = prefs.getString(urlKey, "");
+        String savedName = prefs.getString(nameKey, "");
+        String normalizedSavedUrl = normalizeServerUrl(savedUrl);
+
+        if (!normalizedSavedUrl.isEmpty()) {
+            for (int i = 0; i < serverList.size(); i++) {
+                String embed = serverList.get(i).getEmbedUrl();
+                if (normalizedSavedUrl.equals(normalizeServerUrl(embed))) {
+                    return i;
+                }
+            }
+        }
+
+        if (savedName != null && !savedName.trim().isEmpty()) {
+            for (int i = 0; i < serverList.size(); i++) {
+                String name = serverList.get(i).getNombre();
+                if (name != null && name.equalsIgnoreCase(savedName)) {
+                    return i;
+                }
+            }
+        }
+
+        return -1;
     }
 
     private void saveProgressMs(long progressMs) {
@@ -2091,9 +2361,17 @@ public class EpisodeDetailActivity extends AppCompatActivity
             if (ms > 0) return ms;
         }
 
+        String legacyMsKey = PREF_KEY_PROGRESS_MS_PREFIX + animeItem.getDetailUrl();
+        long legacyMs = prefs.getLong(legacyMsKey, 0L);
+        if (legacyMs > 0) return legacyMs;
+
         String secKey = getProgressSecKey();
         float seconds = 0f;
         if (secKey != null) seconds = prefs.getFloat(secKey, 0f);
+        if (seconds <= 0f) {
+            String legacySecKey = PREF_KEY_PROGRESS_SEC_PREFIX + animeItem.getDetailUrl();
+            seconds = prefs.getFloat(legacySecKey, 0f);
+        }
         if (seconds <= 0f) seconds = prefs.getFloat(animeItem.getDetailUrl(), 0f);
         return seconds > 0f ? (long) (seconds * 1000f) : 0L;
     }
@@ -2143,6 +2421,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     @Override protected void onPause() {
         stopTimeUpdater(); progressSaveHandler.removeCallbacks(progressSaver); super.onPause();
         if (exoPlayer != null) { exoPlayerPosition = exoPlayer.getCurrentPosition(); wasExoPlayerPlaying = exoPlayer.isPlaying(); exoPlayer.pause(); }
+        saveCurrentProgressSnapshot();
         saveWebViewProgress();
         if (webViewPlayer != null) { webViewPlayer.onPause(); webViewPlayer.pauseTimers(); }
     }
@@ -2271,6 +2550,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         if (isCurrentServerMoonLike()) {
             forceWebAudioUnmuteOnce();
         }
+        saveSuccessfulServerPreference();
         if (animeItem != null) WatchedManager.markWatched(this, animeItem.getDetailUrl());
         loadingOverlay.setVisibility(View.VISIBLE);
         mainHandler.removeCallbacks(revealPlaybackRunnable);
@@ -2283,25 +2563,18 @@ public class EpisodeDetailActivity extends AppCompatActivity
             applyWebViewFullscreenStyles(true);
             triggerWebVideoFullscreenIfPossible();
         }
-        showControlsTemporarily();
+        hidePlayerControlsImmediate();
         maybeAutoEnterFullscreen();
+        if (isFullscreenMode) {
+            scheduleFullscreenReapply();
+        }
+        syncPlayPauseIconFromCurrentPlayer();
+        mainHandler.postDelayed(this::syncPlayPauseIconFromCurrentPlayer, 350);
     }
 
     /** Para WebPlayerController — notifica fallo al cargar servidor (public) */
     public void onServerLoadFailed() {
         if (currentServerIndex < 0 || isPlaying) return;
-
-        if (isCurrentServerMoonLike()) {
-            long elapsed = System.currentTimeMillis() - currentServerStartedAtMs;
-            if (elapsed < 20000) {
-                Log.w(TAG, "Moon/FileMoon failover debounced (" + elapsed + "ms). Reintentando autoplay en mismo servidor.");
-                if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
-                    forceWebAutoplayLoop(webViewPlayer);
-                    startWebPlaybackProbe();
-                }
-                return;
-            }
-        }
 
         cancelTimeout(); serverAdapter.setError(currentServerIndex);
         Toast.makeText(this, String.format(getString(R.string.server_failed), serverList.get(currentServerIndex).getNombre()), Toast.LENGTH_SHORT).show();
