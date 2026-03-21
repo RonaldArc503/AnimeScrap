@@ -425,14 +425,7 @@ public class JKAnimeScraper {
         return items;
     }
 
-
     // ================== DATOS DE EPISODIO ==================
-    // FIX ERROR 1: Extracción de servidores completamente reescrita.
-    // jkanime carga servidores por AJAX desde /ajax/servers/{id}/ y también
-    // los embebe en el HTML como arrays JS: video[0]="<iframe src='...'>"
-    // o como JSON en scripts: {"file":"...","label":"..."}
-    // Se agregan múltiples estrategias robustas.
-    // TODO 2: Detectar si es latinoyt.com y usar LatinoYTVideoExtractor
 
     public static EpisodeData getEpisodeData(String episodeUrl) throws IOException {
         // Check in-memory cache
@@ -445,14 +438,13 @@ public class JKAnimeScraper {
             }
         }
 
-        // ── DETECTAR SI ES LATINOYT.COM Y USAR EXTRACTOR APROPIADO ──
-        if (episodeUrl.contains("latinoyt.com")) {
+        // Detectar si es latinoyt.com
+        if (episodeUrl != null && episodeUrl.contains("latinoyt.com")) {
             Log.d(TAG, "URL de latinoyt.com detectada, usando LatinoYTVideoExtractor");
             try {
                 return getLatinoYTEpisodeData(episodeUrl);
             } catch (Exception e) {
-                Log.e(TAG, "Error usando LatinoYTVideoExtractor, fallback a jkanime: " + e.getMessage());
-                // Fallback a métodos normales si LatinoYT falla
+                Log.e(TAG, "Error usando LatinoYTVideoExtractor, fallback: " + e.getMessage());
             }
         }
 
@@ -473,161 +465,67 @@ public class JKAnimeScraper {
         Element sinopsisEl = doc.selectFirst("div.video_i p, div.video-info p");
         if (sinopsisEl != null) data.sinopsis = sinopsisEl.text().trim();
 
+        // JKAnime siempre es subtitulado (solo latinoyt.com tiene doblaje)
+        data.isLatino = false;
+
         List<Server> servers = new ArrayList<>();
-        String html = doc.html();
 
-        // ── IMPORTANTE: Detectar audio latino SOLO por URL ──
-        // Solo LatinoYT tiene doblaje real. JKAnime siempre es subtitulado.
-        // Ignorar etiquetas HTML incorrectas de JKAnime que dicen "Español Latino"
-        boolean isPageLatino = episodeUrl.contains("latinoyt.com");
-        data.isLatino = isPageLatino;
-        Log.d(TAG, "Episode page isLatino: " + isPageLatino + " for " + episodeUrl + " (only LatinoYT has dubbed content)");
+        // ── Extraer nombres de botones de servidor del DOM ──
+        // jkanime tiene: <div class="tab-video">
+        //   <button data-server="0">Desu</button>
+        //   <button data-server="1">Magi</button>
+        // </div>
+        Map<Integer, String> serverIndexToName = extractServerNamesFromDom(doc);
+        Log.d(TAG, "Server names from DOM: " + serverIndexToName);
 
-        // ── ESTRATEGIA A: Extracción vía AJAX /ajax/servers/{id}/ ──
-        // jkanime pone el ID del episodio en un atributo data del DOM
-        // Buscar: <div id="main-video" data-id="12345"> o similar
-        tryAjaxServerExtraction(doc, episodeUrl, servers);
+        // ── ESTRATEGIA PRINCIPAL: arrays JS video[N] = '...' ──
+        // Esta es LA estrategia que funciona en jkanime. Las demás son fallback.
+        extractVideoArrayServers(doc.html(), serverIndexToName, servers);
+        Log.d(TAG, "After Strategy MAIN (video array): " + servers.size() + " servers");
 
-        // ── ESTRATEGIA B: Arrays JS video[N] = "<iframe src='URL'>" ──
-        // Patrón exacto: video[0] = "<iframe width="..." src="URL">"
-        Pattern pArray = Pattern.compile(
-                "video\\s*\\[\\s*\\d+\\s*\\]\\s*=\\s*[\"']<iframe[^>]+src=[\"']([^\"']+)[\"']",
-                Pattern.CASE_INSENSITIVE);
-        Matcher mArray = pArray.matcher(html);
-        while (mArray.find()) {
-            String url = mArray.group(1).trim();
-            if (!url.isEmpty() && !isDuplicateServer(servers, url)) {
-                servers.add(new Server(identifyServer(url), url));
-                Log.d(TAG, "Strategy B found: " + url);
-            }
+        // ── ESTRATEGIA AJAX: /ajax/servers/{id}/ ──
+        if (servers.isEmpty()) {
+            tryAjaxServerExtraction(doc, episodeUrl, servers);
+            Log.d(TAG, "After Strategy AJAX: " + servers.size() + " servers");
         }
 
-        // Variante: video[N] = 'URL' (sin iframe)
-        Pattern pArrayUrl = Pattern.compile(
-                "video\\s*\\[\\s*\\d+\\s*\\]\\s*=\\s*[\"'](https?://[^\"']+)[\"']",
-                Pattern.CASE_INSENSITIVE);
-        Matcher mArrayUrl = pArrayUrl.matcher(html);
-        while (mArrayUrl.find()) {
-            String url = mArrayUrl.group(1).trim();
-            if (!url.isEmpty() && isVideoServer(url) && !isDuplicateServer(servers, url)) {
-                servers.add(new Server(identifyServer(url), url));
-                Log.d(TAG, "Strategy B2 found: " + url);
-            }
+        // ── ESTRATEGIA IFRAMES: iframes directos en el DOM ──
+        if (servers.isEmpty()) {
+            extractIframeServers(doc, servers);
+            Log.d(TAG, "After Strategy IFRAMES: " + servers.size() + " servers");
         }
 
-        // ── ESTRATEGIA C: Scripts con JSON de servidores ──
-        // Formato: {"file":"URL","label":"720p"} o sources:[{file:"URL"}]
-        Pattern pFile = Pattern.compile(
-                "(?:\"file\"|'file'|file)\\s*:\\s*[\"']?(https?://[^\"'\\s,}]+)[\"']?",
-                Pattern.CASE_INSENSITIVE);
-        Matcher mFile = pFile.matcher(html);
-        while (mFile.find()) {
-            String url = mFile.group(1).trim();
-            if (!url.isEmpty() && (url.contains(".m3u8") || url.contains(".mp4") || isVideoServer(url))
-                    && !isDuplicateServer(servers, url)) {
-                servers.add(new Server(identifyServer(url), url));
-                Log.d(TAG, "Strategy C found: " + url);
-            }
+        // ── ESTRATEGIA DATA ATTRS ──
+        if (servers.isEmpty()) {
+            extractDataAttrServers(doc, servers);
+            Log.d(TAG, "After Strategy DATA ATTRS: " + servers.size() + " servers");
         }
 
-        // ── ESTRATEGIA D: Iframes directos en el HTML ──
-        Elements iframes = doc.select("iframe[src]");
-        for (Element iframe : iframes) {
-            String src = iframe.absUrl("src");
-            if (src.isEmpty()) src = iframe.attr("src");
-            src = cleanUrl(src);  // FIX: Clean HTML entities like &amp; → &
-            if (!src.isEmpty() && isVideoServer(src) && !isDuplicateServer(servers, src)) {
-                servers.add(new Server(identifyServer(src), src));
-                Log.d(TAG, "Strategy D found iframe: " + src);
-            }
+        // ── ESTRATEGIA SCRIPT JSON: sources, file, etc. ──
+        if (servers.isEmpty()) {
+            extractScriptJsonServers(doc.html(), servers);
+            Log.d(TAG, "After Strategy SCRIPT JSON: " + servers.size() + " servers");
         }
 
-        // ── ESTRATEGIA E: data-src, data-url, data-embed ──
-        Elements dataSrcEls = doc.select("[data-src],[data-url],[data-embed],[data-video]");
-        for (Element el : dataSrcEls) {
-            String src = el.attr("data-src");
-            if (src.isEmpty()) src = el.attr("data-url");
-            if (src.isEmpty()) src = el.attr("data-embed");
-            if (src.isEmpty()) src = el.attr("data-video");
-            src = cleanUrl(src);  // FIX: Clean HTML entities
-            if (!src.isEmpty() && isVideoServer(src) && !isDuplicateServer(servers, src)) {
-                if (!src.startsWith("http")) src = "https:" + src;
-                servers.add(new Server(identifyServer(src), src));
-                Log.d(TAG, "Strategy E found: " + src);
-            }
+        // ── ESTRATEGIA REGEX AMPLIO DE SERVIDORES CONOCIDOS ──
+        if (servers.isEmpty()) {
+            extractKnownServerUrls(doc.html(), servers);
+            Log.d(TAG, "After Strategy KNOWN SERVERS: " + servers.size() + " servers");
         }
 
-        // ── ESTRATEGIA F: Links/botones de servidores ──
-        Elements serverLinks = doc.select(
-                "a[data-url], a[data-embed], li.servidor a, " +
-                        ".server-item a, .tab-video a, " +
-                        "button[data-url], button[data-src], " +
-                        "li[data-url], li[onclick*='video'], " +
-                        ".servers-list a, .server-list a, " +
-                        "div[data-url], span[data-url]");
-        for (Element link : serverLinks) {
-            String url = link.attr("data-url");
-            if (url.isEmpty()) url = link.attr("data-embed");
-            if (url.isEmpty()) url = link.attr("data-src");
-            if (url.isEmpty()) {
-                // Intentar extraer de onclick
-                String onclick = link.attr("onclick");
-                if (!onclick.isEmpty()) {
-                    Matcher onclickMatcher = Pattern.compile("https?://[^\"'\\s)]+")
-                            .matcher(onclick);
-                    if (onclickMatcher.find()) url = onclickMatcher.group(0);
-                }
-            }
-            if (!url.isEmpty() && isVideoServer(url) && !isDuplicateServer(servers, url)) {
-                if (!url.startsWith("http")) url = "https:" + url;
-                servers.add(new Server(identifyServer(url), url));
-                Log.d(TAG, "Strategy F found: " + url);
-            }
-        }
-
-        // ── ESTRATEGIA G: Regex amplio de URLs de servidores en scripts ──
-        Pattern pG = Pattern.compile(
-                "https?://(?:" +
-                        "jkdesu|jkdesa|jkmagi|jkplayer|jklatino|" +
-                        "sfastwish|streamwish|wishembed|strwish|awish|" +
-                        "voe\\.sx|voe\\.to|voe\\.la|voe\\.pm|" +
-                        "filemoon|moonplayer|" +
-                        "mixdrop|mixdroop|" +
-                        "mp4upload|" +
-                        "streamtape|strtape|stape\\.|" +
-                        "vidhide|vidhidepro|" +
-                        "doodstream|dood\\.|doods\\.|ds2play|" +
-                        "mega\\.nz|mega\\.co|" +
-                        "ok\\.ru|odnoklassniki|" +
-                        "earnvids|savefiles|hexupload|zoplayer|burstcloud" +
-                        ")[^\"'\\s\\\\>]+",
-                Pattern.CASE_INSENSITIVE);
-        Matcher mG = pG.matcher(html);
-        while (mG.find()) {
-            String url = mG.group(0);
-            url = cleanUrl(url);
-            if (!url.isEmpty() && !isDuplicateServer(servers, url)) {
-                servers.add(new Server(identifyServer(url), url));
-                Log.d(TAG, "Strategy G found: " + url);
-            }
-        }
-
-        // ── ESTRATEGIA H: jkanime API endpoint /ajax/servers/ ──
-        // Algunos episodios cargan servidores dinámicamente via AJAX
+        // ── ESTRATEGIA AJAX DIRECTO (último recurso) ──
         if (servers.isEmpty()) {
             tryAjaxDirectFetch(episodeUrl, servers);
+            Log.d(TAG, "After Strategy AJAX DIRECT: " + servers.size() + " servers");
         }
 
         Log.d(TAG, "Total servers found: " + servers.size() + " for " + episodeUrl);
 
-        // ── PROCESAR URLs FileMoon /d/ para extraer video directo ──
-        // FileMoon en modo descarga (/d/) no tiene ads, pero muestra interfaz web
-        // Extraer URL de video directo para mejor reproducción
+        // Procesar URLs FileMoon /d/ para extraer video directo
         for (int i = 0; i < servers.size(); i++) {
             Server s = servers.get(i);
             if (s.getEmbedUrl() != null && s.getEmbedUrl().contains("filemoon") && s.getEmbedUrl().contains("/d/")) {
                 try {
-                    Log.d(TAG, "Extracting direct video from FileMoon /d/: " + s.getEmbedUrl());
                     String directUrl = FileMoonVideoExtractor.extractVideoUrl(s.getEmbedUrl());
                     if (directUrl != null && !directUrl.isEmpty()) {
                         s.setEmbedUrl(directUrl);
@@ -635,25 +533,6 @@ public class JKAnimeScraper {
                     }
                 } catch (Exception e) {
                     Log.w(TAG, "Error extracting FileMoon direct URL: " + e.getMessage());
-                    // Mantener URL original si falla
-                }
-            }
-        }
-
-        // ── Relabeling para páginas Latino ──
-        if (isPageLatino) {
-            for (Server s : servers) {
-                String name = s.getNombre();
-                if (name != null) {
-                    if (name.equals("FILEMOON (Sub)")) s.setNombre("FILEMOON (Latino)");
-                    else if (name.equals("STREAMWISH (Sub)")) s.setNombre("STREAMWISH (Latino)");
-                    else if (name.equals("STREAMTAPE (Sub)")) s.setNombre("STREAMTAPE (Latino)");
-                    else if (name.equals("VOE (Sub)")) s.setNombre("VOE (Latino)");
-                    else if (name.equals("Vidhide (Sub)")) s.setNombre("Vidhide (Latino)");
-                    else if (name.equals("Mp4upload (Sub)")) s.setNombre("Mp4upload (Latino)");
-                    else if (name.equals("Mixdrop (Sub)")) s.setNombre("Mixdrop (Latino)");
-                    else if (name.equals("Doodstream (Sub)")) s.setNombre("Doodstream (Latino)");
-                    else if (name.equals("Servidor")) s.setNombre("Servidor (Latino)");
                 }
             }
         }
@@ -666,102 +545,300 @@ public class JKAnimeScraper {
         return data;
     }
 
-    /**
-     * Obtiene datos de episodio desde latinoyt.com usando LatinoYTVideoExtractor
-     * FIX ERROR 2: Integración completa con LatinoYTVideoExtractor
-     */
-    private static EpisodeData getLatinoYTEpisodeData(String episodeUrl) throws Exception {
-        EpisodeData data = new EpisodeData();
-        
-        Document doc = Jsoup.connect(episodeUrl)
-                .userAgent(USER_AGENT)
-                .header("Accept-Language", "es-419,es;q=0.9,en;q=0.8")
-                .timeout(TIMEOUT_MS)
-                .followRedirects(true)
-                .get();
+    // =========================================================
+    // FIX PRINCIPAL: Extraer nombres de servidores del DOM
+    // jkanime muestra botones con data-server="N" y texto = nombre
+    // =========================================================
+    private static Map<Integer, String> extractServerNamesFromDom(Document doc) {
+        Map<Integer, String> names = new HashMap<>();
 
-        // Extraer título
-        Element titleEl = doc.selectFirst("h1.mb-2, h1, h2");
-        if (titleEl != null) data.titulo = titleEl.text().trim();
+        // Selectores conocidos de jkanime para los botones de servidor
+        String[] selectors = {
+                "div.tab-video button[data-server]",
+                "div.tab-video a[data-server]",
+                "ul.tab-server li[data-server]",
+                "div.servers button[data-server]",
+                ".video-tab button[data-server]",
+                "[data-server]"
+        };
 
-        // Extraer sinopsis
-        Element sinopsisEl = doc.selectFirst("div.video_i p, div.video-info p, div.description");
-        if (sinopsisEl != null) data.sinopsis = sinopsisEl.text().trim();
-
-        data.isLatino = true;  // latinoyt siempre tiene audio latino
-
-        List<Server> servers = new ArrayList<>();
-
-        try {
-            // Usar LatinoYTVideoExtractor para obtener servidores
-            java.util.List<com.example.anime.models.VideoServer> videoServers = 
-                    LatinoYTVideoExtractor.extractAvailableServers(episodeUrl);
-            
-            for (com.example.anime.models.VideoServer vs : videoServers) {
-                if (vs != null && vs.getUrl() != null && !vs.getUrl().isEmpty()) {
-                    Server server = new Server(vs.getName() + " (Latino)", vs.getUrl());
-                    servers.add(server);
-                    Log.d(TAG, "LatinoYT server: " + vs.getName() + " -> " + vs.getUrl());
-                }
+        for (String sel : selectors) {
+            Elements buttons = doc.select(sel);
+            if (buttons.isEmpty()) continue;
+            for (Element btn : buttons) {
+                String idxStr = btn.attr("data-server").trim();
+                if (idxStr.isEmpty()) continue;
+                try {
+                    int idx = Integer.parseInt(idxStr);
+                    String name = btn.text().trim();
+                    if (name.isEmpty()) name = btn.attr("title").trim();
+                    if (!name.isEmpty()) names.put(idx, name);
+                } catch (NumberFormatException ignored) {}
             }
-
-            // Fallback adicional si la lista con nombres vino vacía.
-            if (servers.isEmpty()) {
-                java.util.List<String> urls = LatinoYTVideoExtractor.extractAllVideoUrls(episodeUrl);
-                int index = 1;
-                for (String url : urls) {
-                    if (url == null || url.isEmpty()) continue;
-                    boolean duplicated = false;
-                    for (Server existing : servers) {
-                        if (existing.getEmbedUrl() != null && existing.getEmbedUrl().equalsIgnoreCase(url)) {
-                            duplicated = true;
-                            break;
-                        }
-                    }
-                    if (!duplicated) {
-                        servers.add(new Server("Latino " + index, url));
-                        index++;
-                    }
-                }
-            }
-        } catch (Exception e) {
-            Log.w(TAG, "Error extracting with LatinoYTVideoExtractor: " + e.getMessage());
-            // Fallback: intentar extraer URLs directamente
-            try {
-                String directUrl = LatinoYTVideoExtractor.extractVideoUrl(episodeUrl);
-                if (directUrl != null && !directUrl.isEmpty()) {
-                    servers.add(new Server("Servidor Latino", directUrl));
-                    Log.d(TAG, "LatinoYT fallback URL: " + directUrl);
-                }
-            } catch (Exception fallbackException) {
-                Log.e(TAG, "Fallback failed: " + fallbackException.getMessage());
-            }
+            if (!names.isEmpty()) break;
         }
 
-        data.servers = servers;
+        return names;
+    }
 
-        if (servers.size() > 0) {
-            episodeCache.put(episodeUrl, data);
-            episodeCacheTime.put(episodeUrl, System.currentTimeMillis());
+    // =========================================================
+    // FIX PRINCIPAL: Extraer servidores del array JS video[N]
+    //
+    // jkanime pone en <script>:
+    //   var video = [];
+    //   video[0] = '<iframe src="https://jkdesu.com/embed/CODE" ...></iframe>';
+    //   video[1] = '<iframe src="https://jkmagi.com/player/?v=CODE" ...></iframe>';
+    //
+    // BUG ORIGINAL: El regex anterior mezclaba comillas — buscaba
+    //   src=["']([^"']+)["'] dentro de una cadena delimitada por '
+    //   lo que hacía que el regex terminara en la primera ' antes del src.
+    //
+    // FIX: Primero extraer el string completo de cada video[N],
+    //       luego buscar src="..." dentro de ese string.
+    // =========================================================
+    private static void extractVideoArrayServers(String html,
+                                                 Map<Integer, String> serverNames,
+                                                 List<Server> servers) {
+        // Paso 1: Extraer cada asignación video[N] = '...' o video[N] = "..."
+        // Captura el índice N y el contenido completo del string asignado.
+        // Soporta tanto comillas simples como dobles como delimitadores externos.
+        Pattern pEntry = Pattern.compile(
+                "video\\s*\\[\\s*(\\d+)\\s*]\\s*=\\s*'((?:[^'\\\\]|\\\\.)*)'|" +
+                        "video\\s*\\[\\s*(\\d+)\\s*]\\s*=\\s*\"((?:[^\"\\\\]|\\\\.)*)\"|" +
+                        "video\\s*\\[\\s*(\\d+)\\s*]\\s*=\\s*`((?:[^`\\\\]|\\\\.)*)`",
+                Pattern.DOTALL);
+
+        Matcher mEntry = pEntry.matcher(html);
+        while (mEntry.find()) {
+            // Determinar qué grupo capturó (según qué alternativa del OR)
+            String idxStr = null;
+            String content = null;
+
+            if (mEntry.group(1) != null) {
+                idxStr = mEntry.group(1);
+                content = mEntry.group(2);
+            } else if (mEntry.group(3) != null) {
+                idxStr = mEntry.group(3);
+                content = mEntry.group(4);
+            } else if (mEntry.group(5) != null) {
+                idxStr = mEntry.group(5);
+                content = mEntry.group(6);
+            }
+
+            if (idxStr == null || content == null || content.isEmpty()) continue;
+
+            // Limpiar escapes JS: \' → ' y \" → "
+            content = content.replace("\\'", "'").replace("\\\"", "\"").replace("\\\\", "\\");
+            content = cleanUrl(content);
+
+            int idx = -1;
+            try { idx = Integer.parseInt(idxStr.trim()); } catch (NumberFormatException e) { continue; }
+
+            Log.d(TAG, "video[" + idx + "] raw content: " + content.substring(0, Math.min(content.length(), 120)));
+
+            // Paso 2: Extraer la URL del src dentro del content
+            // El content puede ser un <iframe src="URL"> o directamente una URL
+            String embedUrl = extractSrcFromContent(content);
+            if (embedUrl == null || embedUrl.isEmpty()) continue;
+            if (isDuplicateServer(servers, embedUrl)) continue;
+
+            // Paso 3: Determinar nombre del servidor
+            String serverName = serverNames.get(idx);
+            if (serverName == null || serverName.isEmpty()) {
+                serverName = identifyServer(embedUrl);
+            } else {
+                // Enriquecer el nombre del botón DOM con sufijo (Sub) o (Latino)
+                serverName = enrichServerName(serverName, embedUrl);
+            }
+
+            servers.add(new Server(serverName, embedUrl));
+            Log.d(TAG, "video[" + idx + "] → server: " + serverName + " url: " + embedUrl);
         }
-
-        return data;
     }
 
     /**
-     * Estrategia A: Detectar ID del episodio en el DOM y llamar al endpoint AJAX
-     * de jkanime: GET /ajax/servers/{episodeId}/
+     * Extrae la URL src de un string que puede ser un iframe HTML o una URL directa.
+     * Maneja comillas simples, dobles, y atributos con o sin espacio.
+     */
+    private static String extractSrcFromContent(String content) {
+        if (content == null || content.isEmpty()) return null;
+        content = content.trim();
+
+        // Caso 1: Es un iframe — buscar src="..." o src='...'
+        // Usamos [^<>"'] como clase de caracteres válidos en la URL
+        // para no confundir el cierre de comilla con el de la URL.
+        Pattern pSrc = Pattern.compile(
+                "src\\s*=\\s*\"([^\"]+)\"|src\\s*=\\s*'([^']+)'",
+                Pattern.CASE_INSENSITIVE);
+        Matcher mSrc = pSrc.matcher(content);
+        if (mSrc.find()) {
+            String url = mSrc.group(1) != null ? mSrc.group(1) : mSrc.group(2);
+            return cleanUrl(url.trim());
+        }
+
+        // Caso 2: Es una URL directa (sin iframe)
+        if (content.startsWith("http://") || content.startsWith("https://") || content.startsWith("//")) {
+            return cleanUrl(content);
+        }
+
+        // Caso 3: URL codificada con entidades HTML
+        String decoded = content.replace("&amp;", "&").replace("&#x2F;", "/").replace("&#47;", "/");
+        if (decoded.startsWith("http")) return cleanUrl(decoded);
+
+        return null;
+    }
+
+    /**
+     * Enriquece el nombre del botón DOM con el sufijo (Sub)/(Latino) correcto.
+     * El nombre del botón suele ser "Desu", "Magi", "JK", etc.
+     */
+    private static String enrichServerName(String domName, String embedUrl) {
+        if (domName == null || domName.isEmpty()) return identifyServer(embedUrl);
+        String lower = embedUrl.toLowerCase();
+
+        // Si la URL indica explícitamente latino
+        if (lower.contains("lang=es") || lower.contains("spanish") || lower.contains("lat=1")) {
+            return domName + " (Latino)";
+        }
+        // Servidores internos de JKAnime siempre son sub
+        if (lower.contains("jkdesu") || lower.contains("jkdesa") || lower.contains("jkmagi") ||
+                lower.contains("jkplayer") || lower.contains("jklatino") || lower.contains("jkanime")) {
+            return domName + " (Sub)";
+        }
+        // Servidores externos: usar identifyServer para el sufijo correcto
+        String identified = identifyServer(embedUrl);
+        // Si identifyServer devuelve algo genérico, usar el nombre del botón
+        if (identified.equals("Servidor")) return domName;
+        return identified;
+    }
+
+    /**
+     * Estrategia de respaldo: iframes directos en el HTML (no en scripts JS).
+     * En jkanime el primer iframe visible es el reproductor activo.
+     */
+    private static void extractIframeServers(Document doc, List<Server> servers) {
+        Elements iframes = doc.select(
+                "div.anime__video__body iframe, " +
+                        "#video_box iframe, " +
+                        ".video-embed iframe, " +
+                        ".player-container iframe, " +
+                        "iframe[src*='jkdesu'], iframe[src*='jkmagi'], iframe[src*='jkplayer'], " +
+                        "iframe[src*='streamwish'], iframe[src*='filemoon'], iframe[src*='voe.'], " +
+                        "iframe[src*='mixdrop'], iframe[src*='streamtape'], iframe[src*='mp4upload'], " +
+                        "iframe[src*='vidhide'], iframe[src*='doodstream'], iframe[src*='dood.']");
+
+        for (Element iframe : iframes) {
+            String src = iframe.absUrl("src");
+            if (src.isEmpty()) src = iframe.attr("src");
+            src = cleanUrl(src);
+            if (!src.isEmpty() && isVideoServer(src) && !isDuplicateServer(servers, src)) {
+                servers.add(new Server(identifyServer(src), src));
+                Log.d(TAG, "IFRAME strategy found: " + src);
+            }
+        }
+
+        // Fallback: cualquier iframe con src http
+        if (servers.isEmpty()) {
+            for (Element iframe : doc.select("iframe[src]")) {
+                String src = iframe.absUrl("src");
+                if (src.isEmpty()) src = iframe.attr("src");
+                src = cleanUrl(src);
+                if (!src.isEmpty() && !src.contains("google") && !src.contains("facebook") &&
+                        !src.contains("twitter") && !src.contains("disqus") &&
+                        !isDuplicateServer(servers, src)) {
+                    servers.add(new Server(identifyServer(src), src));
+                    Log.d(TAG, "IFRAME fallback found: " + src);
+                }
+            }
+        }
+    }
+
+    /**
+     * Estrategia de respaldo: atributos data-src, data-url, data-embed, data-video.
+     */
+    private static void extractDataAttrServers(Document doc, List<Server> servers) {
+        Elements els = doc.select("[data-src],[data-url],[data-embed],[data-video]");
+        for (Element el : els) {
+            String src = el.attr("data-src");
+            if (src.isEmpty()) src = el.attr("data-url");
+            if (src.isEmpty()) src = el.attr("data-embed");
+            if (src.isEmpty()) src = el.attr("data-video");
+            src = cleanUrl(src);
+            if (!src.isEmpty()) {
+                if (!src.startsWith("http")) src = "https:" + src;
+                if (isVideoServer(src) && !isDuplicateServer(servers, src)) {
+                    servers.add(new Server(identifyServer(src), src));
+                    Log.d(TAG, "DATA ATTR strategy found: " + src);
+                }
+            }
+        }
+    }
+
+    /**
+     * Estrategia de respaldo: JSON en scripts — {"file":"URL"}, sources:[{file:"URL"}]
+     */
+    private static void extractScriptJsonServers(String html, List<Server> servers) {
+        Pattern pFile = Pattern.compile(
+                "(?:\"file\"|'file'|\\bfile\\b)\\s*:\\s*[\"']?(https?://[^\"'\\s,}\\\\]+)[\"']?",
+                Pattern.CASE_INSENSITIVE);
+        Matcher mFile = pFile.matcher(html);
+        while (mFile.find()) {
+            String url = cleanUrl(mFile.group(1).trim());
+            if (!url.isEmpty() && (url.contains(".m3u8") || url.contains(".mp4") || isVideoServer(url))
+                    && !isDuplicateServer(servers, url)) {
+                servers.add(new Server(identifyServer(url), url));
+                Log.d(TAG, "SCRIPT JSON strategy found: " + url);
+            }
+        }
+    }
+
+    /**
+     * Estrategia de respaldo: regex amplio buscando dominios de servidores conocidos.
+     */
+    private static void extractKnownServerUrls(String html, List<Server> servers) {
+        Pattern pG = Pattern.compile(
+                "https?://(?:" +
+                        "jkdesu\\.com|jkdesa\\.com|jkmagi\\.com|jkplayers?\\.com|jklatino\\.com|" +
+                        "sfastwish\\.com|streamwish\\.com|wishembed\\.com|strwish\\.com|" +
+                        "awish\\.pro|dwish\\.pro|flaswish\\.com|hlswish\\.com|fvs\\.io|fvs1\\.cc|" +
+                        "voe\\.sx|voe\\.to|voe\\.la|voe\\.pm|voe\\.de|" +
+                        "filemoon\\.sx|filemoon\\.to|filemoon\\.in|filemoon\\.link|" +
+                        "moonplayer\\.com|f75s\\.com|" +
+                        "mixdrop\\.co|mixdrop\\.to|mixdrop\\.sx|mixdroop\\.co|" +
+                        "mp4upload\\.com|" +
+                        "streamtape\\.com|strtape\\.cloud|stape\\.fun|strtpe\\.link|" +
+                        "vidhide\\.com|vidhidepro\\.com|" +
+                        "doodstream\\.com|dood\\.[a-z]+|doods\\.pro|ds2play\\.com|" +
+                        "mega\\.nz|ok\\.ru|" +
+                        "earnvids\\.com|savefiles\\.com|hexupload\\.net|" +
+                        "zoplayer\\.com|burstcloud\\.co|burstcloud\\.net|" +
+                        "playmudos\\.com|playmudos\\.net" +
+                        ")[^\"'\\s\\\\>]+",
+                Pattern.CASE_INSENSITIVE);
+
+        Matcher mG = pG.matcher(html);
+        while (mG.find()) {
+            String url = cleanUrl(mG.group(0));
+            if (!url.isEmpty() && !isDuplicateServer(servers, url)) {
+                servers.add(new Server(identifyServer(url), url));
+                Log.d(TAG, "KNOWN SERVER strategy found: " + url);
+            }
+        }
+    }
+
+    /**
+     * Estrategia A: Detectar ID del episodio y llamar al endpoint AJAX
+     * GET /ajax/servers/{id}/
      */
     private static void tryAjaxServerExtraction(Document doc, String episodeUrl, List<Server> servers) {
         try {
-            // jkanime pone el ID en: <div class="anime__video__title" data-id="N">
-            // o en <script> como: var video_id = N;
             String episodeId = null;
 
-            // Buscar data-id en elementos comunes
+            // 1. Buscar data-id en elementos del DOM
             String[] idSelectors = {
                     "div[data-id]", "#main-video[data-id]", ".anime__video[data-id]",
-                    ".video-container[data-id]", "div.video_i[data-id]", "[data-episode-id]"
+                    ".video-container[data-id]", "div.video_i[data-id]", "[data-episode-id]",
+                    "div.tab-video[data-id]", ".anime__video__body[data-id]"
             };
             for (String sel : idSelectors) {
                 Element el = doc.selectFirst(sel);
@@ -772,37 +849,30 @@ public class JKAnimeScraper {
                 }
             }
 
-            // Buscar en scripts: var video_id = 12345 o episodeId = 12345
+            // 2. Buscar en scripts JS: var video_id = 12345
             if (episodeId == null || episodeId.isEmpty()) {
                 String html = doc.html();
                 Pattern pId = Pattern.compile(
-                        "(?:video_id|episode_id|episodeid|var\\s+id)\\s*[=:]\\s*(\\d+)",
+                        "(?:video_id|episode_id|episodeid|var\\s+id|\"id\"|'id')\\s*[=:]\\s*\"?(\\d+)\"?",
                         Pattern.CASE_INSENSITIVE);
                 Matcher mId = pId.matcher(html);
-                if (mId.find()) {
-                    episodeId = mId.group(1);
-                }
+                if (mId.find()) episodeId = mId.group(1);
             }
 
-            // Extraer ID numérico de la URL del episodio como último recurso
+            // 3. Buscar endpoint AJAX ya embebido en el HTML
             if (episodeId == null || episodeId.isEmpty()) {
-                // URL formato: /anime-slug/123/ → ID no disponible directamente
-                // Intentar desde la URL de la página
                 Pattern pUrlId = Pattern.compile("/ajax/servers/(\\d+)/");
                 Matcher mUrlId = pUrlId.matcher(doc.html());
-                if (mUrlId.find()) {
-                    episodeId = mUrlId.group(1);
-                }
+                if (mUrlId.find()) episodeId = mUrlId.group(1);
             }
 
             if (episodeId == null || episodeId.isEmpty()) {
-                Log.d(TAG, "Strategy A: no episode ID found");
+                Log.d(TAG, "Strategy AJAX: no episode ID found");
                 return;
             }
 
-            Log.d(TAG, "Strategy A: found episode ID = " + episodeId);
+            Log.d(TAG, "Strategy AJAX: found episode ID = " + episodeId);
 
-            // Llamar al endpoint AJAX
             String ajaxUrl = BASE_URL + "ajax/servers/" + episodeId + "/";
             String ajaxResponse = Jsoup.connect(ajaxUrl)
                     .userAgent(USER_AGENT)
@@ -816,45 +886,27 @@ public class JKAnimeScraper {
 
             if (ajaxResponse == null || ajaxResponse.isEmpty()) return;
 
-            Log.d(TAG, "Strategy A AJAX response length: " + ajaxResponse.length());
+            Log.d(TAG, "AJAX response length: " + ajaxResponse.length());
 
-            // Parsear JSON de respuesta — formato esperado:
-            // [{"server":"nombre","iframe":"<iframe src='URL'>"}] o similar
-            // Extraer todas las URLs de la respuesta
-            Pattern pUrls = Pattern.compile(
-                    "(?:iframe|src|url|embed)\\s*[\":]+\\s*[\"']?\\\\?[\"']?(https?://[^\"'\\\\\\s]+)",
-                    Pattern.CASE_INSENSITIVE);
-            Matcher mUrls = pUrls.matcher(ajaxResponse);
-            while (mUrls.find()) {
-                String url = cleanUrl(mUrls.group(1));
-                if (!url.isEmpty() && isVideoServer(url) && !isDuplicateServer(servers, url)) {
-                    servers.add(new Server(identifyServer(url), url));
-                    Log.d(TAG, "Strategy A AJAX found: " + url);
-                }
-            }
+            // Extraer URLs de la respuesta AJAX
+            // La respuesta puede ser JSON con iframes HTML embebidos
+            extractVideoArrayServers(ajaxResponse, new HashMap<>(), servers);
+            if (servers.isEmpty()) extractKnownServerUrls(ajaxResponse, servers);
 
-            // También buscar en el HTML generado por el AJAX
+            // También parsear como HTML
             Document ajaxDoc = Jsoup.parse(ajaxResponse);
-            for (Element iframe : ajaxDoc.select("iframe[src]")) {
-                String src = iframe.attr("src");
-                if (!src.isEmpty() && isVideoServer(src) && !isDuplicateServer(servers, src)) {
-                    servers.add(new Server(identifyServer(src), src));
-                    Log.d(TAG, "Strategy A AJAX iframe found: " + src);
-                }
-            }
+            extractIframeServers(ajaxDoc, servers);
 
         } catch (Exception e) {
-            Log.w(TAG, "Strategy A failed: " + e.getMessage());
+            Log.w(TAG, "Strategy AJAX failed: " + e.getMessage());
         }
     }
 
     /**
-     * Estrategia H: Intentar fetch directo de URLs de API conocidas de jkanime
+     * Estrategia H: Intentar fetch directo de endpoints conocidos de jkanime.
      */
     private static void tryAjaxDirectFetch(String episodeUrl, List<Server> servers) {
         try {
-            // Extraer slug y número de episodio de la URL
-            // Formato: https://jkanime.net/anime-slug/123/
             Pattern pSlugEp = Pattern.compile("jkanime\\.net/([^/]+)/(\\d+)");
             Matcher m = pSlugEp.matcher(episodeUrl);
             if (!m.find()) return;
@@ -862,7 +914,6 @@ public class JKAnimeScraper {
             String slug = m.group(1);
             String epNum = m.group(2);
 
-            // Intentar endpoint alternativo conocido de jkanime
             String[] ajaxEndpoints = {
                     BASE_URL + "ajax/anime/get_videos/" + slug + "/" + epNum + "/",
                     BASE_URL + "api/episode/" + slug + "/" + epNum + "/",
@@ -883,21 +934,13 @@ public class JKAnimeScraper {
 
                     if (response == null || response.isEmpty() || response.startsWith("<")) continue;
 
-                    Pattern pUrls = Pattern.compile("https?://[^\"'\\s\\\\>]+");
-                    Matcher mUrls = pUrls.matcher(response);
-                    while (mUrls.find()) {
-                        String url = cleanUrl(mUrls.group(0));
-                        if (isVideoServer(url) && !isDuplicateServer(servers, url)) {
-                            servers.add(new Server(identifyServer(url), url));
-                            Log.d(TAG, "Strategy H found: " + url + " from " + endpoint);
-                        }
-                    }
-
+                    extractVideoArrayServers(response, new HashMap<>(), servers);
+                    if (servers.isEmpty()) extractKnownServerUrls(response, servers);
                     if (!servers.isEmpty()) break;
                 } catch (Exception ignored) {}
             }
         } catch (Exception e) {
-            Log.w(TAG, "Strategy H failed: " + e.getMessage());
+            Log.w(TAG, "Strategy AJAX DIRECT failed: " + e.getMessage());
         }
     }
 
@@ -909,9 +952,6 @@ public class JKAnimeScraper {
                 String lower = embedUrl.toLowerCase();
                 if ((lower.contains("filemoon") || lower.contains("moonplayer")) &&
                         (lower.contains("/d/") || lower.contains("/e/"))) {
-                    // Mantener la URL original (/d/ o /e/) para no romper la extracción dedicada.
-                    // FileMoonVideoExtractor ya convierte internamente a /d/ cuando conviene.
-                    // Prioridad alta: extracción dedicada para FileMoon antes del parseo genérico.
                     try {
                         String directFromFileMoon = FileMoonVideoExtractor.extractVideoUrl(embedUrl);
                         if (directFromFileMoon != null && !directFromFileMoon.isEmpty()) {
@@ -922,10 +962,9 @@ public class JKAnimeScraper {
                                 Log.d(TAG, "✓ Direct URL from FileMoonVideoExtractor: " + normalized);
                                 return normalized;
                             }
-                            Log.d(TAG, "FileMoon extractor returned non-media URL, continuing fallback parse: " + normalized);
                         }
                     } catch (Exception fmEx) {
-                        Log.w(TAG, "FileMoon dedicated extraction failed, fallback to generic parser: " + fmEx.getMessage());
+                        Log.w(TAG, "FileMoon dedicated extraction failed: " + fmEx.getMessage());
                     }
                 }
             }
@@ -945,42 +984,29 @@ public class JKAnimeScraper {
 
             String html = doc.html();
 
-            // PATRÓN 1: URLs .m3u8 (HLS)
+            // PATRÓN 1: .m3u8
             Pattern m3u8Pattern = Pattern.compile(
                     "(https?://[^\"'\\s\\\\]+\\.m3u8[^\"'\\s\\\\]*)",
                     Pattern.CASE_INSENSITIVE);
             Matcher matcher = m3u8Pattern.matcher(html);
-            if (matcher.find()) {
-                String url = matcher.group(1);
-                Log.d(TAG, "✓ Encontrado .m3u8: " + url);
-                return cleanUrl(url);
-            }
+            if (matcher.find()) return cleanUrl(matcher.group(1));
 
-            // PATRÓN 2: URLs .mp4
+            // PATRÓN 2: .mp4
             Pattern mp4Pattern = Pattern.compile(
                     "(https?://[^\"'\\s\\\\]+\\.mp4[^\"'\\s\\\\]*)",
                     Pattern.CASE_INSENSITIVE);
             matcher = mp4Pattern.matcher(html);
-            if (matcher.find()) {
-                String url = matcher.group(1);
-                Log.d(TAG, "✓ Encontrado .mp4: " + url);
-                return cleanUrl(url);
-            }
+            if (matcher.find()) return cleanUrl(matcher.group(1));
 
-            // PATRÓN 3: Objetos JavaScript
+            // PATRÓN 3: objetos JS
             Pattern jsPattern = Pattern.compile(
                     "(?:file|src|source|video_url)\\s*[=:]\\s*['\"]([^'\"]+\\.(?:m3u8|mp4|webm)[^'\"]*)['\"]",
                     Pattern.CASE_INSENSITIVE);
             matcher = jsPattern.matcher(html);
-            if (matcher.find()) {
-                String url = matcher.group(1);
-                Log.d(TAG, "✓ Encontrado en JS: " + url);
-                return normalizeUrl(url);
-            }
+            if (matcher.find()) return normalizeUrl(matcher.group(1));
 
-            // PATRÓN 4: FileMoon específico - MEJORADO y más robusto
-            if (embedUrl.contains("filemoon") || embedUrl.contains("moonplayer")) {
-                // Intentar extraer de iframes embebidos
+            // PATRÓN 4: FileMoon específico
+            if (embedUrl != null && (embedUrl.contains("filemoon") || embedUrl.contains("moonplayer"))) {
                 Elements iframes = doc.select("iframe[src]");
                 for (Element iframe : iframes) {
                     String src = iframe.attr("src");
@@ -990,133 +1016,61 @@ public class JKAnimeScraper {
                     }
                 }
 
-                // PATRÓN A: sources: [{file: "..."}]
                 Pattern fmPattern1 = Pattern.compile(
                         "sources:\\s*\\[\\{\\s*file:\\s*['\"]([^'\"]+)['\"]",
                         Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
                 matcher = fmPattern1.matcher(html);
-                if (matcher.find()) {
-                    String url = matcher.group(1);
-                    Log.d(TAG, "✓ Encontrado FileMoon (pattern A - sources.file): " + url);
-                    return normalizeUrl(url);
-                }
+                if (matcher.find()) return normalizeUrl(matcher.group(1));
 
-                // PATRÓN B: "src": "https://..." (JSON embebido)
                 Pattern fmPattern2 = Pattern.compile(
                         "\"src\"\\s*:\\s*['\"]([^'\"]+(?:\\.m3u8|\\.mp4)[^'\"]*)['\"]",
                         Pattern.CASE_INSENSITIVE);
                 matcher = fmPattern2.matcher(html);
                 if (matcher.find()) {
                     String url = matcher.group(1);
-                    if (url.contains(".m3u8") || url.contains(".mp4")) {
-                        Log.d(TAG, "✓ Encontrado FileMoon (pattern B - JSON src): " + url);
-                        return normalizeUrl(url);
-                    }
+                    if (url.contains(".m3u8") || url.contains(".mp4")) return normalizeUrl(url);
                 }
 
-                // PATRÓN C: file: "https://..." (sin sources array)
                 Pattern fmPattern3 = Pattern.compile(
                         "file\\s*:\\s*['\"]([^'\"]+(?:\\.m3u8|\\.mp4)[^'\"]*)['\"]",
                         Pattern.CASE_INSENSITIVE);
                 matcher = fmPattern3.matcher(html);
-                if (matcher.find()) {
-                    String url = matcher.group(1);
-                    Log.d(TAG, "✓ Encontrado FileMoon (pattern C - file direct): " + url);
-                    return normalizeUrl(url);
-                }
-
-                // PATRÓN D: URL en atributos data-*
-                Elements dataEls = doc.select("[data-src*='.m3u8'], [data-src*='.mp4']," +
-                        "[data-url*='.m3u8'], [data-url*='.mp4']," +
-                        "[data-file*='.m3u8'], [data-file*='.mp4']");
-                for (Element el : dataEls) {
-                    String src = el.attr("data-src");
-                    if (src.isEmpty()) src = el.attr("data-url");
-                    if (src.isEmpty()) src = el.attr("data-file");
-                    if (!src.isEmpty() && (src.contains(".m3u8") || src.contains(".mp4"))) {
-                        Log.d(TAG, "✓ Encontrado FileMoon (pattern D - data attrib): " + src);
-                        return normalizeUrl(src);
-                    }
-                }
-
-                // PATRÓN E: tags <source> dentro de <video>
-                Elements sources = doc.select("video source[src], video > source");
-                for (Element source : sources) {
-                    String src = source.attr("src");
-                    if (!src.isEmpty() && (src.contains(".m3u8") || src.contains(".mp4"))) {
-                        Log.d(TAG, "✓ Encontrado FileMoon (pattern E - video source): " + src);
-                        return normalizeUrl(src);
-                    }
-                }
-
-                // PATRÓN F: URL directa en scripts variables (jwplayer config)
-                Pattern fmPattern6 = Pattern.compile(
-                        "(?:jwplayer|player)\\(['\"]?[^'\"]*['\"]?\\)\\.setup\\s*\\(\\s*\\{[^}]*?file\\s*:\\s*['\"]([^'\"]+)['\"]",
-                        Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
-                matcher = fmPattern6.matcher(html);
-                if (matcher.find()) {
-                    String url = matcher.group(1);
-                    Log.d(TAG, "✓ Encontrado FileMoon (pattern F - jwplayer config): " + url);
-                    return normalizeUrl(url);
-                }
+                if (matcher.find()) return normalizeUrl(matcher.group(1));
             }
 
             // PATRÓN 5: StreamWish/StreamTape
-            if (embedUrl.contains("streamwish") || embedUrl.contains("streamtape") ||
-                    embedUrl.contains("strtape") || embedUrl.contains("sfastwish")) {
-
+            if (embedUrl != null && (embedUrl.contains("streamwish") || embedUrl.contains("streamtape") ||
+                    embedUrl.contains("strtape") || embedUrl.contains("sfastwish"))) {
                 Pattern swPattern = Pattern.compile(
-                        "video_url\\s*=\\s*['\"]([^'\"]+)['\"]",
-                        Pattern.CASE_INSENSITIVE);
+                        "video_url\\s*=\\s*['\"]([^'\"]+)['\"]", Pattern.CASE_INSENSITIVE);
                 matcher = swPattern.matcher(html);
-                if (matcher.find()) {
-                    String url = matcher.group(1);
-                    Log.d(TAG, "✓ Encontrado StreamWish: " + url);
-                    return normalizeUrl(url);
-                }
-
-                Elements sources = doc.select("source[src], video source");
-                for (Element source : sources) {
-                    String src = source.attr("src");
-                    if (!src.isEmpty() && (src.contains(".m3u8") || src.contains(".mp4"))) {
-                        return normalizeUrl(src);
-                    }
-                }
+                if (matcher.find()) return normalizeUrl(matcher.group(1));
             }
 
             // PATRÓN 6: VOE
-            if (embedUrl.contains("voe")) {
+            if (embedUrl != null && embedUrl.contains("voe")) {
                 Pattern voePattern = Pattern.compile(
-                        "sources?:\\s*\\[\\{src:\\s*['\"]([^'\"]+)['\"]",
-                        Pattern.CASE_INSENSITIVE);
+                        "sources?:\\s*\\[\\{src:\\s*['\"]([^'\"]+)['\"]", Pattern.CASE_INSENSITIVE);
                 matcher = voePattern.matcher(html);
-                if (matcher.find()) {
-                    String url = matcher.group(1);
-                    Log.d(TAG, "✓ Encontrado VOE: " + url);
-                    return normalizeUrl(url);
-                }
+                if (matcher.find()) return normalizeUrl(matcher.group(1));
             }
 
-            // PATRÓN 7: Atributos data-*
+            // PATRÓN 7: atributos data-*
             Elements dataEls = doc.select("[data-src], [data-url], [data-video], [data-file]");
             for (Element el : dataEls) {
                 String src = el.attr("data-src");
                 if (src.isEmpty()) src = el.attr("data-url");
                 if (src.isEmpty()) src = el.attr("data-video");
                 if (src.isEmpty()) src = el.attr("data-file");
-
-                if (!src.isEmpty() && (src.contains(".m3u8") || src.contains(".mp4"))) {
+                if (!src.isEmpty() && (src.contains(".m3u8") || src.contains(".mp4")))
                     return normalizeUrl(src);
-                }
             }
 
-            // PATRÓN 8: Meta tags
+            // PATRÓN 8: meta tags
             Elements metas = doc.select("meta[property='og:video'], meta[name='twitter:player']");
             for (Element meta : metas) {
                 String content = meta.attr("content");
-                if (!content.isEmpty()) {
-                    return normalizeUrl(content);
-                }
+                if (!content.isEmpty()) return normalizeUrl(content);
             }
 
         } catch (Exception e) {
@@ -1124,6 +1078,76 @@ public class JKAnimeScraper {
         }
         return null;
     }
+
+    // ================== LATINOYT ==================
+
+    private static EpisodeData getLatinoYTEpisodeData(String episodeUrl) throws Exception {
+        EpisodeData data = new EpisodeData();
+
+        Document doc = Jsoup.connect(episodeUrl)
+                .userAgent(USER_AGENT)
+                .header("Accept-Language", "es-419,es;q=0.9,en;q=0.8")
+                .timeout(TIMEOUT_MS)
+                .followRedirects(true)
+                .get();
+
+        Element titleEl = doc.selectFirst("h1.mb-2, h1, h2");
+        if (titleEl != null) data.titulo = titleEl.text().trim();
+
+        Element sinopsisEl = doc.selectFirst("div.video_i p, div.video-info p, div.description");
+        if (sinopsisEl != null) data.sinopsis = sinopsisEl.text().trim();
+
+        data.isLatino = true;
+
+        List<Server> servers = new ArrayList<>();
+
+        try {
+            java.util.List<com.example.anime.models.VideoServer> videoServers =
+                    LatinoYTVideoExtractor.extractAvailableServers(episodeUrl);
+
+            for (com.example.anime.models.VideoServer vs : videoServers) {
+                if (vs != null && vs.getUrl() != null && !vs.getUrl().isEmpty()) {
+                    servers.add(new Server(vs.getName() + " (Latino)", vs.getUrl()));
+                    Log.d(TAG, "LatinoYT server: " + vs.getName() + " -> " + vs.getUrl());
+                }
+            }
+
+            if (servers.isEmpty()) {
+                java.util.List<String> urls = LatinoYTVideoExtractor.extractAllVideoUrls(episodeUrl);
+                int index = 1;
+                for (String url : urls) {
+                    if (url == null || url.isEmpty()) continue;
+                    boolean duplicated = false;
+                    for (Server existing : servers) {
+                        if (existing.getEmbedUrl() != null && existing.getEmbedUrl().equalsIgnoreCase(url)) {
+                            duplicated = true; break;
+                        }
+                    }
+                    if (!duplicated) {
+                        servers.add(new Server("Latino " + index, url));
+                        index++;
+                    }
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Error extracting with LatinoYTVideoExtractor: " + e.getMessage());
+            try {
+                String directUrl = LatinoYTVideoExtractor.extractVideoUrl(episodeUrl);
+                if (directUrl != null && !directUrl.isEmpty()) {
+                    servers.add(new Server("Servidor Latino", directUrl));
+                }
+            } catch (Exception ignored) {}
+        }
+
+        data.servers = servers;
+        if (!servers.isEmpty()) {
+            episodeCache.put(episodeUrl, data);
+            episodeCacheTime.put(episodeUrl, System.currentTimeMillis());
+        }
+        return data;
+    }
+
+    // ================== ANIME DETAIL ==================
 
     public static AnimeDetail getAnimeDetail(String detailUrl) throws IOException {
         Long cachedTime = detailCacheTime.get(detailUrl);
@@ -1173,7 +1197,6 @@ public class JKAnimeScraper {
 
         detailCache.put(detailUrl, detail);
         detailCacheTime.put(detailUrl, System.currentTimeMillis());
-
         return detail;
     }
 
@@ -1184,7 +1207,7 @@ public class JKAnimeScraper {
         episodeCacheTime.clear();
     }
 
-    // ================== MÉTODOS AUXILIARES ==================
+    // ================== HELPERS ==================
 
     private static AnimeItem parseHomeCard(Element card) {
         Element linkEl = card.selectFirst("a[href]");
@@ -1230,9 +1253,7 @@ public class JKAnimeScraper {
             if (imageUrl.isEmpty()) {
                 String style = bgDiv.attr("style");
                 if (style.contains("background-image")) {
-                    java.util.regex.Matcher m = java.util.regex.Pattern
-                            .compile("url\\(['\"]?([^'\"\\)]+)['\"]?\\)")
-                            .matcher(style);
+                    Matcher m = Pattern.compile("url\\(['\"]?([^'\"\\)]+)['\"]?\\)").matcher(style);
                     if (m.find()) imageUrl = m.group(1).trim();
                 }
             }
@@ -1277,69 +1298,50 @@ public class JKAnimeScraper {
         if (url == null) return "Servidor";
         String lower = url.toLowerCase();
 
-        if (lower.contains("zoplayer") || lower.contains("zo-player") || lower.contains("zoplay"))
-            return "ZOPlayer (Latino)";
-        if (lower.contains("earnvids") || lower.contains("earn-vids"))
-            return "EARNVIDS (Latino)";
-        if (lower.contains("savefiles") || lower.contains("save-files"))
-            return "Savefiles (Latino)";
-        if (lower.contains("hexupload") || lower.contains("hex-upload"))
-            return "HEXUPLOAD (Latino)";
+        if (lower.contains("zoplayer") || lower.contains("zo-player")) return "ZOPlayer (Latino)";
+        if (lower.contains("earnvids")) return "EARNVIDS (Latino)";
+        if (lower.contains("savefiles")) return "Savefiles (Latino)";
+        if (lower.contains("hexupload")) return "HEXUPLOAD (Latino)";
 
         if (lower.contains("streamwish") || lower.contains("sfastwish") ||
-                lower.contains("wishembed") || lower.contains("strwish")) {
-            if (lower.contains("lang=es") || lower.contains("spanish") || lower.contains("lat"))
-                return "STREAMWISH (Latino)";
+                lower.contains("wishembed") || lower.contains("strwish") ||
+                lower.contains("awish") || lower.contains("fvs.io") || lower.contains("fvs1.cc")) {
             return "STREAMWISH (Sub)";
         }
-        if (lower.contains("streamtape") || lower.contains("strtape") || lower.contains("stape.")) {
-            if (lower.contains("lang=es") || lower.contains("spanish") || lower.contains("lat"))
-                return "STREAMTAPE (Latino)";
+        if (lower.contains("streamtape") || lower.contains("strtape") || lower.contains("stape.") ||
+                lower.contains("tapecontent") || lower.contains("tapewithadblock")) {
             return "STREAMTAPE (Sub)";
         }
-        if (lower.contains("filemoon") || lower.contains("moonplayer") || lower.contains("fmoon")) {
-            if (lower.contains("lang=es") || lower.contains("spanish") || lower.contains("lat"))
-                return "FILEMOON (Latino)";
+        if (lower.contains("filemoon") || lower.contains("moonplayer") || lower.contains("f75s.com")) {
             return "FILEMOON (Sub)";
         }
-
-        if (lower.contains("jkdesu") || lower.contains("desudesu") || lower.contains("desuvid"))
-            return "Desu (Latino)";
-        if (lower.contains("jkmagi") || lower.contains("magiplayer") || lower.contains("/magi"))
-            return "Magi (Latino)";
-        if (lower.contains("jkplayer") || lower.contains("jkfembed") || lower.contains("jkanime.net/jk"))
-            return "JKAnime Player (Latino)";
-        if (lower.contains("jk-latino") || lower.contains("jklat") || lower.contains("jklatino"))
-            return "JKLatino (Latino)";
-        if (lower.contains("fembed") || lower.contains("femax") || lower.contains("feurl"))
-            return "Fembed (Latino/Sub)";
+        if (lower.contains("jkdesu") || lower.contains("desudesu")) return "Desu (Sub)";
+        if (lower.contains("jkmagi") || lower.contains("magiplayer")) return "Magi (Sub)";
+        if (lower.contains("jkplayer") || lower.contains("jkfembed")) return "JKAnime Player (Sub)";
+        if (lower.contains("jklatino") || lower.contains("jklat")) return "JKLatino (Latino)";
+        if (lower.contains("jkdesa")) return "JKDesa (Sub)";
+        if (lower.contains("fembed") || lower.contains("femax") || lower.contains("feurl")) return "Fembed (Sub)";
 
         if (lower.contains("voe.sx") || lower.contains("voe.to") || lower.contains("voe.la") ||
-                lower.contains("voe.pm") || lower.contains("voe.de"))
-            return "VOE (Sub)";
-        if (lower.contains("vidhide") || lower.contains("vidhidepro"))
-            return "Vidhide (Sub)";
-        if (lower.contains("mixdrop") || lower.contains("mixdroop"))
-            return "Mixdrop (Sub)";
+                lower.contains("voe.pm") || lower.contains("voe.de")) return "VOE (Sub)";
+        if (lower.contains("vidhide") || lower.contains("vidhidepro")) return "Vidhide (Sub)";
+        if (lower.contains("mixdrop") || lower.contains("mixdroop")) return "Mixdrop (Sub)";
         if (lower.contains("mp4upload")) return "Mp4upload (Sub)";
-        if (lower.contains("doodstream") || lower.contains("dood.") || lower.contains("doods."))
-            return "Doodstream (Sub)";
-        if (lower.contains("mega.nz") || lower.contains("mega.co") || lower.contains("mega.io"))
-            return "Mega (Sub)";
-        if (lower.contains("ok.ru") || lower.contains("odnoklassniki"))
-            return "OK.ru (Sub)";
+        if (lower.contains("doodstream") || lower.contains("dood.") || lower.contains("doods.") ||
+                lower.contains("ds2play")) return "Doodstream (Sub)";
+        if (lower.contains("mega.nz") || lower.contains("mega.co") || lower.contains("mega.io")) return "Mega (Sub)";
+        if (lower.contains("ok.ru") || lower.contains("odnoklassniki")) return "OK.ru (Sub)";
 
         return "Servidor";
     }
 
     private static boolean isDuplicateServer(List<Server> servers, String url) {
         if (url == null) return false;
-        // Normalizar para comparación (quitar query params menores)
-        String urlBase = url.split("\\?")[0];
+        String urlBase = url.split("\\?")[0].toLowerCase();
         for (Server s : servers) {
             if (s.getEmbedUrl() == null) continue;
-            if (s.getEmbedUrl().equals(url)) return true;
-            if (s.getEmbedUrl().split("\\?")[0].equals(urlBase)) return true;
+            if (s.getEmbedUrl().equalsIgnoreCase(url)) return true;
+            if (s.getEmbedUrl().split("\\?")[0].equalsIgnoreCase(urlBase)) return true;
         }
         return false;
     }
@@ -1349,9 +1351,10 @@ public class JKAnimeScraper {
         String lower = url.toLowerCase();
         return lower.contains("streamwish") || lower.contains("sfastwish") ||
                 lower.contains("wishembed") || lower.contains("strwish") ||
+                lower.contains("awish") || lower.contains("fvs.io") || lower.contains("fvs1.cc") ||
                 lower.contains("voe.sx") || lower.contains("voe.to") || lower.contains("voe.la") ||
                 lower.contains("voe.pm") || lower.contains("voe.de") ||
-                lower.contains("filemoon") || lower.contains("moonplayer") ||
+                lower.contains("filemoon") || lower.contains("moonplayer") || lower.contains("f75s.com") ||
                 lower.contains("mixdrop") || lower.contains("mixdroop") ||
                 lower.contains("mp4upload") ||
                 lower.contains("streamtape") || lower.contains("strtape") || lower.contains("stape.") ||
@@ -1370,7 +1373,6 @@ public class JKAnimeScraper {
 
     private static String cleanUrl(String url) {
         if (url == null) return "";
-        // Limpiar caracteres de escape y HTML entities
         return url.replace("\\", "")
                 .replace("&amp;", "&")
                 .replace("amp;", "")

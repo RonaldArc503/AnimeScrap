@@ -28,12 +28,14 @@ import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
+import androidx.viewpager2.widget.ViewPager2;
 
 import com.google.android.material.floatingactionbutton.FloatingActionButton;
 
 import com.facebook.shimmer.ShimmerFrameLayout;
 
 import com.example.anime.adapters.AnimeAdapter;
+import com.example.anime.adapters.CarouselBannerAdapter;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.network.JKAnimeScraper;
 import com.example.anime.network.LatinoYTScraper;
@@ -41,6 +43,8 @@ import com.google.android.material.button.MaterialButton;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Timer;
+import java.util.TimerTask;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -174,6 +178,13 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     private RecyclerView rvDublados;
     private RecyclerView rvDubladosGeneral;
 
+    // Carousel ViewPager2
+    private ViewPager2 vpCarousel;
+    private CarouselBannerAdapter carouselAdapter;
+    private List<AnimeItem> carouselItems = new ArrayList<>();
+    private Timer carouselAutoScrollTimer;
+    private static final long CAROUSEL_AUTO_SCROLL_INTERVAL_MS = 7000L; // 7 segundos
+
     // Labels
     private TextView tvClearHistory;
 
@@ -235,6 +246,24 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         rvDubladosGeneral = view.findViewById(R.id.rvDubladosGeneral);
 
         tvClearHistory = view.findViewById(R.id.tvClearHistory);
+        tvClearHistory.setVisibility(View.GONE);  // Ocultar botón "Limpiar" en Home
+
+        // Carousel init
+        vpCarousel = view.findViewById(R.id.vpCarousel);
+        carouselAdapter = new CarouselBannerAdapter(requireContext(), carouselItems, new CarouselBannerAdapter.OnBannerClickListener() {
+            @Override
+            public void onBannerClick(AnimeItem anime) {
+                // Click en el banner
+                HomeFragment.this.onAnimeClick(anime);
+            }
+
+            @Override
+            public void onWatchNowClick(AnimeItem anime) {
+                // Click en el botón "Ver Ahora" — ir a detalles del episodio
+                HomeFragment.this.onAnimeClick(anime);
+            }
+        });
+        vpCarousel.setAdapter(carouselAdapter);
 
         // Build genre sections dynamically — only build INITIAL_GENRE_COUNT at startup
         genreContainer = view.findViewById(R.id.genreContainer);
@@ -343,6 +372,10 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     }
 
     private void loadContent() {
+        // 0. Cargar carousel de animes populares/recientes
+        loadCarouselBanners();
+        startCarouselAutoScroll();
+
         // 1. Cargar historial local (instantáneo, sin red)
         loadContinueWatching();
 
@@ -360,7 +393,59 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         loadGenreSections();
     }
 
-    // ==================== CONTINUAR VIENDO ====================
+    // ==================== CAROUSEL BANNERS ====================
+
+    private void loadCarouselBanners() {
+        // Cargar animes populares/recientes para el carousel
+        // Usaremos los primeros animes de "Episodios recientes" cuando estén disponibles
+        executor.execute(() -> {
+            try {
+                // Cargar recientes de JKAnime
+                List<AnimeItem> jkAnimes = JKAnimeScraper.fetchLatestEpisodes();
+                
+                // Limitar a los primeros 8 animes para el carousel
+                if (jkAnimes != null && !jkAnimes.isEmpty()) {
+                    carouselItems.clear();
+                    int limit = Math.min(8, jkAnimes.size());
+                    carouselItems.addAll(jkAnimes.subList(0, limit));
+                    
+                    mainHandler.post(() -> {
+                        if (carouselAdapter != null) {
+                            carouselAdapter.notifyDataSetChanged();
+                        }
+                    });
+                }
+            } catch (Exception e) {
+                // Silenciar erro de carousel para no bloquear otras secciones
+            }
+        });
+    }
+
+    private void startCarouselAutoScroll() {
+        // Iniciar auto-scroll del carousel cada 5 segundos
+        stopCarouselAutoScroll(); // Detener si ya está activo
+        
+        carouselAutoScrollTimer = new Timer();
+        carouselAutoScrollTimer.scheduleAtFixedRate(new TimerTask() {
+            @Override
+            public void run() {
+                if (vpCarousel != null && carouselItems != null && !carouselItems.isEmpty()) {
+                    mainHandler.post(() -> {
+                        int nextItem = vpCarousel.getCurrentItem() + 1;
+                        vpCarousel.setCurrentItem(nextItem, true);
+                    });
+                }
+            }
+        }, CAROUSEL_AUTO_SCROLL_INTERVAL_MS, CAROUSEL_AUTO_SCROLL_INTERVAL_MS);
+    }
+
+    private void stopCarouselAutoScroll() {
+        // Detener el auto-scroll
+        if (carouselAutoScrollTimer != null) {
+            carouselAutoScrollTimer.cancel();
+            carouselAutoScrollTimer = null;
+        }
+    }
 
     private void loadContinueWatching() {
         // El historial se guarda en SharedPreferences como "titulo|episodio|imagen|url"
@@ -909,6 +994,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     @Override
     public void onDestroyView() {
         super.onDestroyView();
+        stopCarouselAutoScroll(); // Detener auto-scroll del carousel
         executor.shutdown();
     }
 }

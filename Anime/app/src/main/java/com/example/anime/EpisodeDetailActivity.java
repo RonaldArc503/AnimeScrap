@@ -5,7 +5,6 @@ import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.net.Uri;
-import android.net.http.SslError;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -20,7 +19,6 @@ import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
-import android.webkit.SslErrorHandler;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
@@ -49,8 +47,15 @@ import com.example.anime.network.JKAnimeScraper;
 import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.button.MaterialButton;
 
+import androidx.media3.datasource.okhttp.OkHttpDataSource;
+import androidx.media3.exoplayer.hls.HlsMediaSource;
+import androidx.media3.exoplayer.source.ProgressiveMediaSource;
+import com.example.anime.network.TrustAllOkHttpClient;
+import okhttp3.OkHttpClient;
+
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -1110,19 +1115,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
                     scheduleFullscreenReapply();
                 }
             }
-            // SSL error handler: permitir SSL errors SOLO para JKAnime (certificados expirados en servidores CDN)
-            @Override
-            public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
-                // BLOQUEAR SSL bypass para LatinoYT - siempre cancelar
-                if (isLatinoYTSource()) {
-                    Log.e(TAG, "SSL error BLOQUEADO para LatinoYT: " + error.getUrl());
-                    handler.cancel();
-                    return;
-                }
-                // PERMITIR SSL bypass SOLO para JKAnime (servidores CDN con certs expirados)
-                Log.w(TAG, "SSL error ignorado para JKAnime (cert expirado en CDN): " + error.getUrl());
-                handler.proceed();
-            }
             @Override public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
                 super.onReceivedError(view, errorCode, description, failingUrl);
                 if (failingUrl != null && failingUrl.equals(view.getUrl())) {
@@ -1699,10 +1691,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
             tvLoadingStatus.setText(R.string.all_servers_failed); tvCurrentServer.setText(R.string.all_servers_failed);
             tvCurrentServer.setTextColor(getColor(R.color.error)); loadingOverlay.setVisibility(View.VISIBLE); progressPlayer.setVisibility(View.GONE); return;
         }
-        
+
         // FIX ERROR 4: Resetear contador de reintentos cuando se carga un nuevo episodio
         if (position == 0) serverRetryCount = 0;
-        
+
         Server server = serverList.get(position);
         mainHandler.removeCallbacks(revealPlaybackRunnable);
         attemptedAutoServerIndexes.add(position);
@@ -1742,9 +1734,15 @@ public class EpisodeDetailActivity extends AppCompatActivity
                         || lowerEmbed.contains("filemoon") || lowerEmbed.contains("moonplayer");
                 boolean preferWebViewForThisSource = !isLatinoYTSource();
 
-                // Si ya tenemos media directa, usar ExoPlayer aunque el servidor sea Moon/Descargar.
-                // Esto evita bloqueos de autoplay en WebView cuando FileMoon entrega URL final.
-                if (!preferWebViewForThisSource && finalUrl != null && (finalUrl.contains(".m3u8") || finalUrl.contains(".mp4") || finalUrl.contains(".webm"))) {
+                // --- LOGGING: Show what URL is being used and why ---
+                if (finalUrl != null && (finalUrl.contains(".m3u8") || finalUrl.contains(".mp4") || finalUrl.contains(".webm"))) {
+                    Log.d(TAG, "[playServer] ExoPlayer: direct video URL found: " + finalUrl);
+                } else {
+                    Log.d(TAG, "[playServer] WebView: using embed URL (no direct video found): " + server.getEmbedUrl());
+                }
+
+                // --- Only use ExoPlayer if direct video URL is found ---
+                if (finalUrl != null && (finalUrl.contains(".m3u8") || finalUrl.contains(".mp4") || finalUrl.contains(".webm"))) {
                     playWithExoPlayer(finalUrl);
                 } else {
                     playWithWebView(server.getEmbedUrl());
@@ -1760,6 +1758,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
                                     final String fru = retryUrl;
                                     mainHandler.post(() -> {
                                         if (fru != null && (fru.contains(".m3u8") || fru.contains(".mp4"))) {
+                                            Log.d(TAG, "[playServer] ExoPlayer (delayed): direct video URL found: " + fru);
                                             playWithExoPlayer(fru);
                                         }
                                     });
@@ -1929,50 +1928,143 @@ public class EpisodeDetailActivity extends AppCompatActivity
         }
         if (exoPlayer != null) exoPlayer.release();
 
-        androidx.media3.exoplayer.ExoPlayer.Builder builder = new androidx.media3.exoplayer.ExoPlayer.Builder(this);
+        // ── 1. Construir ExoPlayer con LoadControl y TrackSelector ──────────────
         androidx.media3.exoplayer.DefaultLoadControl loadControl =
                 new androidx.media3.exoplayer.DefaultLoadControl.Builder()
-                        .setBufferDurationsMs(
-                                15000,
-                                50000,
-                                2500,
-                                5000)
+                        .setBufferDurationsMs(15000, 50000, 2500, 5000)
                         .build();
-        androidx.media3.exoplayer.trackselection.DefaultTrackSelector trackSelector = new androidx.media3.exoplayer.trackselection.DefaultTrackSelector(this);
-        trackSelector.setParameters(trackSelector.buildUponParameters().setPreferredAudioLanguage("spa").setPreferredAudioLanguage("es"));
-        builder.setLoadControl(loadControl);
-        builder.setTrackSelector(trackSelector);
-        exoPlayer = builder.build();
 
-        exoPlayerView.setPlayer(exoPlayer); exoPlayerView.setVisibility(View.VISIBLE); exoPlayerView.setUseController(false);
-        exoPlayerView.setResizeMode(androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT); exoPlayerView.setKeepContentOnPlayerReset(true);
+        androidx.media3.exoplayer.trackselection.DefaultTrackSelector trackSelector =
+                new androidx.media3.exoplayer.trackselection.DefaultTrackSelector(this);
+        trackSelector.setParameters(
+                trackSelector.buildUponParameters()
+                        .setPreferredAudioLanguage("spa")
+                        .setPreferredAudioLanguage("es"));
 
+        exoPlayer = new androidx.media3.exoplayer.ExoPlayer.Builder(this)
+                .setLoadControl(loadControl)
+                .setTrackSelector(trackSelector)
+                .build();
+
+        // ── 2. OkHttpDataSource.Factory con SSL permisivo ────────────────────────
+        // Necesario para servidores con certificados expirados / auto-firmados
+        // (FileMoon, StreamWish, JKDesu, JKMagi y similares).
+        OkHttpClient httpClient = TrustAllOkHttpClient.build();
+
+        // Headers que los CDN de JKAnime requieren para no rechazar la petición
+        Map<String, String> exoHeaders = buildExoPlayerHeaders(videoUrl);
+
+        OkHttpDataSource.Factory okHttpDataSourceFactory =
+                new OkHttpDataSource.Factory(httpClient)
+                        .setDefaultRequestProperties(exoHeaders);
+
+        // ── 3. Elegir la MediaSource según el tipo de URL ────────────────────────
+        String lowerUrl = videoUrl == null ? "" : videoUrl.toLowerCase();
+        boolean isHls = lowerUrl.contains(".m3u8") || lowerUrl.contains("/hls")
+                || lowerUrl.contains("master.m3u8") || lowerUrl.contains("index.m3u8");
+
+        androidx.media3.common.MediaItem mediaItem =
+                new androidx.media3.common.MediaItem.Builder()
+                        .setUri(Uri.parse(videoUrl))
+                        .build();
+
+        androidx.media3.exoplayer.source.MediaSource mediaSource;
+        if (isHls) {
+            mediaSource = new HlsMediaSource.Factory(okHttpDataSourceFactory)
+                    .createMediaSource(mediaItem);
+            Log.d(TAG, "ExoPlayer: usando HlsMediaSource para " + videoUrl);
+        } else {
+            mediaSource = new ProgressiveMediaSource.Factory(okHttpDataSourceFactory)
+                    .createMediaSource(mediaItem);
+            Log.d(TAG, "ExoPlayer: usando ProgressiveMediaSource para " + videoUrl);
+        }
+
+        // ── 4. Configurar PlayerView ─────────────────────────────────────────────
+        exoPlayerView.setPlayer(exoPlayer);
+        exoPlayerView.setVisibility(View.VISIBLE);
+        exoPlayerView.setUseController(false);
+        exoPlayerView.setResizeMode(
+                androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT);
+        exoPlayerView.setKeepContentOnPlayerReset(true);
+
+        // ── 5. Listeners y reproducción ──────────────────────────────────────────
         setupExoPlayerAutoNext(exoPlayer);
-        exoPlayer.setMediaItem(new androidx.media3.common.MediaItem.Builder().setUri(Uri.parse(videoUrl)).build());
+        exoPlayer.setMediaSource(mediaSource);
         exoPlayer.prepare();
+
         long savedMs = getSavedProgressMs();
         long targetPositionMs = Math.max(exoPlayerPosition, savedMs);
         if (targetPositionMs > 0) exoPlayer.seekTo(targetPositionMs);
         exoPlayer.setPlayWhenReady(true);
-        if (animeItem != null) WatchedManager.markWatched(this, animeItem.getDetailUrl());
-        if (btnPlayPause != null) btnPlayPause.setImageResource(android.R.drawable.ic_media_pause);
 
-        hidePlayerControlsImmediate(); startTimeUpdater();
+        if (animeItem != null) WatchedManager.markWatched(this, animeItem.getDetailUrl());
+        if (btnPlayPause != null)
+            btnPlayPause.setImageResource(android.R.drawable.ic_media_pause);
+
+        hidePlayerControlsImmediate();
+        startTimeUpdater();
         loadingOverlay.setVisibility(View.VISIBLE);
         mainHandler.removeCallbacks(revealPlaybackRunnable);
         mainHandler.postDelayed(revealPlaybackRunnable, PLAYBACK_REVEAL_DELAY_MS);
         saveSuccessfulServerPreference();
         serverAdapter.setActive(currentServerIndex);
+
         String serverName = serverList.get(currentServerIndex).getNombre();
         tvCurrentServer.setText(String.format(getString(R.string.playing_server), serverName));
-        tvCurrentServer.setTextColor(getColor(R.color.success)); tvCurrentServer.setVisibility(View.VISIBLE);
+        tvCurrentServer.setTextColor(getColor(R.color.success));
+        tvCurrentServer.setVisibility(View.VISIBLE);
+
         maybeAutoEnterFullscreen();
-        if (isFullscreenMode) {
-            scheduleFullscreenReapply();
-        }
+        if (isFullscreenMode) scheduleFullscreenReapply();
+
         syncPlayPauseIconFromCurrentPlayer();
         mainHandler.postDelayed(this::syncPlayPauseIconFromCurrentPlayer, 350);
         startProgressAutoSave();
+    }
+
+    /**
+     * Headers necesarios para que los CDN de JKAnime / LatinoYT acepten
+     * las peticiones directas de ExoPlayer (sin estos, muchos servidores
+     * devuelven 403 o redirigen a una página de error).
+     */
+    private Map<String, String> buildExoPlayerHeaders(String videoUrl) {
+        Map<String, String> headers = new HashMap<>();
+        headers.put("User-Agent",
+                "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 "
+                + "(KHTML, like Gecko) Chrome/120.0.6099.230 Mobile Safari/537.36");
+        headers.put("Accept", "*/*");
+        headers.put("Accept-Language", "es-419,es;q=0.9,en;q=0.8");
+
+        // Referer y Origin dinámicos según la fuente del video
+        String referer = "https://jkanime.net/";
+        String origin  = "https://jkanime.net";
+
+        try {
+            if (videoUrl != null) {
+                String lower = videoUrl.toLowerCase();
+                if (lower.contains("latinoyt.com") || lower.contains("burstcloud")) {
+                    referer = "https://latinoyt.com/";
+                    origin  = "https://latinoyt.com";
+                } else if (lower.contains("filemoon") || lower.contains("f75s.com")) {
+                    referer = "https://filemoon.sx/";
+                    origin  = "https://filemoon.sx";
+                } else if (lower.contains("streamwish") || lower.contains("sfastwish")) {
+                    referer = "https://streamwish.com/";
+                    origin  = "https://streamwish.com";
+                } else if (lower.contains("voe.")) {
+                    referer = "https://voe.sx/";
+                    origin  = "https://voe.sx";
+                } else if (lower.contains("jkdesu") || lower.contains("jkmagi")
+                        || lower.contains("jkplayer")) {
+                    referer = "https://jkanime.net/";
+                    origin  = "https://jkanime.net";
+                }
+            }
+        } catch (Exception ignored) {}
+
+        headers.put("Referer", referer);
+        headers.put("Origin",  origin);
+        return headers;
     }
 
     private void maybeAutoEnterFullscreen() {
@@ -2006,13 +2098,12 @@ public class EpisodeDetailActivity extends AppCompatActivity
         }
     }
 
-    // Timeout agresivo con failover rapido (4-5s)
+    // Timeout estilo code anterior: LatinoYT rápido, JKAnime más tolerante
     private void startTimeout() {
         cancelTimeout();
 
         final boolean latinoSource = isLatinoYTSource();
-        // JKAnime necesita 22+ segundos para WebView con SSL errors durante seekback
-        long baseTimeout = latinoSource ? SERVER_TIMEOUT_BASE_MS : 22000L;
+        long baseTimeout = latinoSource ? 5000L : 18000L;
         String tempServerName = "";
 
         try {
@@ -2021,16 +2112,22 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
                 if (tempServerName.contains("filemoon") || tempServerName.contains("streamwish") ||
                     tempServerName.contains("voe") || tempServerName.contains("moon")) {
-                    baseTimeout = latinoSource ? SERVER_TIMEOUT_SLOW_SERVERS_MS : 24000L;
-                    Log.d(TAG, "FAST FAILOVER: " + tempServerName + " timeout=" + baseTimeout + "ms");
+                    baseTimeout = latinoSource ? 5000L : 25000L;
+                    Log.d(TAG, "ADAPTIVE TIMEOUT: " + tempServerName + " timeout=" + baseTimeout + "ms");
+                }
+
+                if (!latinoSource && (tempServerName.contains("moon") || tempServerName.contains("descargar"))) {
+                    baseTimeout = Math.max(baseTimeout, 45000L);
+                    Log.d(TAG, "MOON SERVER DETECTED: " + tempServerName + " timeout=" + baseTimeout + "ms");
                 }
             }
         } catch (Exception e) {
             Log.e(TAG, "Error determining server timeout: " + e.getMessage());
         }
 
-        long timeoutCap = latinoSource ? 5500L : 35000L;
-        long adaptiveTimeout = Math.min(timeoutCap, baseTimeout + (serverRetryCount * SERVER_TIMEOUT_INCREMENT_MS));
+        long timeoutCap = latinoSource ? 5500L : 65000L;
+        long timeoutIncrement = latinoSource ? 500L : 4000L;
+        long adaptiveTimeout = Math.min(timeoutCap, baseTimeout + (serverRetryCount * timeoutIncrement));
         final String serverName = tempServerName;
         final long finalAdaptiveTimeout = adaptiveTimeout;
 

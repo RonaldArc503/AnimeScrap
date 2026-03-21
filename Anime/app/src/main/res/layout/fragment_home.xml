@@ -81,6 +81,31 @@
 
                     </LinearLayout>
 
+                    <!-- CAROUSEL BANNERS (POPULARES/DESTACADOS) -->
+                    <FrameLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="280dp"
+                        android:layout_marginTop="8dp"
+                        android:layout_marginBottom="8dp"
+                        android:background="@color/background_dark">
+
+                        <androidx.viewpager2.widget.ViewPager2
+                            android:id="@+id/vpCarousel"
+                            android:layout_width="match_parent"
+                            android:layout_height="280dp" />
+
+                        <!-- Indicadores de página (dots) -->
+                        <LinearLayout
+                            android:id="@+id/dotsIndicator"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_gravity="bottom|center_horizontal"
+                            android:layout_marginBottom="12dp"
+                            android:orientation="horizontal"
+                            android:gravity="center" />
+
+                    </FrameLayout>
+
                     <!-- CONTINUAR VIENDO -->
                     <LinearLayout
                         android:id="@+id/sectionContinueWatching"
