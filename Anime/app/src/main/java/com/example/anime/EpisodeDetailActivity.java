@@ -106,7 +106,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             "Mega (Sub)",
             "OK.ru (Sub)"
     );
-            private static final List<String> LATINO_SERVER_FALLBACK_ORDER = Arrays.asList("alpha", "moon", "your", "descargar", "tera");
+    private static final List<String> LATINO_SERVER_FALLBACK_ORDER = Arrays.asList("alpha", "moon", "your", "descargar", "tera");
     private static final long EPISODE_CACHE_TTL_MS = 6 * 60 * 1000L;
     private static final int EPISODE_CACHE_MAX_ENTRIES = 40;
     private static final Map<String, CachedEpisodeData> EPISODE_DATA_CACHE = new LinkedHashMap<String, CachedEpisodeData>(
@@ -126,12 +126,11 @@ public class EpisodeDetailActivity extends AppCompatActivity
             this.savedAtMs = savedAtMs;
         }
     }
-    
-    // Timeout agresivo: max 4-5s por servidor antes de pasar al siguiente.
+
     private static final long SERVER_TIMEOUT_BASE_MS = 5000;
     private static final long SERVER_TIMEOUT_SLOW_SERVERS_MS = 5000;
     private static final long SERVER_TIMEOUT_INCREMENT_MS = 500;
-    
+
     private static final String USER_AGENT =
             "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
                     "(KHTML, like Gecko) Chrome/120.0.6099.230 Mobile Safari/537.36";
@@ -212,8 +211,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         if (loadingOverlay != null) loadingOverlay.setVisibility(View.GONE);
         if (btnFullscreen != null) btnFullscreen.setVisibility(View.VISIBLE);
     };
-    
-    // FIX ERROR 4: Contador de reintentos para timeout adaptativo
+
     private int serverRetryCount = 0;
 
     private long exoPlayerPosition = 0;
@@ -243,9 +241,11 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private TextView tvNextEpisodeLabel;
     private TextView tvNextEpisodeCountdown;
 
-    // FIX ERROR 1: Dominios ampliados — CDNs de players y nuevos dominios de servidores
+    // FIX BUG 1: dominios JKAnime ampliados para no bloquear sub-requests internos
     private static final Set<String> ALLOWED_DOMAINS = new HashSet<>(Arrays.asList(
             "jkanime.net", "jkplayers.com", "jkdesa.com", "jkdesu.com",
+            // Sub-dominios JKAnime que cargan scripts/recursos del player
+            "cdn.jkanime.net", "static.jkanime.net", "img.jkanime.net",
             "playmudos.com",
             "latinoyt.com", "burstcloud.co", "burstcloud.net",
             "sfastwish.com", "streamwish.com", "wishembed.com", "strwish.com",
@@ -254,6 +254,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             "voe.sx", "voe.to", "voe.la", "voe.pm", "voe.de",
             "vidhide.com", "vidhidepro.com", "vidhideplus.com",
             "filemoon.sx", "filemoon.to", "filemoon.in", "filemoon.link", "moonplayer.com",
+            "f75s.com", "f75.xyz",
             "mixdrop.co", "mixdrop.to", "mixdrop.sx", "mixdrop.club", "mixdroop.co", "mixdrp.co",
             "mp4upload.com",
             "streamtape.com", "strtape.cloud", "stape.fun", "strtpe.link", "tapecontent.net", "tapewithadblock.org",
@@ -270,22 +271,47 @@ public class EpisodeDetailActivity extends AppCompatActivity
             "unpkg.com"
     ));
 
-            private static final Set<String> BLOCKED_AD_DOMAINS = new HashSet<>(Arrays.asList(
-                "doubleclick.net", "googlesyndication.com", "googleadservices.com",
-                "adservice.google.com", "pagead2.googlesyndication.com",
-                "popads.net", "popcash.net", "propellerads.com",
-                "adsterra.com", "exoclick.com", "juicyads.com",
-                "clickadu.com", "onclkds.com", "adcash.com",
-                "shorte.st", "linkvertise.com", "adf.ly",
-                "ddos-guard.io", "antibot.net", "fpjs.io",
-                "datadome.co", "perimeterx.net"
-            ));
+    private static final Set<String> BLOCKED_AD_DOMAINS = new HashSet<>(Arrays.asList(
+            "doubleclick.net", "googlesyndication.com", "googleadservices.com",
+            "adservice.google.com", "pagead2.googlesyndication.com",
+            "popads.net", "popcash.net", "propellerads.com",
+            "adsterra.com", "exoclick.com", "juicyads.com",
+            "clickadu.com", "onclkds.com", "adcash.com",
+            "shorte.st", "linkvertise.com", "adf.ly",
+            "ddos-guard.io", "antibot.net", "fpjs.io",
+            "datadome.co", "perimeterx.net"
+    ));
+
+    // FIX BUG 2: helper para detectar si la URL actual pertenece a un player JKAnime nativo
+    // (Desu, Magi, JKLatino, JKAnime Player) — estos necesitan sus propios controles intactos
+    private boolean isJKAnimeNativePlayer() {
+        if (currentServerIndex < 0 || currentServerIndex >= serverList.size()) return false;
+        try {
+            Server s = serverList.get(currentServerIndex);
+            String name = s.getNombre() == null ? "" : s.getNombre().toLowerCase();
+            String url = s.getEmbedUrl() == null ? "" : s.getEmbedUrl().toLowerCase();
+            return name.contains("desu") || name.contains("magi") || name.contains("jklatino")
+                    || name.contains("jkanime player") || name.contains("jkplayer")
+                    || url.contains("jkdesu.com") || url.contains("jkdesa.com")
+                    || url.contains("jkplayers.com") || url.contains("playmudos.com");
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    // FIX BUG 2: helper para detectar si la URL actual es de jkanime.net directamente
+    private boolean isJKAnimeDirectUrl(String url) {
+        if (url == null) return false;
+        String lower = url.toLowerCase();
+        return lower.contains("jkanime.net") || lower.contains("jkdesu.com")
+                || lower.contains("jkdesa.com") || lower.contains("jkplayers.com")
+                || lower.contains("playmudos.com");
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        // Entrar en fullscreen desde el inicio de la pantalla para evitar el salto tardio.
         isFullscreenMode = true;
         autoEnterFullscreenPending = false;
         setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
@@ -407,7 +433,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         }
         Intent intent = new Intent(this, AnimeDetailActivity.class);
         intent.putExtra("detailUrl", url);
-        intent.putExtra("animeItem", animeItem);  // Pasar el item completo con seasonUrls
+        intent.putExtra("animeItem", animeItem);
         startActivity(intent);
     }
 
@@ -422,19 +448,17 @@ public class EpisodeDetailActivity extends AppCompatActivity
         String normalized = episodeUrl.trim();
         if (!normalized.endsWith("/")) normalized += "/";
 
-        // LatinoYT: /anime/slug-capitulo-1/  -> /anime/slug/
         if (normalized.contains("latinoyt.com/anime/")) {
             java.util.regex.Pattern p = java.util.regex.Pattern.compile("(https?://[^/]+/anime/)([^/]+)/?", java.util.regex.Pattern.CASE_INSENSITIVE);
             java.util.regex.Matcher m = p.matcher(normalized);
             if (m.find()) {
                 String slug = m.group(2);
                 slug = slug.replaceAll("-capitulo-[0-9]+$", "")
-                           .replaceAll("-episodio-[0-9]+$", "");
+                        .replaceAll("-episodio-[0-9]+$", "");
                 return m.group(1) + slug + "/";
             }
         }
 
-        // JKAnime: /slug/12/ -> /slug/
         try {
             String trimmed = normalized.endsWith("/") ? normalized.substring(0, normalized.length() - 1) : normalized;
             int lastSlash = trimmed.lastIndexOf('/');
@@ -516,7 +540,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
                     }
                     Toast.makeText(this,
                             isAutomatic ? "No hay más episodios disponibles"
-                                        : "No hay episodio siguiente disponible",
+                                    : "No hay episodio siguiente disponible",
                             isAutomatic ? Toast.LENGTH_LONG : Toast.LENGTH_SHORT).show();
                 }
             });
@@ -540,9 +564,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 }
                 webViewPlayer.evaluateJavascript(
                         "(function(){var v=document.querySelector('video');" +
-                        "if(!v)return '0,0,1';" +
-                        "var d=(v.duration&&isFinite(v.duration))?v.duration:0;" +
-                        "return v.currentTime+','+d+','+(v.paused?1:0);})();",
+                                "if(!v)return '0,0,1';" +
+                                "var d=(v.duration&&isFinite(v.duration))?v.duration:0;" +
+                                "return v.currentTime+','+d+','+(v.paused?1:0);})();",
                         result -> {
                             if (webViewPlayer == null) return;
                             if (result != null && !result.equals("null") && !result.isEmpty()) {
@@ -709,7 +733,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
             if (hIndex >= 0) cleanUrl = cleanUrl.substring(0, hIndex);
             if (!cleanUrl.endsWith("/")) cleanUrl += "/";
 
-            // Formato LatinoYT: https://latinoyt.com/anime/slug-capitulo-2/
             java.util.regex.Matcher latinoMatcher = java.util.regex.Pattern
                     .compile("^(https?://[^/]+/anime/.+?-(?:capitulo|episodio)-)(\\d+)(/?)$", java.util.regex.Pattern.CASE_INSENSITIVE)
                     .matcher(cleanUrl);
@@ -721,7 +744,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 return;
             }
 
-            // Formato JKAnime: https://jkanime.net/slug/12/
             String trimmed = cleanUrl.endsWith("/") ? cleanUrl.substring(0, cleanUrl.length() - 1) : cleanUrl;
             int lastSlash = trimmed.lastIndexOf('/');
             String epStr = trimmed.substring(lastSlash + 1);
@@ -876,7 +898,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         } else if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
             webViewPlayer.evaluateJavascript(
                     "(function(){var v=document.querySelectorAll('video');" +
-                    "if(v.length>0){if(v[0].paused){v[0].play();if(window.Android)Android.onPlayStateChanged(true);}else{v[0].pause();if(window.Android)Android.onPlayStateChanged(false);}}})()", null);
+                            "if(v.length>0){if(v[0].paused){v[0].play();if(window.Android)Android.onPlayStateChanged(true);}else{v[0].pause();if(window.Android)Android.onPlayStateChanged(false);}}})()", null);
         }
     }
 
@@ -1080,23 +1102,29 @@ public class EpisodeDetailActivity extends AppCompatActivity
             }
             @Override public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
-                injectJavaScriptToKillMessages(view);
+                // FIX BUG 2: solo inyectar killMessages si NO es un player nativo de JKAnime
+                if (!isJKAnimeDirectUrl(url)) {
+                    injectJavaScriptToKillMessages(view);
+                } else {
+                    // Para JKAnime solo bloqueamos popups, no tocamos el player
+                    injectJKAnimePopupBlockOnly(view);
+                }
                 injectAggressiveAdBlock(view, url);
                 injectByseEmbedMode(view);
                 view.evaluateJavascript(
-                    "(function(){try{" +
-                        "window.open=function(){return null;};" +
-                        "document.addEventListener('click',function(e){" +
-                        "  var a=e.target&&e.target.closest?e.target.closest('a'):null;" +
-                        "  if(!a) return;" +
-                        "  var h=(a.getAttribute('href')||'').toLowerCase();" +
-                        "  if(!h) return;" +
-                        "  if(h.startsWith('javascript:')||h.includes('ad')||h.includes('popup')||h.includes('click')||h.includes('track')||h.includes('redirect')){" +
-                        "    e.preventDefault();e.stopPropagation();" +
-                        "  }" +
-                        "},true);" +
-                        "}catch(e){}})();",
-                    null);
+                        "(function(){try{" +
+                                "window.open=function(){return null;};" +
+                                "document.addEventListener('click',function(e){" +
+                                "  var a=e.target&&e.target.closest?e.target.closest('a'):null;" +
+                                "  if(!a) return;" +
+                                "  var h=(a.getAttribute('href')||'').toLowerCase();" +
+                                "  if(!h) return;" +
+                                "  if(h.startsWith('javascript:')||h.includes('ad')||h.includes('popup')||h.includes('click')||h.includes('track')||h.includes('redirect')){" +
+                                "    e.preventDefault();e.stopPropagation();" +
+                                "  }" +
+                                "},true);" +
+                                "}catch(e){}})();",
+                        null);
                 if (animeItem != null) {
                     long savedMs = getSavedProgressMs();
                     double savedTime = savedMs / 1000.0;
@@ -1125,7 +1153,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
                     onServerLoadFailed();
                 }
             }
-            // FIX ERROR 1: nunca bloquear blob:, data:, ni URLs de video/HLS
+
+            // FIX BUG 1: shouldOverrideUrlLoading — nunca bloquear navegación en servidores no-Moon
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 String url = request.getUrl().toString();
                 if (url.startsWith("blob:") || url.startsWith("data:")) return false;
@@ -1133,9 +1162,15 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 String host = request.getUrl().getHost();
                 if (host == null) return true;
 
-                // Lockdown: durante reproducción no permitir navegar fuera del host inicial.
-                // Evita popups/redirecciones encadenadas al tocar play en FileMoon.
-                if (isCurrentServerMoonLike() && !currentPlaybackHost.isEmpty() && !host.equalsIgnoreCase(currentPlaybackHost)) {
+                // FIX BUG 1: para servidores no-Moon (JKAnime, Desu, Magi, etc.)
+                // NUNCA bloquear navegación — sus players hacen redirects internos necesarios
+                if (!isCurrentServerMoonLike()) {
+                    if (isAdDomain(host)) return true; // solo bloquear dominios de ads conocidos
+                    return false; // permitir todo lo demás
+                }
+
+                // Lockdown para Moon/FileMoon — lógica original
+                if (!currentPlaybackHost.isEmpty() && !host.equalsIgnoreCase(currentPlaybackHost)) {
                     String h = host.toLowerCase();
                     if (h.contains("filemoon") || h.contains("moonplayer") || h.contains("f75s.com")) {
                         return false;
@@ -1145,12 +1180,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 }
 
                 if (isAdDomain(host)) return true;
-                // Para JKAnime y servidores no-Moon, permitir redirecciones entre hosts
-                // (muchos embeds cambian de dominio antes de cargar el video).
-                if (!isCurrentServerMoonLike()) return false;
-
                 return !isDomainAllowed(host);
             }
+
             @Nullable @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 String url = request.getUrl().toString();
                 String lower = url.toLowerCase();
@@ -1169,7 +1201,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 }
                 if (host != null && isAdDomain(host)) {
                     if (fileMoonLike) {
-                        // En FileMoon/f75s evitar bloquear dominios anti-bot que pueden romper el stream.
                         String h = host.toLowerCase();
                         if (h.contains("datadome") || h.contains("perimeterx") || h.contains("fpjs") || h.contains("fingerprint")) {
                             return super.shouldInterceptRequest(view, request);
@@ -1179,9 +1210,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
                             new java.io.ByteArrayInputStream("".getBytes()));
                 }
 
-                // En servidores no-Moon (ej. JKAnime), no bloquear por keywords genéricas
-                // para no romper scripts internos de reproducción.
+                // FIX BUG 1: para servidores no-Moon, no bloquear recursos por keywords genéricas
                 if (!isCurrentServerMoonLike() && !fileMoonLike) {
+                    // Solo bloquear dominios de ads explícitos, nada más
                     return super.shouldInterceptRequest(view, request);
                 }
 
@@ -1194,7 +1225,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
                         lower.contains("prebid") || lower.contains("vast") ||
                         lower.contains("fingerprint") || lower.contains("datadome") || lower.contains("perimeterx")) {
                     if (fileMoonLike) {
-                        // En FileMoon/f75s bloquear solo popups/ads claros.
                         boolean hardAd = lower.contains("popunder") || lower.contains("popup") ||
                                 lower.contains("doubleclick") || lower.contains("googlesyndication") ||
                                 lower.contains("googleadservices") || lower.contains("adsterra") ||
@@ -1218,10 +1248,61 @@ public class EpisodeDetailActivity extends AppCompatActivity
         return h.contains("filemoon") || h.contains("moonplayer") || h.contains("f75s.com");
     }
 
+    // FIX BUG 2: inyección mínima y segura para páginas JKAnime nativas
+    // Solo bloquea popups/ads sin tocar los controles del player
+    private void injectJKAnimePopupBlockOnly(WebView view) {
+        if (view == null) return;
+        String js = "(function(){try{" +
+                "window.open=function(){return null;};" +
+                "window.confirm=function(){return true;};" +
+                "window.alert=function(){};" +
+                "window.prompt=function(){return '';};" +
+                // Bloquear popups por click en ads
+                "document.addEventListener('click',function(e){" +
+                "  var t=e.target;" +
+                "  if(!t) return;" +
+                "  var a=t.closest?t.closest('a'):null;" +
+                "  if(a){" +
+                "    var h=(a.getAttribute('href')||'').toLowerCase();" +
+                "    if(h.includes('casino')||h.includes('bet')||h.includes('click')||h.includes('track')||h.includes('popads')){" +
+                "      e.preventDefault();e.stopPropagation();return;" +
+                "    }" +
+                "  }" +
+                "},true);" +
+                // Asegurar autoplay en videos del player nativo
+                "setTimeout(function(){" +
+                "  try{" +
+                "    document.querySelectorAll('video').forEach(function(v){" +
+                "      v.removeAttribute('controls');" + // quitar controles nativos del browser
+                "      try{var p=v.play();if(p&&p.catch){p.catch(function(){});}}catch(e){}" +
+                "    });" +
+                "  }catch(e){}" +
+                "},800);" +
+                "setTimeout(function(){" +
+                "  try{" +
+                "    document.querySelectorAll('video').forEach(function(v){" +
+                "      try{var p=v.play();if(p&&p.catch){p.catch(function(){});}}catch(e){}" +
+                "    });" +
+                "  }catch(e){}" +
+                "},2000);" +
+                "}catch(e){}})();";
+        view.evaluateJavascript(js, null);
+        view.postDelayed(() -> {
+            if (webViewPlayer != null && webViewPlayer == view) {
+                view.evaluateJavascript(js, null);
+            }
+        }, 1500);
+    }
+
     private void injectAggressiveAdBlock(WebView view, String pageUrl) {
         if (view == null) return;
         String lowerUrl = pageUrl == null ? "" : pageUrl.toLowerCase();
         boolean fileMoonLike = lowerUrl.contains("filemoon") || lowerUrl.contains("moonplayer") || lowerUrl.contains("f75s.com");
+
+        // FIX BUG 2: para JKAnime nativo no inyectar ad-block agresivo
+        // que pudiera interferir con scripts del player
+        boolean isJKNative = isJKAnimeDirectUrl(lowerUrl);
+        if (isJKNative) return;
 
         String badKeywords = fileMoonLike
                 ? "['doubleclick','googlesyndication','googleadservices','adservice','adsterra','popads','popcash','clickadu','onclk','popunder','casino','bet','slot']"
@@ -1270,29 +1351,30 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void injectJavaScriptToKillMessages(WebView view) {
+        // Este método solo se llama para servidores NO nativos de JKAnime (Moon, Streamwish, etc.)
         String css =
                 ".jw-controls,.jw-controlbar,.jw-button-container,.jw-display-icon-container," +
-                ".jw-nextup-container,.jw-logo,.jw-title,.jw-captions,.jw-overlays," +
-                ".jw-state-playing .jw-controls,.jw-state-paused .jw-controls,.jwplayer .jw-controls," +
-                ".vjs-control-bar,.vjs-big-play-button,.vjs-loading-spinner,.vjs-error-display," +
-                ".vjs-modal-dialog,.vjs-menu,.vjs-text-track-display,.vjs-poster," +
-                ".plyr__controls,.plyr__control,.plyr__menu,.plyr__progress,.plyr__volume," +
-                ".plyr--full-ui .plyr__controls,.plyr__captions,.plyr__tooltip," +
-                ".fp-controls,.fp-ui,.fp-bar,.controlBar,.control-bar,.player-controls," +
-                ".video-controls,.media-controls,.controls-wrapper,.player-overlay,.video-overlay," +
-                ".play-btn,.play-button,.pause-button,.volume-control,.fullscreen-btn," +
-                ".bottom-controls,.top-controls,.center-controls,.control-panel," +
-                "video::-webkit-media-controls,video::-webkit-media-controls-panel," +
-                "video::-webkit-media-controls-play-button,video::-webkit-media-controls-timeline," +
-                "video::-webkit-media-controls-current-time-display," +
-                "video::-webkit-media-controls-time-remaining-display," +
-                "video::-webkit-media-controls-mute-button,video::-webkit-media-controls-volume-slider," +
-                "video::-webkit-media-controls-fullscreen-button" +
-                "{display:none!important;visibility:hidden!important;opacity:0!important;" +
-                "pointer-events:none!important;height:0!important;max-height:0!important;" +
-                "overflow:hidden!important;transform:translateY(100%)!important;}" +
-                "video{object-fit:contain!important;max-width:100vw!important;max-height:100vh!important;transform:none!important;}" +
-                "html,body{overflow:hidden!important;}";
+                        ".jw-nextup-container,.jw-logo,.jw-title,.jw-captions,.jw-overlays," +
+                        ".jw-state-playing .jw-controls,.jw-state-paused .jw-controls,.jwplayer .jw-controls," +
+                        ".vjs-control-bar,.vjs-big-play-button,.vjs-loading-spinner,.vjs-error-display," +
+                        ".vjs-modal-dialog,.vjs-menu,.vjs-text-track-display,.vjs-poster," +
+                        ".plyr__controls,.plyr__control,.plyr__menu,.plyr__progress,.plyr__volume," +
+                        ".plyr--full-ui .plyr__controls,.plyr__captions,.plyr__tooltip," +
+                        ".fp-controls,.fp-ui,.fp-bar,.controlBar,.control-bar,.player-controls," +
+                        ".video-controls,.media-controls,.controls-wrapper,.player-overlay,.video-overlay," +
+                        ".play-btn,.play-button,.pause-button,.volume-control,.fullscreen-btn," +
+                        ".bottom-controls,.top-controls,.center-controls,.control-panel," +
+                        "video::-webkit-media-controls,video::-webkit-media-controls-panel," +
+                        "video::-webkit-media-controls-play-button,video::-webkit-media-controls-timeline," +
+                        "video::-webkit-media-controls-current-time-display," +
+                        "video::-webkit-media-controls-time-remaining-display," +
+                        "video::-webkit-media-controls-mute-button,video::-webkit-media-controls-volume-slider," +
+                        "video::-webkit-media-controls-fullscreen-button" +
+                        "{display:none!important;visibility:hidden!important;opacity:0!important;" +
+                        "pointer-events:none!important;height:0!important;max-height:0!important;" +
+                        "overflow:hidden!important;transform:translateY(100%)!important;}" +
+                        "video{object-fit:contain!important;max-width:100vw!important;max-height:100vh!important;transform:none!important;}" +
+                        "html,body{overflow:hidden!important;}";
 
         String js = "(function(){try{" +
                 "window.confirm=function(){return true;};window.alert=function(){};window.prompt=function(){return '';};window.open=function(){return null;};" +
@@ -1311,45 +1393,66 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
         view.evaluateJavascript(js, null);
         view.postDelayed(() -> { if (webViewPlayer != null) view.evaluateJavascript(js, null); }, 300);
-            view.postDelayed(() -> { if (webViewPlayer != null) view.evaluateJavascript(js, null); }, 1400);
-            view.postDelayed(() -> { if (webViewPlayer != null) view.evaluateJavascript(js, null); }, 3200);
+        view.postDelayed(() -> { if (webViewPlayer != null) view.evaluateJavascript(js, null); }, 1400);
+        view.postDelayed(() -> { if (webViewPlayer != null) view.evaluateJavascript(js, null); }, 3200);
     }
 
+    // FIX BUG 3: ensureWebPlaybackStarts corregido — no marcar éxito con "loading" prematuramente
     private void ensureWebPlaybackStarts(WebView view) {
         final int[] attempts = {0};
-        final int maxAttempts = isLatinoYTSource() ? 4 : 12;
+        final int maxAttempts = isLatinoYTSource() ? 4 : 14;
         final Runnable[] verifier = {null};
         verifier[0] = () -> {
             if (webViewPlayer == null || webViewPlayer != view || currentServerIndex < 0 || isPlaying) return;
             attempts[0]++;
             final Server activeServer = (currentServerIndex >= 0 && currentServerIndex < serverList.size())
-                ? serverList.get(currentServerIndex) : null;
+                    ? serverList.get(currentServerIndex) : null;
             final String activeName = activeServer != null && activeServer.getNombre() != null
-                ? activeServer.getNombre().toLowerCase() : "";
+                    ? activeServer.getNombre().toLowerCase() : "";
             final String activeUrl = activeServer != null && activeServer.getEmbedUrl() != null
-                ? activeServer.getEmbedUrl().toLowerCase() : "";
+                    ? activeServer.getEmbedUrl().toLowerCase() : "";
             final boolean isMoonServer = activeName.contains("moon") || activeName.contains("descargar")
-                || activeUrl.contains("filemoon") || activeUrl.contains("moonplayer");
+                    || activeUrl.contains("filemoon") || activeUrl.contains("moonplayer");
+            // FIX BUG 2: detectar si es servidor JKAnime nativo
+            final boolean isJKNative = isJKAnimeNativePlayer() ||
+                    (activeUrl.contains("jkdesu") || activeUrl.contains("jkdesa") ||
+                            activeUrl.contains("jkplayers") || activeUrl.contains("playmudos"));
 
             view.evaluateJavascript(
                     "(function(){" +
-                    "var v=document.querySelector('video');" +
-                "if(!v){" +
-                "  var ifr=document.querySelector('iframe[src*=\"f75s\"],iframe[src*=\"filemoon\"],iframe[src*=\"jw\"],iframe');" +
-                "  if(ifr) return 'iframe-ready';" +
-                "  return 'no-video';" +
-                "}" +
-                    "if(v.error) return 'error';" +
-                    "try{v.autoplay=true;v.playsInline=true;v.setAttribute('playsinline','');var p=v.play();if(p&&p.catch){p.catch(function(){});} }catch(e){}" +
-                    "if(v.readyState>=2){return (v.paused?'ready-paused':'playing');}" +
-                    "if(v.currentSrc||v.src){return 'loading';}" +
-                    "return 'no-src';" +
-                    "})();",
+                            "var v=document.querySelector('video');" +
+                            "if(!v){" +
+                            "  var ifr=document.querySelector('iframe[src*=\"f75s\"],iframe[src*=\"filemoon\"],iframe[src*=\"jw\"],iframe');" +
+                            "  if(ifr) return 'iframe-ready';" +
+                            "  return 'no-video';" +
+                            "}" +
+                            "if(v.error) return 'error';" +
+                            // FIX BUG 3: intentar play siempre
+                            "try{v.autoplay=true;v.playsInline=true;v.setAttribute('playsinline','');var p=v.play();if(p&&p.catch){p.catch(function(){});} }catch(e){}" +
+                            "if(v.readyState>=2){return (v.paused?'ready-paused':'playing');}" +
+                            "if(v.currentSrc||v.src){return 'loading';}" +
+                            "return 'no-src';" +
+                            "})();",
                     result -> {
                         if (webViewPlayer == null || webViewPlayer != view || currentServerIndex < 0 || isPlaying) return;
                         String state = (result == null ? "" : result.replace("\"", "")).toLowerCase();
-                        boolean playable = state.equals("playing")
-                                || (!isMoonServer && (state.equals("loading") || state.equals("ready-paused")));
+
+                        // FIX BUG 3: para JKAnime nativo, "ready-paused" con suficientes intentos = éxito
+                        // Para Moon: igual que antes
+                        // Para otros: NO marcar éxito con solo "loading"
+                        boolean playable;
+                        if (isJKNative) {
+                            // Players JKAnime necesitan más tiempo para inicializarse
+                            playable = state.equals("playing") ||
+                                    (state.equals("ready-paused") && attempts[0] >= 2);
+                        } else if (isMoonServer) {
+                            playable = state.equals("playing");
+                        } else {
+                            // FIX BUG 3: ya no aceptar "loading" como éxito — esperar "playing" real
+                            playable = state.equals("playing") ||
+                                    (state.equals("ready-paused") && attempts[0] >= 3);
+                        }
+
                         if (playable) {
                             cancelTimeout();
                             onServerLoadSuccess();
@@ -1360,12 +1463,50 @@ public class EpisodeDetailActivity extends AppCompatActivity
                         if (isMoonServer && (state.equals("ready-paused") || state.equals("iframe-ready") || state.equals("loading"))) {
                             forceWebAutoplayLoop(view);
                         }
-                if (attempts[0] < maxAttempts) {
+                        // FIX BUG 2 + 4: para JKAnime nativo, enviar gestos adicionales
+                        if (isJKNative && attempts[0] <= 4) {
+                            forceJKAnimeAutoplay(view);
+                        }
+                        if (attempts[0] < maxAttempts) {
                             mainHandler.postDelayed(verifier[0], 1000);
                         }
                     });
         };
         mainHandler.postDelayed(verifier[0], 600);
+    }
+
+    // FIX BUG 4: método dedicado para forzar autoplay en players JKAnime nativos
+    private void forceJKAnimeAutoplay(WebView view) {
+        if (view == null) return;
+        // Intentar via jwplayer API (Desu/Magi usan JWPlayer)
+        String js = "(function(){try{" +
+                // Intentar JWPlayer API directamente
+                "if(typeof jwplayer!=='undefined'){" +
+                "  try{" +
+                "    var p=jwplayer();" +
+                "    if(p&&typeof p.play==='function'){p.play(true);return 'jwplayer-play';}" +
+                "  }catch(e){}" +
+                "  try{" +
+                "    var instances=jwplayer.getInstances?jwplayer.getInstances():[];" +
+                "    if(instances&&instances.length>0){instances[0].play(true);return 'jwplayer-instance-play';}" +
+                "  }catch(e){}" +
+                "}" +
+                // Intentar VideoJS
+                "if(typeof videojs!=='undefined'){" +
+                "  try{" +
+                "    var players=Object.keys(videojs.players||{});" +
+                "    if(players.length>0){videojs.players[players[0]].play();return 'videojs-play';}" +
+                "  }catch(e){}" +
+                "}" +
+                // Fallback: video element directo
+                "var v=document.querySelector('video');" +
+                "if(v){" +
+                "  try{v.muted=false;v.volume=1.0;}catch(e){}" +
+                "  try{var p2=v.play();if(p2&&p2.catch){p2.catch(function(){});}return 'video-play';}catch(e){}" +
+                "}" +
+                "return 'no-player';" +
+                "}catch(e){return 'error';}})();";
+            view.evaluateJavascript(js, result -> Log.d(TAG, "forceJKAnimeAutoplay result: " + result));
     }
 
     private void forceWebAutoplayLoop(WebView view) {
@@ -1378,12 +1519,12 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 "function kick(){" +
                 "  var v=document.querySelector('video');" +
                 "  if(v){" +
-            "    try{v.autoplay=true;v.setAttribute('playsinline','');}catch(e){}" +
+                "    try{v.autoplay=true;v.setAttribute('playsinline','');}catch(e){}" +
                 "    try{var p=v.play();if(p&&p.catch){p.catch(function(){});}}catch(e){}" +
                 "  }" +
                 "}" +
                 "kick();" +
-            "setTimeout(kick,500);setTimeout(kick,1400);setTimeout(kick,2800);" +
+                "setTimeout(kick,500);setTimeout(kick,1400);setTimeout(kick,2800);" +
                 "}catch(e){}})();";
         view.evaluateJavascript(js, null);
 
@@ -1692,7 +1833,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
             tvCurrentServer.setTextColor(getColor(R.color.error)); loadingOverlay.setVisibility(View.VISIBLE); progressPlayer.setVisibility(View.GONE); return;
         }
 
-        // FIX ERROR 4: Resetear contador de reintentos cuando se carga un nuevo episodio
         if (position == 0) serverRetryCount = 0;
 
         Server server = serverList.get(position);
@@ -1721,8 +1861,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
             String embed = server.getEmbedUrl() == null ? "" : server.getEmbedUrl().toLowerCase();
             boolean isLatinoTeraOnePhp = embed.contains("latinoyt.com/new/play/one.php");
 
-            // Evitar extracción directa en one.php (Tera), suele responder 404 a Jsoup
-            // y genera carga innecesaria que termina en cambios de servidor/race conditions.
             if (!isLatinoTeraOnePhp) {
                 try { directUrl = JKAnimeScraper.extractDirectVideoUrl(server.getEmbedUrl()); } catch (Exception ignored) {}
             }
@@ -1734,19 +1872,16 @@ public class EpisodeDetailActivity extends AppCompatActivity
                         || lowerEmbed.contains("filemoon") || lowerEmbed.contains("moonplayer");
                 boolean preferWebViewForThisSource = !isLatinoYTSource();
 
-                // --- LOGGING: Show what URL is being used and why ---
                 if (finalUrl != null && (finalUrl.contains(".m3u8") || finalUrl.contains(".mp4") || finalUrl.contains(".webm"))) {
                     Log.d(TAG, "[playServer] ExoPlayer: direct video URL found: " + finalUrl);
                 } else {
                     Log.d(TAG, "[playServer] WebView: using embed URL (no direct video found): " + server.getEmbedUrl());
                 }
 
-                // --- Only use ExoPlayer if direct video URL is found ---
                 if (finalUrl != null && (finalUrl.contains(".m3u8") || finalUrl.contains(".mp4") || finalUrl.contains(".webm"))) {
                     playWithExoPlayer(finalUrl);
                 } else {
                     playWithWebView(server.getEmbedUrl());
-                    // Mantener Moon/Descargar en WebView para evitar cortes por cambio prematuro.
                     boolean canAutoSwitchToExo = !preferWebViewForThisSource && !isMoonServer &&
                             (server.getNombre().contains("Streamwish") || server.getNombre().contains("VOE"));
                     if (canAutoSwitchToExo) {
@@ -1809,9 +1944,28 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
         webViewPlayer.loadUrl(prepareEmbedUrlForAutoplay(embedUrl), headers);
 
-        // Simular UN solo gesto real para desbloquear autoplay en MIUI/WebView.
-        // Múltiples toques disparan cadenas de popups en FileMoon.
+        // Simular gesto para desbloquear autoplay
         webViewPlayer.postDelayed(() -> simulateUserTapOnWebViewCenter(true), 1200);
+
+        // FIX BUG 4: para servidores JKAnime nativos, permitir segundo intento de gesto
+        boolean isJKNativeEmbed = isJKAnimeDirectUrl(embedUrl);
+        if (isJKNativeEmbed) {
+            webViewPlayer.postDelayed(() -> {
+                if (!isPlaying) {
+                    autoplayGestureSent = false; // resetear para permitir segundo gesto
+                    simulateUserTapOnWebViewCenter(true);
+                    // Intentar también via API del player
+                    if (webViewPlayer != null) forceJKAnimeAutoplay(webViewPlayer);
+                }
+            }, 3000);
+            webViewPlayer.postDelayed(() -> {
+                if (!isPlaying) {
+                    autoplayGestureSent = false;
+                    simulateUserTapOnWebViewCenter(true);
+                    if (webViewPlayer != null) forceJKAnimeAutoplay(webViewPlayer);
+                }
+            }, 5500);
+        }
 
         webViewPlayer.postDelayed(() -> webViewPlayer.evaluateJavascript(
                 "try{document.querySelectorAll('video').forEach(v=>{v.style.setProperty('width','100%','important');v.style.setProperty('height','100%','important');v.style.setProperty('object-fit','contain','important');v.style.setProperty('transform','none','important');});document.querySelectorAll('.jw-video').forEach(v=>{v.style.setProperty('width','100%','important');v.style.setProperty('height','100%','important');v.style.setProperty('object-fit','contain','important');});}catch(e){}", null), 2000);
@@ -1844,12 +1998,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private String prepareEmbedUrlForAutoplay(String url) {
         try {
             String lower = url == null ? "" : url.toLowerCase();
-            // one.php de LatinoYT rompe su JS si se le agregan params de autoplay/muted.
             if (lower.contains("latinoyt.com/new/play/one.php")) {
                 return url;
             }
 
-            // FileMoon/Moon: no forzar muted=1 porque puede dejar el stream mudo.
             boolean moonLike = lower.contains("filemoon") || lower.contains("moonplayer") || lower.contains("f75s");
 
             Uri uri = Uri.parse(url);
@@ -1904,7 +2056,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
             }
         } catch (Exception ignored) { }
 
-        // Si el embed está en LatinoYT/burstcloud, forzar referer compatible.
         if (embedUrl != null) {
             String lower = embedUrl.toLowerCase();
             if (lower.contains("latinoyt.com") || lower.contains("burstcloud")) {
@@ -1928,7 +2079,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
         }
         if (exoPlayer != null) exoPlayer.release();
 
-        // ── 1. Construir ExoPlayer con LoadControl y TrackSelector ──────────────
         androidx.media3.exoplayer.DefaultLoadControl loadControl =
                 new androidx.media3.exoplayer.DefaultLoadControl.Builder()
                         .setBufferDurationsMs(15000, 50000, 2500, 5000)
@@ -1946,19 +2096,14 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 .setTrackSelector(trackSelector)
                 .build();
 
-        // ── 2. OkHttpDataSource.Factory con SSL permisivo ────────────────────────
-        // Necesario para servidores con certificados expirados / auto-firmados
-        // (FileMoon, StreamWish, JKDesu, JKMagi y similares).
         OkHttpClient httpClient = TrustAllOkHttpClient.build();
 
-        // Headers que los CDN de JKAnime requieren para no rechazar la petición
         Map<String, String> exoHeaders = buildExoPlayerHeaders(videoUrl);
 
         OkHttpDataSource.Factory okHttpDataSourceFactory =
                 new OkHttpDataSource.Factory(httpClient)
                         .setDefaultRequestProperties(exoHeaders);
 
-        // ── 3. Elegir la MediaSource según el tipo de URL ────────────────────────
         String lowerUrl = videoUrl == null ? "" : videoUrl.toLowerCase();
         boolean isHls = lowerUrl.contains(".m3u8") || lowerUrl.contains("/hls")
                 || lowerUrl.contains("master.m3u8") || lowerUrl.contains("index.m3u8");
@@ -1979,7 +2124,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
             Log.d(TAG, "ExoPlayer: usando ProgressiveMediaSource para " + videoUrl);
         }
 
-        // ── 4. Configurar PlayerView ─────────────────────────────────────────────
         exoPlayerView.setPlayer(exoPlayer);
         exoPlayerView.setVisibility(View.VISIBLE);
         exoPlayerView.setUseController(false);
@@ -1987,7 +2131,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT);
         exoPlayerView.setKeepContentOnPlayerReset(true);
 
-        // ── 5. Listeners y reproducción ──────────────────────────────────────────
         setupExoPlayerAutoNext(exoPlayer);
         exoPlayer.setMediaSource(mediaSource);
         exoPlayer.prepare();
@@ -2022,20 +2165,14 @@ public class EpisodeDetailActivity extends AppCompatActivity
         startProgressAutoSave();
     }
 
-    /**
-     * Headers necesarios para que los CDN de JKAnime / LatinoYT acepten
-     * las peticiones directas de ExoPlayer (sin estos, muchos servidores
-     * devuelven 403 o redirigen a una página de error).
-     */
     private Map<String, String> buildExoPlayerHeaders(String videoUrl) {
         Map<String, String> headers = new HashMap<>();
         headers.put("User-Agent",
                 "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 "
-                + "(KHTML, like Gecko) Chrome/120.0.6099.230 Mobile Safari/537.36");
+                        + "(KHTML, like Gecko) Chrome/120.0.6099.230 Mobile Safari/537.36");
         headers.put("Accept", "*/*");
         headers.put("Accept-Language", "es-419,es;q=0.9,en;q=0.8");
 
-        // Referer y Origin dinámicos según la fuente del video
         String referer = "https://jkanime.net/";
         String origin  = "https://jkanime.net";
 
@@ -2087,7 +2224,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void tryNextServer() {
-        serverRetryCount++;  // FIX ERROR 4: Incrementar contador de reintentos
+        serverRetryCount++;
         webPlaybackProbeHandler.removeCallbacksAndMessages(null);
         int next = resolveNextServerIndex();
         if (next >= 0) { playServer(next); }
@@ -2098,7 +2235,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
         }
     }
 
-    // Timeout estilo code anterior: LatinoYT rápido, JKAnime más tolerante
     private void startTimeout() {
         cancelTimeout();
 
@@ -2111,7 +2247,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 tempServerName = serverList.get(currentServerIndex).getNombre().toLowerCase();
 
                 if (tempServerName.contains("filemoon") || tempServerName.contains("streamwish") ||
-                    tempServerName.contains("voe") || tempServerName.contains("moon")) {
+                        tempServerName.contains("voe") || tempServerName.contains("moon")) {
                     baseTimeout = latinoSource ? 5000L : 25000L;
                     Log.d(TAG, "ADAPTIVE TIMEOUT: " + tempServerName + " timeout=" + baseTimeout + "ms");
                 }
@@ -2119,6 +2255,14 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 if (!latinoSource && (tempServerName.contains("moon") || tempServerName.contains("descargar"))) {
                     baseTimeout = Math.max(baseTimeout, 45000L);
                     Log.d(TAG, "MOON SERVER DETECTED: " + tempServerName + " timeout=" + baseTimeout + "ms");
+                }
+
+                // FIX BUG 4: timeout más generoso para players JKAnime nativos
+                if (tempServerName.contains("desu") || tempServerName.contains("magi") ||
+                        tempServerName.contains("jklatino") || tempServerName.contains("jkanime player") ||
+                        tempServerName.contains("jkplayer")) {
+                    baseTimeout = Math.max(baseTimeout, 30000L);
+                    Log.d(TAG, "JKANIME NATIVE PLAYER: " + tempServerName + " timeout=" + baseTimeout + "ms");
                 }
             }
         } catch (Exception e) {
@@ -2132,7 +2276,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         final long finalAdaptiveTimeout = adaptiveTimeout;
 
         Log.d(TAG, "Starting timeout: " + finalAdaptiveTimeout + "ms for retry #" + serverRetryCount +
-                  " (server: " + serverName + ")");
+                " (server: " + serverName + ")");
 
         timeoutRunnable = () -> {
             if (!isPlaying) {
@@ -2142,6 +2286,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         };
         timeoutHandler.postDelayed(timeoutRunnable, adaptiveTimeout);
     }
+
     public void cancelTimeout() { if (timeoutRunnable != null) { timeoutHandler.removeCallbacks(timeoutRunnable); timeoutRunnable = null; } }
 
     @Override public void onServerClick(Server server, int position) {
@@ -2213,12 +2358,12 @@ public class EpisodeDetailActivity extends AppCompatActivity
                             "  if(fsi){try{fsi.call(ifr);}catch(e){}}" +
                             "  return 'iframe';" +
                             "}" +
-                                "var root=document.querySelector('#pembed,.player-embed,#embed_holder,.video-content,#content,body');" +
-                                "if(root){" +
-                                "  var fsr=root.requestFullscreen||root.webkitRequestFullscreen||root.mozRequestFullScreen||root.msRequestFullscreen;" +
-                                "  if(fsr){try{fsr.call(root);}catch(e){}}" +
-                                "  return 'root';" +
-                                "}" +
+                            "var root=document.querySelector('#pembed,.player-embed,#embed_holder,.video-content,#content,body');" +
+                            "if(root){" +
+                            "  var fsr=root.requestFullscreen||root.webkitRequestFullscreen||root.mozRequestFullScreen||root.msRequestFullscreen;" +
+                            "  if(fsr){try{fsr.call(root);}catch(e){}}" +
+                            "  return 'root';" +
+                            "}" +
                             "return 'none';" +
                             "}catch(e){return 'err';}})();",
                     null);
@@ -2265,8 +2410,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
         getWindow().getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN |
-                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE |
-                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+                        View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE |
+                        View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
         toolbar.setVisibility(View.GONE); scrollContent.setVisibility(View.GONE);
         ViewGroup.LayoutParams lp = playerContainer.getLayoutParams();
         lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
@@ -2668,28 +2813,19 @@ public class EpisodeDetailActivity extends AppCompatActivity
         super.onDestroy();
     }
 
-    // ==================== MÉTODOS PÚBLICOS PARA EpisodeNavigator Y WebPlayerController ====================
+    // ==================== MÉTODOS PÚBLICOS ====================
 
-    /** Para EpisodeNavigator — acceso al botón siguiente */
     public MaterialButton getBtnNextEpisode() { return btnNextEpisode; }
-
-    /** Para WebPlayerController — acceso al botón play/pause */
     public ImageButton getBtnPlayPause() { return btnPlayPause; }
-
-    /** Para WebPlayerController — inicia el timeout de servidor */
     public void startTimeoutTimer() { startTimeout(); }
-
-    /** Para WebPlayerController — restauración de progreso (manejada en onResume/onPageFinished) */
     public void restoreVideoProgress() { /* manejado en onResume y onPageFinished */ }
 
-    /** Para EpisodeNavigator — recarga la actividad con un nuevo episodio */
     public void reloadForNewEpisode(AnimeItem newItem) {
         animeItem = newItem;
         parseEpisodeUrl();
         navigateToEpisode(currentEpisodeNumber);
     }
 
-    /** Para WebPlayerController — entra en fullscreen de WebView */
     public void enterWebViewFullscreen(View view,
             android.webkit.WebChromeClient.CustomViewCallback callback) {
         if (customView != null) { callback.onCustomViewHidden(); return; }
@@ -2701,7 +2837,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
         webViewPlayer.setVisibility(View.GONE);
     }
 
-    /** Para WebPlayerController — sale del fullscreen de WebView */
     public void exitWebViewFullscreen() {
         if (customView == null) return;
         toolbar.setVisibility(View.VISIBLE); scrollContent.setVisibility(View.VISIBLE);
@@ -2711,7 +2846,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
         webViewPlayer.setVisibility(View.VISIBLE);
     }
 
-    /** Para WebPlayerController — notifica éxito al cargar servidor (public) */
     public void onServerLoadSuccess() {
         if (currentServerIndex < 0 || currentServerIndex >= serverList.size()) return;
         isPlaying = true;
@@ -2740,7 +2874,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
         mainHandler.postDelayed(this::syncPlayPauseIconFromCurrentPlayer, 350);
     }
 
-    /** Para WebPlayerController — notifica fallo al cargar servidor (public) */
     public void onServerLoadFailed() {
         if (currentServerIndex < 0 || isPlaying) return;
 
@@ -2749,7 +2882,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
         tryNextServer();
     }
 
-    /** Para WebPlayerController — inicia el detector de fin de video en WebView (public) */
     public void startWebViewEndDetector() {
         final Runnable[] checker = {null};
         checker[0] = () -> {
@@ -2757,12 +2889,12 @@ public class EpisodeDetailActivity extends AppCompatActivity
                     || autoNextTriggered || !isPlaying) return;
             webViewPlayer.evaluateJavascript(
                     "(function(){var v=document.querySelector('video');" +
-                    "if(!v)return 'none,0';if(v.ended)return 'ended,0';" +
-                    "if(!v.duration||isNaN(v.duration))return 'playing,0';" +
-                    "var r=v.duration-v.currentTime;" +
-                    "if(r<=2)return 'ending,'+Math.floor(r);" +
-                    "if(r<=100)return 'near,'+Math.floor(r);" +
-                    "return 'playing,'+Math.floor(r);})();",
+                            "if(!v)return 'none,0';if(v.ended)return 'ended,0';" +
+                            "if(!v.duration||isNaN(v.duration))return 'playing,0';" +
+                            "var r=v.duration-v.currentTime;" +
+                            "if(r<=2)return 'ending,'+Math.floor(r);" +
+                            "if(r<=100)return 'near,'+Math.floor(r);" +
+                            "return 'playing,'+Math.floor(r);})();",
                     result -> {
                         if (result == null || autoNextTriggered) return;
                         String clean = result.replace("\"", "");
