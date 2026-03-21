@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.net.Uri;
+import android.net.http.SslError;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -19,6 +20,7 @@ import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
+import android.webkit.SslErrorHandler;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
@@ -239,19 +241,25 @@ public class EpisodeDetailActivity extends AppCompatActivity
     // FIX ERROR 1: Dominios ampliados — CDNs de players y nuevos dominios de servidores
     private static final Set<String> ALLOWED_DOMAINS = new HashSet<>(Arrays.asList(
             "jkanime.net", "jkplayers.com", "jkdesa.com", "jkdesu.com",
+            "playmudos.com",
             "latinoyt.com", "burstcloud.co", "burstcloud.net",
             "sfastwish.com", "streamwish.com", "wishembed.com", "strwish.com",
             "strwishs.com", "wishfast.top", "embedwish.com", "awish.pro",
+            "dwish.pro", "flaswish.com", "hlswish.com",
             "voe.sx", "voe.to", "voe.la", "voe.pm", "voe.de",
             "vidhide.com", "vidhidepro.com", "vidhideplus.com",
-            "filemoon.sx", "filemoon.to", "filemoon.in", "filemoon.link",
-            "mixdrop.co", "mixdrop.to", "mixdrop.sx", "mixdrop.club",
+            "filemoon.sx", "filemoon.to", "filemoon.in", "filemoon.link", "moonplayer.com",
+            "mixdrop.co", "mixdrop.to", "mixdrop.sx", "mixdrop.club", "mixdroop.co", "mixdrp.co",
             "mp4upload.com",
-            "streamtape.com", "strtape.cloud", "strtpe.link", "tapecontent.net",
-            "doodstream.com", "dood.watch", "dood.to", "dood.so", "ds2play.com",
-            "mega.nz", "ok.ru",
+            "streamtape.com", "strtape.cloud", "stape.fun", "strtpe.link", "tapecontent.net", "tapewithadblock.org",
+            "doodstream.com", "dood.watch", "dood.to", "dood.so", "dood.la", "dood.cx", "dood.sh", "dood.pm", "dood.wf", "ds2play.com", "doods.pro", "dooood.com",
+            "mega.nz", "mega.co.nz", "mega.io", "ok.ru",
+            "vidguard.to", "vgfplay.com", "v6embed.xyz",
+            "yourupload.com", "sendvid.com", "uqload.co", "uqload.to", "wolfstream.tv", "upstream.to",
+            "fembed.com", "femax20.com", "feurl.com",
             "jwpcdn.com", "jwplatform.com", "p.jwpcdn.com",
             "cdn.plyr.io",
+            "googleapis.com", "gstatic.com", "cloudflare.com",
             "cdnjs.cloudflare.com",
             "cdn.jsdelivr.net",
             "unpkg.com"
@@ -604,7 +612,13 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override
             public void onPlayerError(androidx.media3.common.PlaybackException error) {
                 Log.e(TAG, "ExoPlayer error: " + error.getMessage());
-                runOnUiThread(() -> fallbackToWebView());
+                runOnUiThread(() -> {
+                    if (!isLatinoYTSource()) {
+                        onServerLoadFailed();
+                    } else {
+                        fallbackToWebView();
+                    }
+                });
             }
             @Override
             public void onIsPlayingChanged(boolean isPlayingNow) {
@@ -1096,6 +1110,19 @@ public class EpisodeDetailActivity extends AppCompatActivity
                     scheduleFullscreenReapply();
                 }
             }
+            // SSL error handler: permitir SSL errors SOLO para JKAnime (certificados expirados en servidores CDN)
+            @Override
+            public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
+                // BLOQUEAR SSL bypass para LatinoYT - siempre cancelar
+                if (isLatinoYTSource()) {
+                    Log.e(TAG, "SSL error BLOQUEADO para LatinoYT: " + error.getUrl());
+                    handler.cancel();
+                    return;
+                }
+                // PERMITIR SSL bypass SOLO para JKAnime (servidores CDN con certs expirados)
+                Log.w(TAG, "SSL error ignorado para JKAnime (cert expirado en CDN): " + error.getUrl());
+                handler.proceed();
+            }
             @Override public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
                 super.onReceivedError(view, errorCode, description, failingUrl);
                 if (failingUrl != null && failingUrl.equals(view.getUrl())) {
@@ -1116,18 +1143,20 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
                 // Lockdown: durante reproducción no permitir navegar fuera del host inicial.
                 // Evita popups/redirecciones encadenadas al tocar play en FileMoon.
-                if (!currentPlaybackHost.isEmpty() && !host.equalsIgnoreCase(currentPlaybackHost)) {
-                    if (isCurrentServerMoonLike()) {
-                        String h = host.toLowerCase();
-                        if (h.contains("filemoon") || h.contains("moonplayer") || h.contains("f75s.com")) {
-                            return false;
-                        }
+                if (isCurrentServerMoonLike() && !currentPlaybackHost.isEmpty() && !host.equalsIgnoreCase(currentPlaybackHost)) {
+                    String h = host.toLowerCase();
+                    if (h.contains("filemoon") || h.contains("moonplayer") || h.contains("f75s.com")) {
+                        return false;
                     }
-                    Log.d(TAG, "Navigation blocked (host mismatch): " + host + " != " + currentPlaybackHost + " -> " + url);
+                    Log.d(TAG, "Navigation blocked (Moon host mismatch): " + host + " != " + currentPlaybackHost + " -> " + url);
                     return true;
                 }
 
                 if (isAdDomain(host)) return true;
+                // Para JKAnime y servidores no-Moon, permitir redirecciones entre hosts
+                // (muchos embeds cambian de dominio antes de cargar el video).
+                if (!isCurrentServerMoonLike()) return false;
+
                 return !isDomainAllowed(host);
             }
             @Nullable @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
@@ -1157,6 +1186,13 @@ public class EpisodeDetailActivity extends AppCompatActivity
                     return new WebResourceResponse("text/plain", "UTF-8",
                             new java.io.ByteArrayInputStream("".getBytes()));
                 }
+
+                // En servidores no-Moon (ej. JKAnime), no bloquear por keywords genéricas
+                // para no romper scripts internos de reproducción.
+                if (!isCurrentServerMoonLike() && !fileMoonLike) {
+                    return super.shouldInterceptRequest(view, request);
+                }
+
                 if (lower.contains("popunder") || lower.contains("popup") || lower.contains("adservice") ||
                         lower.contains("doubleclick") || lower.contains("googlesyndication") ||
                         lower.contains("googleadservices") || lower.contains("adsterra") ||
@@ -1289,6 +1325,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private void ensureWebPlaybackStarts(WebView view) {
         final int[] attempts = {0};
+        final int maxAttempts = isLatinoYTSource() ? 4 : 12;
         final Runnable[] verifier = {null};
         verifier[0] = () -> {
             if (webViewPlayer == null || webViewPlayer != view || currentServerIndex < 0 || isPlaying) return;
@@ -1331,7 +1368,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
                         if (isMoonServer && (state.equals("ready-paused") || state.equals("iframe-ready") || state.equals("loading"))) {
                             forceWebAutoplayLoop(view);
                         }
-                if (attempts[0] < 4) {
+                if (attempts[0] < maxAttempts) {
                             mainHandler.postDelayed(verifier[0], 1000);
                         }
                     });
@@ -1703,15 +1740,16 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 String lowerEmbed = server.getEmbedUrl() != null ? server.getEmbedUrl().toLowerCase() : "";
                 boolean isMoonServer = lowerName.contains("moon") || lowerName.contains("descargar")
                         || lowerEmbed.contains("filemoon") || lowerEmbed.contains("moonplayer");
+                boolean preferWebViewForThisSource = !isLatinoYTSource();
 
                 // Si ya tenemos media directa, usar ExoPlayer aunque el servidor sea Moon/Descargar.
                 // Esto evita bloqueos de autoplay en WebView cuando FileMoon entrega URL final.
-                if (finalUrl != null && (finalUrl.contains(".m3u8") || finalUrl.contains(".mp4") || finalUrl.contains(".webm"))) {
+                if (!preferWebViewForThisSource && finalUrl != null && (finalUrl.contains(".m3u8") || finalUrl.contains(".mp4") || finalUrl.contains(".webm"))) {
                     playWithExoPlayer(finalUrl);
                 } else {
                     playWithWebView(server.getEmbedUrl());
                     // Mantener Moon/Descargar en WebView para evitar cortes por cambio prematuro.
-                    boolean canAutoSwitchToExo = !isMoonServer &&
+                    boolean canAutoSwitchToExo = !preferWebViewForThisSource && !isMoonServer &&
                             (server.getNombre().contains("Streamwish") || server.getNombre().contains("VOE"));
                     if (canAutoSwitchToExo) {
                         webViewPlayer.postDelayed(() -> {
@@ -1972,7 +2010,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private void startTimeout() {
         cancelTimeout();
 
-        long baseTimeout = SERVER_TIMEOUT_BASE_MS;
+        final boolean latinoSource = isLatinoYTSource();
+        // JKAnime necesita 22+ segundos para WebView con SSL errors durante seekback
+        long baseTimeout = latinoSource ? SERVER_TIMEOUT_BASE_MS : 22000L;
         String tempServerName = "";
 
         try {
@@ -1981,7 +2021,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
                 if (tempServerName.contains("filemoon") || tempServerName.contains("streamwish") ||
                     tempServerName.contains("voe") || tempServerName.contains("moon")) {
-                    baseTimeout = SERVER_TIMEOUT_SLOW_SERVERS_MS;
+                    baseTimeout = latinoSource ? SERVER_TIMEOUT_SLOW_SERVERS_MS : 24000L;
                     Log.d(TAG, "FAST FAILOVER: " + tempServerName + " timeout=" + baseTimeout + "ms");
                 }
             }
@@ -1989,7 +2029,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
             Log.e(TAG, "Error determining server timeout: " + e.getMessage());
         }
 
-        long adaptiveTimeout = Math.min(5500, baseTimeout + (serverRetryCount * SERVER_TIMEOUT_INCREMENT_MS));
+        long timeoutCap = latinoSource ? 5500L : 35000L;
+        long adaptiveTimeout = Math.min(timeoutCap, baseTimeout + (serverRetryCount * SERVER_TIMEOUT_INCREMENT_MS));
         final String serverName = tempServerName;
         final long finalAdaptiveTimeout = adaptiveTimeout;
 
@@ -2226,15 +2267,32 @@ public class EpisodeDetailActivity extends AppCompatActivity
         return PREF_KEY_PROGRESS_MS_PREFIX + episodeIdentity;
     }
 
+    private String getProgressMsKey(String detailUrl) {
+        String episodeIdentity = getNormalizedEpisodeIdentity(detailUrl);
+        if (episodeIdentity == null) return null;
+        return PREF_KEY_PROGRESS_MS_PREFIX + episodeIdentity;
+    }
+
     private String getProgressSecKey() {
         String episodeIdentity = getNormalizedEpisodeIdentity();
         if (episodeIdentity == null) return null;
         return PREF_KEY_PROGRESS_SEC_PREFIX + episodeIdentity;
     }
 
+    private String getProgressSecKey(String detailUrl) {
+        String episodeIdentity = getNormalizedEpisodeIdentity(detailUrl);
+        if (episodeIdentity == null) return null;
+        return PREF_KEY_PROGRESS_SEC_PREFIX + episodeIdentity;
+    }
+
     private String getNormalizedEpisodeIdentity() {
         if (animeItem == null || animeItem.getDetailUrl() == null) return null;
-        String clean = animeItem.getDetailUrl().trim();
+        return getNormalizedEpisodeIdentity(animeItem.getDetailUrl());
+    }
+
+    private String getNormalizedEpisodeIdentity(String detailUrl) {
+        if (detailUrl == null) return null;
+        String clean = detailUrl.trim();
         int qIndex = clean.indexOf('?');
         if (qIndex >= 0) clean = clean.substring(0, qIndex);
         int hIndex = clean.indexOf('#');
@@ -2245,20 +2303,21 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private void saveCurrentProgressSnapshot() {
         if (animeItem == null) return;
+        final String episodeUrl = animeItem.getDetailUrl();
 
         if (exoPlayer != null) {
             try {
                 long current = exoPlayer.getCurrentPosition();
-                if (current > 0) saveProgressMs(current);
+                if (current > 0) saveProgressMsForUrl(current, episodeUrl);
             } catch (Exception ignored) {}
             return;
         }
 
         if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
             if (lastKnownWebCurrentTimeSec > 0f) {
-                saveProgressMs((long) (lastKnownWebCurrentTimeSec * 1000f));
+                saveProgressMsForUrl((long) (lastKnownWebCurrentTimeSec * 1000f), episodeUrl);
             }
-            saveWebViewProgress();
+            saveWebViewProgress(episodeUrl);
         }
     }
 
@@ -2338,41 +2397,47 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void saveProgressMs(long progressMs) {
+        String detailUrl = (animeItem != null) ? animeItem.getDetailUrl() : null;
+        saveProgressMsForUrl(progressMs, detailUrl);
+    }
+
+    private void saveProgressMsForUrl(long progressMs, String detailUrl) {
         if (progressMs <= 0) return;
-        String msKey = getProgressMsKey();
-        String secKey = getProgressSecKey();
-        if (msKey == null || secKey == null) return;
+        String msKey = getProgressMsKey(detailUrl);
+        String secKey = getProgressSecKey(detailUrl);
+        if (msKey == null || secKey == null || detailUrl == null || detailUrl.trim().isEmpty()) return;
 
         float seconds = progressMs / 1000f;
         getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
                 .edit()
                 .putLong(msKey, progressMs)
                 .putFloat(secKey, seconds)
-                .putFloat(animeItem.getDetailUrl(), seconds)
+                .putFloat(detailUrl, seconds)
                 .apply();
     }
 
     private long getSavedProgressMs() {
         if (animeItem == null || animeItem.getDetailUrl() == null) return 0L;
+        String detailUrl = animeItem.getDetailUrl();
         android.content.SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        String msKey = getProgressMsKey();
+        String msKey = getProgressMsKey(detailUrl);
         if (msKey != null) {
             long ms = prefs.getLong(msKey, 0L);
             if (ms > 0) return ms;
         }
 
-        String legacyMsKey = PREF_KEY_PROGRESS_MS_PREFIX + animeItem.getDetailUrl();
+        String legacyMsKey = PREF_KEY_PROGRESS_MS_PREFIX + detailUrl;
         long legacyMs = prefs.getLong(legacyMsKey, 0L);
         if (legacyMs > 0) return legacyMs;
 
-        String secKey = getProgressSecKey();
+        String secKey = getProgressSecKey(detailUrl);
         float seconds = 0f;
         if (secKey != null) seconds = prefs.getFloat(secKey, 0f);
         if (seconds <= 0f) {
-            String legacySecKey = PREF_KEY_PROGRESS_SEC_PREFIX + animeItem.getDetailUrl();
+            String legacySecKey = PREF_KEY_PROGRESS_SEC_PREFIX + detailUrl;
             seconds = prefs.getFloat(legacySecKey, 0f);
         }
-        if (seconds <= 0f) seconds = prefs.getFloat(animeItem.getDetailUrl(), 0f);
+        if (seconds <= 0f) seconds = prefs.getFloat(detailUrl, 0f);
         return seconds > 0f ? (long) (seconds * 1000f) : 0L;
     }
 
@@ -2385,13 +2450,14 @@ public class EpisodeDetailActivity extends AppCompatActivity
         }
 
         if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
+            final String episodeUrl = (animeItem != null) ? animeItem.getDetailUrl() : null;
             webViewPlayer.evaluateJavascript(
                     "(function(){try{var v=document.querySelector('video');if(v&&isFinite(v.currentTime)){return Math.floor(v.currentTime*1000);}return 0;}catch(e){return 0;}})();",
                     value -> {
                         try {
                             if (value != null && !"null".equals(value)) {
                                 long ms = Long.parseLong(value.replace("\"", ""));
-                                if (ms > 0) saveProgressMs(ms);
+                                if (ms > 0) saveProgressMsForUrl(ms, episodeUrl);
                             }
                         } catch (Exception ignored) {}
                         finish();
@@ -2404,14 +2470,19 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void saveWebViewProgress() {
-        if (webViewPlayer == null || animeItem == null) return;
+        String episodeUrl = (animeItem != null) ? animeItem.getDetailUrl() : null;
+        saveWebViewProgress(episodeUrl);
+    }
+
+    private void saveWebViewProgress(String episodeUrl) {
+        if (webViewPlayer == null || episodeUrl == null || episodeUrl.trim().isEmpty()) return;
         webViewPlayer.evaluateJavascript(
                 "(function(){try{var v=document.querySelector('video');if(v&&isFinite(v.currentTime)){return Math.floor(v.currentTime*1000);}return 0;}catch(e){return 0;}})();",
                 value -> {
                     try {
                         if (value != null && !"null".equals(value)) {
                             long ms = Long.parseLong(value.replace("\"", ""));
-                            if (ms > 0) saveProgressMs(ms);
+                            if (ms > 0) saveProgressMsForUrl(ms, episodeUrl);
                         }
                     } catch (Exception ignored) {}
                 }
