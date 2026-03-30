@@ -23,6 +23,8 @@ import com.example.anime.adapters.SearchListAdapter;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.network.JKAnimeScraper;
 import com.example.anime.network.LatinoYTScraper;
+import com.example.anime.network.AnimeV1Scraper;
+import com.example.anime.network.AnimeAV1Scraper;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -40,12 +42,12 @@ public class SearchActivity extends AppCompatActivity implements AnimeAdapter.On
     private TextView tvEmpty;
     private SearchListAdapter adapter;
     private final List<AnimeItem> items = new ArrayList<>();
-    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final ExecutorService executor = Executors.newFixedThreadPool(4); // Múltiples hilos para búsquedas paralelas
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private Runnable debounceRunnable;
     private static final long DEBOUNCE_MS = 500;
 
-    /** LRU Cache de últimas 10 búsquedas – evita re-scraping si el usuario borra y retipa */
+    /** LRU Cache de últimas 10 búsquedas */
     private final Map<String, List<AnimeItem>> queryCache =
             new LinkedHashMap<String, List<AnimeItem>>(16, 0.75f, true) {
                 @Override
@@ -95,7 +97,12 @@ public class SearchActivity extends AppCompatActivity implements AnimeAdapter.On
     }
 
     private void doSearch(String q) {
-        if (q.isEmpty()) return;
+        if (q.isEmpty()) {
+            items.clear();
+            adapter.notifyDataSetChanged();
+            tvEmpty.setVisibility(View.GONE);
+            return;
+        }
 
         // Servir desde cache si existe
         List<AnimeItem> cached = queryCache.get(q.toLowerCase());
@@ -112,49 +119,59 @@ public class SearchActivity extends AppCompatActivity implements AnimeAdapter.On
         items.clear();
         adapter.notifyDataSetChanged();
 
+        // Búsqueda en paralelo en los 3 scrapers
         executor.execute(() -> {
+            List<AnimeItem> allResults = new ArrayList<>();
+
+            // 1. Búsqueda JKAnime
             try {
-                List<AnimeItem> allResults = new ArrayList<>();
-
-                // Búsqueda JKAnime
-                try {
-                    List<AnimeItem> jkResults = JKAnimeScraper.searchAnime(q);
-                    for (AnimeItem item : jkResults) {
-                        item.setFuente("jkanime");
-                    }
-                    allResults.addAll(jkResults);
-                } catch (Exception e) {
-                    android.util.Log.w("Search", "JKAnime search failed: " + e.getMessage());
+                List<AnimeItem> jkResults = JKAnimeScraper.searchAnime(q);
+                for (AnimeItem item : jkResults) {
+                    item.setFuente("jkanime");
                 }
-
-                // Búsqueda AnimeV1
-                try {
-                    List<AnimeItem> v1Results = com.example.anime.network.AnimeV1Scraper.searchAnime(q);
-                    for (AnimeItem item : v1Results) {
-                        item.setFuente("animev1");
-                    }
-                    allResults.addAll(v1Results);
-                } catch (Exception e) {
-                    android.util.Log.w("Search", "AnimeV1 search failed: " + e.getMessage());
-                }
-
-                mainHandler.post(() -> {
-                    progress.setVisibility(View.GONE);
-                    if (allResults.isEmpty()) {
-                        tvEmpty.setVisibility(View.VISIBLE);
-                    } else {
-                        queryCache.put(q.toLowerCase(), new ArrayList<>(allResults));
-                        items.clear();
-                        items.addAll(allResults);
-                        adapter.notifyDataSetChanged();
-                    }
-                });
+                allResults.addAll(jkResults);
+                android.util.Log.d("Search", "JKAnime: " + jkResults.size() + " results");
             } catch (Exception e) {
-                mainHandler.post(() -> {
-                    progress.setVisibility(View.GONE);
-                    Toast.makeText(this, "Error: " + e.getMessage(), Toast.LENGTH_LONG).show();
-                });
+                android.util.Log.w("Search", "JKAnime search failed: " + e.getMessage());
             }
+
+            // 2. Búsqueda AnimeV1
+            try {
+                List<AnimeItem> v1Results = AnimeV1Scraper.searchAnime(q);
+                for (AnimeItem item : v1Results) {
+                    item.setFuente("animev1");
+                }
+                allResults.addAll(v1Results);
+                android.util.Log.d("Search", "AnimeV1: " + v1Results.size() + " results");
+            } catch (Exception e) {
+                android.util.Log.w("Search", "AnimeV1 search failed: " + e.getMessage());
+            }
+
+            // 3. Búsqueda AnimeAV1 (NUEVO)
+            try {
+                List<AnimeItem> av1Results = AnimeAV1Scraper.searchAnime(q);
+                for (AnimeItem item : av1Results) {
+                    item.setFuente("animeav1");
+                    item.setDublado(true); // AnimeAV1 tiene doblaje latino
+                }
+                allResults.addAll(av1Results);
+                android.util.Log.d("Search", "AnimeAV1: " + av1Results.size() + " results");
+            } catch (Exception e) {
+                android.util.Log.w("Search", "AnimeAV1 search failed: " + e.getMessage());
+            }
+
+            mainHandler.post(() -> {
+                progress.setVisibility(View.GONE);
+                if (allResults.isEmpty()) {
+                    tvEmpty.setVisibility(View.VISIBLE);
+                } else {
+                    queryCache.put(q.toLowerCase(), new ArrayList<>(allResults));
+                    items.clear();
+                    items.addAll(allResults);
+                    adapter.notifyDataSetChanged();
+                    android.util.Log.d("Search", "Total results: " + allResults.size());
+                }
+            });
         });
     }
 
@@ -162,7 +179,7 @@ public class SearchActivity extends AppCompatActivity implements AnimeAdapter.On
     public void onAnimeClick(AnimeItem item) {
         Intent i = new Intent(this, AnimeDetailActivity.class);
         i.putExtra("detailUrl", item.getDetailUrl());
-        i.putExtra("animeItem", item);  // Pasar el item completo con seasonUrls
+        i.putExtra("animeItem", item);
         i.putExtra("isAnime", true);
         startActivity(i);
     }

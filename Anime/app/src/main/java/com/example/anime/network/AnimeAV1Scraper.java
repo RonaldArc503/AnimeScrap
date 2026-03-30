@@ -412,6 +412,9 @@ public class AnimeAV1Scraper {
                 html.toLowerCase().contains("doblaje");
     }
 
+
+
+
     public static int getTotalPages(String genreSlug) throws IOException {
         String url = CATALOGO_URL;
         if (genreSlug != null && !genreSlug.isEmpty()) {
@@ -451,4 +454,7 @@ public class AnimeAV1Scraper {
 
         return maxPage;
     }
+
+
+
 }
