@@ -56,6 +56,9 @@
             android:name=".AnimeDetailActivity"
             android:parentActivityName=".MainActivity" />
 
+        <activity android:name=".activities.GeneroAnimeActivity"
+            android:screenOrientation="portrait" />
+
     </application>
 
 </manifest>
