@@ -1397,6 +1397,167 @@ public class JKAnimeScraper {
         return url;
     }
 
+    // ================== ANIMES POPULARES PARA CARRUSEL ==================
+    // Agregar este método en JKAnimeScraper.java, junto a los demás métodos públicos
+
+    /**
+     * Trae animes populares/destacados para el carrusel del home.
+     * Scrappea la sección de directorio ordenada por popularidad,
+     * o el top de la página principal si el directorio no está disponible.
+     * Cada AnimeItem tiene: título, póster real del anime, sinopsis, detailUrl con anime=true.
+     */
+    public static List<AnimeItem> fetchPopularAnimes() throws IOException {
+        List<AnimeItem> items = new ArrayList<>();
+        Set<String> seenUrls = new HashSet<>();
+
+        // Estrategia 1: directorio ordenado por popularidad
+        try {
+            String url = BASE_URL + "directorio/?orden=popularidad";
+            Document doc = configureConnection(url).get();
+
+            Elements animeEls = doc.select("div.anime__item");
+            if (animeEls.isEmpty()) animeEls = doc.select(".col-lg-2 .anime__item, .col-md-3 .anime__item");
+
+            for (Element el : animeEls) {
+                AnimeItem item = parsePopularAnimeItem(el);
+                if (item != null && !seenUrls.contains(item.getDetailUrl())) {
+                    seenUrls.add(item.getDetailUrl());
+                    items.add(item);
+                }
+                if (items.size() >= 12) break;
+            }
+            Log.d(TAG, "fetchPopularAnimes (directorio): " + items.size());
+        } catch (Exception e) {
+            Log.w(TAG, "Estrategia directorio falló: " + e.getMessage());
+        }
+
+        // Estrategia 2: home principal — sección de animes más vistos / populares
+        if (items.size() < 6) {
+            try {
+                Document doc = configureConnection(BASE_URL).get();
+
+                // jkanime tiene sección "anime__sidebar" con los más vistos
+                Elements sideItems = doc.select("div.anime__sidebar div.anime__sidebar__view__item");
+                if (sideItems.isEmpty()) sideItems = doc.select(".widget-anime li, .sidebar-anime a[href]");
+
+                for (Element el : sideItems) {
+                    AnimeItem item = parsePopularAnimeItem(el);
+                    if (item != null && !seenUrls.contains(item.getDetailUrl())) {
+                        seenUrls.add(item.getDetailUrl());
+                        items.add(item);
+                    }
+                    if (items.size() >= 12) break;
+                }
+
+                // Estrategia 3: sección trending si existe
+                if (items.size() < 6) {
+                    Elements trending = doc.select(".trending__anime .anime__item, .popular .anime__item");
+                    for (Element el : trending) {
+                        AnimeItem item = parsePopularAnimeItem(el);
+                        if (item != null && !seenUrls.contains(item.getDetailUrl())) {
+                            seenUrls.add(item.getDetailUrl());
+                            items.add(item);
+                        }
+                        if (items.size() >= 12) break;
+                    }
+                }
+
+                Log.d(TAG, "fetchPopularAnimes (home sidebar/trending): " + items.size());
+            } catch (Exception e) {
+                Log.w(TAG, "Estrategia home falló: " + e.getMessage());
+            }
+        }
+
+        // Estrategia 4 (último recurso): buscar animes populares conocidos por nombre
+        if (items.isEmpty()) {
+            String[] popularTitles = {"one piece", "naruto", "dragon ball", "bleach", "attack on titan"};
+            for (String q : popularTitles) {
+                try {
+                    List<AnimeItem> results = searchAnime(q);
+                    for (AnimeItem r : results) {
+                        if (!seenUrls.contains(r.getDetailUrl())) {
+                            seenUrls.add(r.getDetailUrl());
+                            items.add(r);
+                        }
+                        if (items.size() >= 12) break;
+                    }
+                    if (items.size() >= 12) break;
+                } catch (Exception ignored) {}
+            }
+        }
+
+        Log.d(TAG, "fetchPopularAnimes total: " + items.size());
+        return items;
+    }
+
+    /**
+     * Parsea un elemento de anime (del directorio o sidebar) para el carrusel.
+     * Extrae póster real (no thumbnail de episodio), título, sinopsis y URL de detalle.
+     */
+    private static AnimeItem parsePopularAnimeItem(Element el) {
+        try {
+            // URL de detalle
+            Element linkEl = el.selectFirst("a[href]");
+            if (linkEl == null) return null;
+            String detailUrl = linkEl.absUrl("href");
+            if (detailUrl.isEmpty()) return null;
+
+            // Validar que sea URL de anime (no episodio, no género)
+            if (!isAnimeDetailUrl(detailUrl)) return null;
+            // Descartar URLs que sean de episodio (contienen número final como /5/)
+            // Los animes del directorio tienen forma: jkanime.net/nombre-anime/
+            String path = detailUrl.replace("https://jkanime.net/", "");
+            String[] segments = path.split("/");
+            // Si el último segmento no vacío es solo dígitos, es un episodio → descartar
+            String lastSeg = "";
+            for (int i = segments.length - 1; i >= 0; i--) {
+                if (!segments[i].isEmpty()) { lastSeg = segments[i]; break; }
+            }
+            if (lastSeg.matches("\\d+")) return null;
+
+            // Título
+            String titulo = "";
+            Element titleEl = el.selectFirst("h5, h5 a, h4, h3, .anime__item__text h5, .title");
+            if (titleEl != null) titulo = titleEl.text().trim();
+            if (titulo.isEmpty()) titulo = linkEl.attr("title").trim();
+            if (titulo.isEmpty()) titulo = linkEl.text().trim();
+            if (titulo.isEmpty()) return null;
+
+            // Póster — priorizar data-setbg (suele ser la imagen del anime, no del episodio)
+            String imageUrl = "";
+
+            Element bgDiv = el.selectFirst(".anime__item__pic[data-setbg], [data-setbg]");
+            if (bgDiv != null) imageUrl = bgDiv.attr("data-setbg").trim();
+
+            if (imageUrl.isEmpty()) {
+                Element imgEl = el.selectFirst("img");
+                if (imgEl != null) {
+                    imageUrl = imgEl.absUrl("src");
+                    if (imageUrl.isEmpty()) imageUrl = imgEl.absUrl("data-src");
+                    if (imageUrl.isEmpty()) imageUrl = imgEl.attr("src");
+                }
+            }
+
+            if (!imageUrl.isEmpty() && !imageUrl.startsWith("http")) {
+                imageUrl = "https://jkanime.net" + (imageUrl.startsWith("/") ? "" : "/") + imageUrl;
+            }
+
+            // Sinopsis (si está disponible en el elemento, raro pero posible)
+            String sinopsis = "";
+            Element descEl = el.selectFirst("p, .synopsis, .description");
+            if (descEl != null) sinopsis = descEl.text().trim();
+
+            AnimeItem item = new AnimeItem(titulo, "", imageUrl, detailUrl, 0);
+            item.setAnime(true);
+            if (!sinopsis.isEmpty()) item.setSinopsis(sinopsis);
+            return item;
+
+        } catch (Exception e) {
+            Log.w(TAG, "Error parseando anime popular: " + e.getMessage());
+            return null;
+        }
+    }
+
     // ================== CLASE AUXILIAR ==================
 
     public static class EpisodeData {

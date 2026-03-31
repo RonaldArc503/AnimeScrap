@@ -9,21 +9,9 @@
     android:background="@color/background_dark"
     tools:context=".HomeFragment">
 
-    <!-- Toolbar -->
-    <com.google.android.material.appbar.MaterialToolbar
-        android:id="@+id/toolbar"
-        android:layout_width="match_parent"
-        android:layout_height="?attr/actionBarSize"
-        android:background="@color/background_dark"
-        app:title="AnimeRX"
-        app:titleTextColor="@color/white"
-        app:titleTextAppearance="@style/TextAppearance.MaterialComponents.Headline6" />
-
-    <!-- Contenedor con SwipeRefresh + FAB superpuesto -->
     <FrameLayout
         android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1">
+        android:layout_height="match_parent">
 
         <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
             android:id="@+id/swipeRefresh"
@@ -42,13 +30,12 @@
                     android:orientation="vertical"
                     android:paddingBottom="80dp">
 
-                    <!-- ProgressBar global -->
+                    <!-- ProgressBar: sin marginTop — evita espacio fantasma cuando está GONE -->
                     <ProgressBar
                         android:id="@+id/progressBar"
                         android:layout_width="48dp"
                         android:layout_height="48dp"
                         android:layout_gravity="center"
-                        android:layout_marginTop="40dp"
                         android:visibility="gone"
                         android:indeterminateTint="@color/purple_primary" />
 
@@ -81,26 +68,23 @@
 
                     </LinearLayout>
 
-                    <!-- CAROUSEL BANNERS (POPULARES/DESTACADOS) -->
+                    <!-- CAROUSEL — primer elemento visible, pegado al tope sin márgenes -->
                     <FrameLayout
                         android:layout_width="match_parent"
-                        android:layout_height="280dp"
-                        android:layout_marginTop="8dp"
-                        android:layout_marginBottom="8dp"
+                        android:layout_height="500dp"
                         android:background="@color/background_dark">
 
                         <androidx.viewpager2.widget.ViewPager2
                             android:id="@+id/vpCarousel"
                             android:layout_width="match_parent"
-                            android:layout_height="280dp" />
+                            android:layout_height="match_parent" />
 
-                        <!-- Indicadores de página (dots) -->
                         <LinearLayout
                             android:id="@+id/dotsIndicator"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_gravity="bottom|center_horizontal"
-                            android:layout_marginBottom="12dp"
+                            android:layout_marginBottom="20dp"
                             android:orientation="horizontal"
                             android:gravity="center" />
 
@@ -232,7 +216,7 @@
 
                     </LinearLayout>
 
-                    <!-- CONTENEDOR DINAMICO DE GENEROS (Aquí se agregarán las secciones de AnimeAV1 y AnimeV1) -->
+                    <!-- CONTENEDOR DINÁMICO DE GÉNEROS -->
                     <LinearLayout
                         android:id="@+id/genreContainer"
                         android:layout_width="match_parent"

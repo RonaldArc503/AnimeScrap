@@ -833,6 +833,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
         animeItem = newItem;
         HomeFragment.saveToHistory(this, animeItem);
         parseEpisodeUrl();
+
+        // AGREGAR ESTA LÍNEA PARA BORRAR EL PROGRESO GUARDADO DEL NUEVO EPISODIO
+        saveProgressMsForUrl(0, animeItem.getDetailUrl());
+
         displayAnimeInfo();
         loadEpisodeData();
 

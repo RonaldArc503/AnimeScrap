@@ -104,6 +104,145 @@ public class AnimeV1Scraper {
         return items;
     }
 
+    // ================== CARRUSEL DE ANIMES DESTACADOS (home de animev1.com) ==================
+    // Agregar este método en AnimeV1Scraper.java, junto a los demás métodos públicos.
+    //
+    // La web animev1.com muestra en su home un carrusel de animes destacados con:
+    //   - Banner horizontal (de cdn.pandrama.online)
+    //   - Título, año, estado (En emisión), géneros y sinopsis
+    //   - Botón "Ver Anime" que apunta a https://animev1.com/{slug}
+    //
+    // El HTML relevante es:
+    //   <article class="relative grid w-full shrink-0 ...">
+    //     <div class="z-20 ...">
+    //       <h1>Título</h1>
+    //       <p>Sinopsis...</p>
+    //       <a href="../{slug}">Ver Anime</a>
+    //     </div>
+    //     <img src="https://cdn.pandrama.online/banner/..." alt="Título">
+    //   </article>
+
+    /**
+     * Scrappea el carrusel de animes destacados del home de animev1.com.
+     *
+     * Cada AnimeItem devuelto tiene:
+     *   - titulo:     nombre del anime
+     *   - imagenUrl:  banner horizontal (cdn.pandrama.online) — ideal para el carrusel
+     *   - detailUrl:  URL del anime en animev1.com (/{slug}) — abre AnimeDetailActivity
+     *   - sinopsis:   descripción corta del anime
+     *   - anime=true: garantiza que el click va a detalle, no a reproductor
+     *
+     * @return Lista de hasta 10 AnimeItem listos para el carrusel de HomeFragment.
+     */
+    public static List<AnimeItem> fetchCarouselAnimes() throws IOException {
+        List<AnimeItem> items = new ArrayList<>();
+        Set<String>    seen  = new HashSet<>();
+
+        Document doc = connect(BASE_URL).get();
+
+        // El carrusel está compuesto por <article> dentro de un div con clase "flex transform-gpu"
+        // Cada article tiene el banner en un <img> y el link "Ver Anime" en un <a href="../slug">
+        // Seleccionar solo los articles dentro del carrusel (más preciso)
+        Elements articles = doc.select("div.dark.overflow-hidden article.relative");
+
+        // Fallback 1: por el contenedor flex del carrusel
+        if (articles.isEmpty()) {
+            articles = doc.select("div.flex.transform-gpu.gap-7 article");
+        }
+        // Fallback 2: solo articles con imagen de pandrama (exclusivo del carrusel)
+        if (articles.isEmpty()) {
+            articles = doc.select("article:has(img[src*='pandrama.online'])");
+        }
+
+        Log.d(TAG, "fetchCarouselAnimes: found " + articles.size() + " articles");
+
+        for (Element article : articles) {
+            if (items.size() >= 10) break;
+
+            // ── URL del anime (buscar link "Ver Anime") ──
+            String detailUrl = "";
+            Element verLink = article.selectFirst("a[href]:contains(Ver Anime), a[href*='ver-anime'], a.btn-lead");
+            if (verLink != null) {
+                detailUrl = verLink.absUrl("href");
+            }
+            // Fallback: primer link del article que apunte a un slug (no a #)
+            if (detailUrl.isEmpty()) {
+                for (Element link : article.select("a[href]")) {
+                    String href = link.absUrl("href");
+                    if (!href.isEmpty() && !href.contains("#") && !href.contains("/ver/")
+                            && href.contains("animev1.com")) {
+                        detailUrl = href;
+                        break;
+                    }
+                }
+            }
+            if (detailUrl.isEmpty() || seen.contains(detailUrl)) continue;
+            seen.add(detailUrl);
+
+            // ── Título ──
+            String titulo = "";
+            Element h1 = article.selectFirst("h1");
+            if (h1 != null) titulo = h1.text().trim();
+            if (titulo.isEmpty()) {
+                Element h2 = article.selectFirst("h2");
+                if (h2 != null) titulo = h2.text().trim();
+            }
+            if (titulo.isEmpty()) {
+                // Intentar desde el alt de la imagen o del link
+                Element img = article.selectFirst("img");
+                if (img != null) titulo = img.attr("alt").trim();
+            }
+            if (titulo.isEmpty()) continue;
+
+            // ── Imagen banner (preferir la de cdn.pandrama.online) ──
+            String imageUrl = "";
+            // Primero buscar imagen con banner en la URL
+            for (Element img : article.select("img[src]")) {
+                String src = img.absUrl("src");
+                if (src.isEmpty()) src = img.attr("src");
+                if (src.contains("pandrama") || src.contains("banner") || src.contains("cdn")) {
+                    imageUrl = src;
+                    break;
+                }
+            }
+            // Fallback: cualquier imagen del article
+            if (imageUrl.isEmpty()) {
+                Element img = article.selectFirst("img[src]");
+                if (img != null) {
+                    imageUrl = img.absUrl("src");
+                    if (imageUrl.isEmpty()) imageUrl = img.attr("src");
+                }
+            }
+            if (imageUrl.isEmpty()) continue;
+
+            // ── Sinopsis ──
+            String sinopsis = "";
+            Element pDesc = article.selectFirst("div.entry p, p");
+            if (pDesc != null) {
+                sinopsis = pDesc.text().trim();
+                // Quitar el "..." final si viene truncado del servidor
+                if (sinopsis.endsWith("...")) sinopsis = sinopsis.substring(0, sinopsis.length() - 3).trim();
+            }
+
+            // ── Construir AnimeItem ──
+            // Convertir la URL de animev1.com a la ruta de detalle en animeav1.com
+            // Extraer slug: https://animev1.com/{slug} -> {slug}
+            String slug = detailUrl.replace("https://animev1.com/", "").replaceAll("/$", "");
+            String av1Url = "https://animeav1.com/media/" + slug;
+
+            AnimeItem item = new AnimeItem(titulo, "", imageUrl, av1Url, 0);
+            item.setAnime(true);
+            item.setFuente("animeav1");  // detalle con AnimeAV1Scraper
+            if (!sinopsis.isEmpty()) item.setSinopsis(sinopsis);
+
+            items.add(item);
+            Log.d(TAG, "Carousel item: " + titulo + " → " + detailUrl + " | img: " + imageUrl);
+        }
+
+        Log.d(TAG, "fetchCarouselAnimes total: " + items.size());
+        return items;
+    }
+
     // ────────────────────────────────────────────────────
     // 2.  ANIMES EN EMISIÓN (directorio filtrado)
     // ────────────────────────────────────────────────────

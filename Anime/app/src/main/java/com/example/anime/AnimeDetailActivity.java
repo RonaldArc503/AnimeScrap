@@ -110,7 +110,9 @@ public class AnimeDetailActivity extends AppCompatActivity {
         progress.setVisibility(View.VISIBLE);
         tvDetailError.setVisibility(View.GONE);
 
-        String fuente = detectFuente();
+        // Leer la fuente explícita pasada por el Intent (p. ej. desde el carrusel)
+        String fuente = getIntent().getStringExtra("fuente");
+        if (fuente == null) fuente = "jkanime";
         fetchDetailForUrl(detailUrl, fuente);
     }
 
@@ -158,8 +160,8 @@ public class AnimeDetailActivity extends AppCompatActivity {
                     android.util.Log.d("AnimeDetailActivity", "Using AnimeAV1Scraper for: " + url);
                     detail = AnimeAV1Scraper.getAnimeDetail(url);
                 } else {
-                    android.util.Log.d("AnimeDetailActivity", "Using AnimeDetailScraper for: " + url);
-                    detail = AnimeDetailScraper.fetchSync(url);
+                    android.util.Log.d("AnimeDetailActivity", "Using JKAnimeScraper for: " + url);
+                    detail = JKAnimeScraper.getAnimeDetail(url);
                 }
 
                 runOnUiThread(() -> {

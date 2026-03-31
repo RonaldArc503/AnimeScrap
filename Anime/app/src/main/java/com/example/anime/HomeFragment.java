@@ -175,11 +175,22 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
 
         // Carousel
         vpCarousel = view.findViewById(R.id.vpCarousel);
-        carouselAdapter = new CarouselBannerAdapter(requireContext(), carouselItems, new CarouselBannerAdapter.OnBannerClickListener() {
-            @Override public void onBannerClick(AnimeItem anime)    { HomeFragment.this.onAnimeClick(anime); }
-            @Override public void onWatchNowClick(AnimeItem anime)  { HomeFragment.this.onAnimeClick(anime); }
-        });
+        carouselAdapter = new CarouselBannerAdapter(
+            requireContext(),
+            carouselItems,
+            anime -> openAnimeDetail(anime)   // always open anime detail
+        );
         vpCarousel.setAdapter(carouselAdapter);
+
+        // PageChangeCallback para actualizar los dots del adapter
+        vpCarousel.registerOnPageChangeCallback(new ViewPager2.OnPageChangeCallback() {
+            @Override public void onPageSelected(int position) {
+                super.onPageSelected(position);
+                if (carouselAdapter != null && !carouselItems.isEmpty()) {
+                    carouselAdapter.setCurrentPosition(position % carouselItems.size());
+                }
+            }
+        });
 
         // Contenedor de géneros
         genreContainer = view.findViewById(R.id.genreContainer);
@@ -445,14 +456,23 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     private void loadCarouselBanners() {
         executor.execute(() -> {
             try {
-                List<AnimeItem> jkAnimes = JKAnimeScraper.fetchLatestEpisodes();
-                if (jkAnimes != null && !jkAnimes.isEmpty()) {
+                // Scrappea el carrusel de animes destacados del home de animev1.com
+                // Trae banners horizontales reales + título + sinopsis + detailUrl de anime
+                List<AnimeItem> featured = AnimeV1Scraper.fetchCarouselAnimes();
+
+                if (featured != null && !featured.isEmpty()) {
                     carouselItems.clear();
-                    int limit = Math.min(8, jkAnimes.size());
-                    carouselItems.addAll(jkAnimes.subList(0, limit));
-                    mainHandler.post(() -> { if (carouselAdapter != null) carouselAdapter.notifyDataSetChanged(); });
+                    carouselItems.addAll(featured);
+                    mainHandler.post(() -> {
+                        if (carouselAdapter != null) carouselAdapter.notifyDataSetChanged();
+                    });
+                    Log.d("HomeFragment", "Carousel cargado: " + featured.size() + " animes de AnimeV1");
+                } else {
+                    Log.w("HomeFragment", "fetchCarouselAnimes devolvió vacío");
                 }
-            } catch (Exception ignored) {}
+            } catch (Exception e) {
+                Log.e("HomeFragment", "Error cargando carrusel desde AnimeV1", e);
+            }
         });
     }
 
@@ -623,6 +643,18 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
             intent.putExtra("anime_item", item);
             startActivity(intent);
         }
+    }
+
+    // Abre siempre AnimeDetailActivity independientemente del item
+    private void openAnimeDetail(AnimeItem item) {
+        if (item == null || item.getDetailUrl() == null) return;
+        item.setAnime(true);
+        Intent intent = new Intent(requireContext(), AnimeDetailActivity.class);
+        intent.putExtra("detailUrl", item.getDetailUrl());
+        intent.putExtra("animeItem", item);
+        // Pasar la fuente explícitamente para que AnimeDetailActivity sepa qué scraper usar
+        intent.putExtra("fuente", item.getFuente() != null ? item.getFuente() : "jkanime");
+        startActivity(intent);
     }
 
     private int dpToPx(int dp) { return (int)(dp * getResources().getDisplayMetrics().density + 0.5f); }
