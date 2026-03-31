@@ -34,7 +34,9 @@ public class AnimeAV1Scraper {
                     "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
     private static final int TIMEOUT_MS = 15_000;
 
-    // 1. Obtener animes por género
+    // ─────────────────────────────────────────────────────────────
+    //  1. Fetch por género
+    // ─────────────────────────────────────────────────────────────
     public static List<AnimeItem> fetchByGenre(String genreSlug, int page, int maxItems) throws IOException {
         List<AnimeItem> items = new ArrayList<>();
 
@@ -79,8 +81,6 @@ public class AnimeAV1Scraper {
             item.setAnime(true);
             item.setFuente(FUENTE);
             items.add(item);
-
-            Log.d(TAG, "Found: " + titulo);
         }
 
         Log.d(TAG, "fetchByGenre total: " + items.size());
@@ -104,7 +104,9 @@ public class AnimeAV1Scraper {
         return latinoItems;
     }
 
-    // 2. Detalle del anime
+    // ─────────────────────────────────────────────────────────────
+    //  2. Detalle del anime (con relacionados)
+    // ─────────────────────────────────────────────────────────────
     public static AnimeDetail getAnimeDetail(String animeUrl) throws IOException {
         Log.d(TAG, "getAnimeDetail: " + animeUrl);
 
@@ -115,6 +117,7 @@ public class AnimeAV1Scraper {
 
         AnimeDetail detail = new AnimeDetail();
 
+        // ── Título ────────────────────────────────────────────────
         Element titleEl = doc.selectFirst("h1.text-2xl.font-bold");
         if (titleEl != null) {
             detail.setTitle(titleEl.text().trim());
@@ -123,11 +126,13 @@ public class AnimeAV1Scraper {
             if (titleEl2 != null) detail.setTitle(titleEl2.text().trim());
         }
 
+        // ── Sinopsis ──────────────────────────────────────────────
         Element synopsisEl = doc.selectFirst(".entry.text-lead");
         if (synopsisEl != null) {
             detail.setDescription(synopsisEl.text().trim());
         }
 
+        // ── Poster ────────────────────────────────────────────────
         Element posterImg = doc.selectFirst("img.aspect-poster");
         if (posterImg != null) {
             String poster = posterImg.attr("src");
@@ -135,6 +140,68 @@ public class AnimeAV1Scraper {
             detail.setPoster(poster);
         }
 
+        // ── Relacionados (precuela / secuela / etc.) ──────────────
+        List<AnimeDetail.RelatedAnime> relatedList = new ArrayList<>();
+
+        // Buscar la sección de relacionados (por el título "Relacionados")
+        Element relatedSection = null;
+        Elements sections = doc.select("section");
+        for (Element section : sections) {
+            Element header = section.selectFirst("header h2");
+            if (header != null && header.text().trim().equalsIgnoreCase("Relacionados")) {
+                relatedSection = section;
+                break;
+            }
+        }
+
+        if (relatedSection != null) {
+            // Buscar los divs con clase "group/item" que contienen los relacionados
+            Elements relatedDivs = relatedSection.select("div.group\\/item");
+            Log.d(TAG, "Found " + relatedDivs.size() + " related divs");
+            
+            for (Element div : relatedDivs) {
+                // Dentro de cada div, buscar el article
+                Element article = div.selectFirst("article");
+                if (article == null) continue;
+                
+                // Obtener el enlace
+                Element link = article.selectFirst("a");
+                if (link == null) continue;
+                String relUrl = link.absUrl("href");
+                if (relUrl.isEmpty()) continue;
+                
+                // Obtener el año (del badge superior)
+                Element yearEl = div.selectFirst(".bg-edge\\/80, .rounded.px-2");
+                int relYear = 0;
+                if (yearEl != null) {
+                    try { relYear = Integer.parseInt(yearEl.text().trim()); } catch (Exception ignored) {}
+                }
+                
+                // Obtener el título
+                Element relTitleEl = article.selectFirst("h3");
+                String relTitle = relTitleEl != null ? relTitleEl.text().trim() : "";
+                if (relTitle.isEmpty()) continue;
+                
+                // Obtener el tipo (Precuela, Secuela, etc.)
+                Element typeEl = article.selectFirst("span.text-xs");
+                String relType = typeEl != null ? mapRelationType(typeEl.text().trim()) : "other";
+                
+                // Obtener el poster
+                Element relImg = article.selectFirst("img");
+                String relPoster = relImg != null ? relImg.attr("src") : "";
+                if (relPoster.isEmpty() && relImg != null) relPoster = relImg.attr("data-src");
+                
+                AnimeDetail.RelatedAnime related = new AnimeDetail.RelatedAnime(relTitle, relType, relPoster, relUrl);
+                related.setYear(relYear);
+                relatedList.add(related);
+                Log.d(TAG, "Related found: " + relTitle + " [" + relType + "] (" + relYear + ") -> " + relUrl);
+            }
+        }
+
+        detail.setRelated(relatedList);
+        Log.d(TAG, "Total related: " + relatedList.size());
+
+        // ── Episodios ─────────────────────────────────────────────
         List<Episode> episodes = new ArrayList<>();
         Element episodesContainer = doc.selectFirst("#episodes-list");
         if (episodesContainer != null) {
@@ -146,13 +213,12 @@ public class AnimeAV1Scraper {
                 ep.setDetailUrl(href);
                 ep.setEpisodeNumber(epNumber);
                 ep.setTitle("Episodio " + epNumber);
-                try {
-                    ep.setEpisodeNumberInt(Integer.parseInt(epNumber));
-                } catch (Exception ignored) {}
+                try { ep.setEpisodeNumberInt(Integer.parseInt(epNumber)); } catch (Exception ignored) {}
                 episodes.add(ep);
             }
         }
 
+        // Fallback: buscar todos los links /media/
         if (episodes.isEmpty()) {
             Elements allLinks = doc.select("a[href*='/media/']");
             Set<String> seen = new HashSet<>();
@@ -160,16 +226,19 @@ public class AnimeAV1Scraper {
                 String href = link.absUrl("href");
                 if (href.contains("/media/") && !href.contains("/catalogo") && !seen.contains(href)) {
                     seen.add(href);
-                    String text = link.text().trim();
-                    String epNum = text.replaceAll("[^0-9]", "");
+                    // Extraer número de episodio del href (ej: /media/jigokuraku/1 → 1)
+                    Matcher m = Pattern.compile("/(\\d+)$").matcher(href.replaceAll("/$", ""));
+                    String epNum = "";
+                    if (m.find()) epNum = m.group(1);
+                    if (epNum.isEmpty()) {
+                        epNum = link.text().trim().replaceAll("[^0-9]", "");
+                    }
                     if (!epNum.isEmpty()) {
                         Episode ep = new Episode();
                         ep.setDetailUrl(href);
                         ep.setEpisodeNumber(epNum);
                         ep.setTitle("Episodio " + epNum);
-                        try {
-                            ep.setEpisodeNumberInt(Integer.parseInt(epNum));
-                        } catch (Exception ignored) {}
+                        try { ep.setEpisodeNumberInt(Integer.parseInt(epNum)); } catch (Exception ignored) {}
                         episodes.add(ep);
                     }
                 }
@@ -187,11 +256,26 @@ public class AnimeAV1Scraper {
         boolean hasDub = doc.html().contains("ic-dub") || doc.html().contains("DUB");
         detail.setHasLatino(hasDub);
 
-        Log.d(TAG, "getAnimeDetail: " + episodes.size() + " episodes");
+        Log.d(TAG, "getAnimeDetail done: " + episodes.size() + " eps, " + relatedList.size() + " related");
         return detail;
     }
 
-    // 3. Datos del episodio
+    /** Convierte el texto de tipo de AnimeAV1 al formato interno */
+    private static String mapRelationType(String text) {
+        if (text == null) return "other";
+        switch (text.toLowerCase().trim()) {
+            case "precuela":             return "prequel";
+            case "secuela":              return "sequel";
+            case "historia alternativa": return "side_story";
+            case "spin-off":             return "spin_off";
+            case "resumen":              return "summary";
+            default:                     return text.toLowerCase();
+        }
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    //  3. Datos del episodio
+    // ─────────────────────────────────────────────────────────────
     public static JKAnimeScraper.EpisodeData getEpisodeData(String episodeUrl) throws IOException {
         Log.d(TAG, "getEpisodeData: " + episodeUrl);
 
@@ -212,15 +296,11 @@ public class AnimeAV1Scraper {
             String src = iframe.absUrl("src");
             if (!src.isEmpty()) {
                 servers.add(new Server("Reproductor", src));
-                Log.d(TAG, "Found player iframe: " + src);
             }
         }
 
-        // Parsear servidores del script (contiene SUB/DUB)
         parseServersFromScript(doc.html(), servers);
-
-        // Si no hay servidores del script, parsear del HTML
-        if (servers.size() <= 1) { // Solo el reproductor o ninguno
+        if (servers.size() <= 1) {
             parseServersFromHTML(doc.html(), servers);
         }
 
@@ -231,7 +311,9 @@ public class AnimeAV1Scraper {
         return data;
     }
 
-    // 4. Búsqueda
+    // ─────────────────────────────────────────────────────────────
+    //  4. Búsqueda
+    // ─────────────────────────────────────────────────────────────
     public static List<AnimeItem> searchAnime(String query) throws IOException {
         List<AnimeItem> results = new ArrayList<>();
         Set<String> seen = new HashSet<>();
@@ -267,7 +349,9 @@ public class AnimeAV1Scraper {
         return results;
     }
 
-    // 5. Helpers
+    // ─────────────────────────────────────────────────────────────
+    //  5. Helpers de servidores
+    // ─────────────────────────────────────────────────────────────
     private static void parseServersFromHTML(String html, List<Server> servers) {
         Pattern urlPattern = Pattern.compile(
                 "(?:https?://[^\"'\\s]*?(?:streamtape|mp4upload|pixeldrain|mega\\.nz|zilla-networks|player\\.zilla)[^\"'\\s<>]+)",
@@ -282,14 +366,12 @@ public class AnimeAV1Scraper {
                 String serverName = getServerName(url);
                 if (!serverName.equals("Servidor")) {
                     servers.add(new Server(serverName, url));
-                    Log.d(TAG, "Found server URL: " + serverName + " -> " + url);
                 }
             }
         }
     }
 
     private static void parseServersFromScript(String html, List<Server> servers) {
-        // Patrón CORREGIDO para encontrar los embeds
         Pattern jsonPattern = Pattern.compile(
                 "embeds:\\{SUB:\\[(.*?)\\],DUB:\\[(.*?)\\]\\}",
                 Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
@@ -298,103 +380,62 @@ public class AnimeAV1Scraper {
         if (m.find()) {
             String subEmbeds = m.group(1);
             String dubEmbeds = m.group(2);
-            Log.d(TAG, "========== FOUND EMBEDS ==========");
-            Log.d(TAG, "SUB embeds length: " + (subEmbeds != null ? subEmbeds.length() : 0));
-            Log.d(TAG, "DUB embeds length: " + (dubEmbeds != null ? dubEmbeds.length() : 0));
-
-            // Parsear SUB embeds (japonés)
-            if (subEmbeds != null && !subEmbeds.isEmpty()) {
-                parseEmbedsFromString(subEmbeds, servers, "SUB");
-            }
-            // Parsear DUB embeds (español latino)
-            if (dubEmbeds != null && !dubEmbeds.isEmpty()) {
-                parseEmbedsFromString(dubEmbeds, servers, "DUB");
-            }
-            Log.d(TAG, "==================================");
+            if (subEmbeds != null && !subEmbeds.isEmpty()) parseEmbedsFromString(subEmbeds, servers, "SUB");
+            if (dubEmbeds != null && !dubEmbeds.isEmpty()) parseEmbedsFromString(dubEmbeds, servers, "DUB");
         } else {
-            Log.d(TAG, "No embeds found in script - trying alternative pattern");
-            // Patrón alternativo para cuando los embeds están en otro formato
             parseServersFromAlternativePattern(html, servers);
         }
     }
 
     private static void parseServersFromAlternativePattern(String html, List<Server> servers) {
-        // Buscar patrones como: {server:"HLS",url:"https://..."}
         Pattern altPattern = Pattern.compile(
                 "\\{server:\"([^\"]+)\",url:\"([^\"]+)\"\\}",
                 Pattern.CASE_INSENSITIVE);
         Matcher m = altPattern.matcher(html);
-
         Set<String> seenUrls = new HashSet<>();
-        int count = 0;
 
         while (m.find()) {
             String server = m.group(1);
             String url = m.group(2);
             if (url != null && !url.isEmpty() && !seenUrls.contains(url)) {
                 seenUrls.add(url);
-                count++;
-                // Intentar detectar si es DUB o SUB por el contexto
                 String context = html.substring(Math.max(0, m.start() - 200), Math.min(html.length(), m.end() + 200));
                 boolean isDub = context.contains("DUB") || context.contains("ic-dub");
                 boolean isSub = context.contains("SUB") || context.contains("ic-sub");
-
-                String serverName;
-                if (isDub) {
-                    serverName = server + " (Español Latino)";
-                    Log.d(TAG, "✅ Found DUB server (alt): " + server + " -> " + url);
-                } else if (isSub) {
-                    serverName = server + " (Japonés Subtitulado)";
-                    Log.d(TAG, "✅ Found SUB server (alt): " + server + " -> " + url);
-                } else {
-                    // Si no se puede determinar, lo dejamos sin etiqueta
-                    serverName = server;
-                    Log.d(TAG, "Found server (alt): " + server + " -> " + url);
-                }
+                String serverName = isDub ? server + " (Español Latino)"
+                        : isSub ? server + " (Japonés Subtitulado)" : server;
                 servers.add(new Server(serverName, url));
             }
         }
-        Log.d(TAG, "Found " + count + " servers via alternative pattern");
     }
 
     private static void parseEmbedsFromString(String embedStr, List<Server> servers, String lang) {
-        // Patrón CORREGIDO para extraer server y url de los embeds
         Pattern embedPattern = Pattern.compile(
                 "server:\"([^\"]+)\",url:\"([^\"]+)\"",
                 Pattern.CASE_INSENSITIVE);
         Matcher m = embedPattern.matcher(embedStr);
 
-        int count = 0;
         while (m.find()) {
             String server = m.group(1);
             String url = m.group(2);
             if (url != null && !url.isEmpty()) {
-                count++;
-                String serverName;
-                if ("DUB".equalsIgnoreCase(lang)) {
-                    serverName = server + " (Español Latino)";
-                    Log.d(TAG, "✅ Found DUB server: " + server + " -> " + url);
-                } else {
-                    serverName = server + " (Japonés Subtitulado)";
-                    Log.d(TAG, "✅ Found SUB server: " + server + " -> " + url);
-                }
+                String serverName = "DUB".equalsIgnoreCase(lang)
+                        ? server + " (Español Latino)"
+                        : server + " (Japonés Subtitulado)";
                 servers.add(new Server(serverName, url));
             }
         }
-        Log.d(TAG, "Parsed " + count + " servers from " + lang + " embeds");
     }
 
     private static String getServerName(String url) {
         if (url == null) return "Servidor";
         String lower = url.toLowerCase();
-
         if (lower.contains("zilla-networks") || lower.contains("player.zilla")) return "Zilla Player";
         if (lower.contains("pixeldrain")) return "PixelDrain";
         if (lower.contains("mega.nz")) return "Mega";
         if (lower.contains("mp4upload")) return "MP4Upload";
         if (lower.contains("streamtape")) return "StreamTape";
         if (lower.contains("dood")) return "DoodStream";
-
         return "Servidor";
     }
 
@@ -412,26 +453,16 @@ public class AnimeAV1Scraper {
                 html.toLowerCase().contains("doblaje");
     }
 
-
-
-
     public static int getTotalPages(String genreSlug) throws IOException {
         String url = CATALOGO_URL;
-        if (genreSlug != null && !genreSlug.isEmpty()) {
-            url += "?genre=" + genreSlug;
-        }
+        if (genreSlug != null && !genreSlug.isEmpty()) url += "?genre=" + genreSlug;
 
-        Document doc = Jsoup.connect(url)
-                .userAgent(USER_AGENT)
-                .timeout(TIMEOUT_MS)
-                .get();
+        Document doc = Jsoup.connect(url).userAgent(USER_AGENT).timeout(TIMEOUT_MS).get();
 
         int maxPage = 1;
-
         Elements pageLinks = doc.select("a[href*='page=']");
         for (Element link : pageLinks) {
-            String href = link.attr("href");
-            Matcher m = Pattern.compile("page=(\\d+)").matcher(href);
+            Matcher m = Pattern.compile("page=(\\d+)").matcher(link.attr("href"));
             if (m.find()) {
                 try {
                     int page = Integer.parseInt(m.group(1));
@@ -439,22 +470,6 @@ public class AnimeAV1Scraper {
                 } catch (Exception ignored) {}
             }
         }
-
-        Element paginationText = doc.selectFirst(".flex.flex-wrap.gap-2");
-        if (paginationText != null) {
-            Matcher m = Pattern.compile("de (\\d+)").matcher(paginationText.text());
-            if (m.find()) {
-                try {
-                    int totalRecords = Integer.parseInt(m.group(1));
-                    int totalPages = (int) Math.ceil(totalRecords / 20.0);
-                    if (totalPages > maxPage) maxPage = totalPages;
-                } catch (Exception ignored) {}
-            }
-        }
-
         return maxPage;
     }
-
-
-
 }

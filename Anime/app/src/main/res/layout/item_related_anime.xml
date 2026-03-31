@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- item_related_anime.xml
+     Card de precuela/secuela en la sección Relacionados.
+     Se infla dinámicamente y se agrega a llRelatedItems. -->
+<LinearLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/relatedItemRoot"
+    android:layout_width="120dp"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:layout_marginEnd="12dp"
+    android:gravity="center_horizontal">
+
+    <!-- Badge de tipo (Precuela / Secuela / etc.) -->
+    <TextView
+        android:id="@+id/tvRelatedType"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="6dp"
+        android:textColor="#A78BFA"
+        android:textSize="10sp"
+        android:textStyle="bold"
+        android:letterSpacing="0.08"
+        android:background="@drawable/chip_genre_bg"
+        android:paddingHorizontal="8dp"
+        android:paddingVertical="3dp"
+        tools:text="Precuela" />
+
+    <!-- Poster card -->
+    <androidx.cardview.widget.CardView
+        android:id="@+id/cardRelated"
+        android:layout_width="100dp"
+        android:layout_height="150dp"
+        app:cardCornerRadius="10dp"
+        app:cardElevation="8dp"
+        app:cardBackgroundColor="#1E1E2E">
+
+        <ImageView
+            android:id="@+id/ivRelatedPoster"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="centerCrop"
+            android:contentDescription="Poster relacionado" />
+
+        <!-- Overlay oscuro en la parte inferior del poster -->
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="50dp"
+            android:layout_gravity="bottom"
+            android:background="@drawable/gradient_poster_bottom" />
+
+    </androidx.cardview.widget.CardView>
+
+    <!-- Título del relacionado -->
+    <TextView
+        android:id="@+id/tvRelatedTitle"
+        android:layout_width="100dp"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:textColor="#C4C3D8"
+        android:textSize="11sp"
+        android:maxLines="2"
+        android:ellipsize="end"
+        android:gravity="center"
+        android:lineSpacingMultiplier="1.2"
+        tools:text="Jigokuraku" />
+
+</LinearLayout>

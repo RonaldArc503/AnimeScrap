@@ -2,6 +2,7 @@
 <resources>
     <!-- Tema principal oscuro estilo anime -->
     <color name="purple_primary">#6C63FF</color>
+    <color name="purple_200">#BB86FC</color>
     <color name="purple_dark">#3F3D99</color>
     <color name="pink_accent">#FF6584</color>
     <color name="background_dark">#0D0D1A</color>

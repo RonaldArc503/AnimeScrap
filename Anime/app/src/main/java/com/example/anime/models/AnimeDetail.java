@@ -11,6 +11,7 @@ public class AnimeDetail implements Serializable {
     private boolean hasLatino = false;
     private List<Season> seasons = new ArrayList<>();
     private List<String> seasonUrls = new ArrayList<>();  // URLs de temporadas adicionales detectadas
+    private List<RelatedAnime> related = new ArrayList<>();
 
     public AnimeDetail() {}
 
@@ -32,4 +33,44 @@ public class AnimeDetail implements Serializable {
     public List<String> getSeasonUrls() { return seasonUrls; }
     public void setSeasonUrls(List<String> seasonUrls) { this.seasonUrls = seasonUrls != null ? seasonUrls : new ArrayList<>(); }
     public void addSeasonUrl(String url) { if (url != null && !url.isEmpty()) this.seasonUrls.add(url); }
+
+    // Campo y getter/setter para animes relacionados
+    public List<RelatedAnime> getRelated() { return related; }
+    public void setRelated(List<RelatedAnime> related) { this.related = related != null ? related : new ArrayList<>(); }
+    public void addRelated(RelatedAnime r) { if (r != null) this.related.add(r); }
+
+    // Clase interna para representar animes relacionados
+    public static class RelatedAnime implements Serializable {
+        private String title;
+        private String type;
+        private String poster;
+        private String url;
+        private int year = 0;
+
+        // Constructor con parámetros (rápido y limpio para crear instancias desde scrapers)
+        public RelatedAnime(String title, String type, String poster, String url) {
+            this.title = title;
+            this.type = type;
+            this.poster = poster;
+            this.url = url;
+        }
+
+        // Constructor vacío (por si lo usas en otros lugares)
+        public RelatedAnime() {}
+
+        public String getTitle() { return title; }
+        public void setTitle(String title) { this.title = title; }
+
+        public String getType() { return type; }
+        public void setType(String type) { this.type = type; }
+
+        public String getPoster() { return poster; }
+        public void setPoster(String poster) { this.poster = poster; }
+
+        public String getUrl() { return url; }
+        public void setUrl(String url) { this.url = url; }
+
+        public int getYear() { return year; }
+        public void setYear(int year) { this.year = year; }
+    }
 }
