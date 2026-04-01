@@ -1,0 +1,40 @@
+{
+  "project_info": {
+    "project_number": "29170251041",
+    "firebase_url": "https://animelatinorc-default-rtdb.firebaseio.com",
+    "project_id": "animelatinorc",
+    "storage_bucket": "animelatinorc.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:29170251041:android:567436bd7b7b949294fa60",
+        "android_client_info": {
+          "package_name": "com.example.anime"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "29170251041-4gai79vradfc815fbhqauaotvk172e71.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBpNoiNdo2ta6Kqfx4cxo4gLpzudE9wWUk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "29170251041-4gai79vradfc815fbhqauaotvk172e71.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

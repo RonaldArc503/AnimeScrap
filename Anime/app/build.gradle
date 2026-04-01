@@ -1,5 +1,6 @@
 plugins {
     alias(libs.plugins.android.application)
+    id 'com.google.gms.google-services' version '4.4.0'
 }
 
 android {
@@ -69,6 +70,12 @@ dependencies {
 
     // GSON for JSON serialization
     implementation 'com.google.code.gson:gson:2.10.1'
+
+    // Firebase Authentication and Realtime Database
+    implementation 'com.google.firebase:firebase-auth:23.0.0'
+    implementation 'com.google.firebase:firebase-database:21.0.0'
+    implementation 'com.google.android.gms:play-services-auth:21.0.0'
+    implementation 'com.google.firebase:firebase-bom:33.1.0'
 
     testImplementation libs.junit
     androidTestImplementation libs.ext.junit

@@ -26,15 +26,20 @@
         android:theme="@style/Theme.Anime"
         android:usesCleartextTraffic="true">
 
-        <!-- Pantalla principal: últimos episodios + buscador -->
+        <!-- Login Activity: autenticación con Firebase -->
         <activity
-            android:name=".MainActivity"
+            android:name=".activities.LoginActivity"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Pantalla principal: últimos episodios + buscador -->
+        <activity
+            android:name=".MainActivity"
+            android:exported="true" />
 
         <!-- Detalle del episodio: sinopsis + servidores -->
         <activity

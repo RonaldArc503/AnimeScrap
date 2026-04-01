@@ -3,6 +3,7 @@ package com.example.anime;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import com.example.anime.auth.FirebaseAuthService;
 import com.example.anime.models.AnimeItem;
 
 import org.json.JSONArray;
@@ -54,8 +55,7 @@ public class FavoritesManager {
 
     /** Devuelve la lista completa de favoritos guardados. */
     public static List<AnimeItem> getFavorites(Context ctx) {
-        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-        String json = prefs.getString(KEY_FAVORITES, "[]");
+        String json = getFavoritesJson(ctx);
         List<AnimeItem> list = new ArrayList<>();
         try {
             JSONArray arr = new JSONArray(json);
@@ -79,6 +79,30 @@ public class FavoritesManager {
         return getFavorites(ctx).size();
     }
 
+    /** Obtiene el JSON crudo de favoritos para sincronizacion cloud. */
+    public static String getFavoritesJson(Context ctx) {
+        return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_FAVORITES, "[]");
+    }
+
+    /** Reemplaza favoritos con un JSON externo (ej. Firebase). */
+    public static void replaceFavoritesFromJson(Context ctx, String favoritesJson) {
+        String safeJson = "[]";
+        if (favoritesJson != null && !favoritesJson.trim().isEmpty()) {
+            try {
+                JSONArray arr = new JSONArray(favoritesJson);
+                safeJson = arr.toString();
+            } catch (Exception ignored) {
+                safeJson = "[]";
+            }
+        }
+
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_FAVORITES, safeJson)
+                .apply();
+    }
+
     private static void save(Context ctx, List<AnimeItem> list) {
         JSONArray arr = new JSONArray();
         for (AnimeItem item : list) {
@@ -94,5 +118,9 @@ public class FavoritesManager {
         }
         ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit().putString(KEY_FAVORITES, arr.toString()).apply();
+
+        try {
+            FirebaseAuthService.getInstance(ctx).syncAppDataFromLocal();
+        } catch (Exception ignored) {}
     }
 }

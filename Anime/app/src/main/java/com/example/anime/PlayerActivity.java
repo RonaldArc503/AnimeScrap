@@ -23,6 +23,8 @@ import android.widget.Toast;
 
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.ui.PlayerView;
 
 import com.google.android.material.appbar.MaterialToolbar;
 
@@ -32,9 +34,11 @@ import java.util.HashSet;
 import java.util.Set;
 
 /**
- * Actividad de reproducción de video usando WebView.
+ * Actividad de reproducción de video usando WebView + ExoPlayer.
  *
  * FIXES APLICADOS:
+ * - FIX AUDIO STUTTER: ExoPlayer para HLS/DASH con buffering optimizado
+ *   (2000-10000ms buffer vs WebView default 500-2000ms)
  * - FIX BUG 2: f75s.com movido de BLOCKED_AD_DOMAINS a ALLOWED_DOMAINS
  *   (es el CDN del JWPlayer que usa Filemoon para HLS, no es publicidad)
  * - FIX BUG 3: Bloqueo de Cloudflare challenge más específico para no romper
@@ -44,6 +48,9 @@ public class PlayerActivity extends AppCompatActivity {
 
     private static final String TAG = "PlayerActivity";
 
+    // Player views
+    private ExoPlayer exoPlayer;
+    private PlayerView playerView;
     private WebView webView;
     private ProgressBar progressBar;
     private View customView;
@@ -278,6 +285,13 @@ public class PlayerActivity extends AppCompatActivity {
         }
 
         Log.d(TAG, "=== Cargando URL: [" + embedUrl + "]");
+        
+        // FIX: Detectar HLS/DASH y usar ExoPlayer para mejor buffering
+        if (ExoPlayerHelper.isHLSorDASH(embedUrl)) {
+            Log.d(TAG, "Detectado stream HLS/DASH, usando ExoPlayer");
+            setupExoPlayer(embedUrl);
+            return;
+        }
 
         webView.setVisibility(View.VISIBLE);
         progressBar.setVisibility(View.VISIBLE);
@@ -1028,6 +1042,7 @@ public class PlayerActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         cancelServerTimeout();
+        releaseExoPlayer();
         if (webView != null) {
             ViewGroup parent = (ViewGroup) webView.getParent();
             if (parent != null) parent.removeView(webView);
@@ -1121,5 +1136,84 @@ public class PlayerActivity extends AppCompatActivity {
         View decor = getWindow().getDecorView();
         decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
         if (toolbar != null) toolbar.setVisibility(View.VISIBLE);
+    }
+
+    /**
+     * Configura ExoPlayer para reproducción de HLS/DASH
+     * con buffering optimizado para evitar stuttering
+     */
+    private void setupExoPlayer(String hlsUrl) {
+        Log.d(TAG, "Inicializando ExoPlayer para: " + hlsUrl);
+        
+        // Crear PlayerView si no existe
+        if (playerView == null) {
+            playerView = findViewById(R.id.playerView);
+        }
+        
+        // Crear ExoPlayer con configuración de buffer optimizada
+        exoPlayer = ExoPlayerHelper.createOptimizedPlayer(this);
+        playerView.setPlayer(exoPlayer);
+        playerView.setVisibility(View.VISIBLE);
+        progressBar.setVisibility(View.VISIBLE);
+        
+        // Configurar listeners
+        ExoPlayerHelper.setupPlayerListener(exoPlayer, new ExoPlayerHelper.PlayerEventListener() {
+            @Override
+            public void onBuffering() {
+                Log.d(TAG, "ExoPlayer: Buffering...");
+                progressBar.setVisibility(View.VISIBLE);
+            }
+            
+            @Override
+            public void onReady() {
+                Log.d(TAG, "ExoPlayer: Listo para reproducir");
+                progressBar.setVisibility(View.GONE);
+                pageLoaded = true;
+                cancelServerTimeout();
+            }
+            
+            @Override
+            public void onEnded() {
+                Log.d(TAG, "ExoPlayer: Reproducción finalizada");
+            }
+            
+            @Override
+            public void onError(String errorMessage) {
+                Log.e(TAG, "ExoPlayer error: " + errorMessage);
+                Toast.makeText(PlayerActivity.this, 
+                    "Error en reproducción: " + errorMessage, 
+                    Toast.LENGTH_SHORT).show();
+                progressBar.setVisibility(View.GONE);
+                
+                // Intentar siguiente servidor si falla
+                tryNextServer();
+            }
+            
+            @Override
+            public void onPlayingChanged(boolean isPlaying) {
+                Log.d(TAG, "ExoPlayer playing: " + isPlaying);
+                if (isPlaying) {
+                    progressBar.setVisibility(View.GONE);
+                }
+            }
+        });
+        
+        // Cargar URL con ExoPlayer
+        ExoPlayerHelper.loadUrl(exoPlayer, hlsUrl, "https://jkanime.net/");
+        startServerTimeout();
+    }
+    
+    /**
+     * Libera recursos de ExoPlayer
+     */
+    private void releaseExoPlayer() {
+        if (exoPlayer != null) {
+            Log.d(TAG, "Liberando ExoPlayer");
+            exoPlayer.release();
+            exoPlayer = null;
+        }
+        if (playerView != null) {
+            playerView.setPlayer(null);
+        }
     }
 }

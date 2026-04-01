@@ -35,7 +35,9 @@ import com.example.anime.network.AnimeAV1Scraper;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -68,6 +70,26 @@ public class AnimeDetailActivity extends AppCompatActivity {
 
     private boolean synopsisExpanded = false;
     private static final int SYNOPSIS_MAX_LINES = 4;
+
+    private static final long DETAIL_CACHE_TTL_MS = 10 * 60 * 1000L;
+    private static final int DETAIL_CACHE_MAX_ENTRIES = 40;
+    private static final Map<String, CachedAnimeDetail> DETAIL_CACHE =
+            new LinkedHashMap<String, CachedAnimeDetail>(DETAIL_CACHE_MAX_ENTRIES + 1, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, CachedAnimeDetail> eldest) {
+                    return size() > DETAIL_CACHE_MAX_ENTRIES;
+                }
+            };
+
+    private static class CachedAnimeDetail {
+        final AnimeDetail detail;
+        final long savedAtMs;
+
+        CachedAnimeDetail(AnimeDetail detail, long savedAtMs) {
+            this.detail = detail;
+            this.savedAtMs = savedAtMs;
+        }
+    }
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
@@ -212,6 +234,16 @@ public class AnimeDetailActivity extends AppCompatActivity {
     }
 
     private void fetchDetailForUrl(String url, String fuente) {
+        final String cacheKey = buildDetailCacheKey(url, fuente);
+        AnimeDetail cached = getCachedAnimeDetail(cacheKey);
+        if (cached != null) {
+            progress.setVisibility(View.GONE);
+            bindDetail(cached);
+            if (!seasonUrls.isEmpty()) loadAdditionalSeasons(cached);
+            android.util.Log.d("AnimeDetailActivity", "Detail cache hit: " + cacheKey);
+            return;
+        }
+
         executor.execute(() -> {
             try {
                 final AnimeDetail detail;
@@ -222,6 +254,8 @@ public class AnimeDetailActivity extends AppCompatActivity {
                 } else {
                     detail = JKAnimeScraper.getAnimeDetail(url);
                 }
+
+                putCachedAnimeDetail(cacheKey, detail);
 
                 runOnUiThread(() -> {
                     if (isDestroyed() || isFinishing()) return;
@@ -241,12 +275,61 @@ public class AnimeDetailActivity extends AppCompatActivity {
         });
     }
 
+    private String buildDetailCacheKey(String url, String fuente) {
+        String source = fuente == null ? detectFuente() : fuente.toLowerCase();
+        return source + "|" + normalizeDetailUrlForCache(url);
+    }
+
+    private String normalizeDetailUrlForCache(String url) {
+        if (url == null) return "";
+        String clean = url.trim();
+        int queryIdx = clean.indexOf('?');
+        if (queryIdx >= 0) clean = clean.substring(0, queryIdx);
+        int hashIdx = clean.indexOf('#');
+        if (hashIdx >= 0) clean = clean.substring(0, hashIdx);
+        return clean.endsWith("/") ? clean : (clean + "/");
+    }
+
+    private AnimeDetail getCachedAnimeDetail(String cacheKey) {
+        synchronized (DETAIL_CACHE) {
+            CachedAnimeDetail cached = DETAIL_CACHE.get(cacheKey);
+            if (cached == null) return null;
+            if ((System.currentTimeMillis() - cached.savedAtMs) > DETAIL_CACHE_TTL_MS) {
+                DETAIL_CACHE.remove(cacheKey);
+                return null;
+            }
+            if (cached.detail == null || cached.detail.getSeasons() == null || cached.detail.getSeasons().isEmpty()) {
+                DETAIL_CACHE.remove(cacheKey);
+                return null;
+            }
+            return cached.detail;
+        }
+    }
+
+    private void putCachedAnimeDetail(String cacheKey, AnimeDetail detail) {
+        if (detail == null) return;
+        boolean hasSeasons = detail.getSeasons() != null && !detail.getSeasons().isEmpty();
+        if (!hasSeasons) return;
+
+        synchronized (DETAIL_CACHE) {
+            DETAIL_CACHE.put(cacheKey, new CachedAnimeDetail(detail, System.currentTimeMillis()));
+        }
+    }
+
     // ═══════════════════════════════════════════════════════════════
     //  BIND DETAIL
     // ═══════════════════════════════════════════════════════════════
 
     private void bindDetail(AnimeDetail detail) {
-        final String animeTitle  = detail.getTitle() != null ? detail.getTitle() : "";
+        String resolvedTitle = detail.getTitle() != null ? detail.getTitle().trim() : "";
+        if (resolvedTitle.isEmpty() && parentAnimeItem != null && parentAnimeItem.getTitulo() != null) {
+            resolvedTitle = parentAnimeItem.getTitulo().trim();
+        }
+        if (resolvedTitle.isEmpty()) {
+            resolvedTitle = buildTitleFromDetailUrl(detailUrl);
+        }
+
+        final String animeTitle  = resolvedTitle;
         final String animePoster = detail.getPoster() != null ? detail.getPoster() : "";
         final String animeFuente = detectFuente();
 
@@ -470,6 +553,45 @@ public class AnimeDetailActivity extends AppCompatActivity {
     // ═══════════════════════════════════════════════════════════════
     //  UTILS
     // ═══════════════════════════════════════════════════════════════
+
+    private String buildTitleFromDetailUrl(String url) {
+        if (url == null || url.isEmpty()) return "Anime";
+
+        String clean = url;
+        int queryIndex = clean.indexOf('?');
+        if (queryIndex >= 0) clean = clean.substring(0, queryIndex);
+        int hashIndex = clean.indexOf('#');
+        if (hashIndex >= 0) clean = clean.substring(0, hashIndex);
+        clean = clean.replaceAll("/$", "");
+
+        String[] hostPrefixes = {
+                "https://jkanime.net/", "http://jkanime.net/",
+                "https://www.jkanime.net/", "http://www.jkanime.net/"
+        };
+        for (String prefix : hostPrefixes) {
+            if (clean.startsWith(prefix)) {
+                clean = clean.substring(prefix.length());
+                break;
+            }
+        }
+
+        if (clean.contains("/")) {
+            clean = clean.substring(0, clean.indexOf('/'));
+        }
+        if (clean.isEmpty()) return "Anime";
+
+        String[] parts = clean.split("-");
+        StringBuilder builder = new StringBuilder();
+        for (String part : parts) {
+            if (part == null || part.isEmpty()) continue;
+            if (builder.length() > 0) builder.append(' ');
+            builder.append(Character.toUpperCase(part.charAt(0)));
+            if (part.length() > 1) builder.append(part.substring(1));
+        }
+
+        String result = builder.toString().trim();
+        return result.isEmpty() ? "Anime" : result;
+    }
 
     private void updateFabIcon(AnimeItem item) {
         fabFavorite.setImageResource(

@@ -33,4 +33,15 @@
     <color name="chip_active_stroke">#4CAF50</color>
     <color name="chip_error_bg">#4A1C1C</color>
     <color name="chip_error_stroke">#FF5252</color>
+
+    <!-- Login palette -->
+    <color name="brand_purple">#534AB7</color>
+    <color name="background_screen">#F1EFF8</color>
+    <color name="background_card">#FFFFFF</color>
+    <color name="input_background">#F7F6FC</color>
+    <color name="login_text_primary">#1A1A2E</color>
+    <color name="login_text_secondary">#888780</color>
+    <color name="icon_tint">#AFA9EC</color>
+    <color name="divider_color">#E0DFF5</color>
+    <color name="border_secondary">#D3D1C7</color>
 </resources>

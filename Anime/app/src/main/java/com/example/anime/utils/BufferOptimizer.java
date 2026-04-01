@@ -21,12 +21,13 @@ public class BufferOptimizer {
      */
     public static LoadControl createOptimalLoadControl() {
         return new DefaultLoadControl.Builder()
-                // Min buffer: 500ms (reduced from default 15s to prevent memory pressure)
+                // Buffer configuration for smooth playback without excessive memory usage
+                // IMPORTANT: minBufferMs MUST be >= bufferForPlaybackAfterRebufferMs
                 .setBufferDurationsMs(
-                        500,    // min buffer
-                        2000,   // max buffer (was 15000) - crucial for GC pressure
-                        500,    // playback buffer
-                        1000    // rebuffer buffer
+                        1500,   // min buffer (must be >= rebuffer buffer)
+                        3000,   // max buffer (was 15000) - crucial for GC pressure
+                        1000,   // playback buffer (initial buffering)
+                        1500    // rebuffer buffer (after pause/seek)
                 )
                 // Back buffer: 2 seconds (previous frames for instant playback)
                 .setBackBuffer(2000, false)

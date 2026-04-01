@@ -44,6 +44,7 @@ import com.example.anime.HomeFragment;
 import com.example.anime.R;
 import com.example.anime.WatchedManager;
 import com.example.anime.adapters.ServerAdapter;
+import com.example.anime.auth.FirebaseAuthService;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.models.Server;
 import com.example.anime.network.JKAnimeScraper;
@@ -88,6 +89,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private static final String PREF_KEY_SUCCESS_SERVER_URL_PREFIX = "success_server_url_";
     private static final String PREF_KEY_SUCCESS_SERVER_NAME_PREFIX = "success_server_name_";
     private static final String TAG = "EpisodeDetail";
+    private static final long CLOUD_PROGRESS_SYNC_MIN_INTERVAL_MS = 15000L;
     private static final long PLAYBACK_REVEAL_DELAY_MS = 300L;
     private static final long SERVER_PRELOAD_DELAY_MS = 200L;
     private static final List<String> SERVER_PRIORITY = Arrays.asList(
@@ -235,6 +237,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private long lastAutoplayKickAtMs = 0L;
     private long lastWebPlaybackProgressAt = 0L;
     private float lastKnownWebCurrentTimeSec = 0f;
+    private long lastCloudProgressSyncAt = 0L;
     private long currentServerStartedAtMs = 0L;
     private String currentPlaybackHost = "";
     private Handler webViewEndHandler = new Handler(Looper.getMainLooper());
@@ -517,6 +520,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private void checkAndNavigateNext(boolean isAutomatic) {
         if (currentEpisodeNumber <= 0 || animeBaseUrl.isEmpty()) return;
+        if (isAutomatic) {
+            markCurrentEpisodeWatched();
+        }
         int nextEp = currentEpisodeNumber + 1;
         String nextUrl = buildEpisodeUrl(nextEp);
         if (!isAutomatic && btnNextEpisode != null) { btnNextEpisode.setEnabled(false); btnNextEpisode.setText("..."); }
@@ -535,6 +541,15 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 }
             });
         });
+    }
+
+    private void markCurrentEpisodeWatched() {
+        if (animeItem == null || animeItem.getDetailUrl() == null || animeItem.getDetailUrl().trim().isEmpty()) return;
+        try {
+            WatchedManager.markWatched(this, animeItem.getDetailUrl());
+        } catch (Exception e) {
+            Log.w(TAG, "markCurrentEpisodeWatched skipped: " + e.getMessage());
+        }
     }
 
     private void startWebViewProgressMonitor() {
@@ -1899,7 +1914,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
         }
         exoPlayer.setPlayWhenReady(true);
 
-        if (animeItem != null) WatchedManager.markWatched(this, animeItem.getDetailUrl());
         if (btnPlayPause != null) btnPlayPause.setImageResource(android.R.drawable.ic_media_pause);
 
         hidePlayerControlsImmediate(); startTimeUpdater();
@@ -2175,6 +2189,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         if (msKey == null || secKey == null || detailUrl == null || detailUrl.trim().isEmpty()) return;
         float seconds = progressMs / 1000f;
         getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit().putLong(msKey, progressMs).putFloat(secKey, seconds).putFloat(detailUrl, seconds).apply();
+        syncCloudPlaybackProgress(false);
     }
 
     private void clearProgressForUrl(String detailUrl) {
@@ -2183,7 +2198,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
         String secKey = getProgressSecKey(detailUrl);
         if (msKey == null || secKey == null) return;
         android.content.SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        prefs.edit().remove(msKey).remove(secKey).remove(PREF_KEY_SUCCESS_SERVER_URL_PREFIX + detailUrl).remove(PREF_KEY_SUCCESS_SERVER_NAME_PREFIX + detailUrl).apply();
+        prefs.edit().remove(msKey).remove(secKey).remove(detailUrl).remove(PREF_KEY_SUCCESS_SERVER_URL_PREFIX + detailUrl).remove(PREF_KEY_SUCCESS_SERVER_NAME_PREFIX + detailUrl).apply();
+        syncCloudPlaybackProgress(true);
         Log.d(TAG, "Progress cleared for: " + detailUrl);
     }
 
@@ -2203,13 +2219,29 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void persistProgressAndFinish() {
-        if (exoPlayer != null) { try { exoPlayerPosition = exoPlayer.getCurrentPosition(); saveProgressMs(exoPlayerPosition); } catch (Exception ignored) {} }
+        if (exoPlayer != null) {
+            try {
+                exoPlayerPosition = exoPlayer.getCurrentPosition();
+                saveProgressMs(exoPlayerPosition);
+            } catch (Exception ignored) {}
+            syncCloudPlaybackProgress(true);
+        }
         if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
             final String episodeUrl = animeItem != null ? animeItem.getDetailUrl() : null;
             webViewPlayer.evaluateJavascript("(function(){try{var v=document.querySelector('video');if(v&&isFinite(v.currentTime)){return Math.floor(v.currentTime*1000);}return 0;}catch(e){return 0;}})();",
-                    value -> { try { if (value != null && !"null".equals(value)) { long ms = Long.parseLong(value.replace("\"", "")); if (ms > 0) saveProgressMsForUrl(ms, episodeUrl); } } catch (Exception ignored) {} finish(); });
+                    value -> {
+                        try {
+                            if (value != null && !"null".equals(value)) {
+                                long ms = Long.parseLong(value.replace("\"", ""));
+                                if (ms > 0) saveProgressMsForUrl(ms, episodeUrl);
+                            }
+                        } catch (Exception ignored) {}
+                        syncCloudPlaybackProgress(true);
+                        finish();
+                    });
             return;
         }
+        syncCloudPlaybackProgress(true);
         finish();
     }
 
@@ -2220,10 +2252,22 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 value -> { try { if (value != null && !"null".equals(value)) { long ms = Long.parseLong(value.replace("\"", "")); if (ms > 0) saveProgressMsForUrl(ms, episodeUrl); } } catch (Exception ignored) {} });
     }
 
+    private void syncCloudPlaybackProgress(boolean force) {
+        long now = System.currentTimeMillis();
+        if (!force && (now - lastCloudProgressSyncAt) < CLOUD_PROGRESS_SYNC_MIN_INTERVAL_MS) return;
+        lastCloudProgressSyncAt = now;
+        try {
+            FirebaseAuthService.getInstance(this).syncAppDataFromLocal();
+        } catch (Exception e) {
+            Log.w(TAG, "Cloud progress sync skipped: " + e.getMessage());
+        }
+    }
+
     @Override protected void onPause() {
         stopTimeUpdater(); progressSaveHandler.removeCallbacks(progressSaver); super.onPause();
         if (exoPlayer != null) { exoPlayerPosition = exoPlayer.getCurrentPosition(); wasExoPlayerPlaying = exoPlayer.isPlaying(); exoPlayer.pause(); }
         saveCurrentProgressSnapshot(); saveWebViewProgress();
+        syncCloudPlaybackProgress(true);
         if (webViewPlayer != null) { webViewPlayer.onPause(); webViewPlayer.pauseTimers(); }
         if (audioOptimizer != null) {
             audioOptimizer.releaseAudioFocus();
@@ -2336,7 +2380,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
         isPlaying = true;
         if (isCurrentServerMoonLike()) forceWebAudioUnmuteOnce();
         saveSuccessfulServerPreference();
-        if (animeItem != null) WatchedManager.markWatched(this, animeItem.getDetailUrl());
         loadingOverlay.setVisibility(View.VISIBLE);
         mainHandler.removeCallbacks(revealPlaybackRunnable);
         mainHandler.postDelayed(revealPlaybackRunnable, PLAYBACK_REVEAL_DELAY_MS);

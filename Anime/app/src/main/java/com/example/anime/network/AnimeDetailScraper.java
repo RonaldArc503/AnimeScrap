@@ -59,6 +59,23 @@ public class AnimeDetailScraper {
             });
             return;
         }
+        
+        // Si la URL es de jkanime.net, usar JKAnimeScraper directamente (AJAX + Gson)
+        if (detailUrl != null && detailUrl.toLowerCase().contains("jkanime.net")) {
+            executor.execute(() -> {
+                try {
+                    AnimeDetail detail = JKAnimeScraper.getAnimeDetail(detailUrl);
+                    if (callback != null) {
+                        activity.runOnUiThread(() -> callback.onResult(detail));
+                    }
+                } catch (Exception e) {
+                    if (callback != null) {
+                        activity.runOnUiThread(() -> callback.onError(e));
+                    }
+                }
+            });
+            return;
+        }
 
         executor.execute(() -> {
             try {
@@ -150,6 +167,11 @@ public class AnimeDetailScraper {
         // Si la URL es de animev1.com, usar AnimeV1Scraper directamente
         if (detailUrl != null && detailUrl.toLowerCase().contains("animev1.com")) {
             return AnimeV1Scraper.getAnimeDetail(detailUrl);
+        }
+        
+        // Si la URL es de jkanime.net, usar JKAnimeScraper directamente (AJAX + Gson)
+        if (detailUrl != null && detailUrl.toLowerCase().contains("jkanime.net")) {
+            return JKAnimeScraper.getAnimeDetail(detailUrl);
         }
 
         String normalizedUrl = normalizeDetailUrl(detailUrl);

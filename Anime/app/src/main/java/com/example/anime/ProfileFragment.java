@@ -7,6 +7,8 @@ import android.os.Bundle;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -18,21 +20,39 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.example.anime.activities.EpisodeDetailActivity;
+import com.example.anime.activities.LoginActivity;
 import com.example.anime.adapters.AnimeAdapter;
 import com.example.anime.adapters.FavoritesAdapter;
+import com.example.anime.auth.FirebaseAuthService;
 import com.example.anime.models.AnimeItem;
+import com.example.anime.models.User;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.google.firebase.auth.FirebaseUser;
 
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Perfil del usuario: estadísticas, favoritos y historial de reproducción.
+ * Perfil del usuario: estadísticas, favoritos, historial y autenticación.
  */
 public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavoriteActionListener {
 
     // ─── SharedPreferences de historial (mismas keys que HomeFragment) ───
     private static final String PREFS_HISTORY = "watch_history";
     private static final String KEY_HISTORY   = "history_urls";
+
+    // ─── Authentication ───
+    private FirebaseAuthService authService;
+
+    // ─── Login Section Views ───
+    private LinearLayout loginSection;
+    private LinearLayout userProfileSection;
+    private LinearLayout profileContentSection;
+    private Button btnLoginSignup;
+    private Button btnLogout;
+    private TextView tvUserEmail;
+    private TextView tvUserName;
+    private TextView tvAvatarInitial;
 
     // ─── UI ───
     private TextView tvStatFavorites, tvStatWatched, tvFavCount, tvClearHistory;
@@ -57,7 +77,19 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
 
-        // Bind views
+        authService = FirebaseAuthService.getInstance(requireContext());
+
+        // Bind login section views
+        loginSection = view.findViewById(R.id.loginSection);
+        userProfileSection = view.findViewById(R.id.userProfileSection);
+        profileContentSection = view.findViewById(R.id.profileContentSection);
+        btnLoginSignup = view.findViewById(R.id.btnLoginSignup);
+        btnLogout = view.findViewById(R.id.btnLogout);
+        tvUserEmail = view.findViewById(R.id.tvUserEmail);
+        tvUserName = view.findViewById(R.id.tvUserName);
+        tvAvatarInitial = view.findViewById(R.id.tvAvatarInitial);
+
+        // Bind other views
         tvStatFavorites  = view.findViewById(R.id.tvStatFavorites);
         tvStatWatched    = view.findViewById(R.id.tvStatWatched);
         tvFavCount       = view.findViewById(R.id.tvFavCount);
@@ -66,6 +98,10 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         rvHistoryProfile = view.findViewById(R.id.rvHistoryProfile);
         emptyFavorites   = view.findViewById(R.id.emptyFavorites);
         emptyHistory     = view.findViewById(R.id.emptyHistory);
+
+        // ─── Setup Login Listeners ───
+        btnLoginSignup.setOnClickListener(v -> navigateToLogin());
+        btnLogout.setOnClickListener(v -> handleLogout());
 
         // ─── Favorites RecyclerView (grid 2 columnas) ───
         favoritesAdapter = new FavoritesAdapter(requireContext(), favoritesList, this);
@@ -95,7 +131,96 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
     @Override
     public void onResume() {
         super.onResume();
-        loadData();
+        updateAuthenticationUI();
+        if (authService.isLoggedIn()) {
+            loadData();
+        } else {
+            resetProfileDataViews();
+        }
+    }
+
+    /**
+     * Update UI based on authentication state
+     */
+    private void updateAuthenticationUI() {
+        FirebaseUser firebaseUser = authService.getCurrentUser();
+        if (firebaseUser != null) {
+            showLoggedInState();
+            bindUserFallback(firebaseUser);
+
+            // Load user data from Firebase database to enrich the header.
+            authService.loadUserFromDatabase(firebaseUser.getUid(), new FirebaseAuthService.OnAuthCompleteListener() {
+                @Override
+                public void onSuccess(User user) {
+                    if (!isAdded()) return;
+                    if (user != null) {
+                        bindUserData(user.displayName, user.email);
+                    }
+                }
+
+                @Override
+                public void onError(String error) {
+                    if (!isAdded()) return;
+                    Toast.makeText(requireContext(), "No se pudo actualizar el perfil", Toast.LENGTH_SHORT).show();
+                }
+            });
+        } else {
+            showLoggedOutState();
+        }
+    }
+
+    private void showLoggedInState() {
+        loginSection.setVisibility(View.GONE);
+        userProfileSection.setVisibility(View.VISIBLE);
+        profileContentSection.setVisibility(View.VISIBLE);
+    }
+
+    private void showLoggedOutState() {
+        loginSection.setVisibility(View.VISIBLE);
+        userProfileSection.setVisibility(View.GONE);
+        profileContentSection.setVisibility(View.GONE);
+    }
+
+    private void bindUserFallback(FirebaseUser firebaseUser) {
+        String fallbackName = firebaseUser.getDisplayName();
+        if (fallbackName == null || fallbackName.trim().isEmpty()) {
+            fallbackName = "Usuario";
+        }
+        String fallbackEmail = firebaseUser.getEmail() != null ? firebaseUser.getEmail() : "";
+        bindUserData(fallbackName, fallbackEmail);
+    }
+
+    private void bindUserData(String name, String email) {
+        String safeName = (name == null || name.trim().isEmpty()) ? "Usuario" : name.trim();
+        String safeEmail = (email == null) ? "" : email.trim();
+
+        tvUserName.setText(safeName);
+        tvUserEmail.setText(safeEmail);
+
+        if (tvAvatarInitial != null) {
+            tvAvatarInitial.setText(safeName.substring(0, 1).toUpperCase());
+        }
+    }
+
+    private void navigateToLogin() {
+        Intent intent = new Intent(requireActivity(), LoginActivity.class);
+        startActivity(intent);
+    }
+
+    private void handleLogout() {
+        if (!isAdded()) return;
+
+        new MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Cerrar sesion")
+                .setMessage("Se cerrara tu sesion en este dispositivo.\n\nPuedes volver a entrar cuando quieras.")
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Cerrar sesion", (dialog, which) -> {
+                    authService.logout();
+                    showLoggedOutState();
+                    resetProfileDataViews();
+                    Toast.makeText(requireContext(), "Sesion cerrada", Toast.LENGTH_SHORT).show();
+                })
+                .show();
     }
 
     /** Carga favoritos e historial y actualiza la UI. */
@@ -132,10 +257,32 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         rvHistoryProfile.setVisibility(histCount == 0 ? View.GONE : View.VISIBLE);
     }
 
+    private void resetProfileDataViews() {
+        favoritesList.clear();
+        historyList.clear();
+
+        if (favoritesAdapter != null) favoritesAdapter.notifyDataSetChanged();
+        if (historyAdapter != null) historyAdapter.notifyDataSetChanged();
+
+        tvStatFavorites.setText("0");
+        tvFavCount.setText("");
+        tvStatWatched.setText("0");
+
+        emptyFavorites.setVisibility(View.VISIBLE);
+        rvFavorites.setVisibility(View.GONE);
+        emptyHistory.setVisibility(View.VISIBLE);
+        rvHistoryProfile.setVisibility(View.GONE);
+    }
+
     /** Limpia el historial de reproducción. */
     private void clearHistory() {
         requireContext().getSharedPreferences(PREFS_HISTORY, Context.MODE_PRIVATE)
                 .edit().remove(KEY_HISTORY).apply();
+
+        try {
+            authService.syncAppDataFromLocal();
+        } catch (Exception ignored) {}
+
         historyList.clear();
         historyAdapter.notifyDataSetChanged();
         tvStatWatched.setText("0");

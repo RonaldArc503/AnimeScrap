@@ -57,6 +57,7 @@ public class CarouselBannerAdapter extends RecyclerView.Adapter<CarouselBannerAd
 
     /** Llamar desde el PageChangeCallback del ViewPager2 para actualizar dots. */
     public void setCurrentPosition(int position) {
+        if (this.currentPosition == position) return;
         this.currentPosition = position;
         notifyDataSetChanged();
     }

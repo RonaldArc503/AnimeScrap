@@ -8,6 +8,10 @@ import com.example.anime.models.AnimeDetail;
 import com.example.anime.models.Episode;
 import com.example.anime.models.Season;
 import com.example.anime.models.Server;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
@@ -1150,54 +1154,497 @@ public class JKAnimeScraper {
     // ================== ANIME DETAIL ==================
 
     public static AnimeDetail getAnimeDetail(String detailUrl) throws IOException {
-        Long cachedTime = detailCacheTime.get(detailUrl);
+        String normalizedDetailUrl = ensureTrailingSlash(detailUrl);
+
+        Long cachedTime = detailCacheTime.get(normalizedDetailUrl);
         if (cachedTime != null && (System.currentTimeMillis() - cachedTime) < DETAIL_CACHE_TTL_MS) {
-            AnimeDetail cached = detailCache.get(detailUrl);
+            AnimeDetail cached = detailCache.get(normalizedDetailUrl);
             if (cached != null) {
-                Log.d(TAG, "AnimeDetail cache hit: " + detailUrl);
-                return cached;
+                String cachedTitle = cached.getTitle() != null ? cached.getTitle().trim() : "";
+                if (!cachedTitle.isEmpty()) {
+                    Log.d(TAG, "AnimeDetail cache hit: " + normalizedDetailUrl);
+                    return cached;
+                }
+
+                // Evitar mantener cache inválida donde faltó el título.
+                Log.d(TAG, "AnimeDetail cache stale (empty title), refreshing: " + normalizedDetailUrl);
+                detailCache.remove(normalizedDetailUrl);
+                detailCacheTime.remove(normalizedDetailUrl);
             }
         }
-        Document doc = configureConnection(detailUrl).get();
+        
+        Document doc = configureConnection(normalizedDetailUrl).get();
         AnimeDetail detail = new AnimeDetail();
 
-        Element img = doc.selectFirst("div.d-thumb img, div.anime__details__pic img");
+        // ── Título ────────────────────────────────────────────────
+        detail.setTitle(extractAnimeTitle(doc, normalizedDetailUrl));
+
+        // ── Poster ────────────────────────────────────────────────
+        Element img = doc.selectFirst("div.anime_pic img, div.movpic img, .anime__details__pic img, img[src*='cdn.jkdesa.com/assets/images/animes/image']");
         if (img != null) {
-            String poster = img.hasAttr("data-animepic") ? img.attr("data-animepic") : img.absUrl("src");
+            String poster = img.absUrl("src");
+            if (poster.isEmpty()) poster = img.attr("data-setbg");
+            if (poster.isEmpty()) poster = img.absUrl("data-src");
             detail.setPoster(poster);
         }
 
-        Element titleEl = doc.selectFirst("h1, h2, div.anime__details__text h3");
-        if (titleEl != null) detail.setTitle(titleEl.text().trim());
+        // ── Sinopsis ──────────────────────────────────────────────
+        Element descEl = doc.selectFirst("div.anime_info p.scroll, div.anime_info p, .anime__details__text p, .anime__details__desc p");
+        if (descEl != null) {
+            detail.setDescription(descEl.text().trim());
+        }
+        if (detail.getDescription() == null || detail.getDescription().isEmpty()) {
+            Element metaDesc = doc.selectFirst("meta[property=og:description], meta[name=description]");
+            if (metaDesc != null) detail.setDescription(metaDesc.attr("content").trim());
+        }
 
-        Element descEl = doc.selectFirst("div.anime__details__text p, div.description");
-        if (descEl != null) detail.setDescription(descEl.text().trim());
-
+        // ── Anime ID para AJAX ────────────────────────────────────
+        String animeId = extractAnimeId(doc, normalizedDetailUrl);
+        
+        // ── Cargar episodios vía AJAX ─────────────────────────────
         List<Season> seasons = new ArrayList<>();
-        Season defaultSeason = new Season("Episodios");
         List<Episode> episodes = new ArrayList<>();
+        
+        if (animeId != null && !animeId.isEmpty()) {
+            fetchEpisodesViaAjax(animeId, normalizedDetailUrl, doc, episodes);
+        }
 
-        Elements episodeLinks = doc.select("a[href*='/']:matches(\\d+)");
-        for (Element link : episodeLinks) {
+        if (episodes.isEmpty()) {
+            extractEpisodesFromHtml(doc, normalizedDetailUrl, episodes);
+        }
+
+        if (episodes.isEmpty()) {
+            buildEpisodesFromStaticCount(doc, normalizedDetailUrl, episodes);
+        }
+
+        if (!episodes.isEmpty()) {
+            sortEpisodesByNumber(episodes);
+        }
+
+        if (!episodes.isEmpty()) {
+            Season defaultSeason = new Season("Episodios");
+            defaultSeason.setEpisodes(episodes);
+            seasons.add(defaultSeason);
+        } else {
+            Log.w(TAG, "No episodes found for: " + normalizedDetailUrl);
+        }
+        
+        detail.setSeasons(seasons);
+
+        if (!seasons.isEmpty()) {
+            detailCache.put(normalizedDetailUrl, detail);
+            detailCacheTime.put(normalizedDetailUrl, System.currentTimeMillis());
+        } else {
+            Log.w(TAG, "Skipping detail cache due empty parse result: " + normalizedDetailUrl);
+        }
+        return detail;
+    }
+
+    private static String ensureTrailingSlash(String url) {
+        if (url == null || url.isEmpty()) return "";
+        int queryIdx = url.indexOf('?');
+        if (queryIdx >= 0) url = url.substring(0, queryIdx);
+        int hashIdx = url.indexOf('#');
+        if (hashIdx >= 0) url = url.substring(0, hashIdx);
+        return url.endsWith("/") ? url : (url + "/");
+    }
+
+    private static String extractAnimeTitle(Document doc, String detailUrl) {
+        String[] selectors = {
+                "div.anime_info > h3",
+                "div.anime_info h3",
+                ".anime__details__text h3",
+                ".anime__details__title h3",
+                "h1"
+        };
+
+        for (String selector : selectors) {
+            Element el = doc.selectFirst(selector);
+            if (el == null) continue;
+
+            String title = sanitizeAnimeTitle(el.text());
+            if (!title.isEmpty() && !isNoiseHeading(title)) return title;
+        }
+
+        Element ogTitle = doc.selectFirst("meta[property=og:title], meta[name=og:title], meta[name=title]");
+        if (ogTitle != null) {
+            String title = sanitizeAnimeTitle(ogTitle.attr("content"));
+            if (!title.isEmpty()) return title;
+        }
+
+        Element titleTag = doc.selectFirst("title");
+        if (titleTag != null) {
+            String title = sanitizeAnimeTitle(titleTag.text());
+            if (!title.isEmpty()) return title;
+        }
+
+        String slug = detailUrl
+                .replace("https://jkanime.net/", "")
+                .replace("http://jkanime.net/", "")
+                .replace("https://www.jkanime.net/", "")
+                .replace("http://www.jkanime.net/", "")
+                .replaceAll("/$", "");
+
+        if (slug.contains("/")) {
+            slug = slug.substring(0, slug.indexOf('/'));
+        }
+
+        if (slug.isEmpty()) return "";
+
+        String[] parts = slug.split("-");
+        StringBuilder titleBuilder = new StringBuilder();
+        for (String part : parts) {
+            if (part == null || part.isEmpty()) continue;
+            if (titleBuilder.length() > 0) titleBuilder.append(' ');
+            titleBuilder.append(Character.toUpperCase(part.charAt(0)));
+            if (part.length() > 1) titleBuilder.append(part.substring(1));
+        }
+        return titleBuilder.toString().trim();
+    }
+
+    private static String sanitizeAnimeTitle(String rawTitle) {
+        if (rawTitle == null) return "";
+
+        String title = rawTitle
+                .replace('\n', ' ')
+                .replace('\r', ' ')
+                .replaceAll("\\s+", " ")
+                .trim();
+
+        if (title.isEmpty()) return "";
+
+        title = title.replaceAll("(?i)\\s*-\\s*anime\\s+.*$", "");
+        title = title.replaceAll("(?i)\\s*online\\s*jkanime\\s*$", "");
+        title = title.replaceAll("(?i)\\s*-\\s*jkanime\\s*$", "");
+        title = title.replaceAll("(?i)\\s*\\|\\s*jkanime\\s*$", "");
+
+        return title.trim();
+    }
+
+    private static boolean isNoiseHeading(String title) {
+        if (title == null || title.isEmpty()) return true;
+        String t = title.toLowerCase();
+        return t.contains("buscado recientemente")
+                || t.contains("te recomendamos")
+                || t.contains("comenta el anime")
+                || t.equals("inicio")
+                || t.equals("episodios");
+    }
+
+    private static String extractAnimeId(Document doc, String detailUrl) {
+        Element animeIdEl = doc.selectFirst("[data-anime], [data-anime-id], [data-id]");
+        if (animeIdEl != null) {
+            String animeId = animeIdEl.attr("data-anime");
+            if (animeId.isEmpty()) animeId = animeIdEl.attr("data-anime-id");
+            if (animeId.isEmpty()) animeId = animeIdEl.attr("data-id");
+            if (animeId != null && !animeId.isEmpty()) return animeId;
+        }
+
+        String html = doc.html();
+        Pattern[] patterns = new Pattern[] {
+                Pattern.compile("/ajax/episodes/(\\d+)/", Pattern.CASE_INSENSITIVE),
+                Pattern.compile("(?:anime_id|animeid|id_anime)\\s*[:=]\\s*['\"]?(\\d{2,})", Pattern.CASE_INSENSITIVE),
+                Pattern.compile("data-anime\\s*=\\s*['\"](\\d{2,})['\"]", Pattern.CASE_INSENSITIVE)
+        };
+
+        for (Pattern pattern : patterns) {
+            Matcher matcher = pattern.matcher(html);
+            if (matcher.find()) return matcher.group(1);
+        }
+
+        Pattern p = Pattern.compile("/(\\d+)/?$");
+        Matcher m = p.matcher(detailUrl);
+        if (m.find()) return m.group(1);
+
+        return null;
+    }
+
+    private static void fetchEpisodesViaAjax(String animeId, String detailUrl, Document doc, List<Episode> episodes) {
+        try {
+            Log.d(TAG, "Fetching episodes via AJAX for anime ID: " + animeId);
+
+            Map<String, String> cookies = new HashMap<>();
+            try {
+                cookies.putAll(configureConnection(detailUrl).execute().cookies());
+            } catch (Exception ignored) {}
+
+            String csrfToken = "";
+            Element csrfMeta = doc.selectFirst("meta[name=csrf-token]");
+            if (csrfMeta != null) csrfToken = csrfMeta.attr("content").trim();
+
+            Set<String> seenNumbers = new HashSet<>();
+            for (Episode ep : episodes) {
+                if (ep.getEpisodeNumber() != null) seenNumbers.add(ep.getEpisodeNumber());
+            }
+
+            int expectedTotal = -1;
+            for (int page = 1; page <= 80; page++) {
+                String ajaxUrl = BASE_URL + "ajax/episodes/" + animeId + "/" + page;
+
+                org.jsoup.Connection baseRequest = Jsoup.connect(ajaxUrl)
+                        .userAgent(USER_AGENT)
+                        .header("Accept", "application/json, text/javascript, */*; q=0.01")
+                        .header("X-Requested-With", "XMLHttpRequest")
+                        .header("Referer", detailUrl)
+                        .header("Origin", "https://jkanime.net")
+                        .timeout(TIMEOUT_MS)
+                        .ignoreHttpErrors(true)
+                        .ignoreContentType(true)
+                        .followRedirects(true)
+                        .cookies(cookies);
+
+                if (!csrfToken.isEmpty()) {
+                    baseRequest.header("X-CSRF-TOKEN", csrfToken);
+                }
+
+                org.jsoup.Connection.Response response = baseRequest.method(org.jsoup.Connection.Method.GET).execute();
+                String responseBody = response.body() != null ? response.body() : "";
+
+                String responseLower = responseBody.toLowerCase();
+                boolean needsPost = response.statusCode() == 419
+                    || response.statusCode() == 403
+                    || response.statusCode() == 405
+                    || responseLower.contains("page expired")
+                    || responseLower.contains("supported methods: post")
+                    || responseLower.contains("get method is not supported");
+
+                if (needsPost) {
+                    org.jsoup.Connection postRequest = Jsoup.connect(ajaxUrl)
+                            .userAgent(USER_AGENT)
+                            .header("Accept", "application/json, text/javascript, */*; q=0.01")
+                            .header("X-Requested-With", "XMLHttpRequest")
+                            .header("Referer", detailUrl)
+                            .header("Origin", "https://jkanime.net")
+                            .timeout(TIMEOUT_MS)
+                            .ignoreHttpErrors(true)
+                            .ignoreContentType(true)
+                            .followRedirects(true)
+                            .cookies(cookies)
+                            .method(org.jsoup.Connection.Method.POST);
+
+                    if (!csrfToken.isEmpty()) {
+                        postRequest.header("X-CSRF-TOKEN", csrfToken)
+                                .data("_token", csrfToken);
+                    }
+                    response = postRequest.execute();
+                    responseBody = response.body() != null ? response.body() : "";
+                }
+
+                if (response.statusCode() >= 400) {
+                    if (page == 1) {
+                        Log.w(TAG, "AJAX episodes returned HTTP " + response.statusCode() + " for " + ajaxUrl);
+                    }
+                    break;
+                }
+
+                if (responseBody.trim().isEmpty()) break;
+
+                JsonElement root;
+                try {
+                    root = JsonParser.parseString(responseBody);
+                } catch (Exception parseEx) {
+                    if (page == 1) {
+                        Log.w(TAG, "AJAX episodes invalid JSON on page 1");
+                    }
+                    break;
+                }
+
+                JsonArray dataArray = null;
+                JsonObject jsonObj = null;
+                if (root.isJsonObject()) {
+                    jsonObj = root.getAsJsonObject();
+                    if (jsonObj.has("data") && jsonObj.get("data").isJsonArray()) {
+                        dataArray = jsonObj.getAsJsonArray("data");
+                    }
+                    if (expectedTotal < 0 && jsonObj.has("total") && !jsonObj.get("total").isJsonNull()) {
+                        try { expectedTotal = jsonObj.get("total").getAsInt(); } catch (Exception ignored) {}
+                    }
+                } else if (root.isJsonArray()) {
+                    dataArray = root.getAsJsonArray();
+                }
+
+                if (dataArray == null || dataArray.size() == 0) break;
+
+                int beforeSize = episodes.size();
+
+                for (JsonElement elem : dataArray) {
+                    if (elem == null || elem.isJsonNull() || !elem.isJsonObject()) continue;
+                    JsonObject epObj = elem.getAsJsonObject();
+
+                    String[] keys = {"number", "episode", "cap", "capitulo", "ep", "id"};
+                    String number = "";
+                    for (String key : keys) {
+                        if (epObj.has(key) && !epObj.get(key).isJsonNull()) {
+                            number = epObj.get(key).getAsString().trim();
+                            break;
+                        }
+                    }
+
+                    if (number.isEmpty()) continue;
+                    number = number.replaceAll("[^0-9.]", "");
+                    if (number.isEmpty() || seenNumbers.contains(number)) continue;
+                    seenNumbers.add(number);
+
+                    Episode ep = new Episode();
+                    ep.setEpisodeNumber(number);
+                    ep.setTitle("Episodio " + number);
+                    ep.setDetailUrl(detailUrl + number + "/");
+
+                    try {
+                        ep.setEpisodeNumberInt(Integer.parseInt(number.split("\\.")[0]));
+                    } catch (Exception ignored) {}
+
+                    episodes.add(ep);
+                }
+
+                int added = episodes.size() - beforeSize;
+                if (added == 0) break;
+
+                if (expectedTotal > 0 && episodes.size() >= expectedTotal) break;
+            }
+
+            if (!episodes.isEmpty()) {
+                Log.d(TAG, "Loaded " + episodes.size() + " episodes from AJAX");
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "Error fetching episodes via AJAX: " + e.getMessage());
+        }
+    }
+
+    private static void extractEpisodesFromHtml(Document doc, String detailUrl, List<Episode> episodes) {
+        Set<String> seenNumbers = new HashSet<>();
+        for (Episode ep : episodes) {
+            if (ep.getEpisodeNumber() != null) seenNumbers.add(ep.getEpisodeNumber());
+        }
+
+        Elements links = doc.select("a[href]");
+        for (Element link : links) {
             String href = link.absUrl("href");
-            if (href.matches(".*/\\d+/$")) {
+            if (href.isEmpty()) {
+                href = link.attr("href");
+                if (href.startsWith("//")) href = "https:" + href;
+                if (href.startsWith("/")) href = BASE_URL.substring(0, BASE_URL.length() - 1) + href;
+            }
+            if (href.isEmpty()) continue;
+
+            String cleanHref = href.split("[#?]", 2)[0];
+            if (!cleanHref.startsWith(detailUrl)) continue;
+
+            String relative = cleanHref.substring(detailUrl.length());
+            if (relative.endsWith("/")) relative = relative.substring(0, relative.length() - 1);
+            if (relative.isEmpty() || relative.contains("/")) continue;
+
+            String number = extractEpisodeNumber(cleanHref, link.text());
+            if ("0".equals(number) && relative.matches("\\d+(?:\\.\\d+)?")) {
+                number = relative;
+            }
+            if (number == null || number.isEmpty() || "0".equals(number) || seenNumbers.contains(number)) {
+                continue;
+            }
+
+            seenNumbers.add(number);
+            Episode ep = new Episode();
+            ep.setEpisodeNumber(number);
+
+            String label = link.text() != null ? link.text().trim() : "";
+            if (label.isEmpty()) label = "Episodio " + number;
+            ep.setTitle(label);
+            ep.setDetailUrl(detailUrl + number + "/");
+
+            try {
+                ep.setEpisodeNumberInt(Integer.parseInt(number.split("\\.")[0]));
+            } catch (Exception ignored) {}
+
+            episodes.add(ep);
+        }
+
+        if (episodes.isEmpty()) {
+            Pattern inlineEpisodePattern = Pattern.compile(Pattern.quote(detailUrl) + "(\\d+(?:\\.\\d+)?)/");
+            Matcher matcher = inlineEpisodePattern.matcher(doc.html());
+            while (matcher.find()) {
+                String number = matcher.group(1);
+                if (number == null || number.isEmpty() || seenNumbers.contains(number)) continue;
+                seenNumbers.add(number);
+
                 Episode ep = new Episode();
-                ep.setDetailUrl(href);
-                ep.setTitle(link.text().trim());
-                ep.setEpisodeNumber(extractEpisodeNumber(href));
+                ep.setEpisodeNumber(number);
+                ep.setTitle("Episodio " + number);
+                ep.setDetailUrl(detailUrl + number + "/");
+                try {
+                    ep.setEpisodeNumberInt(Integer.parseInt(number.split("\\.")[0]));
+                } catch (Exception ignored) {}
                 episodes.add(ep);
             }
         }
 
         if (!episodes.isEmpty()) {
-            defaultSeason.setEpisodes(episodes);
-            seasons.add(defaultSeason);
+            Log.d(TAG, "Loaded " + episodes.size() + " episodes from HTML fallback");
         }
-        detail.setSeasons(seasons);
+    }
 
-        detailCache.put(detailUrl, detail);
-        detailCacheTime.put(detailUrl, System.currentTimeMillis());
-        return detail;
+    private static void buildEpisodesFromStaticCount(Document doc, String detailUrl, List<Episode> episodes) {
+        int totalEpisodes = -1;
+
+        Element episodesMeta = doc.selectFirst("li:matchesOwn((?i)Episodios\\s*:)");
+        if (episodesMeta != null) {
+            Matcher m = Pattern.compile("(\\d{1,4})").matcher(episodesMeta.text());
+            if (m.find()) {
+                try { totalEpisodes = Integer.parseInt(m.group(1)); } catch (Exception ignored) {}
+            }
+        }
+
+        if (totalEpisodes <= 0) {
+            Matcher m = Pattern.compile("(?i)ep\\s*\\d+\\s*-\\s*(\\d{1,4})").matcher(doc.text());
+            if (m.find()) {
+                try { totalEpisodes = Integer.parseInt(m.group(1)); } catch (Exception ignored) {}
+            }
+        }
+
+        if (totalEpisodes <= 0 || totalEpisodes > 5000) return;
+
+        Set<String> seenNumbers = new HashSet<>();
+        for (Episode ep : episodes) {
+            if (ep.getEpisodeNumber() != null) seenNumbers.add(ep.getEpisodeNumber());
+        }
+
+        for (int i = 1; i <= totalEpisodes; i++) {
+            String number = String.valueOf(i);
+            if (seenNumbers.contains(number)) continue;
+
+            Episode ep = new Episode();
+            ep.setEpisodeNumber(number);
+            ep.setTitle("Episodio " + number);
+            ep.setEpisodeNumberInt(i);
+            ep.setDetailUrl(detailUrl + number + "/");
+            episodes.add(ep);
+        }
+
+        if (!episodes.isEmpty()) {
+            Log.d(TAG, "Built " + episodes.size() + " episodes from static-count fallback");
+        }
+    }
+
+    private static void sortEpisodesByNumber(List<Episode> episodes) {
+        Collections.sort(episodes, (a, b) -> {
+            int aNum = a != null ? a.getEpisodeNumberInt() : Integer.MAX_VALUE;
+            int bNum = b != null ? b.getEpisodeNumberInt() : Integer.MAX_VALUE;
+
+            if (aNum < 0 && a != null && a.getEpisodeNumber() != null) {
+                try {
+                    aNum = Integer.parseInt(a.getEpisodeNumber().split("\\.")[0]);
+                } catch (Exception ignored) {
+                    aNum = Integer.MAX_VALUE;
+                }
+            }
+            if (bNum < 0 && b != null && b.getEpisodeNumber() != null) {
+                try {
+                    bNum = Integer.parseInt(b.getEpisodeNumber().split("\\.")[0]);
+                } catch (Exception ignored) {
+                    bNum = Integer.MAX_VALUE;
+                }
+            }
+            return Integer.compare(aNum, bNum);
+        });
     }
 
     public static void clearDetailCache() {
@@ -1208,6 +1655,32 @@ public class JKAnimeScraper {
     }
 
     // ================== HELPERS ==================
+
+    /**
+     * Extrae el número de episodio del href o del texto del enlace
+     */
+    private static String extractEpisodeNumber(String href, String text) {
+        // Intentar extraer del texto primero (más confiable)
+        if (!text.isEmpty() && text.matches("\\d+")) {
+            return text;
+        }
+        
+        // Intentar extraer del href: .../123/ o .../ep-123
+        java.util.regex.Pattern p = java.util.regex.Pattern.compile("/(\\d+)/?$");
+        java.util.regex.Matcher m = p.matcher(href);
+        if (m.find()) {
+            return m.group(1);
+        }
+        
+        // Fallback: cualquier número posterior en el href
+        p = java.util.regex.Pattern.compile("\\d+");
+        m = p.matcher(href);
+        if (m.find()) {
+            return m.group();
+        }
+        
+        return "0";
+    }
 
     private static AnimeItem parseHomeCard(Element card) {
         Element linkEl = card.selectFirst("a[href]");
@@ -1285,13 +1758,6 @@ public class JKAnimeScraper {
                 .header("Accept-Language", "es-419,es;q=0.9,en;q=0.8")
                 .timeout(TIMEOUT_MS)
                 .followRedirects(true);
-    }
-
-    private static String extractEpisodeNumber(String url) {
-        Pattern pattern = Pattern.compile("/(\\d+)/?$");
-        Matcher matcher = pattern.matcher(url);
-        if (matcher.find()) return "Episodio " + matcher.group(1);
-        return "";
     }
 
     private static String identifyServer(String url) {
