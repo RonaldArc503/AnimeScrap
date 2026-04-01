@@ -34,6 +34,7 @@ import android.widget.Toast;
 
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.media3.common.util.UnstableApi;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -55,6 +56,8 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource;
 import androidx.media3.exoplayer.hls.HlsMediaSource;
 import androidx.media3.exoplayer.source.ProgressiveMediaSource;
 import com.example.anime.network.TrustAllOkHttpClient;
+import com.example.anime.utils.AudioOptimizer;
+import com.example.anime.utils.BufferOptimizer;
 import okhttp3.OkHttpClient;
 
 import java.util.ArrayList;
@@ -69,6 +72,7 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+@UnstableApi
 public class EpisodeDetailActivity extends AppCompatActivity
         implements ServerAdapter.OnServerClickListener {
 
@@ -84,8 +88,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private static final String PREF_KEY_SUCCESS_SERVER_URL_PREFIX = "success_server_url_";
     private static final String PREF_KEY_SUCCESS_SERVER_NAME_PREFIX = "success_server_name_";
     private static final String TAG = "EpisodeDetail";
-    private static final long PLAYBACK_REVEAL_DELAY_MS = 550L;
-    private static final long SERVER_PRELOAD_DELAY_MS = 500L;
+    private static final long PLAYBACK_REVEAL_DELAY_MS = 300L;
+    private static final long SERVER_PRELOAD_DELAY_MS = 200L;
     private static final List<String> SERVER_PRIORITY = Arrays.asList(
             "ZOPlayer (Latino)",
             "STREAMWISH (Latino)",
@@ -141,6 +145,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     // Vistas
     private androidx.media3.ui.PlayerView exoPlayerView;
     private androidx.media3.exoplayer.ExoPlayer exoPlayer;
+    private AudioOptimizer audioOptimizer;
     private WebView webViewPlayer;
     private FrameLayout playerContainer;
     private android.widget.ScrollView scrollContent;
@@ -338,6 +343,12 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
         setContentView(R.layout.activity_episode_detail);
         initViews();
+        
+        // Initialize audio optimizer for smooth playback without stuttering
+        audioOptimizer = new AudioOptimizer(this);
+        audioOptimizer.optimizeSystemAudio();
+        BufferOptimizer.logBufferStrategy();
+        
         setupToolbar();
         setupServerRecyclerView();
         setupWebView();
@@ -834,8 +845,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
         HomeFragment.saveToHistory(this, animeItem);
         parseEpisodeUrl();
 
-        // AGREGAR ESTA LÍNEA PARA BORRAR EL PROGRESO GUARDADO DEL NUEVO EPISODIO
-        saveProgressMsForUrl(0, animeItem.getDetailUrl());
+        // Borrar el progreso guardado del nuevo episodio para que empiece desde 0
+        clearProgressForUrl(animeItem.getDetailUrl());
 
         displayAnimeInfo();
         loadEpisodeData();
@@ -1079,6 +1090,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
         settings.setJavaScriptCanOpenWindowsAutomatically(false);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
         settings.setUserAgentString(USER_AGENT);
+        // Optimized WebView settings for smoother video playback
+        settings.setDatabaseEnabled(true);
+        settings.setEnableSmoothTransition(true);
+        settings.setPluginState(WebSettings.PluginState.ON);
         webViewPlayer.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         webViewPlayer.setScrollContainer(false);
         webViewPlayer.setHorizontalScrollBarEnabled(false); webViewPlayer.setVerticalScrollBarEnabled(false);
@@ -1242,8 +1257,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
         String js = "(function(){try{var bad=" + badKeywords + ";function isBad(u){if(!u)return false;u=(u+'').toLowerCase();for(var i=0;i<bad.length;i++){if(u.indexOf(bad[i])>=0)return true;}return false;}window.open=function(){return null;};try{Object.defineProperty(window,'open',{value:function(){return null;},writable:false});}catch(e){}document.querySelectorAll('a[target=\\\"_blank\\\"]').forEach(function(a){a.removeAttribute('target');});function stopEvt(e){var t=e.target;var a=t&&t.closest?t.closest('a,button,[onclick],[data-href],[data-url]'):null;var href='';var oc='';if(a){href=(a.getAttribute('href')||a.getAttribute('data-href')||a.getAttribute('data-url')||'');oc=(a.getAttribute('onclick')||'');}var cls=((a&&a.className)||'')+'';if(isBad(href)||isBad(oc)||isBad(cls)){e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();return false;}}document.addEventListener('click',stopEvt,true);document.addEventListener('touchstart',stopEvt,true);document.addEventListener('mousedown',stopEvt,true);var sel='iframe[src*=\\\"ad\\\"],iframe[src*=\\\"doubleclick\\\"],iframe[src*=\\\"googlesyndication\\\"],[class*=\\\"popup\\\"],[class*=\\\"overlay\\\"],[class*=\\\"banner\\\"],[class*=\\\"ads\\\"],[id*=\\\"popup\\\"],[id*=\\\"overlay\\\"],[id*=\\\"banner\\\"],[id*=\\\"ad\\\"]';function kill(){try{document.querySelectorAll(sel).forEach(function(el){if(el&&(!el.querySelector||(!el.querySelector('video')&&!el.querySelector('iframe[src*=\\\"f75s\\\"]')))){el.remove();}});}catch(e){}try{document.querySelectorAll('a').forEach(function(a){var h=(a.getAttribute('href')||'');if(isBad(h)){a.removeAttribute('href');a.style.pointerEvents='none';}});}catch(e){}}kill();if(!window.__adblkIv){var __adblkCnt=0;window.__adblkIv=setInterval(function(){kill();__adblkCnt++;if(__adblkCnt>=18){clearInterval(window.__adblkIv);window.__adblkIv=null;}},1200);}if(!window.__adblkObs){window.__adblkObs=new MutationObserver(function(){kill();});window.__adblkObs.observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style','id','onclick','href']});}}catch(e){}})();";
 
         view.evaluateJavascript(js, null);
-        view.postDelayed(() -> { if (webViewPlayer != null && webViewPlayer == view) view.evaluateJavascript(js, null); }, 1200);
-        view.postDelayed(() -> { if (webViewPlayer != null && webViewPlayer == view) view.evaluateJavascript(js, null); }, 3000);
+        // Reduced frequency to prevent lag, only runs once more
+        view.postDelayed(() -> { if (webViewPlayer != null && webViewPlayer == view) view.evaluateJavascript(js, null); }, 2000);
     }
 
     private void injectJavaScriptToKillMessages(WebView view) {
@@ -1254,9 +1269,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
         String js = "(function(){try{window.confirm=function(){return true;};window.alert=function(){};window.prompt=function(){return '';};window.open=function(){return null;};var s=document.getElementById('kcs_v2');if(!s){s=document.createElement('style');s.id='kcs_v2';s.textContent='" + escapedCss + "';document.head.appendChild(s);}function k(){document.querySelectorAll('video').forEach(function(v){v.removeAttribute('controls');v.controls=false;v.style.cssText=v.style.cssText;});document.querySelectorAll('body>*').forEach(function(el){if(['SCRIPT','STYLE','VIDEO','IFRAME'].indexOf(el.tagName)>=0)return;if(el.querySelector('video')||el.querySelector('iframe'))return;var c=window.getComputedStyle(el),b=c.backgroundColor||'';if((c.position==='fixed'||c.position==='absolute')&&parseInt(c.zIndex||0)>10&&(b==='rgb(0, 0, 0)'||b.startsWith('rgba(0, 0, 0')||b.startsWith('rgba(0,0,0'))){el.style.display='none!important';el.style.visibility='hidden';}});document.querySelectorAll('*').forEach(function(el){if(el.tagName==='VIDEO'||el.tagName==='IFRAME')return;if(el.querySelector('video')||el.querySelector('iframe'))return;var c=window.getComputedStyle(el);if((c.position==='fixed'||c.position==='absolute')&&parseInt(c.zIndex||0)>999){el.style.display='none';el.style.visibility='hidden';}});document.querySelectorAll('[class*=overlay],[class*=control],[class*=Control],[class*=toolbar],[class*=Toolbar]').forEach(function(el){if(el.tagName==='VIDEO'||el.tagName==='IFRAME')return;if(el.querySelector('video')||el.querySelector('iframe'))return;var c=window.getComputedStyle(el);if(c.position==='fixed'||c.position==='absolute'){el.style.display='none';el.style.visibility='hidden';}});document.querySelectorAll('video,iframe').forEach(function(v){var p=v.parentElement;while(p&&p!==document.body&&p!==document.documentElement){var cs=window.getComputedStyle(p);if(cs.display==='none'||cs.visibility==='hidden'||cs.opacity==='0'||parseInt(cs.height)===0){p.style.setProperty('display','block','important');p.style.setProperty('visibility','visible','important');p.style.setProperty('opacity','1','important');p.style.setProperty('height','auto','important');p.style.setProperty('max-height','none','important');p.style.setProperty('overflow','visible','important');p.style.setProperty('transform','none','important');}p=p.parentElement;}});if(!document.getElementById('kcs_v2')){var s2=document.createElement('style');s2.id='kcs_v2';s2.textContent='" + escapedCss + "';document.head.appendChild(s2);}}k();if(!window._obsKcs){window._obsKcs=new MutationObserver(function(muts){muts.forEach(function(m){if(m.addedNodes.length>0)k();if(m.type==='attributes'&&m.attributeName==='controls'){if(m.target.tagName==='VIDEO'){m.target.removeAttribute('controls');m.target.controls=false;}}});});window._obsKcs.observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['controls','class','style','hidden']});}if(!window._ivKcs){var cnt=0;window._ivKcs=setInterval(function(){k();cnt++;if(cnt>=16){clearInterval(window._ivKcs);window._ivKcs=null;}},900);}}catch(e){console.log('kcs err:',e);}})();";
 
         view.evaluateJavascript(js, null);
-        view.postDelayed(() -> { if (webViewPlayer != null) view.evaluateJavascript(js, null); }, 300);
-        view.postDelayed(() -> { if (webViewPlayer != null) view.evaluateJavascript(js, null); }, 1400);
-        view.postDelayed(() -> { if (webViewPlayer != null) view.evaluateJavascript(js, null); }, 3200);
+        // Reduced frequency of JS evaluation to avoid stuttering (only 2 times instead of 4)
+        view.postDelayed(() -> { if (webViewPlayer != null) view.evaluateJavascript(js, null); }, 800);
+        view.postDelayed(() -> { if (webViewPlayer != null) view.evaluateJavascript(js, null); }, 2200);
     }
 
     private void ensureWebPlaybackStarts(WebView view) {
@@ -1314,7 +1329,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         if (view == null) return;
         String js = "(function(){try{var p=(location&&location.pathname)?location.pathname:'';if(p.indexOf('/e/')!==0){return;}if(document.documentElement&&!document.documentElement.classList.contains('video-embed-mode')){document.documentElement.classList.add('video-embed-mode');}if(document.body&&!document.body.classList.contains('video-embed-mode')){document.body.classList.add('video-embed-mode');}var st=document.getElementById('__byse_embed_fix');if(!st){st=document.createElement('style');st.id='__byse_embed_fix';document.head.appendChild(st);}st.textContent='html,body,#root{margin:0!important;padding:0!important;width:100%!important;height:100%!important;overflow:hidden!important;background:#000!important;}';}catch(e){}})();";
         view.evaluateJavascript(js, null);
-        view.postDelayed(() -> { if (webViewPlayer != null && webViewPlayer == view) view.evaluateJavascript(js, null); }, 700);
+        // Only inject once instead of twice
     }
 
     private void startWebPlaybackProbe() {
@@ -1725,6 +1740,21 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
         try { Uri u = Uri.parse(embedUrl); currentPlaybackHost = u.getHost() == null ? "" : u.getHost().toLowerCase(); } catch (Exception e) { currentPlaybackHost = ""; }
 
+        // Restaurar posición guardada del episodio
+        long savedPositionMs = getSavedProgressMs();
+        if (savedPositionMs > 500) {
+            Log.d(TAG, "Restaurando posición guardada: " + savedPositionMs + "ms");
+            webViewPlayer.postDelayed(() -> {
+                try {
+                    String seekJs = "var video = document.querySelector('video'); if (video) { video.currentTime = " + (savedPositionMs / 1000.0) + "; }";
+                    webViewPlayer.evaluateJavascript(seekJs, null);
+                    Log.d(TAG, "Seek ejecutado a: " + (savedPositionMs / 1000.0) + "s");
+                } catch (Exception e) {
+                    Log.e(TAG, "Error restaurando posición: " + e.getMessage());
+                }
+            }, 1500);
+        }
+
         String serverSpecificJs = "";
         if (embedUrl.contains("filemoon") || embedUrl.contains("moonplayer")) serverSpecificJs = "try{var style=document.createElement('style');style.textContent='body{background:black!important;}video{width:100%!important;height:100%!important;object-fit:contain!important;}.jw-controls,.jw-controlbar{opacity:0!important;}';document.head.appendChild(style);setTimeout(function(){document.querySelectorAll('video').forEach(v=>{v.style.width='100%';v.style.height='100%';})},1000);}catch(e){}";
         else if (embedUrl.contains("streamwish") || embedUrl.contains("sfastwish")) serverSpecificJs = "try{var style=document.createElement('style');style.textContent='#player,.player,.video-player{background:black!important;}video{width:100%!important;height:100%!important;object-fit:contain!important;}';document.head.appendChild(style);}catch(e){}";
@@ -1736,15 +1766,15 @@ public class EpisodeDetailActivity extends AppCompatActivity
         java.util.Map<String, String> headers = buildPlaybackHeaders(embedUrl);
         webViewPlayer.loadUrl(prepareEmbedUrlForAutoplay(embedUrl), headers);
 
-        webViewPlayer.postDelayed(() -> simulateUserTapOnWebViewCenter(true), 1200);
+        webViewPlayer.postDelayed(() -> simulateUserTapOnWebViewCenter(true), 600);
 
         boolean isJKNativeEmbed = isJKAnimeDirectUrl(embedUrl);
         if (isJKNativeEmbed) {
+            webViewPlayer.postDelayed(() -> { if (!isPlaying) { autoplayGestureSent = false; simulateUserTapOnWebViewCenter(true); if (webViewPlayer != null) forceJKAnimeAutoplay(webViewPlayer); } }, 1500);
             webViewPlayer.postDelayed(() -> { if (!isPlaying) { autoplayGestureSent = false; simulateUserTapOnWebViewCenter(true); if (webViewPlayer != null) forceJKAnimeAutoplay(webViewPlayer); } }, 3000);
-            webViewPlayer.postDelayed(() -> { if (!isPlaying) { autoplayGestureSent = false; simulateUserTapOnWebViewCenter(true); if (webViewPlayer != null) forceJKAnimeAutoplay(webViewPlayer); } }, 5500);
         }
 
-        webViewPlayer.postDelayed(() -> webViewPlayer.evaluateJavascript("try{document.querySelectorAll('video').forEach(v=>{v.style.setProperty('width','100%','important');v.style.setProperty('height','100%','important');v.style.setProperty('object-fit','contain','important');v.style.setProperty('transform','none','important');});document.querySelectorAll('.jw-video').forEach(v=>{v.style.setProperty('width','100%','important');v.style.setProperty('height','100%','important');v.style.setProperty('object-fit','contain','important');});}catch(e){}", null), 2000);
+        webViewPlayer.postDelayed(() -> webViewPlayer.evaluateJavascript("try{document.querySelectorAll('video').forEach(v=>{v.style.setProperty('width','100%','important');v.style.setProperty('height','100%','important');v.style.setProperty('object-fit','contain','important');v.style.setProperty('transform','none','important');});document.querySelectorAll('.jw-video').forEach(v=>{v.style.setProperty('width','100%','important');v.style.setProperty('height','100%','important');v.style.setProperty('object-fit','contain','important');});}catch(e){}", null), 800);
 
         startTimeout(); startWebPlaybackProbe(); startProgressAutoSave();
     }
@@ -1777,9 +1807,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private void forceWebAudioUnmuteOnce() {
         if (webViewPlayer == null || webViewPlayer.getVisibility() != View.VISIBLE) return;
-        String js = "(function(){try{document.querySelectorAll('video,audio').forEach(function(v){try{v.muted=false;v.defaultMuted=false;v.volume=1.0;v.removeAttribute('muted');}catch(e){}});}catch(e){}})();";
+        // Optimized audio sync with better timing and audio level control
+        String js = "(function(){try{var vs=document.querySelectorAll('video,audio');vs.forEach(function(v){try{v.muted=false;v.defaultMuted=false;v.volume=1.0;v.removeAttribute('muted');if(v.tagName==='AUDIO'){v.style.display='none';}}catch(e){}});setTimeout(function(){vs.forEach(function(v){try{var p=v.play();if(p&&p.catch){p.catch(function(){});}}catch(e){}})},500);}catch(e){}})();";
         webViewPlayer.evaluateJavascript(js, null);
-        webViewPlayer.postDelayed(() -> { if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) webViewPlayer.evaluateJavascript(js, null); }, 1200);
     }
 
     private boolean isLatinoYTSource() {
@@ -1815,11 +1845,29 @@ public class EpisodeDetailActivity extends AppCompatActivity
         if (webViewPlayer != null) { webViewPlayer.setVisibility(View.GONE); try { webViewPlayer.onPause(); webViewPlayer.pauseTimers(); } catch (Exception ignored) {} }
         if (exoPlayer != null) exoPlayer.release();
 
-        androidx.media3.exoplayer.DefaultLoadControl loadControl = new androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(15000, 50000, 2500, 5000).build();
-        androidx.media3.exoplayer.trackselection.DefaultTrackSelector trackSelector = new androidx.media3.exoplayer.trackselection.DefaultTrackSelector(this);
-        trackSelector.setParameters(trackSelector.buildUponParameters().setPreferredAudioLanguage("spa").setPreferredAudioLanguage("es"));
+        // Request audio focus to prevent interruptions from other apps
+        if (audioOptimizer != null) {
+            audioOptimizer.requestAudioFocus();
+        }
 
-        exoPlayer = new androidx.media3.exoplayer.ExoPlayer.Builder(this).setLoadControl(loadControl).setTrackSelector(trackSelector).build();
+        // Use optimized buffer settings from BufferOptimizer for better fluidity
+        androidx.media3.exoplayer.LoadControl loadControl = BufferOptimizer.createOptimalLoadControl();
+        // Optimized track selection for better audio/video sync
+        androidx.media3.exoplayer.trackselection.DefaultTrackSelector trackSelector = new androidx.media3.exoplayer.trackselection.DefaultTrackSelector(this);
+        trackSelector.setParameters(trackSelector.buildUponParameters()
+                .setPreferredAudioLanguage("spa")
+                .setPreferredAudioLanguage("es")
+                .setPreferredAudioMimeTypes("audio/aac", "audio/mp4")
+                .setForceHighestSupportedBitrate(false)  // Adaptive bitrate for stability
+                .setMinVideoBitrate(500000)  // 500kbps minimum
+                .setMaxVideoBitrate(Integer.MAX_VALUE));
+
+        exoPlayer = new androidx.media3.exoplayer.ExoPlayer.Builder(this)
+                .setLoadControl(loadControl)
+                .setTrackSelector(trackSelector)
+                .setSeekBackIncrementMs(10000)  // 10 sec rewind
+                .setSeekForwardIncrementMs(10000)  // 10 sec forward
+                .build();
 
         OkHttpClient httpClient = TrustAllOkHttpClient.build();
         Map<String, String> exoHeaders = buildExoPlayerHeaders(videoUrl);
@@ -1837,13 +1885,18 @@ public class EpisodeDetailActivity extends AppCompatActivity
         exoPlayerView.setVisibility(View.VISIBLE); exoPlayerView.setUseController(false);
         exoPlayerView.setResizeMode(androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT);
         exoPlayerView.setKeepContentOnPlayerReset(true);
+        exoPlayerView.setShutterBackgroundColor(android.graphics.Color.BLACK);  // Black background during loading
 
         setupExoPlayerAutoNext(exoPlayer);
         exoPlayer.setMediaSource(mediaSource); exoPlayer.prepare();
 
+        // Only restore position from previous playback in same episode, not from navigation
         long savedMs = getSavedProgressMs();
         long targetPositionMs = Math.max(exoPlayerPosition, savedMs);
-        if (targetPositionMs > 0) exoPlayer.seekTo(targetPositionMs);
+        if (targetPositionMs > 500) {  // Only seek if > 500ms to avoid micro-seeking
+            Log.d(TAG, "Restoring playback position: " + targetPositionMs + "ms");
+            exoPlayer.seekTo(targetPositionMs);
+        }
         exoPlayer.setPlayWhenReady(true);
 
         if (animeItem != null) WatchedManager.markWatched(this, animeItem.getDetailUrl());
@@ -2064,7 +2117,21 @@ public class EpisodeDetailActivity extends AppCompatActivity
         }
     }
 
-    private void startProgressAutoSave() { progressSaveHandler.removeCallbacks(progressSaver); progressSaveHandler.postDelayed(progressSaver, 1000); }
+    private void startProgressAutoSave() { 
+        progressSaveHandler.removeCallbacks(progressSaver); 
+        progressSaver = new Runnable() {
+            @Override
+            public void run() {
+                if (isPlaying) {
+                    if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
+                        saveWebViewProgress();
+                    }
+                    progressSaveHandler.postDelayed(this, 5000);
+                }
+            }
+        };
+        progressSaveHandler.postDelayed(progressSaver, 5000); 
+    }
 
     private String getSuccessfulServerUrlKey() { if (animeItem == null || animeItem.getDetailUrl() == null) return null; return PREF_KEY_SUCCESS_SERVER_URL_PREFIX + animeItem.getDetailUrl(); }
     private String getSuccessfulServerNameKey() { if (animeItem == null || animeItem.getDetailUrl() == null) return null; return PREF_KEY_SUCCESS_SERVER_NAME_PREFIX + animeItem.getDetailUrl(); }
@@ -2103,11 +2170,21 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private void saveProgressMs(long progressMs) { saveProgressMsForUrl(progressMs, animeItem != null ? animeItem.getDetailUrl() : null); }
 
     private void saveProgressMsForUrl(long progressMs, String detailUrl) {
-        if (progressMs <= 0) return;
+        if (progressMs < 0) return;
         String msKey = getProgressMsKey(detailUrl); String secKey = getProgressSecKey(detailUrl);
         if (msKey == null || secKey == null || detailUrl == null || detailUrl.trim().isEmpty()) return;
         float seconds = progressMs / 1000f;
         getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit().putLong(msKey, progressMs).putFloat(secKey, seconds).putFloat(detailUrl, seconds).apply();
+    }
+
+    private void clearProgressForUrl(String detailUrl) {
+        if (detailUrl == null || detailUrl.trim().isEmpty()) return;
+        String msKey = getProgressMsKey(detailUrl);
+        String secKey = getProgressSecKey(detailUrl);
+        if (msKey == null || secKey == null) return;
+        android.content.SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        prefs.edit().remove(msKey).remove(secKey).remove(PREF_KEY_SUCCESS_SERVER_URL_PREFIX + detailUrl).remove(PREF_KEY_SUCCESS_SERVER_NAME_PREFIX + detailUrl).apply();
+        Log.d(TAG, "Progress cleared for: " + detailUrl);
     }
 
     private long getSavedProgressMs() {
@@ -2148,6 +2225,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
         if (exoPlayer != null) { exoPlayerPosition = exoPlayer.getCurrentPosition(); wasExoPlayerPlaying = exoPlayer.isPlaying(); exoPlayer.pause(); }
         saveCurrentProgressSnapshot(); saveWebViewProgress();
         if (webViewPlayer != null) { webViewPlayer.onPause(); webViewPlayer.pauseTimers(); }
+        if (audioOptimizer != null) {
+            audioOptimizer.releaseAudioFocus();
+        }
     }
 
     @Override protected void onResume() {
@@ -2184,7 +2264,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
         }
     }
 
-    @Override public void onBackPressed() {
+    @Override
+    @SuppressLint("GestureBackNavigation")
+    public void onBackPressed() {
         if (customView != null) {
             if (customViewCallback != null) customViewCallback.onCustomViewHidden();
             ((FrameLayout) getWindow().getDecorView()).removeView(customView);
@@ -2193,6 +2275,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             return;
         }
         persistProgressAndFinish();
+        super.onBackPressed();
     }
 
     @Override public void onConfigurationChanged(Configuration newConfig) {
@@ -2214,6 +2297,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
         cancelTimeout();
         if (webViewPlayer != null) { ViewGroup p = (ViewGroup) webViewPlayer.getParent(); if (p != null) p.removeView(webViewPlayer); webViewPlayer.stopLoading(); webViewPlayer.destroy(); }
         if (exoPlayer != null) exoPlayer.release();
+        if (audioOptimizer != null) {
+            audioOptimizer.releaseAudioFocus();
+        }
         executor.shutdown();
         super.onDestroy();
     }
