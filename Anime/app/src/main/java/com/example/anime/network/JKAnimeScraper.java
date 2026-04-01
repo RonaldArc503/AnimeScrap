@@ -25,6 +25,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -1173,7 +1174,9 @@ public class JKAnimeScraper {
             }
         }
         
-        Document doc = configureConnection(normalizedDetailUrl).get();
+        org.jsoup.Connection.Response detailResponse = configureConnection(normalizedDetailUrl).execute();
+        Document doc = detailResponse.parse();
+        Map<String, String> detailCookies = new HashMap<>(detailResponse.cookies());
         AnimeDetail detail = new AnimeDetail();
 
         // ── Título ────────────────────────────────────────────────
@@ -1199,14 +1202,20 @@ public class JKAnimeScraper {
         }
 
         // ── Anime ID para AJAX ────────────────────────────────────
-        String animeId = extractAnimeId(doc, normalizedDetailUrl);
+        List<String> animeIdCandidates = extractAnimeIdCandidates(doc, normalizedDetailUrl);
+        Log.d(TAG, "Anime ID candidates: " + animeIdCandidates + " for " + normalizedDetailUrl);
         
         // ── Cargar episodios vía AJAX ─────────────────────────────
         List<Season> seasons = new ArrayList<>();
         List<Episode> episodes = new ArrayList<>();
-        
-        if (animeId != null && !animeId.isEmpty()) {
-            fetchEpisodesViaAjax(animeId, normalizedDetailUrl, doc, episodes);
+
+        for (String animeId : animeIdCandidates) {
+            if (animeId == null || animeId.isEmpty()) continue;
+            fetchEpisodesViaAjax(animeId, normalizedDetailUrl, doc, episodes, detailCookies);
+            if (!episodes.isEmpty()) {
+                Log.d(TAG, "Episodes loaded using anime ID: " + animeId);
+                break;
+            }
         }
 
         if (episodes.isEmpty()) {
@@ -1331,41 +1340,61 @@ public class JKAnimeScraper {
                 || t.equals("episodios");
     }
 
-    private static String extractAnimeId(Document doc, String detailUrl) {
-        Element animeIdEl = doc.selectFirst("[data-anime], [data-anime-id], [data-id]");
-        if (animeIdEl != null) {
-            String animeId = animeIdEl.attr("data-anime");
-            if (animeId.isEmpty()) animeId = animeIdEl.attr("data-anime-id");
-            if (animeId.isEmpty()) animeId = animeIdEl.attr("data-id");
-            if (animeId != null && !animeId.isEmpty()) return animeId;
+    private static List<String> extractAnimeIdCandidates(Document doc, String detailUrl) {
+        LinkedHashSet<String> candidates = new LinkedHashSet<>();
+
+        // Prioridad alta: contenedores explícitos del botón guardar
+        Elements animeNodes = doc.select("#guardar-anime[data-anime], .guardar_anime[data-anime], [data-anime]");
+        for (Element node : animeNodes) {
+            addAnimeIdCandidate(candidates, node.attr("data-anime"));
         }
 
         String html = doc.html();
         Pattern[] patterns = new Pattern[] {
                 Pattern.compile("/ajax/episodes/(\\d+)/", Pattern.CASE_INSENSITIVE),
-                Pattern.compile("(?:anime_id|animeid|id_anime)\\s*[:=]\\s*['\"]?(\\d{2,})", Pattern.CASE_INSENSITIVE),
-                Pattern.compile("data-anime\\s*=\\s*['\"](\\d{2,})['\"]", Pattern.CASE_INSENSITIVE)
+                Pattern.compile("/ajax/search_episode/(\\d+)/", Pattern.CASE_INSENSITIVE),
+                Pattern.compile("data-anime\\s*=\\s*['\"](\\d{2,})['\"]", Pattern.CASE_INSENSITIVE),
+                Pattern.compile("(?:anime_id|animeid|id_anime)\\s*[:=]\\s*['\"]?(\\d{2,})", Pattern.CASE_INSENSITIVE)
         };
 
         for (Pattern pattern : patterns) {
             Matcher matcher = pattern.matcher(html);
-            if (matcher.find()) return matcher.group(1);
+            while (matcher.find()) {
+                addAnimeIdCandidate(candidates, matcher.group(1));
+            }
         }
 
+        // Fallback final si la URL termina en número
         Pattern p = Pattern.compile("/(\\d+)/?$");
         Matcher m = p.matcher(detailUrl);
-        if (m.find()) return m.group(1);
+        if (m.find()) addAnimeIdCandidate(candidates, m.group(1));
 
-        return null;
+        return new ArrayList<>(candidates);
     }
 
-    private static void fetchEpisodesViaAjax(String animeId, String detailUrl, Document doc, List<Episode> episodes) {
+    private static void addAnimeIdCandidate(Set<String> candidates, String rawValue) {
+        if (rawValue == null) return;
+        String clean = rawValue.trim().replaceAll("[^0-9]", "");
+        if (clean.length() < 2 || clean.length() > 8) return;
+        candidates.add(clean);
+    }
+
+    private static void fetchEpisodesViaAjax(String animeId,
+                                             String detailUrl,
+                                             Document doc,
+                                             List<Episode> episodes,
+                                             Map<String, String> baseCookies) {
         try {
             Log.d(TAG, "Fetching episodes via AJAX for anime ID: " + animeId);
 
             Map<String, String> cookies = new HashMap<>();
+            if (baseCookies != null && !baseCookies.isEmpty()) {
+                cookies.putAll(baseCookies);
+            }
             try {
-                cookies.putAll(configureConnection(detailUrl).execute().cookies());
+                if (cookies.isEmpty()) {
+                    cookies.putAll(configureConnection(detailUrl).execute().cookies());
+                }
             } catch (Exception ignored) {}
 
             String csrfToken = "";
@@ -1585,11 +1614,21 @@ public class JKAnimeScraper {
     private static void buildEpisodesFromStaticCount(Document doc, String detailUrl, List<Episode> episodes) {
         int totalEpisodes = -1;
 
-        Element episodesMeta = doc.selectFirst("li:matchesOwn((?i)Episodios\\s*:)");
+        Element episodesMeta = doc.selectFirst("li > span:matchesOwn((?i)\\s*Episodios\\s*:?)");
         if (episodesMeta != null) {
-            Matcher m = Pattern.compile("(\\d{1,4})").matcher(episodesMeta.text());
+            Matcher m = Pattern.compile("(\\d{1,4})").matcher(episodesMeta.parent().text());
             if (m.find()) {
                 try { totalEpisodes = Integer.parseInt(m.group(1)); } catch (Exception ignored) {}
+            }
+        }
+
+        if (totalEpisodes <= 0) {
+            Element episodesLi = doc.selectFirst("li:matches((?i)Episodios\\s*:)");
+            if (episodesLi != null) {
+                Matcher m = Pattern.compile("(\\d{1,4})").matcher(episodesLi.text());
+                if (m.find()) {
+                    try { totalEpisodes = Integer.parseInt(m.group(1)); } catch (Exception ignored) {}
+                }
             }
         }
 
