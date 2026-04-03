@@ -3,13 +3,17 @@ package com.example.anime.database.entities;
 import androidx.annotation.NonNull;
 import androidx.room.Entity;
 import androidx.room.Ignore;
+import androidx.room.Index;
 import androidx.room.PrimaryKey;
 
 /**
  * Room entity for caching anime detail pages
  * TTL: 24 hours
  */
-@Entity(tableName = "cached_anime_details")
+@Entity(tableName = "cached_anime_details", indices = {
+    @Index("detailUrl"),  // FIX: Índice para búsquedas rápidas by URL (evita FULL TABLE SCAN)
+    @Index("cachedAt")    // FIX: Índice para queries de expiración
+})
 public class CachedAnimeDetail {
     
     @PrimaryKey

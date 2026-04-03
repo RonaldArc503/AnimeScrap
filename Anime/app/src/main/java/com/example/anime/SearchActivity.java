@@ -27,6 +27,9 @@ import com.example.anime.network.AnimeV1Scraper;
 import com.example.anime.network.AnimeAV1Scraper;
 import com.example.anime.repository.CacheRepository;
 import com.example.anime.database.entities.CachedSearchResult;
+import com.example.anime.utils.SearchDeduplicator;  // FIX #4: Deduplicador de búsquedas
+import com.example.anime.utils.GsonInstance;  // FIX FASE 2: Singleton Gson
+import com.example.anime.utils.SearchPaginator;  // FIX FASE 2: Paginación de búsquedas
 import com.google.gson.Gson;
 import com.google.gson.reflect.TypeToken;
 
@@ -46,14 +49,18 @@ public class SearchActivity extends AppCompatActivity implements AnimeAdapter.On
     private TextView tvEmpty;
     private SearchListAdapter adapter;
     private final List<AnimeItem> items = new ArrayList<>();
-    private final ExecutorService executor = Executors.newFixedThreadPool(4); // Múltiples hilos para búsquedas paralelas
+    private final ExecutorService executor = Executors.newFixedThreadPool(4);
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private Runnable debounceRunnable;
     private static final long DEBOUNCE_MS = 500;
     
     // Database cache
     private CacheRepository cacheRepository;
-    private final Gson gson = new Gson();
+    
+    // Pagination
+    private SearchPaginator paginator;  // FIX FASE 2: Paginador
+    private List<AnimeItem> allSearchResults;  // Almacena TODOS los resultados sin paginar (en memory)
+    private static final int PAGE_SIZE = 20;  // Mostrar 20 items a la vez
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
@@ -62,6 +69,10 @@ public class SearchActivity extends AppCompatActivity implements AnimeAdapter.On
         
         // Initialize cache repository
         cacheRepository = CacheRepository.getInstance(this);
+        
+        // Initialize paginator
+        paginator = new SearchPaginator(PAGE_SIZE);
+        allSearchResults = new ArrayList<>();
 
         etQuery  = findViewById(R.id.etQuery);
         ibClear  = findViewById(R.id.ibClear);
@@ -146,15 +157,27 @@ public class SearchActivity extends AppCompatActivity implements AnimeAdapter.On
                 android.util.Log.d("Search", "AnimeAV1: " + av1Results.size() + " results (cache)");
             }
 
+            // FIX #4: Deduplicar resultados antes de mostrar
+            // Evita mostrar el mismo anime varias veces de diferentes fuentes
+            List<AnimeItem> deduplicatedResults = SearchDeduplicator.deduplicate(allResults);
+            android.util.Log.d("Search", "Antes de deduplicar: " + allResults.size() + 
+                    " | Después: " + deduplicatedResults.size() + 
+                    " | Duplicados removidos: " + (allResults.size() - deduplicatedResults.size()));
+
             mainHandler.post(() -> {
                 progress.setVisibility(View.GONE);
-                if (allResults.isEmpty()) {
+                if (deduplicatedResults.isEmpty()) {
                     tvEmpty.setVisibility(View.VISIBLE);
                 } else {
-                    items.clear();
-                    items.addAll(allResults);
-                    adapter.notifyDataSetChanged();
-                    android.util.Log.d("Search", "Total results: " + allResults.size());
+                    // FIX FASE 2: Implementar paginación
+                    allSearchResults = new ArrayList<>(deduplicatedResults);  // Guardar todos los resultados
+                    paginator.initialize(deduplicatedResults.size());  // Inicializar paginador
+                    
+                    // Mostrar primera página
+                    showPage(0);
+                    
+                    android.util.Log.d("Search", "Total results: " + deduplicatedResults.size() + 
+                            " | Páginas: " + paginator.getTotalPages());
                 }
             });
         });
@@ -169,7 +192,7 @@ public class SearchActivity extends AppCompatActivity implements AnimeAdapter.On
             // Try to get from persistent cache first
             CachedSearchResult cached = cacheRepository.getSearchResults(query, source);
             if (cached != null && cached.isValid()) {
-                List<AnimeItem> result = gson.fromJson(cached.jsonResults,
+                List<AnimeItem> result = GsonInstance.getInstance().fromJson(cached.jsonResults,
                         new TypeToken<List<AnimeItem>>(){}.getType());
                 android.util.Log.d("Search", "Cache HIT for " + source + ": " + query);
                 return result;
@@ -191,7 +214,7 @@ public class SearchActivity extends AppCompatActivity implements AnimeAdapter.On
 
             if (networkResults != null && !networkResults.isEmpty()) {
                 // Cache the results asynchronously
-                String jsonResults = gson.toJson(networkResults);
+                String jsonResults = GsonInstance.getInstance().toJson(networkResults);
                 cacheRepository.cacheSearchResultsAsync(query, source, jsonResults, null);
                 android.util.Log.d("Search", "Cache MISS for " + source + ": " + query + " (saved)");
                 return networkResults;
@@ -201,6 +224,46 @@ public class SearchActivity extends AppCompatActivity implements AnimeAdapter.On
         } catch (Exception e) {
             android.util.Log.w("Search", source + " search failed: " + e.getMessage());
             return null;
+        }
+    }
+
+    /**
+     * FIX FASE 2: Muestra una página específica de resultados
+     * Carga items desde allSearchResults usando el paginador
+     */
+    private void showPage(int pageIndex) {
+        paginator.reset();
+        for (int i = 0; i < pageIndex; i++) {
+            paginator.nextPage();
+        }
+        
+        int start = paginator.getStartIndex();
+        int end = paginator.getEndIndex();
+        
+        List<AnimeItem> pageItems = allSearchResults.subList(start, end);
+        
+        items.clear();
+        items.addAll(pageItems);
+        adapter.notifyDataSetChanged();
+        
+        android.util.Log.d("Search", "Showing page " + (pageIndex + 1) + " of " + 
+                paginator.getTotalPages() + " (" + pageItems.size() + " items)");
+    }
+
+    /**
+     * FIX FASE 2: Carga la siguiente página (para load more button)
+     */
+    public void loadNextPage() {
+        if (paginator.hasNextPage()) {
+            paginator.nextPage();
+            int start = paginator.getStartIndex();
+            int end = paginator.getEndIndex();
+            
+            List<AnimeItem> pageItems = allSearchResults.subList(start, end);
+            items.addAll(pageItems);
+            adapter.notifyItemRangeInserted(items.size() - pageItems.size(), pageItems.size());
+            
+            android.util.Log.d("Search", "Loaded page " + (paginator.getCurrentPage() + 1));
         }
     }
 

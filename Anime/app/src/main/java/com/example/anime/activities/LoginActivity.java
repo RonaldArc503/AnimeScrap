@@ -66,12 +66,6 @@ public class LoginActivity extends AppCompatActivity {
         
         authService = FirebaseAuthService.getInstance(this);
         
-        // Redirect to home if already logged in
-        if (authService.isLoggedIn()) {
-            syncDataAndNavigateHome();
-            return;
-        }
-        
         initViews();
         setupGoogleSignIn();
         setupTabLayout();

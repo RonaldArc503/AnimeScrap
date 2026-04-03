@@ -7,6 +7,7 @@ import com.example.anime.database.entities.CachedAnimeDetail;
 import com.example.anime.database.entities.CachedEpisodeList;
 import com.example.anime.database.entities.CachedSearchResult;
 import com.example.anime.database.entities.CachedSchedule;
+import com.example.anime.utils.GsonInstance;  // FIX FASE 2: Singleton Gson
 import com.google.gson.Gson;
 import java.util.List;
 
@@ -20,13 +21,11 @@ public class CacheRepository {
     private static final String TAG = "CacheRepository";
     
     private final AppDatabase database;
-    private final Gson gson;
     
     private static volatile CacheRepository INSTANCE;
     
     private CacheRepository(Context context) {
         this.database = AppDatabase.getInstance(context.getApplicationContext());
-        this.gson = new Gson();
     }
     
     /**

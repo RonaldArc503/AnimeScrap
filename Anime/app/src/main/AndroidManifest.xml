@@ -26,15 +26,21 @@
         android:theme="@style/Theme.Anime"
         android:usesCleartextTraffic="true">
 
-        <!-- Login Activity: autenticación con Firebase -->
+        <!-- Splash Screen: detección de sesión rápida -->
         <activity
-            android:name=".activities.LoginActivity"
-            android:exported="true">
+            android:name=".activities.SplashActivity"
+            android:exported="true"
+            android:theme="@style/Theme.Anime">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Login Activity: autenticación con Firebase -->
+        <activity
+            android:name=".activities.LoginActivity"
+            android:exported="true" />
 
         <!-- Pantalla principal: últimos episodios + buscador -->
         <activity
@@ -63,6 +69,12 @@
 
         <activity android:name=".activities.GeneroAnimeActivity"
             android:screenOrientation="portrait" />
+
+        <!-- Configuración de Video: calidad + preloading -->
+        <activity
+            android:name=".ui.settings.SettingsActivity"
+            android:parentActivityName=".MainActivity"
+            android:theme="@style/Theme.Anime" />
 
     </application>
 

@@ -28,6 +28,7 @@ import com.example.anime.network.JKAnimeScraper;
 import com.example.anime.network.LatinoYTScraper;
 import com.example.anime.network.AnimeV1Scraper;
 import com.example.anime.network.AnimeAV1Scraper;
+import com.example.anime.utils.SearchDeduplicator;  // FIX #4: Deduplicador de búsquedas
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -165,17 +166,22 @@ public class SearchFragment extends Fragment implements AnimeAdapter.OnAnimeClic
                 android.util.Log.w("Search", "AnimeAV1 search failed: " + e.getMessage());
             }
 
+            // FIX #4: Deduplicar resultados antes de mostrar
+            List<AnimeItem> deduplicatedResults = SearchDeduplicator.deduplicate(allResults);
+            android.util.Log.d("Search", "Antes: " + allResults.size() + " | Después: " + 
+                    deduplicatedResults.size() + " | Removidos: " + (allResults.size() - deduplicatedResults.size()));
+
             mainHandler.post(() -> {
                 if (!isAdded()) return;
                 progress.setVisibility(View.GONE);
-                if (allResults.isEmpty()) {
+                if (deduplicatedResults.isEmpty()) {
                     tvEmpty.setVisibility(View.VISIBLE);
                 } else {
-                    queryCache.put(q.toLowerCase(), new ArrayList<>(allResults));
+                    queryCache.put(q.toLowerCase(), new ArrayList<>(deduplicatedResults));
                     items.clear();
-                    items.addAll(allResults);
+                    items.addAll(deduplicatedResults);
                     adapter.notifyDataSetChanged();
-                    android.util.Log.d("Search", "Total results: " + allResults.size());
+                    android.util.Log.d("Search", "Total results shown: " + deduplicatedResults.size());
                 }
             });
         });

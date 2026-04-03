@@ -47,4 +47,7 @@
     <string name="go_to_anime">🎬 Ir al Anime</string>
     <string name="next_episode_label">Siguiente episodio ▶</string>
     <string name="next_episode_countdown">%ds</string>
+    
+    <!-- Settings -->
+    <string name="settings">Configuración de Video</string>
 </resources>

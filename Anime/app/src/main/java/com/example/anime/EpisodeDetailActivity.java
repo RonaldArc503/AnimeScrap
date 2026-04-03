@@ -2338,13 +2338,16 @@ public class EpisodeDetailActivity extends AppCompatActivity
         webViewEndHandler.removeCallbacksAndMessages(null); nextEpisodeCountdownHandler.removeCallbacksAndMessages(null);
         webPlaybackProbeHandler.removeCallbacksAndMessages(null);
         mainHandler.removeCallbacks(revealPlaybackRunnable);
+        controlsHandler.removeCallbacksAndMessages(null);  // FIX: Limpiar controlsHandler callbacks
+        timeHandler.removeCallbacksAndMessages(null);      // FIX: Limpiar timeHandler callbacks
+        timeoutHandler.removeCallbacksAndMessages(null);   // FIX: Limpiar timeoutHandler callbacks
         cancelTimeout();
         if (webViewPlayer != null) { ViewGroup p = (ViewGroup) webViewPlayer.getParent(); if (p != null) p.removeView(webViewPlayer); webViewPlayer.stopLoading(); webViewPlayer.destroy(); }
         if (exoPlayer != null) exoPlayer.release();
         if (audioOptimizer != null) {
             audioOptimizer.releaseAudioFocus();
         }
-        executor.shutdown();
+        executor.shutdownNow();  // FIX: Cambiar de shutdown() a shutdownNow() para terminar rápidamente
         super.onDestroy();
     }
 

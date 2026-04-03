@@ -864,5 +864,5 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     }
 
     @Override public void onResume()      { super.onResume(); loadContinueWatching(); }
-    @Override public void onDestroyView() { super.onDestroyView(); stopCarouselAutoScroll(); executor.shutdown(); }
+    @Override public void onDestroyView() { super.onDestroyView(); stopCarouselAutoScroll(); executor.shutdownNow(); }  // FIX: Cambiado a shutdownNow() para terminar threads activos inmediatamente
 }

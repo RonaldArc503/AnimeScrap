@@ -26,6 +26,7 @@ import com.example.anime.adapters.FavoritesAdapter;
 import com.example.anime.auth.FirebaseAuthService;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.models.User;
+import com.example.anime.ui.settings.SettingsActivity;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.firebase.auth.FirebaseUser;
 
@@ -102,6 +103,10 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         // ─── Setup Login Listeners ───
         btnLoginSignup.setOnClickListener(v -> navigateToLogin());
         btnLogout.setOnClickListener(v -> handleLogout());
+        
+        // ─── Settings Button ───
+        Button btnSettingsProfile = view.findViewById(R.id.btnSettingsProfile);
+        btnSettingsProfile.setOnClickListener(v -> navigateToSettings());
 
         // ─── Favorites RecyclerView (grid 2 columnas) ───
         favoritesAdapter = new FavoritesAdapter(requireContext(), favoritesList, this);
@@ -204,6 +209,11 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
 
     private void navigateToLogin() {
         Intent intent = new Intent(requireActivity(), LoginActivity.class);
+        startActivity(intent);
+    }
+
+    private void navigateToSettings() {
+        Intent intent = new Intent(requireActivity(), SettingsActivity.class);
         startActivity(intent);
     }
 

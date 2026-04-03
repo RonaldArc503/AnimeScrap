@@ -134,24 +134,51 @@
                 </LinearLayout>
             </LinearLayout>
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnLogout"
+            <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="42dp"
+                android:layout_height="wrap_content"
                 android:layout_marginTop="14dp"
-                android:text="Cerrar sesion"
-                android:textAllCaps="false"
-                android:textColor="@color/error"
-                android:textSize="13sp"
-                app:strokeColor="@color/error"
-                app:strokeWidth="1dp"
-                app:cornerRadius="10dp"
-                app:backgroundTint="@android:color/transparent"
-                app:icon="@drawable/ic_logout"
-                app:iconTint="@color/error"
-                app:iconGravity="textStart"
-                app:iconPadding="8dp"
-                style="@style/Widget.MaterialComponents.Button.OutlinedButton" />
+                android:orientation="horizontal"
+                android:gravity="center"
+                android:spacing="10dp">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnLogout"
+                    android:layout_width="0dp"
+                    android:layout_height="42dp"
+                    android:layout_weight="1"
+                    android:layout_marginEnd="5dp"
+                    android:text="Cerrar sesion"
+                    android:textAllCaps="false"
+                    android:textColor="@color/error"
+                    android:textSize="13sp"
+                    app:strokeColor="@color/error"
+                    app:strokeWidth="1dp"
+                    app:cornerRadius="10dp"
+                    app:backgroundTint="@android:color/transparent"
+                    app:icon="@drawable/ic_logout"
+                    app:iconTint="@color/error"
+                    app:iconGravity="textStart"
+                    app:iconPadding="8dp"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSettingsProfile"
+                    android:layout_width="0dp"
+                    android:layout_height="42dp"
+                    android:layout_weight="1"
+                    android:layout_marginStart="5dp"
+                    android:text="Configuracion"
+                    android:textAllCaps="false"
+                    android:textColor="@android:color/white"
+                    android:textSize="13sp"
+                    app:backgroundTint="@color/purple_primary"
+                    app:cornerRadius="10dp"
+                    app:icon="@drawable/ic_settings"
+                    app:iconTint="@android:color/white"
+                    app:iconGravity="textStart"
+                    app:iconPadding="8dp" />
+            </LinearLayout>
 
             <LinearLayout
                 android:layout_width="match_parent"

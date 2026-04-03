@@ -1,6 +1,6 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
     <!-- Tema oscuro estilo anime para JKAnime Scraper -->
-    <style name="Base.Theme.Anime" parent="Theme.Material3.Dark.NoActionBar">
+    <style name="Base.Theme.Anime" parent="Theme.Material3.Dark">
         <item name="colorPrimary">@color/purple_primary</item>
         <item name="colorOnPrimary">@color/white</item>
         <item name="colorSecondary">@color/pink_accent</item>
