@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="160dp"
+    android:layout_height="240dp"
+    android:orientation="vertical"
+    android:background="@drawable/glass_card_bg"
+    android:padding="8dp">
+
+    <!-- Poster con badge -->
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="140dp"
+        android:layout_marginBottom="8dp">
+
+        <ImageView
+            android:id="@+id/poster"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="centerCrop"
+            android:contentDescription="Poster" />
+
+        <!-- Progreso bar encima del poster -->
+        <ProgressBar
+            android:id="@+id/progress_bar"
+            android:layout_width="match_parent"
+            android:layout_height="2dp"
+            android:layout_gravity="bottom"
+            android:progressDrawable="@drawable/progress_bar_gradient"
+            android:max="100"
+            style="?android:attr/progressBarStyleHorizontal" />
+
+        <!-- Badge "Casi terminado" -->
+        <TextView
+            android:id="@+id/almost_finished_badge"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:layout_gravity="top|end"
+            android:text="✓"
+            android:textColor="@android:color/white"
+            android:textSize="18sp"
+            android:background="@drawable/circle_badge"
+            android:gravity="center"
+            android:visibility="gone"
+            android:layout_margin="4dp" />
+
+        <!-- Porcentaje en esquina superior izquierda -->
+        <TextView
+            android:id="@+id/progress_text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|start"
+            android:text="45%"
+            android:textColor="@android:color/white"
+            android:textSize="12sp"
+            android:background="@drawable/bg_semi_transparent"
+            android:paddingHorizontal="6dp"
+            android:paddingVertical="4dp"
+            android:layout_margin="4dp" />
+    </FrameLayout>
+
+    <!-- Información -->
+    <TextView
+        android:id="@+id/title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Anime Title"
+        android:textColor="@color/text_primary"
+        android:textSize="12sp"
+        android:textStyle="bold"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:layout_marginBottom="2dp" />
+
+    <TextView
+        android:id="@+id/episode"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Ep. 12"
+        android:textColor="@color/text_secondary"
+        android:textSize="10sp"
+        android:layout_marginBottom="4dp" />
+
+    <TextView
+        android:id="@+id/time_ago"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="hace 5 horas"
+        android:textColor="@color/text_secondary"
+        android:textSize="9sp"
+        android:layout_marginBottom="6dp" />
+
+    <TextView
+        android:id="@+id/resume_button"
+        android:layout_width="match_parent"
+        android:layout_height="28dp"
+        android:text="▶ Reanudar"
+        android:textColor="@android:color/white"
+        android:textSize="10sp"
+        android:background="@color/purple_primary"
+        android:gravity="center"
+        android:clickable="true"
+        android:focusable="true"
+        android:alpha="0.8" />
+</LinearLayout>

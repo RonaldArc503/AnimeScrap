@@ -75,8 +75,7 @@
                         android:id="@+id/radio_auto"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:buttonTint="@color/pink_accent"
-                        android:checked="true" />
+                        android:buttonTint="@color/pink_accent" />
 
                     <LinearLayout
                         android:layout_width="0dp"

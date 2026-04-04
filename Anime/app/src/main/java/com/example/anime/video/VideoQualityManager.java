@@ -52,19 +52,36 @@ public class VideoQualityManager {
      * Obtiene la calidad seleccionada por el usuario
      */
     public Quality getSelectedQuality() {
-        String qualityStr = prefs.getString(KEY_QUALITY, Quality.QUALITY_AUTO.name());
-        try {
-            return Quality.valueOf(qualityStr);
-        } catch (Exception e) {
+        String qualityStr = prefs.getString(KEY_QUALITY, "auto");
+        
+        if (qualityStr.equalsIgnoreCase("auto")) {
             return Quality.QUALITY_AUTO;
         }
+        if (qualityStr.equalsIgnoreCase("420p") || qualityStr.equalsIgnoreCase("QUALITY_420P")) {
+            return Quality.QUALITY_420P;
+        }
+        if (qualityStr.equalsIgnoreCase("1080p") || qualityStr.equalsIgnoreCase("QUALITY_1080P")) {
+            return Quality.QUALITY_1080P;
+        }
+        // Default: 720p
+        return Quality.QUALITY_720P;
     }
     
     /**
      * Establece la calidad manualmente
      */
     public void setQuality(Quality quality) {
-        prefs.edit().putString(KEY_QUALITY, quality.name()).apply();
+        String value;
+        if (quality == Quality.QUALITY_AUTO) {
+            value = "auto";
+        } else if (quality == Quality.QUALITY_420P) {
+            value = "420p";
+        } else if (quality == Quality.QUALITY_1080P) {
+            value = "1080p";
+        } else {
+            value = "720p";
+        }
+        prefs.edit().putString(KEY_QUALITY, value).apply();
     }
     
     /**

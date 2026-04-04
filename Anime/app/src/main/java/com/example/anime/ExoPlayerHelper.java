@@ -48,10 +48,15 @@ public class ExoPlayerHelper {
      * Crea un ExoPlayer con configuración de buffer optimizada
      */
     public static ExoPlayer createOptimizedPlayer(Context context) {
-        // Media3 1.3.1 usa DefaultLoadControl sin Builder para buffer personalizado
         // Crear LoadControl con buffers mejorados
         DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
-                // Para Media3 1.3.1, usamos estos métodos disponibles
+            .setBufferDurationsMs(
+                MIN_BUFFER_MS,
+                MAX_BUFFER_MS,
+                BUFFER_FOR_PLAYBACK_MS,
+                BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS
+            )
+            .setPrioritizeTimeOverSizeThresholds(true)
                 .build();
         
         // Crear ExoPlayer con configuración optimizada

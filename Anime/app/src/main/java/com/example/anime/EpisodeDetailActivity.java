@@ -59,6 +59,7 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource;
 import com.example.anime.network.TrustAllOkHttpClient;
 import com.example.anime.utils.AudioOptimizer;
 import com.example.anime.utils.BufferOptimizer;
+import com.example.anime.video.VideoQualityManager;
 import okhttp3.OkHttpClient;
 
 import java.util.ArrayList;
@@ -92,6 +93,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private static final long CLOUD_PROGRESS_SYNC_MIN_INTERVAL_MS = 15000L;
     private static final long PLAYBACK_REVEAL_DELAY_MS = 300L;
     private static final long SERVER_PRELOAD_DELAY_MS = 200L;
+    private static final String PREF_ULTRA_STABLE_WEBVIEW = "pref_ultra_stable_webview";
     private static final List<String> SERVER_PRIORITY = Arrays.asList(
             "ZOPlayer (Latino)",
             "STREAMWISH (Latino)",
@@ -139,6 +141,35 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private static final long SERVER_TIMEOUT_BASE_MS = 5000;
     private static final long SERVER_TIMEOUT_SLOW_SERVERS_MS = 5000;
     private static final long SERVER_TIMEOUT_INCREMENT_MS = 500;
+    private static final long EXO_BUFFERING_BURST_WINDOW_MS = 20000L;
+    private static final int EXO_REBUFFER_THRESHOLD = 2;
+    private static final int EXO_STABILITY_MIN_BITRATE_BPS = 0;
+    private static final int EXO_STABILITY_MAX_BITRATE_BPS = 1500000;
+    private static final int EXO_STABILITY_STAGE2_MAX_BITRATE_BPS = 900000;
+    private static final int EXO_AUTO_MAX_BITRATE_KBPS = 2200;
+    private static final long EXO_STALL_CHECK_INTERVAL_MS = 1200L;
+    private static final long EXO_STALL_MIN_ELAPSED_MS = 3200L;
+    private static final long EXO_STALL_MIN_POSITION_ADVANCE_MS = 120L;
+    private static final long EXO_STALL_RESET_WINDOW_MS = 60000L;
+    private static final long WEB_JS_EVAL_STALE_MS = 2500L;
+    private static final long WEB_PROGRESS_ACTIVE_INTERVAL_MS = 1000L;
+    private static final long WEB_PROGRESS_IDLE_INTERVAL_MS = 3500L;
+    private static final long WEB_END_DETECTOR_INTERVAL_MS = 3000L;
+    private static final long WEB_PROBE_INTERVAL_MS = 1800L;
+    private static final long WEB_BOOTSTRAP_VERIFY_INTERVAL_MS = 1500L;
+    private static final long FULLSCREEN_REAPPLY_DEBOUNCE_MS = 1200L;
+    private static final long WEB_PROGRESS_ACTIVE_INTERVAL_ULTRA_MS = 1000L;
+    private static final long WEB_PROGRESS_IDLE_INTERVAL_ULTRA_MS = 5000L;
+    private static final long WEB_END_DETECTOR_INTERVAL_ULTRA_MS = 4000L;
+    private static final long WEB_PROBE_INTERVAL_ULTRA_MS = 2400L;
+    private static final long WEB_BOOTSTRAP_VERIFY_INTERVAL_ULTRA_MS = 2000L;
+    private static final long FULLSCREEN_REAPPLY_DEBOUNCE_ULTRA_MS = 1800L;
+    private static final long WEB_FULLSCREEN_TRIGGER_MIN_INTERVAL_MS = 1400L;
+    private static final long WEB_FULLSCREEN_TRIGGER_MIN_INTERVAL_ULTRA_MS = 2600L;
+    private static final long WEB_PLAYPAUSE_SYNC_DELAY_MS = 350L;
+    private static final long WEB_PLAYPAUSE_SYNC_DELAY_ULTRA_MS = 900L;
+    private static final long WEB_PROGRESS_AUTOSAVE_INTERVAL_MS = 7000L;
+    private static final long WEB_PROGRESS_AUTOSAVE_INTERVAL_ULTRA_MS = 9000L;
 
     private static final String USER_AGENT =
             "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
@@ -147,6 +178,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     // Vistas
     private androidx.media3.ui.PlayerView exoPlayerView;
     private androidx.media3.exoplayer.ExoPlayer exoPlayer;
+    private androidx.media3.exoplayer.trackselection.DefaultTrackSelector exoTrackSelector;
     private AudioOptimizer audioOptimizer;
     private WebView webViewPlayer;
     private FrameLayout playerContainer;
@@ -216,6 +248,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private View customView;
     private android.webkit.WebChromeClient.CustomViewCallback customViewCallback;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final ExecutorService cloudSyncExecutor = Executors.newSingleThreadExecutor();
+    private final java.util.concurrent.atomic.AtomicBoolean cloudSyncInFlight = new java.util.concurrent.atomic.AtomicBoolean(false);
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final Runnable revealPlaybackRunnable = () -> {
         if (loadingOverlay != null) loadingOverlay.setVisibility(View.GONE);
@@ -225,6 +259,18 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private int serverRetryCount = 0;
     private long exoPlayerPosition = 0;
     private boolean wasExoPlayerPlaying = false;
+    private long exoBufferingStartedAtMs = 0L;
+    private long exoLastBufferingAtMs = 0L;
+    private int exoRecentBufferingCount = 0;
+    private boolean exoLowBitrateFallbackApplied = false;
+    private int exoStabilityLevel = 0;
+    private final Handler exoStallHandler = new Handler(Looper.getMainLooper());
+    @Nullable
+    private Runnable exoStallRunnable;
+    private long exoLastObservedPositionMs = -1L;
+    private long exoLastObservedRealtimeMs = 0L;
+    private int exoStallRecoveryAttempts = 0;
+    private long exoLastRecoveryAtMs = 0L;
 
     private GestureDetector gestureDetector;
     private boolean isFullscreenMode = false;
@@ -245,6 +291,11 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private Handler nextEpisodeCountdownHandler = new Handler(Looper.getMainLooper());
     private Handler webPlaybackProbeHandler = new Handler(Looper.getMainLooper());
     private Runnable webPlaybackProbeRunnable;
+    private boolean webJsEvalInFlight = false;
+    private long webJsEvalStartedAtMs = 0L;
+    private long lastFullscreenReapplyScheduledAtMs = 0L;
+    private long lastWebFullscreenTriggerAtMs = 0L;
+    private boolean ultraStableWebViewMode = true;
 
     private LinearLayout layoutNextEpisodeOverlay;
     private TextView tvNextEpisodeLabel;
@@ -362,6 +413,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         currentAudioPreference = prefs.getString(PREF_LANGUAGE_VALUE, "dub"); // Cambiado de "sub" a "dub"
         Log.d(TAG, "Audio preference loaded: " + currentAudioPreference);
+        ultraStableWebViewMode = prefs.getBoolean(PREF_ULTRA_STABLE_WEBVIEW, true);
+        Log.d(TAG, "Ultra stable WebView mode: " + ultraStableWebViewMode);
 
         if (animeItem == null) {
             animeItem = (AnimeItem) getIntent().getSerializableExtra("anime_item");
@@ -552,20 +605,80 @@ public class EpisodeDetailActivity extends AppCompatActivity
         }
     }
 
+    private boolean tryAcquireWebJsSlot() {
+        long now = System.currentTimeMillis();
+        if (webJsEvalInFlight) {
+            if ((now - webJsEvalStartedAtMs) <= WEB_JS_EVAL_STALE_MS) return false;
+            webJsEvalInFlight = false;
+        }
+        webJsEvalInFlight = true;
+        webJsEvalStartedAtMs = now;
+        return true;
+    }
+
+    private void releaseWebJsSlot() {
+        webJsEvalInFlight = false;
+    }
+
+    private long getWebProgressActiveIntervalMs() {
+        return ultraStableWebViewMode ? WEB_PROGRESS_ACTIVE_INTERVAL_ULTRA_MS : WEB_PROGRESS_ACTIVE_INTERVAL_MS;
+    }
+
+    private long getWebProgressIdleIntervalMs() {
+        return ultraStableWebViewMode ? WEB_PROGRESS_IDLE_INTERVAL_ULTRA_MS : WEB_PROGRESS_IDLE_INTERVAL_MS;
+    }
+
+    private long getWebEndDetectorIntervalMs() {
+        return ultraStableWebViewMode ? WEB_END_DETECTOR_INTERVAL_ULTRA_MS : WEB_END_DETECTOR_INTERVAL_MS;
+    }
+
+    private long getWebProbeIntervalMs() {
+        return ultraStableWebViewMode ? WEB_PROBE_INTERVAL_ULTRA_MS : WEB_PROBE_INTERVAL_MS;
+    }
+
+    private long getWebBootstrapVerifyIntervalMs() {
+        return ultraStableWebViewMode ? WEB_BOOTSTRAP_VERIFY_INTERVAL_ULTRA_MS : WEB_BOOTSTRAP_VERIFY_INTERVAL_MS;
+    }
+
+    private long getFullscreenReapplyDebounceMs() {
+        return ultraStableWebViewMode ? FULLSCREEN_REAPPLY_DEBOUNCE_ULTRA_MS : FULLSCREEN_REAPPLY_DEBOUNCE_MS;
+    }
+
+    private long getWebFullscreenTriggerMinIntervalMs() {
+        return ultraStableWebViewMode ? WEB_FULLSCREEN_TRIGGER_MIN_INTERVAL_ULTRA_MS : WEB_FULLSCREEN_TRIGGER_MIN_INTERVAL_MS;
+    }
+
+    private long getPlayPauseSyncDelayMs() {
+        return ultraStableWebViewMode ? WEB_PLAYPAUSE_SYNC_DELAY_ULTRA_MS : WEB_PLAYPAUSE_SYNC_DELAY_MS;
+    }
+
+    private long getProgressAutosaveIntervalMs() {
+        return ultraStableWebViewMode ? WEB_PROGRESS_AUTOSAVE_INTERVAL_ULTRA_MS : WEB_PROGRESS_AUTOSAVE_INTERVAL_MS;
+    }
+
     private void startWebViewProgressMonitor() {
         if (webViewPlayer == null || webViewPlayer.getVisibility() != View.VISIBLE) return;
         webViewProgressHandler.removeCallbacksAndMessages(null);
         final Runnable[] progressChecker = {null};
         progressChecker[0] = () -> {
             if (webViewPlayer == null || webViewPlayer.getVisibility() != View.VISIBLE || !isPlaying || isSeeking) {
-                webViewProgressHandler.postDelayed(progressChecker[0], 1000);
+                webViewProgressHandler.postDelayed(progressChecker[0], getWebProgressIdleIntervalMs());
+                return;
+            }
+            if (!tryAcquireWebJsSlot()) {
+                webViewProgressHandler.postDelayed(progressChecker[0], getWebProgressActiveIntervalMs());
                 return;
             }
             try {
-                if (webViewPlayer.getHandler() == null) { webViewProgressHandler.removeCallbacksAndMessages(null); return; }
+                if (webViewPlayer.getHandler() == null) {
+                    releaseWebJsSlot();
+                    webViewProgressHandler.removeCallbacksAndMessages(null);
+                    return;
+                }
                 webViewPlayer.evaluateJavascript(
                         "(function(){var v=document.querySelector('video');if(!v)return '0,0,1';var d=(v.duration&&isFinite(v.duration))?v.duration:0;return v.currentTime+','+d+','+(v.paused?1:0);})();",
                         result -> {
+                            releaseWebJsSlot();
                             if (webViewPlayer == null) return;
                             if (result != null && !result.equals("null") && !result.isEmpty()) {
                                 try {
@@ -589,14 +702,15 @@ public class EpisodeDetailActivity extends AppCompatActivity
                                     }
                                 } catch (Exception ignored) {}
                             }
-                            webViewProgressHandler.postDelayed(progressChecker[0], 1000);
+                            webViewProgressHandler.postDelayed(progressChecker[0], getWebProgressActiveIntervalMs());
                         });
             } catch (Throwable t) {
+                releaseWebJsSlot();
                 Log.w(TAG, "WebView progress monitor stopped: " + t.getMessage());
                 webViewProgressHandler.removeCallbacksAndMessages(null);
             }
         };
-        webViewProgressHandler.postDelayed(progressChecker[0], 1200);
+        webViewProgressHandler.postDelayed(progressChecker[0], 2500);
     }
 
     private boolean episodeExists(String url) {
@@ -610,8 +724,40 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private void setupExoPlayerAutoNext(androidx.media3.exoplayer.ExoPlayer player) {
         player.addListener(new androidx.media3.common.Player.Listener() {
             @Override public void onPlaybackStateChanged(int state) {
-                if (state == androidx.media3.common.Player.STATE_READY) {
+                if (state == androidx.media3.common.Player.STATE_BUFFERING) {
+                    if (exoBufferingStartedAtMs == 0L) {
+                        exoBufferingStartedAtMs = System.currentTimeMillis();
+                        Log.w(TAG, "ExoPlayer BUFFERING at " + player.getCurrentPosition() + "ms");
+                    }
+
+                    // Count only buffering events after playback has started.
+                    if (pageLoadedSuccessfully) {
+                        long now = System.currentTimeMillis();
+                        if ((now - exoLastBufferingAtMs) > EXO_BUFFERING_BURST_WINDOW_MS) exoRecentBufferingCount = 1;
+                        else exoRecentBufferingCount++;
+                        exoLastBufferingAtMs = now;
+
+                        if (exoStabilityLevel == 0 && exoRecentBufferingCount >= EXO_REBUFFER_THRESHOLD) {
+                            applyExoStabilityFallback();
+                        } else if (exoStabilityLevel == 1 && exoRecentBufferingCount >= (EXO_REBUFFER_THRESHOLD + 2)) {
+                            applyExoStabilityFallback();
+                        }
+                    }
+                } else if (state == androidx.media3.common.Player.STATE_READY) {
+                    if (exoBufferingStartedAtMs > 0L) {
+                        long bufferingMs = System.currentTimeMillis() - exoBufferingStartedAtMs;
+                        Log.w(TAG, "ExoPlayer READY after buffering " + bufferingMs + "ms");
+                        exoBufferingStartedAtMs = 0L;
+                    }
+
+                    if (!pageLoadedSuccessfully) {
+                        pageLoadedSuccessfully = true;
+                        cancelTimeout();
+                        runOnUiThread(() -> onServerLoadSuccess());
+                    }
+
                     runOnUiThread(() -> { updateTimeDisplay(); startTimeUpdater(); startExoPlayerEndChecker(); });
+                    startExoStallMonitor();
                     mainHandler.postDelayed(() -> {
                         if (exoPlayer != null && exoPlayer.isPlaying()) {
                             androidx.media3.common.VideoSize vs = exoPlayer.getVideoSize();
@@ -620,17 +766,138 @@ public class EpisodeDetailActivity extends AppCompatActivity
                     }, 4000);
                 }
                 if (state == androidx.media3.common.Player.STATE_ENDED && !autoNextTriggered) {
+                    stopExoStallMonitor();
                     autoNextTriggered = true; hideNextEpisodeOverlay(); checkAndNavigateNext(true);
                 }
             }
             @Override public void onPlayerError(androidx.media3.common.PlaybackException error) {
+                stopExoStallMonitor();
                 Log.e(TAG, "ExoPlayer error: " + error.getMessage());
                 runOnUiThread(() -> { if (!isLatinoYTSource()) onServerLoadFailed(); else fallbackToWebView(); });
             }
             @Override public void onIsPlayingChanged(boolean isPlayingNow) {
+                isPlaying = isPlayingNow;
+                if (isPlayingNow) startExoStallMonitor();
+                else stopExoStallMonitor();
+                if (isPlayingNow) cancelTimeout();
                 runOnUiThread(() -> { setPlayPauseIcon(isPlayingNow); updateTimeDisplay(); });
             }
         });
+    }
+
+    private void stopExoStallMonitor() {
+        if (exoStallRunnable != null) {
+            exoStallHandler.removeCallbacks(exoStallRunnable);
+        }
+        exoStallRunnable = null;
+        exoLastObservedPositionMs = -1L;
+        exoLastObservedRealtimeMs = 0L;
+    }
+
+    private void startExoStallMonitor() {
+        if (exoPlayer == null) return;
+        stopExoStallMonitor();
+        exoLastObservedPositionMs = exoPlayer.getCurrentPosition();
+        exoLastObservedRealtimeMs = System.currentTimeMillis();
+
+        exoStallRunnable = new Runnable() {
+            @Override
+            public void run() {
+                if (exoPlayer == null) return;
+
+                long now = System.currentTimeMillis();
+                if (exoLastRecoveryAtMs > 0L && (now - exoLastRecoveryAtMs) > EXO_STALL_RESET_WINDOW_MS) {
+                    exoStallRecoveryAttempts = 0;
+                }
+
+                long currentPosition = exoPlayer.getCurrentPosition();
+                long duration = exoPlayer.getDuration();
+                if (duration > 0 && duration != Long.MIN_VALUE && (duration - currentPosition) <= 2500) {
+                    exoLastObservedPositionMs = currentPosition;
+                    exoLastObservedRealtimeMs = now;
+                    exoStallHandler.postDelayed(this, EXO_STALL_CHECK_INTERVAL_MS);
+                    return;
+                }
+
+                boolean ready = exoPlayer.getPlaybackState() == androidx.media3.common.Player.STATE_READY;
+                boolean playing = exoPlayer.isPlaying();
+
+                if (ready && playing && !isSeeking && pageLoadedSuccessfully) {
+                    long elapsed = now - exoLastObservedRealtimeMs;
+                    long advanced = currentPosition - exoLastObservedPositionMs;
+                    if (elapsed >= EXO_STALL_MIN_ELAPSED_MS && advanced < EXO_STALL_MIN_POSITION_ADVANCE_MS) {
+                        recoverFromExoPlaybackStall();
+                        exoLastObservedPositionMs = exoPlayer != null ? exoPlayer.getCurrentPosition() : currentPosition;
+                        exoLastObservedRealtimeMs = now;
+                    } else if (advanced >= EXO_STALL_MIN_POSITION_ADVANCE_MS) {
+                        exoLastObservedPositionMs = currentPosition;
+                        exoLastObservedRealtimeMs = now;
+                    }
+                } else {
+                    exoLastObservedPositionMs = currentPosition;
+                    exoLastObservedRealtimeMs = now;
+                }
+
+                exoStallHandler.postDelayed(this, EXO_STALL_CHECK_INTERVAL_MS);
+            }
+        };
+
+        exoStallHandler.postDelayed(exoStallRunnable, EXO_STALL_CHECK_INTERVAL_MS);
+    }
+
+    private void recoverFromExoPlaybackStall() {
+        if (exoPlayer == null) return;
+        exoStallRecoveryAttempts++;
+        exoLastRecoveryAtMs = System.currentTimeMillis();
+        Log.w(TAG, "ExoPlayer stall detectado. Intento=" + exoStallRecoveryAttempts + " pos=" + exoPlayer.getCurrentPosition() + "ms");
+
+        if (exoStabilityLevel < 2) {
+            applyExoStabilityFallback();
+        }
+
+        try {
+            long currentPosition = exoPlayer.getCurrentPosition();
+            long duration = exoPlayer.getDuration();
+            if (duration > 0 && duration != Long.MIN_VALUE && currentPosition < duration - 80) {
+                exoPlayer.seekTo(currentPosition + 80);
+            } else {
+                exoPlayer.seekTo(currentPosition);
+            }
+            exoPlayer.play();
+        } catch (Exception e) {
+            Log.w(TAG, "Stall recovery failed: " + e.getMessage());
+        }
+    }
+
+    private void applyExoStabilityFallback() {
+        if (exoTrackSelector == null) return;
+        try {
+            if (exoStabilityLevel <= 0) {
+                exoTrackSelector.setParameters(exoTrackSelector.buildUponParameters()
+                        .setForceHighestSupportedBitrate(false)
+                        .setForceLowestBitrate(false)
+                        .setMinVideoBitrate(EXO_STABILITY_MIN_BITRATE_BPS)
+                        .setMaxVideoBitrate(EXO_STABILITY_MAX_BITRATE_BPS));
+                exoLowBitrateFallbackApplied = true;
+                exoStabilityLevel = 1;
+                Log.w(TAG, "ExoPlayer stability fallback L1 enabled. MaxBitrate=" + EXO_STABILITY_MAX_BITRATE_BPS + "bps");
+                runOnUiThread(() -> Toast.makeText(this, "Ajustando calidad para evitar trabas", Toast.LENGTH_SHORT).show());
+                return;
+            }
+
+            if (exoStabilityLevel == 1) {
+                exoTrackSelector.setParameters(exoTrackSelector.buildUponParameters()
+                        .setForceHighestSupportedBitrate(false)
+                        .setForceLowestBitrate(true)
+                        .setMinVideoBitrate(0)
+                        .setMaxVideoBitrate(EXO_STABILITY_STAGE2_MAX_BITRATE_BPS));
+                exoStabilityLevel = 2;
+                Log.w(TAG, "ExoPlayer stability fallback L2 enabled. MaxBitrate=" + EXO_STABILITY_STAGE2_MAX_BITRATE_BPS + "bps");
+                runOnUiThread(() -> Toast.makeText(this, "Modo ultra estable activado", Toast.LENGTH_SHORT).show());
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "ExoPlayer stability fallback failed: " + e.getMessage());
+        }
     }
 
     private void setPlayPauseIcon(boolean isPlayingNow) {
@@ -650,7 +917,14 @@ public class EpisodeDetailActivity extends AppCompatActivity
         if (currentServerIndex >= 0 && currentServerIndex < serverList.size()) {
             String embedUrl = serverList.get(currentServerIndex).getEmbedUrl();
             Toast.makeText(this, "Cambiando modo de reproducción...", Toast.LENGTH_SHORT).show();
-            if (exoPlayer != null) { exoPlayer.stop(); exoPlayer.release(); exoPlayer = null; }
+            stopExoStallMonitor();
+            if (exoPlayer != null) {
+                if (exoPlayerView != null) exoPlayerView.setPlayer(null);
+                exoPlayer.stop();
+                exoPlayer.release();
+                exoPlayer = null;
+            }
+            exoTrackSelector = null;
             playWithWebView(embedUrl);
         }
     }
@@ -1256,7 +1530,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
         if (view == null) return;
         String js = "(function(){try{window.open=function(){return null;};window.confirm=function(){return true;};window.alert=function(){};window.prompt=function(){return '';};document.addEventListener('click',function(e){var t=e.target;if(!t) return;var a=t.closest?t.closest('a'):null;if(a){var h=(a.getAttribute('href')||'').toLowerCase();if(h.includes('casino')||h.includes('bet')||h.includes('click')||h.includes('track')||h.includes('popads')){e.preventDefault();e.stopPropagation();return;}}},true);setTimeout(function(){try{document.querySelectorAll('video').forEach(function(v){v.removeAttribute('controls');try{var p=v.play();if(p&&p.catch){p.catch(function(){});}}catch(e){}});}catch(e){}},800);setTimeout(function(){try{document.querySelectorAll('video').forEach(function(v){try{var p=v.play();if(p&&p.catch){p.catch(function(){});}}catch(e){}});}catch(e){}},2000);}catch(e){}})();";
         view.evaluateJavascript(js, null);
-        view.postDelayed(() -> { if (webViewPlayer != null && webViewPlayer == view) view.evaluateJavascript(js, null); }, 1500);
     }
 
     private void injectAggressiveAdBlock(WebView view, String pageUrl) {
@@ -1272,8 +1545,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
         String js = "(function(){try{var bad=" + badKeywords + ";function isBad(u){if(!u)return false;u=(u+'').toLowerCase();for(var i=0;i<bad.length;i++){if(u.indexOf(bad[i])>=0)return true;}return false;}window.open=function(){return null;};try{Object.defineProperty(window,'open',{value:function(){return null;},writable:false});}catch(e){}document.querySelectorAll('a[target=\\\"_blank\\\"]').forEach(function(a){a.removeAttribute('target');});function stopEvt(e){var t=e.target;var a=t&&t.closest?t.closest('a,button,[onclick],[data-href],[data-url]'):null;var href='';var oc='';if(a){href=(a.getAttribute('href')||a.getAttribute('data-href')||a.getAttribute('data-url')||'');oc=(a.getAttribute('onclick')||'');}var cls=((a&&a.className)||'')+'';if(isBad(href)||isBad(oc)||isBad(cls)){e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();return false;}}document.addEventListener('click',stopEvt,true);document.addEventListener('touchstart',stopEvt,true);document.addEventListener('mousedown',stopEvt,true);var sel='iframe[src*=\\\"ad\\\"],iframe[src*=\\\"doubleclick\\\"],iframe[src*=\\\"googlesyndication\\\"],[class*=\\\"popup\\\"],[class*=\\\"overlay\\\"],[class*=\\\"banner\\\"],[class*=\\\"ads\\\"],[id*=\\\"popup\\\"],[id*=\\\"overlay\\\"],[id*=\\\"banner\\\"],[id*=\\\"ad\\\"]';function kill(){try{document.querySelectorAll(sel).forEach(function(el){if(el&&(!el.querySelector||(!el.querySelector('video')&&!el.querySelector('iframe[src*=\\\"f75s\\\"]')))){el.remove();}});}catch(e){}try{document.querySelectorAll('a').forEach(function(a){var h=(a.getAttribute('href')||'');if(isBad(h)){a.removeAttribute('href');a.style.pointerEvents='none';}});}catch(e){}}kill();if(!window.__adblkIv){var __adblkCnt=0;window.__adblkIv=setInterval(function(){kill();__adblkCnt++;if(__adblkCnt>=18){clearInterval(window.__adblkIv);window.__adblkIv=null;}},1200);}if(!window.__adblkObs){window.__adblkObs=new MutationObserver(function(){kill();});window.__adblkObs.observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style','id','onclick','href']});}}catch(e){}})();";
 
         view.evaluateJavascript(js, null);
-        // Reduced frequency to prevent lag, only runs once more
-        view.postDelayed(() -> { if (webViewPlayer != null && webViewPlayer == view) view.evaluateJavascript(js, null); }, 2000);
     }
 
     private void injectJavaScriptToKillMessages(WebView view) {
@@ -1281,12 +1552,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
         String escapedCss = css.replace("\\", "\\\\").replace("'", "\\'").replace("\"", "\\\"");
 
-        String js = "(function(){try{window.confirm=function(){return true;};window.alert=function(){};window.prompt=function(){return '';};window.open=function(){return null;};var s=document.getElementById('kcs_v2');if(!s){s=document.createElement('style');s.id='kcs_v2';s.textContent='" + escapedCss + "';document.head.appendChild(s);}function k(){document.querySelectorAll('video').forEach(function(v){v.removeAttribute('controls');v.controls=false;v.style.cssText=v.style.cssText;});document.querySelectorAll('body>*').forEach(function(el){if(['SCRIPT','STYLE','VIDEO','IFRAME'].indexOf(el.tagName)>=0)return;if(el.querySelector('video')||el.querySelector('iframe'))return;var c=window.getComputedStyle(el),b=c.backgroundColor||'';if((c.position==='fixed'||c.position==='absolute')&&parseInt(c.zIndex||0)>10&&(b==='rgb(0, 0, 0)'||b.startsWith('rgba(0, 0, 0')||b.startsWith('rgba(0,0,0'))){el.style.display='none!important';el.style.visibility='hidden';}});document.querySelectorAll('*').forEach(function(el){if(el.tagName==='VIDEO'||el.tagName==='IFRAME')return;if(el.querySelector('video')||el.querySelector('iframe'))return;var c=window.getComputedStyle(el);if((c.position==='fixed'||c.position==='absolute')&&parseInt(c.zIndex||0)>999){el.style.display='none';el.style.visibility='hidden';}});document.querySelectorAll('[class*=overlay],[class*=control],[class*=Control],[class*=toolbar],[class*=Toolbar]').forEach(function(el){if(el.tagName==='VIDEO'||el.tagName==='IFRAME')return;if(el.querySelector('video')||el.querySelector('iframe'))return;var c=window.getComputedStyle(el);if(c.position==='fixed'||c.position==='absolute'){el.style.display='none';el.style.visibility='hidden';}});document.querySelectorAll('video,iframe').forEach(function(v){var p=v.parentElement;while(p&&p!==document.body&&p!==document.documentElement){var cs=window.getComputedStyle(p);if(cs.display==='none'||cs.visibility==='hidden'||cs.opacity==='0'||parseInt(cs.height)===0){p.style.setProperty('display','block','important');p.style.setProperty('visibility','visible','important');p.style.setProperty('opacity','1','important');p.style.setProperty('height','auto','important');p.style.setProperty('max-height','none','important');p.style.setProperty('overflow','visible','important');p.style.setProperty('transform','none','important');}p=p.parentElement;}});if(!document.getElementById('kcs_v2')){var s2=document.createElement('style');s2.id='kcs_v2';s2.textContent='" + escapedCss + "';document.head.appendChild(s2);}}k();if(!window._obsKcs){window._obsKcs=new MutationObserver(function(muts){muts.forEach(function(m){if(m.addedNodes.length>0)k();if(m.type==='attributes'&&m.attributeName==='controls'){if(m.target.tagName==='VIDEO'){m.target.removeAttribute('controls');m.target.controls=false;}}});});window._obsKcs.observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['controls','class','style','hidden']});}if(!window._ivKcs){var cnt=0;window._ivKcs=setInterval(function(){k();cnt++;if(cnt>=16){clearInterval(window._ivKcs);window._ivKcs=null;}},900);}}catch(e){console.log('kcs err:',e);}})();";
+        String js = "(function(){try{window.confirm=function(){return true;};window.alert=function(){};window.prompt=function(){return '';};window.open=function(){return null;};var s=document.getElementById('kcs_v2');if(!s){s=document.createElement('style');s.id='kcs_v2';s.textContent='" + escapedCss + "';document.head.appendChild(s);}function k(){document.querySelectorAll('video').forEach(function(v){v.removeAttribute('controls');v.controls=false;v.style.cssText=v.style.cssText;});document.querySelectorAll('body>*').forEach(function(el){if(['SCRIPT','STYLE','VIDEO','IFRAME'].indexOf(el.tagName)>=0)return;if(el.querySelector('video')||el.querySelector('iframe'))return;var c=window.getComputedStyle(el),b=c.backgroundColor||'';if((c.position==='fixed'||c.position==='absolute')&&parseInt(c.zIndex||0)>10&&(b==='rgb(0, 0, 0)'||b.startsWith('rgba(0, 0, 0')||b.startsWith('rgba(0,0,0'))){el.style.display='none!important';el.style.visibility='hidden';}});document.querySelectorAll('*').forEach(function(el){if(el.tagName==='VIDEO'||el.tagName==='IFRAME')return;if(el.querySelector('video')||el.querySelector('iframe'))return;var c=window.getComputedStyle(el);if((c.position==='fixed'||c.position==='absolute')&&parseInt(c.zIndex||0)>999){el.style.display='none';el.style.visibility='hidden';}});document.querySelectorAll('[class*=overlay],[class*=control],[class*=Control],[class*=toolbar],[class*=Toolbar]').forEach(function(el){if(el.tagName==='VIDEO'||el.tagName==='IFRAME')return;if(el.querySelector('video')||el.querySelector('iframe'))return;var c=window.getComputedStyle(el);if(c.position==='fixed'||c.position==='absolute'){el.style.display='none';el.style.visibility='hidden';}});document.querySelectorAll('video,iframe').forEach(function(v){var p=v.parentElement;while(p&&p!==document.body&&p!==document.documentElement){var cs=window.getComputedStyle(p);if(cs.display==='none'||cs.visibility==='hidden'||cs.opacity==='0'||parseInt(cs.height)===0){p.style.setProperty('display','block','important');p.style.setProperty('visibility','visible','important');p.style.setProperty('opacity','1','important');p.style.setProperty('height','auto','important');p.style.setProperty('max-height','none','important');p.style.setProperty('overflow','visible','important');p.style.setProperty('transform','none','important');}p=p.parentElement;}});if(!document.getElementById('kcs_v2')){var s2=document.createElement('style');s2.id='kcs_v2';s2.textContent='" + escapedCss + "';document.head.appendChild(s2);}}k();if(!window._obsKcs){window._obsKcs=new MutationObserver(function(muts){muts.forEach(function(m){if(m.addedNodes.length>0)k();if(m.type==='attributes'&&m.attributeName==='controls'){if(m.target.tagName==='VIDEO'){m.target.removeAttribute('controls');m.target.controls=false;}}});});window._obsKcs.observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['controls','class','style','hidden']});}if(!window._ivKcs){var cnt=0;window._ivKcs=setInterval(function(){k();cnt++;if(cnt>=8){clearInterval(window._ivKcs);window._ivKcs=null;}},2500);}}catch(e){console.log('kcs err:',e);}})();";
 
         view.evaluateJavascript(js, null);
-        // Reduced frequency of JS evaluation to avoid stuttering (only 2 times instead of 4)
-        view.postDelayed(() -> { if (webViewPlayer != null) view.evaluateJavascript(js, null); }, 800);
-        view.postDelayed(() -> { if (webViewPlayer != null) view.evaluateJavascript(js, null); }, 2200);
     }
 
     private void ensureWebPlaybackStarts(WebView view) {
@@ -1302,9 +1570,15 @@ public class EpisodeDetailActivity extends AppCompatActivity
             final boolean isMoonServer = activeName.contains("moon") || activeName.contains("descargar") || activeUrl.contains("filemoon") || activeUrl.contains("moonplayer");
             final boolean isJKNative = isJKAnimeNativePlayer() || (activeUrl.contains("jkdesu") || activeUrl.contains("jkdesa") || activeUrl.contains("jkplayers") || activeUrl.contains("playmudos"));
 
+            if (!tryAcquireWebJsSlot()) {
+                if (attempts[0] < maxAttempts) mainHandler.postDelayed(verifier[0], getWebBootstrapVerifyIntervalMs());
+                return;
+            }
+
             view.evaluateJavascript(
                     "(function(){var v=document.querySelector('video');if(!v){var ifr=document.querySelector('iframe[src*=\"f75s\"],iframe[src*=\"filemoon\"],iframe[src*=\"jw\"],iframe');if(ifr) return 'iframe-ready';return 'no-video';}if(v.error) return 'error';try{v.autoplay=true;v.playsInline=true;v.setAttribute('playsinline','');var p=v.play();if(p&&p.catch){p.catch(function(){});} }catch(e){}if(v.readyState>=2){return (v.paused?'ready-paused':'playing');}if(v.currentSrc||v.src){return 'loading';}return 'no-src';})();",
                     result -> {
+                        releaseWebJsSlot();
                         if (webViewPlayer == null || webViewPlayer != view || currentServerIndex < 0 || isPlaying) return;
                         String state = (result == null ? "" : result.replace("\"", "")).toLowerCase();
                         boolean playable;
@@ -1315,7 +1589,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
                         if (playable) { cancelTimeout(); onServerLoadSuccess(); startWebViewProgressMonitor(); startWebViewEndDetector(); return; }
                         if (isMoonServer && (state.equals("ready-paused") || state.equals("iframe-ready") || state.equals("loading"))) forceWebAutoplayLoop(view);
                         if (isJKNative && attempts[0] <= 4) forceJKAnimeAutoplay(view);
-                        if (attempts[0] < maxAttempts) mainHandler.postDelayed(verifier[0], 1000);
+                        if (attempts[0] < maxAttempts) mainHandler.postDelayed(verifier[0], getWebBootstrapVerifyIntervalMs());
                     });
         };
         mainHandler.postDelayed(verifier[0], 600);
@@ -1323,7 +1597,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private void forceJKAnimeAutoplay(WebView view) {
         if (view == null) return;
-        String js = "(function(){try{if(typeof jwplayer!=='undefined'){try{var p=jwplayer();if(p&&typeof p.play==='function'){p.play(true);return 'jwplayer-play';}}catch(e){}try{var instances=jwplayer.getInstances?jwplayer.getInstances():[];if(instances&&instances.length>0){instances[0].play(true);return 'jwplayer-instance-play';}}catch(e){}}if(typeof videojs!=='undefined'){try{var players=Object.keys(videojs.players||{});if(players.length>0){videojs.players[players[0]].play();return 'videojs-play';}}catch(e){}}var v=document.querySelector('video');if(v){try{v.muted=false;v.volume=1.0;}catch(e){}try{var p2=v.play();if(p2&&p2.catch){p2.catch(function(){});}return 'video-play';}catch(e){}}return 'no-player';}catch(e){return 'error';}})();";
+        String js = "(function(){try{if(typeof jwplayer!=='undefined'){try{var p=jwplayer();if(p&&typeof p.play==='function'){p.play(true);return 'jwplayer-play';}}catch(e){}try{var instances=jwplayer.getInstances?jwplayer.getInstances():[];if(instances&&instances.length>0){instances[0].play(true);return 'jwplayer-instance-play';}}catch(e){}}if(typeof videojs!=='undefined'){try{var players=Object.keys(videojs.players||{});if(players.length>0){videojs.players[players[0]].play();return 'videojs-play';}}catch(e){}}var v=document.querySelector('video');if(v){try{v.muted=false;}catch(e){}try{var p2=v.play();if(p2&&p2.catch){p2.catch(function(){});}return 'video-play';}catch(e){}}return 'no-player';}catch(e){return 'error';}})();";
         view.evaluateJavascript(js, result -> Log.d(TAG, "forceJKAnimeAutoplay: " + result));
     }
 
@@ -1355,33 +1629,43 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public void run() {
                 if (webViewPlayer == null || webViewPlayer.getVisibility() != View.VISIBLE || isPlaying) return;
                 if (webViewPlayer.getHandler() == null) return;
+                if (!tryAcquireWebJsSlot()) {
+                    webPlaybackProbeHandler.postDelayed(webPlaybackProbeRunnable, getWebProbeIntervalMs());
+                    return;
+                }
 
-                webViewPlayer.evaluateJavascript(
-                        "(function(){var v=document.querySelector('video');if(v){var playing=(!v.paused&&!v.ended&&v.readyState>=2);return 'video,'+v.currentTime+','+v.readyState+','+(playing?1:0);}var ifr=document.querySelector('iframe[src*=\\\"f75s\\\"],iframe[src*=\\\"filemoon\\\"],iframe');if(ifr) return 'iframe,0,0,0';return 'none,0,0,0';})();",
-                        result -> {
-                            if (webViewPlayer == null || isPlaying) return;
-                            String clean = result == null ? "" : result.replace("\"", "");
-                            String[] p = clean.split(",");
-                            String kind = p.length > 0 ? p[0] : "none";
-                            float current = 0f; int ready = 0; boolean playing = false;
-                            try { if (p.length > 1) current = Float.parseFloat(p[1]); if (p.length > 2) ready = Integer.parseInt(p[2]); if (p.length > 3) playing = "1".equals(p[3]); } catch (Exception ignored) {}
+                try {
+                    webViewPlayer.evaluateJavascript(
+                            "(function(){var v=document.querySelector('video');if(v){var playing=(!v.paused&&!v.ended&&v.readyState>=2);return 'video,'+v.currentTime+','+v.readyState+','+(playing?1:0);}var ifr=document.querySelector('iframe[src*=\\\"f75s\\\"],iframe[src*=\\\"filemoon\\\"],iframe');if(ifr) return 'iframe,0,0,0';return 'none,0,0,0';})();",
+                            result -> {
+                                releaseWebJsSlot();
+                                if (webViewPlayer == null || isPlaying) return;
+                                String clean = result == null ? "" : result.replace("\"", "");
+                                String[] p = clean.split(",");
+                                String kind = p.length > 0 ? p[0] : "none";
+                                float current = 0f; int ready = 0; boolean playing = false;
+                                try { if (p.length > 1) current = Float.parseFloat(p[1]); if (p.length > 2) ready = Integer.parseInt(p[2]); if (p.length > 3) playing = "1".equals(p[3]); } catch (Exception ignored) {}
 
-                            if (current > lastKnownWebCurrentTimeSec + 0.1f) { lastKnownWebCurrentTimeSec = current; lastWebPlaybackProgressAt = System.currentTimeMillis(); }
+                                if (current > lastKnownWebCurrentTimeSec + 0.1f) { lastKnownWebCurrentTimeSec = current; lastWebPlaybackProgressAt = System.currentTimeMillis(); }
 
-                            if (playing || current > 0.5f) { cancelTimeout(); onServerLoadSuccess(); startWebViewProgressMonitor(); startWebViewEndDetector(); return; }
+                                if (playing || current > 0.5f) { cancelTimeout(); onServerLoadSuccess(); startWebViewProgressMonitor(); startWebViewEndDetector(); return; }
 
-                            if (isCurrentServerMoonLike()) {
-                                long now = System.currentTimeMillis();
-                                if (now - currentServerStartedAtMs > 18000 && lastWebPlaybackProgressAt == 0L) { onServerLoadFailed(); return; }
-                                if (lastWebPlaybackProgressAt > 0L && (now - lastWebPlaybackProgressAt) > 12000) { onServerLoadFailed(); return; }
-                            }
-                            if ("video".equals(kind) && ready >= 2) forceWebAutoplayLoop(webViewPlayer);
-                            if ("iframe".equals(kind)) forceWebAutoplayLoop(webViewPlayer);
-                            webPlaybackProbeHandler.postDelayed(webPlaybackProbeRunnable, 1200);
-                        });
+                                if (isCurrentServerMoonLike()) {
+                                    long now = System.currentTimeMillis();
+                                    if (now - currentServerStartedAtMs > 18000 && lastWebPlaybackProgressAt == 0L) { onServerLoadFailed(); return; }
+                                    if (lastWebPlaybackProgressAt > 0L && (now - lastWebPlaybackProgressAt) > 12000) { onServerLoadFailed(); return; }
+                                }
+                                if ("video".equals(kind) && ready >= 2) forceWebAutoplayLoop(webViewPlayer);
+                                if ("iframe".equals(kind)) forceWebAutoplayLoop(webViewPlayer);
+                                webPlaybackProbeHandler.postDelayed(webPlaybackProbeRunnable, getWebProbeIntervalMs());
+                            });
+                } catch (Throwable t) {
+                    releaseWebJsSlot();
+                    webPlaybackProbeHandler.postDelayed(webPlaybackProbeRunnable, getWebProbeIntervalMs());
+                }
             }
         };
-        webPlaybackProbeHandler.postDelayed(webPlaybackProbeRunnable, 1200);
+        webPlaybackProbeHandler.postDelayed(webPlaybackProbeRunnable, getWebProbeIntervalMs());
     }
 
     private boolean isDomainAllowed(String host) {
@@ -1746,8 +2030,15 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void playWithWebView(String embedUrl) {
+        stopExoStallMonitor();
         if (exoPlayerView != null) exoPlayerView.setVisibility(View.GONE);
-        if (exoPlayer != null) { try { exoPlayer.stop(); } catch (Exception ignored) {} exoPlayer.release(); exoPlayer = null; }
+        if (exoPlayer != null) {
+            try { exoPlayer.stop(); } catch (Exception ignored) {}
+            if (exoPlayerView != null) exoPlayerView.setPlayer(null);
+            exoPlayer.release();
+            exoPlayer = null;
+        }
+        exoTrackSelector = null;
         stopTimeUpdater();
         if (webViewPlayer == null) return;
         try { webViewPlayer.onResume(); webViewPlayer.resumeTimers(); } catch (Exception ignored) {}
@@ -1823,7 +2114,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private void forceWebAudioUnmuteOnce() {
         if (webViewPlayer == null || webViewPlayer.getVisibility() != View.VISIBLE) return;
         // Optimized audio sync with better timing and audio level control
-        String js = "(function(){try{var vs=document.querySelectorAll('video,audio');vs.forEach(function(v){try{v.muted=false;v.defaultMuted=false;v.volume=1.0;v.removeAttribute('muted');if(v.tagName==='AUDIO'){v.style.display='none';}}catch(e){}});setTimeout(function(){vs.forEach(function(v){try{var p=v.play();if(p&&p.catch){p.catch(function(){});}}catch(e){}})},500);}catch(e){}})();";
+        String js = "(function(){try{var vs=document.querySelectorAll('video,audio');vs.forEach(function(v){try{v.muted=false;v.defaultMuted=false;v.removeAttribute('muted');if(v.tagName==='AUDIO'){v.style.display='none';}}catch(e){}});setTimeout(function(){vs.forEach(function(v){try{var p=v.play();if(p&&p.catch){p.catch(function(){});}}catch(e){}})},500);}catch(e){}})();";
         webViewPlayer.evaluateJavascript(js, null);
     }
 
@@ -1857,29 +2148,95 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void playWithExoPlayer(String videoUrl) {
+        cancelTimeout();
+        isPlaying = false;
+        pageLoadedSuccessfully = false;
+        exoBufferingStartedAtMs = 0L;
+        exoLastBufferingAtMs = 0L;
+        exoRecentBufferingCount = 0;
+        exoLowBitrateFallbackApplied = false;
+        exoStabilityLevel = 0;
+        exoTrackSelector = null;
+        exoStallRecoveryAttempts = 0;
+        exoLastRecoveryAtMs = 0L;
+        stopExoStallMonitor();
+        webViewProgressHandler.removeCallbacksAndMessages(null);
+        webViewEndHandler.removeCallbacksAndMessages(null);
+        webPlaybackProbeHandler.removeCallbacksAndMessages(null);
         if (webViewPlayer != null) { webViewPlayer.setVisibility(View.GONE); try { webViewPlayer.onPause(); webViewPlayer.pauseTimers(); } catch (Exception ignored) {} }
-        if (exoPlayer != null) exoPlayer.release();
+        if (exoPlayer != null) {
+            if (exoPlayerView != null) exoPlayerView.setPlayer(null);
+            exoPlayer.release();
+        }
 
         // Request audio focus to prevent interruptions from other apps
         if (audioOptimizer != null) {
             audioOptimizer.requestAudioFocus();
         }
 
+        // ======== CALIDAD DE VIDEO: Aplicar preferencia de usuario ========
+        // Obtener la calidad seleccionada por el usuario
+        VideoQualityManager qualityManager = new VideoQualityManager(this);
+        VideoQualityManager.Quality selectedQuality = qualityManager.getSelectedQuality();
+        VideoQualityManager.Quality finalQuality = qualityManager.getFinalQuality();
+        Log.d(TAG, "VIDEO QUALITY: User selected: " + selectedQuality + " | Will use: " + finalQuality);
+        
+        // Configurar máximo bitrate según calidad seleccionada
+        int maxBitrateKbps;
+        int maxWidth;
+        int maxHeight;
+        if (selectedQuality == VideoQualityManager.Quality.QUALITY_AUTO) {
+            // AUTO must remain conservative to avoid recurring stalls on unstable mobile links.
+            maxBitrateKbps = EXO_AUTO_MAX_BITRATE_KBPS;
+            maxWidth = 1280;
+            maxHeight = 720;
+            Log.d(TAG, "QUALITY LIMIT: Auto estable (max " + EXO_AUTO_MAX_BITRATE_KBPS + " kbps, <=720p)");
+        } else {
+            switch (finalQuality) {
+                case QUALITY_420P:
+                    maxBitrateKbps = 1200;
+                    maxWidth = 854;
+                    maxHeight = 480;
+                    Log.d(TAG, "QUALITY LIMIT: 420p (max 1200 kbps)");
+                    break;
+                case QUALITY_720P:
+                    maxBitrateKbps = 2200;
+                    maxWidth = 1280;
+                    maxHeight = 720;
+                    Log.d(TAG, "QUALITY LIMIT: 720p (max 2200 kbps)");
+                    break;
+                case QUALITY_1080P:
+                    maxBitrateKbps = 3500;
+                    maxWidth = 1920;
+                    maxHeight = 1080;
+                    Log.d(TAG, "QUALITY LIMIT: 1080p (max 3500 kbps)");
+                    break;
+                default:
+                    maxBitrateKbps = EXO_AUTO_MAX_BITRATE_KBPS;
+                    maxWidth = 1280;
+                    maxHeight = 720;
+                    Log.d(TAG, "QUALITY LIMIT: fallback auto estable (max " + EXO_AUTO_MAX_BITRATE_KBPS + " kbps)");
+                    break;
+            }
+        }
+
         // Use optimized buffer settings from BufferOptimizer for better fluidity
         androidx.media3.exoplayer.LoadControl loadControl = BufferOptimizer.createOptimalLoadControl();
         // Optimized track selection for better audio/video sync
-        androidx.media3.exoplayer.trackselection.DefaultTrackSelector trackSelector = new androidx.media3.exoplayer.trackselection.DefaultTrackSelector(this);
-        trackSelector.setParameters(trackSelector.buildUponParameters()
+        exoTrackSelector = new androidx.media3.exoplayer.trackselection.DefaultTrackSelector(this);
+        exoTrackSelector.setParameters(exoTrackSelector.buildUponParameters()
                 .setPreferredAudioLanguage("spa")
                 .setPreferredAudioLanguage("es")
                 .setPreferredAudioMimeTypes("audio/aac", "audio/mp4")
                 .setForceHighestSupportedBitrate(false)  // Adaptive bitrate for stability
-                .setMinVideoBitrate(500000)  // 500kbps minimum
-                .setMaxVideoBitrate(Integer.MAX_VALUE));
+                .setForceLowestBitrate(false)
+                .setMinVideoBitrate(0)
+                .setMaxVideoBitrate(maxBitrateKbps * 1000)
+                .setMaxVideoSize(maxWidth, maxHeight));  // Aplicar límite según calidad seleccionada (convertir de kbps a bps)
 
         exoPlayer = new androidx.media3.exoplayer.ExoPlayer.Builder(this)
                 .setLoadControl(loadControl)
-                .setTrackSelector(trackSelector)
+            .setTrackSelector(exoTrackSelector)
                 .setSeekBackIncrementMs(10000)  // 10 sec rewind
                 .setSeekForwardIncrementMs(10000)  // 10 sec forward
                 .build();
@@ -1930,7 +2287,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         maybeAutoEnterFullscreen();
         if (isFullscreenMode) scheduleFullscreenReapply();
         syncPlayPauseIconFromCurrentPlayer();
-        mainHandler.postDelayed(this::syncPlayPauseIconFromCurrentPlayer, 350);
+        mainHandler.postDelayed(this::syncPlayPauseIconFromCurrentPlayer, getPlayPauseSyncDelayMs());
         startProgressAutoSave();
     }
 
@@ -2038,6 +2395,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private void triggerWebVideoFullscreenIfPossible() {
         if (webViewPlayer == null || webViewPlayer.getVisibility() != View.VISIBLE) return;
+        long now = System.currentTimeMillis();
+        if ((now - lastWebFullscreenTriggerAtMs) < getWebFullscreenTriggerMinIntervalMs()) return;
+        lastWebFullscreenTriggerAtMs = now;
         webViewPlayer.postDelayed(() -> {
             if (webViewPlayer == null || webViewPlayer.getVisibility() != View.VISIBLE) return;
             webViewPlayer.evaluateJavascript("(function(){try{if(location&&location.pathname&&location.pathname.indexOf('/e/')===0){if(document.documentElement&&!document.documentElement.classList.contains('video-embed-mode')){document.documentElement.classList.add('video-embed-mode');}if(document.body&&!document.body.classList.contains('video-embed-mode')){document.body.classList.add('video-embed-mode');}}var exp=document.querySelector('.iconx .expand,.expand');if(exp){try{exp.click();}catch(e){}}var byseFsBtn=document.querySelector('button[aria-label*=\"full\" i],button[title*=\"full\" i],[class*=\"fullscreen\" i]');if(byseFsBtn){try{byseFsBtn.click();}catch(e){}}var v=document.querySelector('video');if(v){try{if(v.muted){v.muted=false;v.defaultMuted=false;v.removeAttribute('muted');}var p=v.play();if(p&&p.catch){p.catch(function(){});}}catch(e){}var fs=v.requestFullscreen||v.webkitRequestFullscreen||v.mozRequestFullScreen||v.msRequestFullscreen;if(fs){try{fs.call(v);}catch(e){}}return 'video';}var ifr=document.querySelector('iframe[src*=\\\"f75s\\\"],iframe[src*=\\\"filemoon\\\"],iframe');if(ifr){var fsi=ifr.requestFullscreen||ifr.webkitRequestFullscreen||ifr.mozRequestFullScreen||ifr.msRequestFullscreen;if(fsi){try{fsi.call(ifr);}catch(e){}}return 'iframe';}var root=document.querySelector('#pembed,.player-embed,#embed_holder,.video-content,#content,body');if(root){var fsr=root.requestFullscreen||root.webkitRequestFullscreen||root.mozRequestFullScreen||root.msRequestFullscreen;if(fsr){try{fsr.call(root);}catch(e){}}return 'root';}return 'none';}catch(e){return 'err';}})();", null);
@@ -2072,13 +2432,17 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private void scheduleFullscreenReapply() {
         if (!isFullscreenMode) return;
+        long now = System.currentTimeMillis();
+        if ((now - lastFullscreenReapplyScheduledAtMs) < getFullscreenReapplyDebounceMs()) return;
+        lastFullscreenReapplyScheduledAtMs = now;
         Runnable pass = () -> {
             if (!isFullscreenMode || isFinishing() || isDestroyed()) return;
             applyFullscreenLayout(); forcePlayerSurfacesToFullscreen();
             if (exoPlayerView != null && exoPlayerView.getVisibility() == View.VISIBLE) { exoPlayerView.setResizeMode(androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT); exoPlayerView.requestLayout(); }
             if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) { applyWebViewFullscreenStyles(true); triggerWebVideoFullscreenIfPossible(); if (isCurrentServerAlphaLike()) applyAlphaFullscreenHack(); }
         };
-        mainHandler.post(pass); mainHandler.postDelayed(pass, 250); mainHandler.postDelayed(pass, 900); mainHandler.postDelayed(pass, 1500);
+        mainHandler.post(pass);
+        mainHandler.postDelayed(pass, 800);
     }
 
     private void forcePlayerSurfacesToFullscreen() {
@@ -2101,7 +2465,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
         if (webViewPlayer == null || webViewPlayer.getVisibility() != View.VISIBLE) return;
         String js = "(function(){try{var css='html,body,#root,#content,#pembed,#embed_holder,.player-embed,.video-content,.wrapper{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;margin:0!important;padding:0!important;overflow:hidden!important;background:#000!important;}#pembed iframe,#embed_holder iframe,iframe,video{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;transform:none!important;object-fit:contain!important;background:#000!important;}';var st=document.getElementById('__alpha_fs_fix');if(!st){st=document.createElement('style');st.id='__alpha_fs_fix';document.head.appendChild(st);}st.textContent=css;var v=document.querySelector('video');if(v){try{v.style.setProperty('width','100vw','important');v.style.setProperty('height','100vh','important');v.style.setProperty('max-width','100vw','important');v.style.setProperty('max-height','100vh','important');}catch(e){}}var ifr=document.querySelector('#pembed iframe,#embed_holder iframe,iframe');if(ifr){try{ifr.style.setProperty('width','100vw','important');ifr.style.setProperty('height','100vh','important');ifr.style.setProperty('max-width','100vw','important');ifr.style.setProperty('max-height','100vh','important');}catch(e){}}}catch(e){}})();";
         webViewPlayer.evaluateJavascript(js, null);
-        webViewPlayer.postDelayed(() -> { if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) webViewPlayer.evaluateJavascript(js, null); }, 600);
     }
 
     private int dpToPx(int dp) { return (int)(dp * getResources().getDisplayMetrics().density); }
@@ -2132,19 +2495,24 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void startProgressAutoSave() { 
+        final long autoSaveIntervalMs = getProgressAutosaveIntervalMs();
         progressSaveHandler.removeCallbacks(progressSaver); 
         progressSaver = new Runnable() {
             @Override
             public void run() {
+                // Solo guardar si hay reproducción real, no en pausa
                 if (isPlaying) {
                     if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
-                        saveWebViewProgress();
+                        if (!webJsEvalInFlight) saveWebViewProgress(animeItem != null ? animeItem.getDetailUrl() : null);
+                    } else if (exoPlayer != null) {
+                        long pos = exoPlayer.getCurrentPosition();
+                        if (pos > 0) saveProgressMs(pos);
                     }
-                    progressSaveHandler.postDelayed(this, 5000);
                 }
+                progressSaveHandler.postDelayed(this, autoSaveIntervalMs);
             }
         };
-        progressSaveHandler.postDelayed(progressSaver, 5000); 
+        progressSaveHandler.postDelayed(progressSaver, autoSaveIntervalMs); 
     }
 
     private String getSuccessfulServerUrlKey() { if (animeItem == null || animeItem.getDetailUrl() == null) return null; return PREF_KEY_SUCCESS_SERVER_URL_PREFIX + animeItem.getDetailUrl(); }
@@ -2255,16 +2623,23 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private void syncCloudPlaybackProgress(boolean force) {
         long now = System.currentTimeMillis();
         if (!force && (now - lastCloudProgressSyncAt) < CLOUD_PROGRESS_SYNC_MIN_INTERVAL_MS) return;
+        if (!force && isPlaying) return;
         lastCloudProgressSyncAt = now;
-        try {
-            FirebaseAuthService.getInstance(this).syncAppDataFromLocal();
-        } catch (Exception e) {
-            Log.w(TAG, "Cloud progress sync skipped: " + e.getMessage());
-        }
+        if (!cloudSyncInFlight.compareAndSet(false, true)) return;
+        cloudSyncExecutor.execute(() -> {
+            try {
+                FirebaseAuthService.getInstance(getApplicationContext()).syncAppDataFromLocal();
+            } catch (Exception e) {
+                Log.w(TAG, "Cloud progress sync skipped: " + e.getMessage());
+            } finally {
+                cloudSyncInFlight.set(false);
+            }
+        });
     }
 
     @Override protected void onPause() {
         stopTimeUpdater(); progressSaveHandler.removeCallbacks(progressSaver); super.onPause();
+        stopExoStallMonitor();
         if (exoPlayer != null) { exoPlayerPosition = exoPlayer.getCurrentPosition(); wasExoPlayerPlaying = exoPlayer.isPlaying(); exoPlayer.pause(); }
         saveCurrentProgressSnapshot(); saveWebViewProgress();
         syncCloudPlaybackProgress(true);
@@ -2276,8 +2651,13 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     @Override protected void onResume() {
         super.onResume();
-        if (exoPlayer != null) { if (exoPlayerPosition > 0) exoPlayer.seekTo(exoPlayerPosition); exoPlayer.play(); startTimeUpdater(); }
-        if (webViewPlayer != null) {
+        if (exoPlayer != null) {
+            if (exoPlayerPosition > 0) exoPlayer.seekTo(exoPlayerPosition);
+            exoPlayer.play();
+            startTimeUpdater();
+            startExoStallMonitor();
+        }
+        if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
             webViewPlayer.onResume(); webViewPlayer.resumeTimers();
             webViewPlayer.postDelayed(() -> {
                 webViewPlayer.evaluateJavascript("try{document.querySelectorAll('div').forEach(function(el){if(!el.querySelector('video')){var c=window.getComputedStyle(el);if((c.position==='fixed'||c.position==='absolute')&&(c.backgroundColor.includes('rgba(0,0,0,')||c.backgroundColor.includes('rgb(0,0,0)'))&&parseInt(c.zIndex)>100){el.remove();}}});}catch(e){}", null);
@@ -2288,6 +2668,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
                     else webViewPlayer.evaluateJavascript("try{document.querySelectorAll('video').forEach(function(v){v.play();});}catch(e){}", null);
                 }
             }, 800);
+        } else if (webViewPlayer != null) {
+            webViewPlayer.onResume(); webViewPlayer.resumeTimers();
         }
     }
 
@@ -2335,6 +2717,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     @Override protected void onDestroy() {
         stopTimeUpdater(); progressSaveHandler.removeCallbacks(progressSaver);
+        stopExoStallMonitor();
         webViewEndHandler.removeCallbacksAndMessages(null); nextEpisodeCountdownHandler.removeCallbacksAndMessages(null);
         webPlaybackProbeHandler.removeCallbacksAndMessages(null);
         mainHandler.removeCallbacks(revealPlaybackRunnable);
@@ -2343,10 +2726,14 @@ public class EpisodeDetailActivity extends AppCompatActivity
         timeoutHandler.removeCallbacksAndMessages(null);   // FIX: Limpiar timeoutHandler callbacks
         cancelTimeout();
         if (webViewPlayer != null) { ViewGroup p = (ViewGroup) webViewPlayer.getParent(); if (p != null) p.removeView(webViewPlayer); webViewPlayer.stopLoading(); webViewPlayer.destroy(); }
-        if (exoPlayer != null) exoPlayer.release();
+        if (exoPlayer != null) {
+            if (exoPlayerView != null) exoPlayerView.setPlayer(null);
+            exoPlayer.release();
+        }
         if (audioOptimizer != null) {
             audioOptimizer.releaseAudioFocus();
         }
+        cloudSyncExecutor.shutdownNow();
         executor.shutdownNow();  // FIX: Cambiar de shutdown() a shutdownNow() para terminar rápidamente
         super.onDestroy();
     }
@@ -2395,7 +2782,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         maybeAutoEnterFullscreen();
         if (isFullscreenMode) scheduleFullscreenReapply();
         syncPlayPauseIconFromCurrentPlayer();
-        mainHandler.postDelayed(this::syncPlayPauseIconFromCurrentPlayer, 350);
+        mainHandler.postDelayed(this::syncPlayPauseIconFromCurrentPlayer, getPlayPauseSyncDelayMs());
     }
 
     public void onServerLoadFailed() {
@@ -2409,22 +2796,32 @@ public class EpisodeDetailActivity extends AppCompatActivity
         final Runnable[] checker = {null};
         checker[0] = () -> {
             if (webViewPlayer == null || webViewPlayer.getVisibility() != View.VISIBLE || autoNextTriggered || !isPlaying) return;
-            webViewPlayer.evaluateJavascript(
-                    "(function(){var v=document.querySelector('video');if(!v)return 'none,0';if(v.ended)return 'ended,0';if(!v.duration||isNaN(v.duration))return 'playing,0';var r=v.duration-v.currentTime;if(r<=2)return 'ending,'+Math.floor(r);if(r<=100)return 'near,'+Math.floor(r);return 'playing,'+Math.floor(r);})();",
-                    result -> {
-                        if (result == null || autoNextTriggered) return;
-                        String clean = result.replace("\"", "");
-                        String[] parts = clean.split(",");
-                        String state = parts[0];
-                        int remaining = parts.length > 1 ? Integer.parseInt(parts[1]) : 0;
-                        if ((state.equals("ended") || state.equals("ending")) && !autoNextTriggered) {
-                            autoNextTriggered = true;
-                            mainHandler.post(() -> { hideNextEpisodeOverlay(); checkAndNavigateNext(true); });
-                        } else if (state.equals("near") && !nextEpisodeOverlayShown) mainHandler.post(() -> showNextEpisodeOverlay(remaining));
-                        else if (state.equals("near") && nextEpisodeOverlayShown) mainHandler.post(() -> updateNextEpisodeCountdown(remaining));
-                        else if (state.equals("playing") && nextEpisodeOverlayShown) mainHandler.post(() -> hideNextEpisodeOverlay());
-                        if (!autoNextTriggered) webViewEndHandler.postDelayed(checker[0], 1000);
-                    });
+            if (!tryAcquireWebJsSlot()) {
+                if (!autoNextTriggered) webViewEndHandler.postDelayed(checker[0], getWebEndDetectorIntervalMs());
+                return;
+            }
+            try {
+                webViewPlayer.evaluateJavascript(
+                        "(function(){var v=document.querySelector('video');if(!v)return 'none,0';if(v.ended)return 'ended,0';if(!v.duration||isNaN(v.duration))return 'playing,0';var r=v.duration-v.currentTime;if(r<=2)return 'ending,'+Math.floor(r);if(r<=100)return 'near,'+Math.floor(r);return 'playing,'+Math.floor(r);})();",
+                        result -> {
+                            releaseWebJsSlot();
+                            if (result == null || autoNextTriggered) return;
+                            String clean = result.replace("\"", "");
+                            String[] parts = clean.split(",");
+                            String state = parts[0];
+                            int remaining = parts.length > 1 ? Integer.parseInt(parts[1]) : 0;
+                            if ((state.equals("ended") || state.equals("ending")) && !autoNextTriggered) {
+                                autoNextTriggered = true;
+                                mainHandler.post(() -> { hideNextEpisodeOverlay(); checkAndNavigateNext(true); });
+                            } else if (state.equals("near") && !nextEpisodeOverlayShown) mainHandler.post(() -> showNextEpisodeOverlay(remaining));
+                            else if (state.equals("near") && nextEpisodeOverlayShown) mainHandler.post(() -> updateNextEpisodeCountdown(remaining));
+                            else if (state.equals("playing") && nextEpisodeOverlayShown) mainHandler.post(() -> hideNextEpisodeOverlay());
+                            if (!autoNextTriggered) webViewEndHandler.postDelayed(checker[0], getWebEndDetectorIntervalMs());
+                        });
+            } catch (Throwable t) {
+                releaseWebJsSlot();
+                if (!autoNextTriggered) webViewEndHandler.postDelayed(checker[0], getWebEndDetectorIntervalMs());
+            }
         };
         webViewEndHandler.postDelayed(checker[0], 10000);
     }

@@ -164,19 +164,43 @@ public class SearchActivity extends AppCompatActivity implements AnimeAdapter.On
                     " | Después: " + deduplicatedResults.size() + 
                     " | Duplicados removidos: " + (allResults.size() - deduplicatedResults.size()));
 
+            // NUEVA MEJORA: Búsqueda difusa (typo tolerance)
+            // Si no hay resultados exactos, intentar con búsqueda fuzzy
+            List<AnimeItem> resultsToShow = deduplicatedResults;
+            if (deduplicatedResults.isEmpty() && !q.isEmpty()) {
+                // Buscar en todos los títulos disponibles con tolerance
+                android.util.Log.d("Search", "No hay resultados exactos para '" + q + "', intentando búsqueda difusa...");
+                // Nota: Aquí necesitarías tener acceso a una lista de todos los animes
+                // Por ahora, los usuarios tendrán que corregir el typo manualmente
+            } else if (!deduplicatedResults.isEmpty()) {
+                // Ordenar por relevancia de título (fuzzy score)
+                resultsToShow = com.example.anime.utils.SearchFuzzyMatcher.fuzzySearch(q, deduplicatedResults, 2);
+                android.util.Log.d("Search", "Búsqueda difusa aplicada: " + resultsToShow.size() + " resultados ordenados por relevancia");
+            }
+            
+            // Crear referencia final para la lambda
+            final List<AnimeItem> finalResults = resultsToShow;
+
             mainHandler.post(() -> {
                 progress.setVisibility(View.GONE);
-                if (deduplicatedResults.isEmpty()) {
+                if (finalResults.isEmpty()) {
                     tvEmpty.setVisibility(View.VISIBLE);
+                    // Mostrar sugerencia si hay un typo probable
+                    String suggestion = com.example.anime.utils.SearchFuzzyMatcher.getSuggestion(q, deduplicatedResults);
+                    if (suggestion != null) {
+                        android.widget.Toast.makeText(SearchActivity.this, 
+                            "¿Quisiste decir: " + suggestion + "?", 
+                            android.widget.Toast.LENGTH_LONG).show();
+                    }
                 } else {
                     // FIX FASE 2: Implementar paginación
-                    allSearchResults = new ArrayList<>(deduplicatedResults);  // Guardar todos los resultados
-                    paginator.initialize(deduplicatedResults.size());  // Inicializar paginador
+                    allSearchResults = new ArrayList<>(finalResults);  // Guardar todos los resultados (ya ordenados)
+                    paginator.initialize(finalResults.size());  // Inicializar paginador
                     
                     // Mostrar primera página
                     showPage(0);
                     
-                    android.util.Log.d("Search", "Total results: " + deduplicatedResults.size() + 
+                    android.util.Log.d("Search", "Total results: " + finalResults.size() + 
                             " | Páginas: " + paginator.getTotalPages());
                 }
             });

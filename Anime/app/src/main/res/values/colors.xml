@@ -16,6 +16,12 @@
     <color name="success">#4CAF50</color>
     <color name="error">#FF5252</color>
     <color name="warning">#FFC107</color>
+    <color name="splash_background">#060612</color>
+    <color name="splash_title_color">#F0EEFF</color>
+    <color name="splash_subtitle_color">#8B82CC</color>
+    <color name="splash_glow_color">#C0AEFF</color>
+    <color name="splash_accent">#C0AEFF</color>
+    <color name="splash_accent2">#FF7AC6</color>
 
     <!-- Genre accent colors -->
     <color name="genre_accion">#FF4444</color>

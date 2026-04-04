@@ -8,7 +8,6 @@ import android.os.Build;
 import android.os.Bundle;
 import android.util.Log;
 import android.widget.RadioButton;
-import android.widget.RadioGroup;
 import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
@@ -31,7 +30,10 @@ public class SettingsActivity extends AppCompatActivity {
     
     private static final String TAG = "SettingsActivity";
     
-    private RadioGroup qualityGroup;
+    private RadioButton radioAuto;
+    private RadioButton radio420p;
+    private RadioButton radio720p;
+    private RadioButton radio1080p;
     private Switch preloadSwitch;
     private SeekBar preloadSizeBar;
     private TextView preloadSizeText;
@@ -51,7 +53,10 @@ public class SettingsActivity extends AppCompatActivity {
         sharedPreferences = getSharedPreferences("anime_settings", Context.MODE_PRIVATE);
         
         // Referencias UI
-        qualityGroup = findViewById(R.id.quality_group);
+        radioAuto = findViewById(R.id.radio_auto);
+        radio420p = findViewById(R.id.radio_420p);
+        radio720p = findViewById(R.id.radio_720p);
+        radio1080p = findViewById(R.id.radio_1080p);
         preloadSwitch = findViewById(R.id.preload_switch);
         preloadSizeBar = findViewById(R.id.preload_size_bar);
         preloadSizeText = findViewById(R.id.preload_size_text);
@@ -70,21 +75,25 @@ public class SettingsActivity extends AppCompatActivity {
         String selectedQuality = sharedPreferences.getString("selected_quality", "auto");
         
         // Seleccionar radio button según preferencia guardada
+        // NO usamos clearCheck() porque dispara el listener innecesariamente
         switch (selectedQuality.toLowerCase()) {
+            case "quality_420p":
             case "420p":
-                qualityGroup.check(R.id.radio_420p);
+                setCheckedQuality(R.id.radio_420p);
                 break;
-            case "720p":
-                qualityGroup.check(R.id.radio_720p);
-                break;
+            case "quality_1080p":
             case "1080p":
-                qualityGroup.check(R.id.radio_1080p);
+                setCheckedQuality(R.id.radio_1080p);
                 break;
-            default:  // "auto"
-                qualityGroup.check(R.id.radio_auto);
+            case "quality_720p":
+            case "720p":
+                setCheckedQuality(R.id.radio_720p);
+                break;
+            default:  // "auto" o desconocido
+                setCheckedQuality(R.id.radio_auto);
                 break;
         }
-        
+
         // Preload
         boolean preloadEnabled = sharedPreferences.getBoolean("enable_preload", true);
         preloadSwitch.setChecked(preloadEnabled);
@@ -98,15 +107,13 @@ public class SettingsActivity extends AppCompatActivity {
      * Configura listeners para cambios
      */
     private void setupListeners() {
-        // Quality radio buttons
-        qualityGroup.setOnCheckedChangeListener((group, checkedId) -> {
-            String quality = getSelectedQuality(checkedId);
-            sharedPreferences.edit()
-                    .putString("selected_quality", quality)
-                    .apply();
-            Log.d(TAG, "Quality changed to: " + quality);
-            updateAutoQualityInfo();
-        });
+        // Quality radio buttons.
+        // Como los RadioButton están anidados dentro de layouts, forzamos la selección
+        // exclusiva y persistimos manualmente en cada click.
+        radioAuto.setOnClickListener(v -> onQualitySelected(R.id.radio_auto));
+        radio420p.setOnClickListener(v -> onQualitySelected(R.id.radio_420p));
+        radio720p.setOnClickListener(v -> onQualitySelected(R.id.radio_720p));
+        radio1080p.setOnClickListener(v -> onQualitySelected(R.id.radio_1080p));
         
         // Preload toggle
         preloadSwitch.setOnCheckedChangeListener((buttonView, isChecked) -> {
@@ -138,6 +145,33 @@ public class SettingsActivity extends AppCompatActivity {
             }
         });
     }
+
+    /**
+     * Aplica selección exclusiva de calidad y la persiste.
+     */
+    private void onQualitySelected(int radioId) {
+        setCheckedQuality(radioId);
+
+        String quality = getSelectedQuality(radioId);
+        sharedPreferences.edit()
+                .putString("selected_quality", quality)
+                .apply();
+
+        VideoQualityManager.Quality qualityEnum = parseQuality(quality);
+        qualityManager.setQuality(qualityEnum);
+        Log.d(TAG, "Quality changed to: " + quality + " (Saved in VideoQualityManager)");
+        updateAutoQualityInfo();
+    }
+
+    /**
+     * Fuerza selección única entre las 4 opciones de calidad.
+     */
+    private void setCheckedQuality(int radioId) {
+        radioAuto.setChecked(radioId == R.id.radio_auto);
+        radio420p.setChecked(radioId == R.id.radio_420p);
+        radio720p.setChecked(radioId == R.id.radio_720p);
+        radio1080p.setChecked(radioId == R.id.radio_1080p);
+    }
     
     /**
      * Obtiene calidad seleccionada
@@ -147,6 +181,16 @@ public class SettingsActivity extends AppCompatActivity {
         if (radioId == R.id.radio_720p) return "720p";
         if (radioId == R.id.radio_1080p) return "1080p";
         return "auto";  // default
+    }
+    
+    /**
+     * Convierte string a enum Quality
+     */
+    private VideoQualityManager.Quality parseQuality(String quality) {
+        if (quality.equalsIgnoreCase("420p")) return VideoQualityManager.Quality.QUALITY_420P;
+        if (quality.equalsIgnoreCase("1080p")) return VideoQualityManager.Quality.QUALITY_1080P;
+        if (quality.equalsIgnoreCase("auto")) return VideoQualityManager.Quality.QUALITY_AUTO;
+        return VideoQualityManager.Quality.QUALITY_720P;
     }
     
     /**

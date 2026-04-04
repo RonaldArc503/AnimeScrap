@@ -127,15 +127,11 @@ public class AudioOptimizer {
      */
     public void optimizeSystemAudio() {
         try {
-            // Set music stream volume to reasonable level
-            int maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
-            int currentVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
-            
-            // If volume is too low, boost it slightly
-            if (currentVol < maxVol * 0.5f) {
-                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC,
-                        (int) (maxVol * 0.6f), 0);
-                Log.d(TAG, "System audio optimized: volume boosted to prevent underruns");
+            // IMPORTANT: Never modify user volume.
+            // We only ensure audio focus elsewhere and keep current system level untouched.
+            if (audioManager != null) {
+                int currentVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+                Log.d(TAG, "System audio optimized without volume change. Current music volume=" + currentVol);
             }
         } catch (Exception e) {
             Log.e(TAG, "Error optimizing system audio: " + e.getMessage());
