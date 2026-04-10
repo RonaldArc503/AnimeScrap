@@ -157,19 +157,23 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private static final long WEB_END_DETECTOR_INTERVAL_MS = 3000L;
     private static final long WEB_PROBE_INTERVAL_MS = 1800L;
     private static final long WEB_BOOTSTRAP_VERIFY_INTERVAL_MS = 1500L;
-    private static final long FULLSCREEN_REAPPLY_DEBOUNCE_MS = 1200L;
+    private static final long FULLSCREEN_REAPPLY_DEBOUNCE_MS = 1800L;
     private static final long WEB_PROGRESS_ACTIVE_INTERVAL_ULTRA_MS = 1000L;
     private static final long WEB_PROGRESS_IDLE_INTERVAL_ULTRA_MS = 5000L;
     private static final long WEB_END_DETECTOR_INTERVAL_ULTRA_MS = 4000L;
     private static final long WEB_PROBE_INTERVAL_ULTRA_MS = 2400L;
     private static final long WEB_BOOTSTRAP_VERIFY_INTERVAL_ULTRA_MS = 2000L;
-    private static final long FULLSCREEN_REAPPLY_DEBOUNCE_ULTRA_MS = 1800L;
+    private static final long FULLSCREEN_REAPPLY_DEBOUNCE_ULTRA_MS = 2500L;
     private static final long WEB_FULLSCREEN_TRIGGER_MIN_INTERVAL_MS = 1400L;
     private static final long WEB_FULLSCREEN_TRIGGER_MIN_INTERVAL_ULTRA_MS = 2600L;
     private static final long WEB_PLAYPAUSE_SYNC_DELAY_MS = 350L;
     private static final long WEB_PLAYPAUSE_SYNC_DELAY_ULTRA_MS = 900L;
-    private static final long WEB_PROGRESS_AUTOSAVE_INTERVAL_MS = 7000L;
-    private static final long WEB_PROGRESS_AUTOSAVE_INTERVAL_ULTRA_MS = 9000L;
+    private static final long WEB_PROGRESS_AUTOSAVE_INTERVAL_MS = 8000L;
+    private static final long WEB_PROGRESS_AUTOSAVE_INTERVAL_ULTRA_MS = 10000L;
+    private static final long WEB_JS_MIN_INTERVAL_MS = 900L;
+    private static final long WEB_JS_MIN_INTERVAL_ULTRA_MS = 1200L;
+    private static final long WEB_PROGRESS_SAVE_MIN_INTERVAL_MS = 5000L;
+    private static final long MIN_PROGRESS_DELTA_MS = 2000L;
 
     private static final String USER_AGENT =
             "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
@@ -292,9 +296,18 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private Handler webPlaybackProbeHandler = new Handler(Looper.getMainLooper());
     private Runnable webPlaybackProbeRunnable;
     private boolean webJsEvalInFlight = false;
+    private boolean isWebViewBusy = false;
     private long webJsEvalStartedAtMs = 0L;
+    private long lastJsExecutionTime = 0L;
+    private long lastWebProgressSaveAtMs = 0L;
+    private long lastSavedPlaybackPositionMs = -1L;
+    private boolean isActivityPaused = false;
+    private boolean audioUnlocked = false;
+    private boolean lastAppliedWebFullscreenState = false;
     private long lastFullscreenReapplyScheduledAtMs = 0L;
     private long lastWebFullscreenTriggerAtMs = 0L;
+    @Nullable
+    private Runnable webFullscreenRunnable;
     private boolean ultraStableWebViewMode = true;
 
     private LinearLayout layoutNextEpisodeOverlay;
@@ -611,13 +624,45 @@ public class EpisodeDetailActivity extends AppCompatActivity
             if ((now - webJsEvalStartedAtMs) <= WEB_JS_EVAL_STALE_MS) return false;
             webJsEvalInFlight = false;
         }
+        if (!canExecuteJsNow()) return false;
         webJsEvalInFlight = true;
+        isWebViewBusy = true;
         webJsEvalStartedAtMs = now;
         return true;
     }
 
     private void releaseWebJsSlot() {
         webJsEvalInFlight = false;
+        isWebViewBusy = false;
+    }
+
+    private boolean canExecuteJsNow() {
+        long now = System.currentTimeMillis();
+        long minInterval = ultraStableWebViewMode ? WEB_JS_MIN_INTERVAL_ULTRA_MS : WEB_JS_MIN_INTERVAL_MS;
+        if (isWebViewBusy) return false;
+        if ((now - lastJsExecutionTime) < minInterval) return false;
+        lastJsExecutionTime = now;
+        return true;
+    }
+
+    private boolean shouldPersistProgress(long currentMs) {
+        if (currentMs <= 0) return false;
+        if (lastSavedPlaybackPositionMs < 0) return true;
+        return Math.abs(currentMs - lastSavedPlaybackPositionMs) >= MIN_PROGRESS_DELTA_MS;
+    }
+
+    private boolean isProblematicWebFullscreenServer() {
+        if (currentServerIndex < 0 || currentServerIndex >= serverList.size()) return false;
+        try {
+            Server s = serverList.get(currentServerIndex);
+            String name = s.getNombre() == null ? "" : s.getNombre().toLowerCase();
+            String url = s.getEmbedUrl() == null ? "" : s.getEmbedUrl().toLowerCase();
+            return name.contains("alpha") || name.contains("moon") || name.contains("streamwish")
+                    || url.contains("burstcloud") || url.contains("filemoon") || url.contains("f75s")
+                    || url.contains("streamwish") || url.contains("latinoyt.com/new/play/");
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 
     private long getWebProgressActiveIntervalMs() {
@@ -1823,17 +1868,38 @@ public class EpisodeDetailActivity extends AppCompatActivity
         }
         if (isAnimeAV1Source() || (episodeUrl != null && episodeUrl.contains("animeav1.com"))) {
             Log.d(TAG, "fetchEpisodeDataBySource → AnimeAV1Scraper: " + episodeUrl);
-            return AnimeAV1Scraper.getEpisodeData(episodeUrl);
+            return mapAnimeAV1EpisodeData(AnimeAV1Scraper.getEpisodeData(episodeUrl));
         }
         Log.d(TAG, "fetchEpisodeDataBySource → JKAnimeScraper: " + episodeUrl);
         return JKAnimeScraper.getEpisodeData(episodeUrl);
+    }
+
+    private JKAnimeScraper.EpisodeData mapAnimeAV1EpisodeData(AnimeAV1Scraper.EpisodeData source) {
+        JKAnimeScraper.EpisodeData mapped = new JKAnimeScraper.EpisodeData();
+        if (source == null) {
+            mapped.servers = new ArrayList<>();
+            mapped.isLatino = false;
+            return mapped;
+        }
+
+        mapped.titulo = source.titulo;
+        mapped.servers = source.servers != null ? source.servers : new ArrayList<>();
+        mapped.isLatino = source.isLatino;
+        return mapped;
     }
 
     private void prefetchNextEpisode() {
         if (currentEpisodeNumber <= 0 || animeBaseUrl.isEmpty()) return;
         String nextUrl = buildEpisodeUrl(currentEpisodeNumber + 1);
         if (getCachedEpisodeData(nextUrl) != null) return;
-        executor.execute(() -> { try { JKAnimeScraper.EpisodeData nextData = fetchEpisodeDataBySource(nextUrl); cacheEpisodeData(nextUrl, nextData); } catch (Exception ignored) {} });
+        executor.execute(() -> {
+            try {
+                JKAnimeScraper.EpisodeData nextData = fetchEpisodeDataBySource(nextUrl);
+                cacheEpisodeData(nextUrl, nextData);
+            } catch (Exception e) {
+                Log.w(TAG, "Prefetch next episode failed: " + nextUrl, e);
+            }
+        });
     }
 
     private List<Server> sortServersByPriority(List<Server> servers) {
@@ -1976,8 +2042,11 @@ public class EpisodeDetailActivity extends AppCompatActivity
         currentServerIndex = position; isPlaying = false; pageLoadedSuccessfully = false; autoNextTriggered = false; nextEpisodeOverlayShown = false;
         currentServerStartedAtMs = System.currentTimeMillis();
         autoplayGestureSent = false; autoplayKickCount = 0;
+        audioUnlocked = false;
         lastKnownWebCurrentTimeSec = 0f; lastWebPlaybackProgressAt = 0L;
+        lastAppliedWebFullscreenState = false;
         webPlaybackProbeHandler.removeCallbacksAndMessages(null);
+        if (webFullscreenRunnable != null) mainHandler.removeCallbacks(webFullscreenRunnable);
         currentPlaybackHost = "";
         hideNextEpisodeOverlay(); hidePlayerControlsImmediate();
         serverAdapter.setSelected(position);
@@ -2004,7 +2073,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 boolean isMoonServer = lowerName.contains("moon") || lowerName.contains("descargar") || lowerEmbed.contains("filemoon") || lowerEmbed.contains("moonplayer");
                 boolean preferWebViewForThisSource = !isLatinoYTSource();
 
-                if (finalUrl != null && (finalUrl.contains(".m3u8") || finalUrl.contains(".mp4") || finalUrl.contains(".webm"))) {
+                if (isDirectPlayableVideoUrl(finalUrl)) {
                     Log.d(TAG, "[playServer] ExoPlayer: " + finalUrl);
                     playWithExoPlayer(finalUrl);
                 } else {
@@ -2019,7 +2088,11 @@ public class EpisodeDetailActivity extends AppCompatActivity
                                     String retryUrl = null;
                                     try { retryUrl = JKAnimeScraper.extractDirectVideoUrl(server.getEmbedUrl()); } catch (Exception ignored) {}
                                     final String fru = retryUrl;
-                                    mainHandler.post(() -> { if (fru != null && (fru.contains(".m3u8") || fru.contains(".mp4"))) playWithExoPlayer(fru); });
+                                    mainHandler.post(() -> {
+                                        if (isDirectPlayableVideoUrl(fru)) {
+                                            playWithExoPlayer(fru);
+                                        }
+                                    });
                                 });
                             }
                         }, 3000);
@@ -2027,6 +2100,32 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 }
             }, SERVER_PRELOAD_DELAY_MS);
         });
+    }
+
+    private boolean isDirectPlayableVideoUrl(String url) {
+        if (url == null || url.trim().isEmpty()) return false;
+        String lower = url.trim().toLowerCase();
+
+        if (lower.contains("pixeldrain.com/api/file/")) {
+            return true;
+        }
+
+        String base = lower;
+        int q = base.indexOf('?');
+        if (q >= 0) base = base.substring(0, q);
+        int h = base.indexOf('#');
+        if (h >= 0) base = base.substring(0, h);
+
+        if (base.endsWith(".css") || base.endsWith(".js") || base.endsWith(".json") ||
+                base.endsWith(".png") || base.endsWith(".jpg") || base.endsWith(".jpeg") ||
+                base.endsWith(".gif") || base.endsWith(".svg") || base.endsWith(".ico") ||
+                base.endsWith(".woff") || base.endsWith(".woff2") || base.endsWith(".ttf") ||
+                base.endsWith(".otf") || base.endsWith(".vtt") || base.endsWith(".srt")) {
+            return false;
+        }
+
+        return base.matches(".*\\.(m3u8|mp4|webm|mkv|mpd)$") ||
+                lower.contains("master.m3u8") || lower.contains("index.m3u8") || lower.contains("/hls/");
     }
 
     private void playWithWebView(String embedUrl) {
@@ -2113,9 +2212,12 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private void forceWebAudioUnmuteOnce() {
         if (webViewPlayer == null || webViewPlayer.getVisibility() != View.VISIBLE) return;
+        if (audioUnlocked) return;
+        if (!tryAcquireWebJsSlot()) return;
+        audioUnlocked = true;
         // Optimized audio sync with better timing and audio level control
         String js = "(function(){try{var vs=document.querySelectorAll('video,audio');vs.forEach(function(v){try{v.muted=false;v.defaultMuted=false;v.removeAttribute('muted');if(v.tagName==='AUDIO'){v.style.display='none';}}catch(e){}});setTimeout(function(){vs.forEach(function(v){try{var p=v.play();if(p&&p.catch){p.catch(function(){});}}catch(e){}})},500);}catch(e){}})();";
-        webViewPlayer.evaluateJavascript(js, null);
+        webViewPlayer.evaluateJavascript(js, value -> releaseWebJsSlot());
     }
 
     private boolean isLatinoYTSource() {
@@ -2300,6 +2402,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 String lower = videoUrl.toLowerCase();
                 if (lower.contains("latinoyt.com") || lower.contains("burstcloud")) { referer = "https://latinoyt.com/"; origin = "https://latinoyt.com"; }
                 else if (lower.contains("animev1.com")) { referer = "https://animev1.com/"; origin = "https://animev1.com"; }
+                else if (lower.contains("pixeldrain.com")) { referer = "https://pixeldrain.com/"; origin = "https://pixeldrain.com"; }
                 else if (lower.contains("filemoon") || lower.contains("f75s.com")) { referer = "https://filemoon.sx/"; origin = "https://filemoon.sx"; }
                 else if (lower.contains("streamwish") || lower.contains("sfastwish")) { referer = "https://streamwish.com/"; origin = "https://streamwish.com"; }
                 else if (lower.contains("voe.")) { referer = "https://voe.sx/"; origin = "https://voe.sx"; }
@@ -2394,30 +2497,52 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void triggerWebVideoFullscreenIfPossible() {
-        if (webViewPlayer == null || webViewPlayer.getVisibility() != View.VISIBLE) return;
+        if (!isFullscreenMode || webViewPlayer == null || webViewPlayer.getVisibility() != View.VISIBLE) return;
+        if (!isProblematicWebFullscreenServer()) return;
         long now = System.currentTimeMillis();
         if ((now - lastWebFullscreenTriggerAtMs) < getWebFullscreenTriggerMinIntervalMs()) return;
         lastWebFullscreenTriggerAtMs = now;
-        webViewPlayer.postDelayed(() -> {
-            if (webViewPlayer == null || webViewPlayer.getVisibility() != View.VISIBLE) return;
-            webViewPlayer.evaluateJavascript("(function(){try{if(location&&location.pathname&&location.pathname.indexOf('/e/')===0){if(document.documentElement&&!document.documentElement.classList.contains('video-embed-mode')){document.documentElement.classList.add('video-embed-mode');}if(document.body&&!document.body.classList.contains('video-embed-mode')){document.body.classList.add('video-embed-mode');}}var exp=document.querySelector('.iconx .expand,.expand');if(exp){try{exp.click();}catch(e){}}var byseFsBtn=document.querySelector('button[aria-label*=\"full\" i],button[title*=\"full\" i],[class*=\"fullscreen\" i]');if(byseFsBtn){try{byseFsBtn.click();}catch(e){}}var v=document.querySelector('video');if(v){try{if(v.muted){v.muted=false;v.defaultMuted=false;v.removeAttribute('muted');}var p=v.play();if(p&&p.catch){p.catch(function(){});}}catch(e){}var fs=v.requestFullscreen||v.webkitRequestFullscreen||v.mozRequestFullScreen||v.msRequestFullscreen;if(fs){try{fs.call(v);}catch(e){}}return 'video';}var ifr=document.querySelector('iframe[src*=\\\"f75s\\\"],iframe[src*=\\\"filemoon\\\"],iframe');if(ifr){var fsi=ifr.requestFullscreen||ifr.webkitRequestFullscreen||ifr.mozRequestFullScreen||ifr.msRequestFullscreen;if(fsi){try{fsi.call(ifr);}catch(e){}}return 'iframe';}var root=document.querySelector('#pembed,.player-embed,#embed_holder,.video-content,#content,body');if(root){var fsr=root.requestFullscreen||root.webkitRequestFullscreen||root.mozRequestFullScreen||root.msRequestFullscreen;if(fsr){try{fsr.call(root);}catch(e){}}return 'root';}return 'none';}catch(e){return 'err';}})();", null);
-            simulateUserTapOnWebViewCenter(false);
-        }, 350);
-        webViewPlayer.postDelayed(() -> {
-            if (webViewPlayer == null || webViewPlayer.getVisibility() != View.VISIBLE) return;
-            webViewPlayer.evaluateJavascript("(function(){try{var exp=document.querySelector('.iconx .expand,.expand');if(exp){try{exp.click();}catch(e){}}var ifr=document.querySelector('#pembed iframe,#embed_holder iframe,iframe');if(ifr){ifr.style.setProperty('width','100vw','important');ifr.style.setProperty('height','100vh','important');}}catch(e){}})();", null);
-        }, 1200);
+
+        if (webFullscreenRunnable == null) {
+            webFullscreenRunnable = () -> {
+                if (!isFullscreenMode || webViewPlayer == null || webViewPlayer.getVisibility() != View.VISIBLE) return;
+                if (!tryAcquireWebJsSlot()) return;
+                try {
+                    webViewPlayer.evaluateJavascript("(function(){try{if(location&&location.pathname&&location.pathname.indexOf('/e/')===0){if(document.documentElement&&!document.documentElement.classList.contains('video-embed-mode')){document.documentElement.classList.add('video-embed-mode');}if(document.body&&!document.body.classList.contains('video-embed-mode')){document.body.classList.add('video-embed-mode');}}var exp=document.querySelector('.iconx .expand,.expand');if(exp){try{exp.click();}catch(e){}}var byseFsBtn=document.querySelector('button[aria-label*=\\\"full\\\" i],button[title*=\\\"full\\\" i],[class*=\\\"fullscreen\\\" i]');if(byseFsBtn){try{byseFsBtn.click();}catch(e){}}var v=document.querySelector('video');if(v){try{if(v.muted){v.muted=false;v.defaultMuted=false;v.removeAttribute('muted');}var p=v.play();if(p&&p.catch){p.catch(function(){});}}catch(e){}var fs=v.requestFullscreen||v.webkitRequestFullscreen||v.mozRequestFullScreen||v.msRequestFullscreen;if(fs){try{fs.call(v);}catch(e){}}return 'video';}var ifr=document.querySelector('iframe[src*=\\\"f75s\\\"],iframe[src*=\\\"filemoon\\\"],iframe');if(ifr){var fsi=ifr.requestFullscreen||ifr.webkitRequestFullscreen||ifr.mozRequestFullScreen||ifr.msRequestFullscreen;if(fsi){try{fsi.call(ifr);}catch(e){}}return 'iframe';}var root=document.querySelector('#pembed,.player-embed,#embed_holder,.video-content,#content,body');if(root){var fsr=root.requestFullscreen||root.webkitRequestFullscreen||root.mozRequestFullScreen||root.msRequestFullscreen;if(fsr){try{fsr.call(root);}catch(e){}}return 'root';}return 'none';}catch(e){return 'err';}})();", value -> releaseWebJsSlot());
+                    simulateUserTapOnWebViewCenter(false);
+                } catch (Exception e) {
+                    releaseWebJsSlot();
+                }
+            };
+        }
+
+        mainHandler.removeCallbacks(webFullscreenRunnable);
+        mainHandler.postDelayed(webFullscreenRunnable, 500);
     }
 
     private void applyWebViewFullscreenStyles(boolean fullscreen) {
-        if (webViewPlayer == null || webViewPlayer.getVisibility() != View.VISIBLE) return;
+        if (webViewPlayer == null) return;
+        if (fullscreen) {
+            if (!isFullscreenMode || webViewPlayer.getVisibility() != View.VISIBLE) return;
+            if (!isProblematicWebFullscreenServer()) return;
+            if (lastAppliedWebFullscreenState) return;
+        } else if (!lastAppliedWebFullscreenState) {
+            return;
+        }
+
+        if (!tryAcquireWebJsSlot()) return;
+
         String js;
         if (fullscreen) {
             js = "(function(){try{var st=document.getElementById('__app_fs_style');if(!st){st=document.createElement('style');st.id='__app_fs_style';document.head.appendChild(st);}st.textContent='html,body{margin:0!important;padding:0!important;overflow:hidden!important;background:#000!important;}#root{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;z-index:2147483647!important;background:#000!important;}#content,.wrapper,.postbody,.megavid,.video-content,#embed_holder,.player-embed,#pembed{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;margin:0!important;padding:0!important;background:#000!important;z-index:2147483647!important;}#pembed iframe,#embed_holder iframe,iframe,video{width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;object-fit:contain!important;background:#000!important;}.th,#main-menu,#sidebar,#footer,.entry-content,.bixbox,.item.meta,.ts-breadcrumb,.naveps,.video-nav,.sosmed{display:none!important;}';}catch(e){}})();";
         } else {
             js = "(function(){try{var st=document.getElementById('__app_fs_style');if(st&&st.parentNode){st.parentNode.removeChild(st);}document.documentElement.style.removeProperty('overflow');document.body.style.removeProperty('overflow');}catch(e){}})();";
         }
-        webViewPlayer.evaluateJavascript(js, null);
+        final boolean finalFullscreen = fullscreen;
+        webViewPlayer.evaluateJavascript(js, value -> {
+            lastAppliedWebFullscreenState = finalFullscreen;
+            releaseWebJsSlot();
+        });
     }
 
     private void applyFullscreenLayout() {
@@ -2442,7 +2567,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
             if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) { applyWebViewFullscreenStyles(true); triggerWebVideoFullscreenIfPossible(); if (isCurrentServerAlphaLike()) applyAlphaFullscreenHack(); }
         };
         mainHandler.post(pass);
-        mainHandler.postDelayed(pass, 800);
     }
 
     private void forcePlayerSurfacesToFullscreen() {
@@ -2462,9 +2586,11 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void applyAlphaFullscreenHack() {
-        if (webViewPlayer == null || webViewPlayer.getVisibility() != View.VISIBLE) return;
+        if (!isFullscreenMode || webViewPlayer == null || webViewPlayer.getVisibility() != View.VISIBLE) return;
+        if (!isCurrentServerAlphaLike()) return;
+        if (!tryAcquireWebJsSlot()) return;
         String js = "(function(){try{var css='html,body,#root,#content,#pembed,#embed_holder,.player-embed,.video-content,.wrapper{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;margin:0!important;padding:0!important;overflow:hidden!important;background:#000!important;}#pembed iframe,#embed_holder iframe,iframe,video{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;transform:none!important;object-fit:contain!important;background:#000!important;}';var st=document.getElementById('__alpha_fs_fix');if(!st){st=document.createElement('style');st.id='__alpha_fs_fix';document.head.appendChild(st);}st.textContent=css;var v=document.querySelector('video');if(v){try{v.style.setProperty('width','100vw','important');v.style.setProperty('height','100vh','important');v.style.setProperty('max-width','100vw','important');v.style.setProperty('max-height','100vh','important');}catch(e){}}var ifr=document.querySelector('#pembed iframe,#embed_holder iframe,iframe');if(ifr){try{ifr.style.setProperty('width','100vw','important');ifr.style.setProperty('height','100vh','important');ifr.style.setProperty('max-width','100vw','important');ifr.style.setProperty('max-height','100vh','important');}catch(e){}}}catch(e){}})();";
-        webViewPlayer.evaluateJavascript(js, null);
+        webViewPlayer.evaluateJavascript(js, value -> releaseWebJsSlot());
     }
 
     private int dpToPx(int dp) { return (int)(dp * getResources().getDisplayMetrics().density); }
@@ -2503,10 +2629,15 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 // Solo guardar si hay reproducción real, no en pausa
                 if (isPlaying) {
                     if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
-                        if (!webJsEvalInFlight) saveWebViewProgress(animeItem != null ? animeItem.getDetailUrl() : null);
+                        long currentMs = (long) (lastKnownWebCurrentTimeSec * 1000f);
+                        if (shouldPersistProgress(currentMs)) {
+                            saveProgressMsForUrl(currentMs, animeItem != null ? animeItem.getDetailUrl() : null);
+                        } else if (!webJsEvalInFlight && (System.currentTimeMillis() - lastWebPlaybackProgressAt) >= WEB_PROGRESS_SAVE_MIN_INTERVAL_MS) {
+                            saveWebViewProgress(animeItem != null ? animeItem.getDetailUrl() : null);
+                        }
                     } else if (exoPlayer != null) {
                         long pos = exoPlayer.getCurrentPosition();
-                        if (pos > 0) saveProgressMs(pos);
+                        if (shouldPersistProgress(pos)) saveProgressMs(pos);
                     }
                 }
                 progressSaveHandler.postDelayed(this, autoSaveIntervalMs);
@@ -2557,6 +2688,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         if (msKey == null || secKey == null || detailUrl == null || detailUrl.trim().isEmpty()) return;
         float seconds = progressMs / 1000f;
         getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit().putLong(msKey, progressMs).putFloat(secKey, seconds).putFloat(detailUrl, seconds).apply();
+        lastSavedPlaybackPositionMs = progressMs;
         syncCloudPlaybackProgress(false);
     }
 
@@ -2616,8 +2748,20 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private void saveWebViewProgress() { saveWebViewProgress(animeItem != null ? animeItem.getDetailUrl() : null); }
     private void saveWebViewProgress(String episodeUrl) {
         if (webViewPlayer == null || episodeUrl == null || episodeUrl.trim().isEmpty()) return;
+        long now = System.currentTimeMillis();
+        if ((now - lastWebProgressSaveAtMs) < WEB_PROGRESS_SAVE_MIN_INTERVAL_MS) return;
+        if (!tryAcquireWebJsSlot()) return;
+        lastWebProgressSaveAtMs = now;
         webViewPlayer.evaluateJavascript("(function(){try{var v=document.querySelector('video');if(v&&isFinite(v.currentTime)){return Math.floor(v.currentTime*1000);}return 0;}catch(e){return 0;}})();",
-                value -> { try { if (value != null && !"null".equals(value)) { long ms = Long.parseLong(value.replace("\"", "")); if (ms > 0) saveProgressMsForUrl(ms, episodeUrl); } } catch (Exception ignored) {} });
+                value -> {
+                    releaseWebJsSlot();
+                    try {
+                        if (value != null && !"null".equals(value)) {
+                            long ms = Long.parseLong(value.replace("\"", ""));
+                            if (shouldPersistProgress(ms)) saveProgressMsForUrl(ms, episodeUrl);
+                        }
+                    } catch (Exception ignored) {}
+                });
     }
 
     private void syncCloudPlaybackProgress(boolean force) {
@@ -2638,8 +2782,12 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     @Override protected void onPause() {
+        isActivityPaused = true;
         stopTimeUpdater(); progressSaveHandler.removeCallbacks(progressSaver); super.onPause();
         stopExoStallMonitor();
+        webViewEndHandler.removeCallbacksAndMessages(null);
+        webViewProgressHandler.removeCallbacksAndMessages(null);
+        if (webFullscreenRunnable != null) mainHandler.removeCallbacks(webFullscreenRunnable);
         if (exoPlayer != null) { exoPlayerPosition = exoPlayer.getCurrentPosition(); wasExoPlayerPlaying = exoPlayer.isPlaying(); exoPlayer.pause(); }
         saveCurrentProgressSnapshot(); saveWebViewProgress();
         syncCloudPlaybackProgress(true);
@@ -2651,6 +2799,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     @Override protected void onResume() {
         super.onResume();
+        isActivityPaused = false;
         if (exoPlayer != null) {
             if (exoPlayerPosition > 0) exoPlayer.seekTo(exoPlayerPosition);
             exoPlayer.play();
@@ -2660,13 +2809,17 @@ public class EpisodeDetailActivity extends AppCompatActivity
         if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
             webViewPlayer.onResume(); webViewPlayer.resumeTimers();
             webViewPlayer.postDelayed(() -> {
-                webViewPlayer.evaluateJavascript("try{document.querySelectorAll('div').forEach(function(el){if(!el.querySelector('video')){var c=window.getComputedStyle(el);if((c.position==='fixed'||c.position==='absolute')&&(c.backgroundColor.includes('rgba(0,0,0,')||c.backgroundColor.includes('rgb(0,0,0)'))&&parseInt(c.zIndex)>100){el.remove();}}});}catch(e){}", null);
-                webViewPlayer.evaluateJavascript("try{document.querySelectorAll('video').forEach(function(v){v.removeAttribute('controls');v.controls=false;});}catch(e){}", null);
-                if (animeItem != null) {
-                    long tMs = getSavedProgressMs(); double t = tMs / 1000.0;
-                    if (tMs > 0) webViewPlayer.evaluateJavascript("try{var v=document.querySelector('video');if(v){v.currentTime=" + t + ";v.play();}}catch(e){}", null);
-                    else webViewPlayer.evaluateJavascript("try{document.querySelectorAll('video').forEach(function(v){v.play();});}catch(e){}", null);
-                }
+                if (!tryAcquireWebJsSlot()) return;
+                long tMs = animeItem != null ? getSavedProgressMs() : 0L;
+                double t = tMs / 1000.0;
+                String unifiedJs = "(function(){try{" +
+                        "document.querySelectorAll('div').forEach(function(el){if(!el.querySelector('video')){var c=window.getComputedStyle(el);if((c.position==='fixed'||c.position==='absolute')&&(c.backgroundColor.includes('rgba(0,0,0,')||c.backgroundColor.includes('rgb(0,0,0)'))&&parseInt(c.zIndex)>100){el.remove();}}});" +
+                        "document.querySelectorAll('video').forEach(function(v){v.removeAttribute('controls');v.controls=false;});" +
+                        "var v=document.querySelector('video');if(v){if(" + tMs + ">0){v.currentTime=" + t + ";}v.play();}else{document.querySelectorAll('video').forEach(function(x){x.play();});}" +
+                        "}catch(e){}})();";
+                webViewPlayer.evaluateJavascript(unifiedJs, value -> releaseWebJsSlot());
+                startWebViewEndDetector();
+                startWebViewProgressMonitor();
             }, 800);
         } else if (webViewPlayer != null) {
             webViewPlayer.onResume(); webViewPlayer.resumeTimers();
@@ -2793,9 +2946,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     public void startWebViewEndDetector() {
+        webViewEndHandler.removeCallbacksAndMessages(null);
         final Runnable[] checker = {null};
         checker[0] = () -> {
-            if (webViewPlayer == null || webViewPlayer.getVisibility() != View.VISIBLE || autoNextTriggered || !isPlaying) return;
+            if (isActivityPaused || webViewPlayer == null || webViewPlayer.getVisibility() != View.VISIBLE || autoNextTriggered || !isPlaying) return;
             if (!tryAcquireWebJsSlot()) {
                 if (!autoNextTriggered) webViewEndHandler.postDelayed(checker[0], getWebEndDetectorIntervalMs());
                 return;

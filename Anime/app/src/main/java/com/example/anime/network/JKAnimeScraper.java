@@ -35,7 +35,7 @@ import java.util.regex.Pattern;
 /**
  * Servicio de scraping para jkanime.net usando Jsoup.
  */
-public class JKAnimeScraper {
+public class JKAnimeScraper implements AnimeSource {
 
     private static final String TAG = "JKAnimeScraper";
     private static final String BASE_URL = "https://jkanime.net/";
@@ -57,6 +57,34 @@ public class JKAnimeScraper {
     private static final Map<String, EpisodeData> episodeCache = new HashMap<>();
     private static final Map<String, Long> episodeCacheTime = new HashMap<>();
     private static final long EPISODE_CACHE_TTL_MS = 5 * 60 * 1000L;
+
+    @Override
+    public List<AnimeItem> fetchByGenre(String genre, int page) throws IOException {
+        // JKAnime no soporta paginado en esta ruta de género actual.
+        return fetchAnimesByGenre(genre);
+    }
+
+    @Override
+    public AnimeDetail getDetail(String url) throws IOException {
+        return getAnimeDetail(url);
+    }
+
+    @Override
+    public SourceEpisodeData getEpisode(String url) throws IOException {
+        EpisodeData data = getEpisodeData(url);
+        SourceEpisodeData mapped = new SourceEpisodeData();
+        if (data != null) {
+            mapped.titulo = data.titulo;
+            mapped.servers = data.servers != null ? data.servers : mapped.servers;
+            mapped.isLatino = data.isLatino;
+        }
+        return mapped;
+    }
+
+    @Override
+    public List<AnimeItem> search(String query) throws IOException {
+        return searchAnime(query);
+    }
 
     // ================== CALENDARIO ==================
 
@@ -960,10 +988,8 @@ public class JKAnimeScraper {
                     try {
                         String directFromFileMoon = FileMoonVideoExtractor.extractVideoUrl(embedUrl);
                         if (directFromFileMoon != null && !directFromFileMoon.isEmpty()) {
-                            String normalized = normalizeUrl(directFromFileMoon);
-                            String nl = normalized.toLowerCase();
-                            if (nl.contains(".m3u8") || nl.contains(".mp4") || nl.contains(".mkv") || nl.contains(".webm") ||
-                                    nl.contains("/hls") || nl.contains("master.m3u8") || nl.contains("index.m3u8")) {
+                            String normalized = toPlayableVideoUrl(directFromFileMoon);
+                            if (normalized != null) {
                                 Log.d(TAG, "✓ Direct URL from FileMoonVideoExtractor: " + normalized);
                                 return normalized;
                             }
@@ -994,21 +1020,30 @@ public class JKAnimeScraper {
                     "(https?://[^\"'\\s\\\\]+\\.m3u8[^\"'\\s\\\\]*)",
                     Pattern.CASE_INSENSITIVE);
             Matcher matcher = m3u8Pattern.matcher(html);
-            if (matcher.find()) return cleanUrl(matcher.group(1));
+            if (matcher.find()) {
+                String playable = toPlayableVideoUrl(matcher.group(1));
+                if (playable != null) return playable;
+            }
 
             // PATRÓN 2: .mp4
             Pattern mp4Pattern = Pattern.compile(
                     "(https?://[^\"'\\s\\\\]+\\.mp4[^\"'\\s\\\\]*)",
                     Pattern.CASE_INSENSITIVE);
             matcher = mp4Pattern.matcher(html);
-            if (matcher.find()) return cleanUrl(matcher.group(1));
+            if (matcher.find()) {
+                String playable = toPlayableVideoUrl(matcher.group(1));
+                if (playable != null) return playable;
+            }
 
             // PATRÓN 3: objetos JS
             Pattern jsPattern = Pattern.compile(
                     "(?:file|src|source|video_url)\\s*[=:]\\s*['\"]([^'\"]+\\.(?:m3u8|mp4|webm)[^'\"]*)['\"]",
                     Pattern.CASE_INSENSITIVE);
             matcher = jsPattern.matcher(html);
-            if (matcher.find()) return normalizeUrl(matcher.group(1));
+            if (matcher.find()) {
+                String playable = toPlayableVideoUrl(matcher.group(1));
+                if (playable != null) return playable;
+            }
 
             // PATRÓN 4: FileMoon específico
             if (embedUrl != null && (embedUrl.contains("filemoon") || embedUrl.contains("moonplayer"))) {
@@ -1025,7 +1060,10 @@ public class JKAnimeScraper {
                         "sources:\\s*\\[\\{\\s*file:\\s*['\"]([^'\"]+)['\"]",
                         Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
                 matcher = fmPattern1.matcher(html);
-                if (matcher.find()) return normalizeUrl(matcher.group(1));
+                if (matcher.find()) {
+                    String playable = toPlayableVideoUrl(matcher.group(1));
+                    if (playable != null) return playable;
+                }
 
                 Pattern fmPattern2 = Pattern.compile(
                         "\"src\"\\s*:\\s*['\"]([^'\"]+(?:\\.m3u8|\\.mp4)[^'\"]*)['\"]",
@@ -1033,14 +1071,18 @@ public class JKAnimeScraper {
                 matcher = fmPattern2.matcher(html);
                 if (matcher.find()) {
                     String url = matcher.group(1);
-                    if (url.contains(".m3u8") || url.contains(".mp4")) return normalizeUrl(url);
+                    String playable = toPlayableVideoUrl(url);
+                    if (playable != null) return playable;
                 }
 
                 Pattern fmPattern3 = Pattern.compile(
                         "file\\s*:\\s*['\"]([^'\"]+(?:\\.m3u8|\\.mp4)[^'\"]*)['\"]",
                         Pattern.CASE_INSENSITIVE);
                 matcher = fmPattern3.matcher(html);
-                if (matcher.find()) return normalizeUrl(matcher.group(1));
+                if (matcher.find()) {
+                    String playable = toPlayableVideoUrl(matcher.group(1));
+                    if (playable != null) return playable;
+                }
             }
 
             // PATRÓN 5: StreamWish/StreamTape
@@ -1049,7 +1091,10 @@ public class JKAnimeScraper {
                 Pattern swPattern = Pattern.compile(
                         "video_url\\s*=\\s*['\"]([^'\"]+)['\"]", Pattern.CASE_INSENSITIVE);
                 matcher = swPattern.matcher(html);
-                if (matcher.find()) return normalizeUrl(matcher.group(1));
+                if (matcher.find()) {
+                    String playable = toPlayableVideoUrl(matcher.group(1));
+                    if (playable != null) return playable;
+                }
             }
 
             // PATRÓN 6: VOE
@@ -1057,7 +1102,10 @@ public class JKAnimeScraper {
                 Pattern voePattern = Pattern.compile(
                         "sources?:\\s*\\[\\{src:\\s*['\"]([^'\"]+)['\"]", Pattern.CASE_INSENSITIVE);
                 matcher = voePattern.matcher(html);
-                if (matcher.find()) return normalizeUrl(matcher.group(1));
+                if (matcher.find()) {
+                    String playable = toPlayableVideoUrl(matcher.group(1));
+                    if (playable != null) return playable;
+                }
             }
 
             // PATRÓN 7: atributos data-*
@@ -1067,19 +1115,73 @@ public class JKAnimeScraper {
                 if (src.isEmpty()) src = el.attr("data-url");
                 if (src.isEmpty()) src = el.attr("data-video");
                 if (src.isEmpty()) src = el.attr("data-file");
-                if (!src.isEmpty() && (src.contains(".m3u8") || src.contains(".mp4")))
-                    return normalizeUrl(src);
+                if (!src.isEmpty()) {
+                    String playable = toPlayableVideoUrl(src);
+                    if (playable != null) return playable;
+                }
             }
 
             // PATRÓN 8: meta tags
             Elements metas = doc.select("meta[property='og:video'], meta[name='twitter:player']");
             for (Element meta : metas) {
                 String content = meta.attr("content");
-                if (!content.isEmpty()) return normalizeUrl(content);
+                if (!content.isEmpty()) {
+                    String playable = toPlayableVideoUrl(content);
+                    if (playable != null) return playable;
+                }
             }
 
         } catch (Exception e) {
             Log.e(TAG, "Error extrayendo URL directa de " + embedUrl, e);
+        }
+        return null;
+    }
+
+    private static String toPlayableVideoUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.trim().isEmpty()) return null;
+        String normalized = normalizeUrl(cleanUrl(rawUrl));
+        String lower = normalized.toLowerCase();
+
+        // Convert Pixeldrain share/embed URL to direct API endpoint.
+        if (lower.contains("pixeldrain.com/u/")) {
+            String fileId = extractPixeldrainFileId(normalized);
+            if (fileId != null && !fileId.isEmpty()) {
+                return "https://pixeldrain.com/api/file/" + fileId;
+            }
+        }
+
+        // Pixeldrain direct endpoint (no file extension but serves media bytes)
+        if (lower.contains("pixeldrain.com/api/file/")) {
+            return normalized;
+        }
+
+        String base = lower;
+        int q = base.indexOf('?');
+        if (q >= 0) base = base.substring(0, q);
+        int h = base.indexOf('#');
+        if (h >= 0) base = base.substring(0, h);
+
+        if (base.endsWith(".css") || base.endsWith(".js") || base.endsWith(".json") ||
+                base.endsWith(".png") || base.endsWith(".jpg") || base.endsWith(".jpeg") ||
+                base.endsWith(".gif") || base.endsWith(".svg") || base.endsWith(".ico") ||
+                base.endsWith(".woff") || base.endsWith(".woff2") || base.endsWith(".ttf") ||
+                base.endsWith(".otf") || base.endsWith(".vtt") || base.endsWith(".srt")) {
+            return null;
+        }
+
+        if (base.matches(".*\\.(m3u8|mp4|webm|mkv|mpd)$") ||
+                lower.contains("master.m3u8") || lower.contains("index.m3u8") || lower.contains("/hls/")) {
+            return normalized;
+        }
+
+        return null;
+    }
+
+    private static String extractPixeldrainFileId(String url) {
+        if (url == null || url.trim().isEmpty()) return null;
+        Matcher matcher = Pattern.compile("pixeldrain\\.com/u/([A-Za-z0-9]+)", Pattern.CASE_INSENSITIVE).matcher(url);
+        if (matcher.find()) {
+            return matcher.group(1);
         }
         return null;
     }
