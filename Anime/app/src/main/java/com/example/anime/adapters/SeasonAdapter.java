@@ -29,12 +29,19 @@ public class SeasonAdapter extends RecyclerView.Adapter<SeasonAdapter.VH> {
     private final Context ctx;
     private final List<Season> seasons;
     private final EpisodeAdapter.OnEpisodeClick episodeClick;
+    private final EpisodeAdapter.EpisodeWatchedChecker watchedChecker;
     private final RecyclerView.RecycledViewPool episodePool;
     /** Track which seasons have been expanded to show all episodes */
     private final boolean[] expanded;
 
     public SeasonAdapter(Context ctx, List<Season> seasons, EpisodeAdapter.OnEpisodeClick listener) {
+        this(ctx, seasons, listener, null);
+    }
+
+    public SeasonAdapter(Context ctx, List<Season> seasons, EpisodeAdapter.OnEpisodeClick listener,
+                         EpisodeAdapter.EpisodeWatchedChecker watchedChecker) {
         this.ctx = ctx; this.seasons = seasons; this.episodeClick = listener;
+        this.watchedChecker = watchedChecker;
         this.episodePool = new RecyclerView.RecycledViewPool();
         this.expanded = new boolean[seasons.size()];
     }
@@ -74,7 +81,7 @@ public class SeasonAdapter extends RecyclerView.Adapter<SeasonAdapter.VH> {
         if (existingAdapter != null) {
             existingAdapter.updateEpisodes(visibleEpisodes);
         } else {
-            holder.rvEpisodes.setAdapter(new EpisodeAdapter(ctx, visibleEpisodes, episodeClick));
+            holder.rvEpisodes.setAdapter(new EpisodeAdapter(ctx, visibleEpisodes, episodeClick, watchedChecker));
         }
 
         // Show/hide "Ver todos" button

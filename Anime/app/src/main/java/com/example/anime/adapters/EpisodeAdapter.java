@@ -24,12 +24,24 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.VH> {
         void onEpisodeClick(Episode episode);
     }
 
+    public interface EpisodeWatchedChecker {
+        boolean isWatched(String episodeUrl);
+    }
+
     private final Context ctx;
     private List<Episode> episodes;
     private final OnEpisodeClick listener;
+    private final EpisodeWatchedChecker watchedChecker;
 
     public EpisodeAdapter(Context ctx, List<Episode> episodes, OnEpisodeClick listener) {
-        this.ctx = ctx; this.episodes = episodes; this.listener = listener;
+        this(ctx, episodes, listener, null);
+    }
+
+    public EpisodeAdapter(Context ctx, List<Episode> episodes, OnEpisodeClick listener, EpisodeWatchedChecker watchedChecker) {
+        this.ctx = ctx;
+        this.episodes = episodes;
+        this.listener = listener;
+        this.watchedChecker = watchedChecker;
     }
 
     /**
@@ -66,7 +78,9 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.VH> {
         holder.tvTitle.setText(title);
 
         // Watched state and progress
-        boolean watched = WatchedManager.isWatched(ctx, e.getDetailUrl());
+        boolean watched = (watchedChecker != null && e.getDetailUrl() != null)
+            ? watchedChecker.isWatched(e.getDetailUrl())
+            : WatchedManager.isWatched(ctx, e.getDetailUrl());
         int progressPercent = ProgressManager.getProgressPercent(ctx, e.getDetailUrl());
 
         if (watched) {

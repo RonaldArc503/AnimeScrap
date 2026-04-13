@@ -558,15 +558,51 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         SharedPreferences prefs = requireContext().getSharedPreferences(PREFS_HISTORY, Context.MODE_PRIVATE);
         String raw = prefs.getString(KEY_HISTORY, "");
         listContinue.clear();
+
         if (!raw.isEmpty()) {
             String[] entries = raw.split("\\|\\|");
             for (String entry : entries) {
                 String[] parts = entry.split("\\|");
-                if (parts.length >= 4) listContinue.add(0, new AnimeItem(parts[0], parts[1], parts[2], parts[3], 0));
+                if (parts.length < 4) continue;
+
+                String titulo   = parts[0];
+                String episodio = parts[1];
+                String imagen   = parts[2];
+                String url      = parts[3];
+                String fuente   = parts.length >= 5 ? parts[4] : "";
+
+                // ── Comprobar si este episodio ya fue marcado como visto ──
+                if (WatchedManager.isWatched(requireContext(), url)) {
+                    // Construir URL del siguiente episodio
+                    String nextUrl = WatchedManager.buildNextEpisodeUrl(url);
+                    if (nextUrl != null && !nextUrl.isEmpty()) {
+                        // Calcular número del siguiente episodio
+                        int nextEpNum = WatchedManager.extractEpisodeNumber(nextUrl);
+                        String nextEpisodioLabel = nextEpNum > 0
+                                ? "Episodio " + nextEpNum
+                                : episodio; // fallback si no se puede calcular
+
+                        AnimeItem nextItem = new AnimeItem(titulo, nextEpisodioLabel, imagen, nextUrl, 0);
+                        if (!fuente.isEmpty()) nextItem.setFuente(fuente);
+                        // Agregar al inicio para mantener orden de reciente a antiguo
+                        listContinue.add(0, nextItem);
+                    }
+                    // Si no hay siguiente (serie terminada), no mostrar nada de esta serie
+                } else {
+                    // Episodio no visto → mostrar normalmente
+                    AnimeItem item = new AnimeItem(titulo, episodio, imagen, url, 0);
+                    if (!fuente.isEmpty()) item.setFuente(fuente);
+                    listContinue.add(0, item);
+                }
             }
         }
-        if (!listContinue.isEmpty()) { sectionContinueWatching.setVisibility(View.VISIBLE); adapterContinue.notifyDataSetChanged(); }
-        else sectionContinueWatching.setVisibility(View.GONE);
+
+        if (!listContinue.isEmpty()) {
+            sectionContinueWatching.setVisibility(View.VISIBLE);
+            adapterContinue.notifyDataSetChanged();
+        } else {
+            sectionContinueWatching.setVisibility(View.GONE);
+        }
     }
 
     private void clearHistory() {
@@ -603,10 +639,12 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         SharedPreferences prefs = context.getSharedPreferences(PREFS_HISTORY, Context.MODE_PRIVATE);
         String raw = prefs.getString(KEY_HISTORY, "");
         String animeBaseUrl = getAnimeBaseUrl(item.getDetailUrl());
+        String fuente = item.getFuente() != null ? item.getFuente() : "";
         String newEntry = (item.getTitulo()    != null ? item.getTitulo()    : "") + "|"
                 + (item.getEpisodio()  != null ? item.getEpisodio()  : "") + "|"
                 + (item.getImagenUrl() != null ? item.getImagenUrl() : "") + "|"
-                + item.getDetailUrl();
+                + item.getDetailUrl() + "|"
+                + fuente;  // ← campo nuevo
         List<String> entries = new ArrayList<>();
         if (!raw.isEmpty()) {
             for (String e : raw.split("\\|\\|")) {

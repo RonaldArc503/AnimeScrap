@@ -411,22 +411,27 @@ public class AnimeDetailActivity extends AppCompatActivity {
         });
 
         // ── Adapter episodios ─────────────────────────────────────
-        seasonAdapter = new SeasonAdapter(this, seasons, episode -> {
-            if (episode == null || episode.getDetailUrl() == null) return;
-            AnimeItem epItem = new AnimeItem(
+        seasonAdapter = new SeasonAdapter(this, seasons,
+            // Click en episodio → abrir EpisodeDetailActivity
+            episode -> {
+                if (episode == null || episode.getDetailUrl() == null) return;
+                AnimeItem epItem = new AnimeItem(
                     animeTitle,
                     episode.getTitle() != null ? episode.getTitle()
-                            : (episode.getEpisodeNumber() != null
-                            ? "Episodio " + episode.getEpisodeNumber() : "Episodio"),
+                        : (episode.getEpisodeNumber() != null
+                        ? "Episodio " + episode.getEpisodeNumber() : "Episodio"),
                     animePoster,
                     episode.getDetailUrl(),
                     0);
-            epItem.setFuente(parentAnimeItem != null && parentAnimeItem.getFuente() != null
+                epItem.setFuente(parentAnimeItem != null && parentAnimeItem.getFuente() != null
                     ? parentAnimeItem.getFuente() : animeFuente);
-            Intent i = new Intent(AnimeDetailActivity.this, EpisodeDetailActivity.class);
-            i.putExtra("anime_item", epItem);
-            startActivity(i);
-        });
+                Intent i = new Intent(AnimeDetailActivity.this, EpisodeDetailActivity.class);
+                i.putExtra("anime_item", epItem);
+                startActivity(i);
+            },
+            // Checker de episodio visto → WatchedManager
+            episodeUrl -> WatchedManager.isWatched(this, episodeUrl)
+        );
         rvSeasons.setAdapter(seasonAdapter);
 
         // ── Relacionados (solo para AnimeAV1) ────────────────────
@@ -603,6 +608,10 @@ public class AnimeDetailActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        // Refrescar badges de "Visto" al volver de un episodio
+        if (seasonAdapter != null) {
+            seasonAdapter.notifyDataSetChanged();
+        }
         if (detailUrl != null && !detailUrl.isEmpty()
                 && (seasonAdapter == null || seasonAdapter.getItemCount() == 0)) {
             progress.setVisibility(View.VISIBLE);
