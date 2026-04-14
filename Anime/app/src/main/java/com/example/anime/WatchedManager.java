@@ -24,10 +24,16 @@ public class WatchedManager {
 
     public static void markWatched(Context ctx, String url) {
         if (url == null || url.isEmpty()) return;
-        String norm = normalize(url);
+        // ── Limpiar URL antes de guardar ─────────────────────────
+        String clean = cleanUrl(url);
+        String norm  = normalize(clean);
+
         SharedPreferences prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         Set<String> watched = new HashSet<>(prefs.getStringSet(KEY, new HashSet<>()));
-        if (watched.add(norm)) {
+        boolean changed = watched.add(norm);
+        // También guardar la versión sin trailing slash por compatibilidad
+        changed |= watched.add(clean);
+        if (changed) {
             prefs.edit().putStringSet(KEY, watched).apply();
             syncToCloud(ctx);
             Log.d(TAG, "Marked watched: " + norm);
@@ -36,17 +42,21 @@ public class WatchedManager {
 
     public static boolean isWatched(Context ctx, String url) {
         if (url == null || url.isEmpty()) return false;
+        String clean = cleanUrl(url);
         Set<String> watched = getWatchedUrls(ctx);
-        // Chequear tanto normalizada como original (compatibilidad con datos guardados antes)
-        return watched.contains(normalize(url)) || watched.contains(url);
+        return watched.contains(normalize(clean))
+                || watched.contains(clean)
+                || watched.contains(url);
     }
 
     public static void unmarkWatched(Context ctx, String url) {
         if (url == null || url.isEmpty()) return;
-        String norm = normalize(url);
+        String clean = cleanUrl(url);
         SharedPreferences prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         Set<String> watched = new HashSet<>(prefs.getStringSet(KEY, new HashSet<>()));
-        boolean changed = watched.remove(norm) | watched.remove(url);
+        boolean changed = watched.remove(normalize(clean))
+                | watched.remove(clean)
+                | watched.remove(url);
         if (changed) {
             prefs.edit().putStringSet(KEY, watched).apply();
             syncToCloud(ctx);
@@ -69,20 +79,17 @@ public class WatchedManager {
     }
 
     // ─────────────────────────────────────────────────────────────
-    // Métodos nuevos para "Continuar viendo" + badges de visto
+    // Cálculo de URL siguiente
     // ─────────────────────────────────────────────────────────────
 
     /**
      * Dado el URL del episodio actual, calcula el URL del siguiente episodio.
      * Soporta JKAnime, AnimeAV1, AnimeV1 y LatinoYT.
-     * Retorna null si no se puede calcular.
      */
     public static String buildNextEpisodeUrl(String currentEpisodeUrl) {
         if (currentEpisodeUrl == null) return null;
         try {
-            String clean = currentEpisodeUrl.trim();
-            int q = clean.indexOf('?'); if (q >= 0) clean = clean.substring(0, q);
-            int h = clean.indexOf('#'); if (h >= 0) clean = clean.substring(0, h);
+            String clean = cleanUrl(currentEpisodeUrl);
             String noSlash = clean.endsWith("/") ? clean.substring(0, clean.length() - 1) : clean;
 
             // AnimeAV1: https://animeav1.com/media/slug/NUMBER
@@ -135,15 +142,13 @@ public class WatchedManager {
     public static int extractEpisodeNumber(String episodeUrl) {
         if (episodeUrl == null) return -1;
         try {
-            String clean = episodeUrl.trim();
-            int q = clean.indexOf('?'); if (q >= 0) clean = clean.substring(0, q);
+            String clean = cleanUrl(episodeUrl);
             String noSlash = clean.endsWith("/") ? clean.substring(0, clean.length() - 1) : clean;
             int lastSlash = noSlash.lastIndexOf('/');
             if (lastSlash >= 0) {
                 String tail = noSlash.substring(lastSlash + 1);
                 if (tail.matches("\\d+")) return Integer.parseInt(tail);
             }
-            // Fallback: -N al final
             java.util.regex.Matcher m = java.util.regex.Pattern
                     .compile("-(\\d+)$").matcher(noSlash);
             if (m.find()) return Integer.parseInt(m.group(1));
@@ -156,14 +161,30 @@ public class WatchedManager {
     // ─────────────────────────────────────────────────────────────
 
     /**
-     * Normaliza una URL: minúsculas, sin query/hash, con trailing slash.
-     * Se usa al guardar y al consultar para unificar el formato.
+     * Elimina espacios y cualquier texto que no sea parte de la URL
+     * (ej: " animeav1" que se concatena por error con la fuente).
+     */
+    public static String cleanUrl(String url) {
+        if (url == null) return "";
+        // Trim espacios
+        String clean = url.trim();
+        // Quitar query y hash
+        int q = clean.indexOf('?'); if (q >= 0) clean = clean.substring(0, q);
+        int h = clean.indexOf('#'); if (h >= 0) clean = clean.substring(0, h);
+        // Quitar cualquier texto después de un espacio (ej: "https://.../ animeav1")
+        int space = clean.indexOf(' '); if (space >= 0) clean = clean.substring(0, space);
+        // Quitar segmentos no-URL al final (palabras que no son parte del path)
+        // Si termina en /WORD y WORD es "animeav1", "animev1", "latinoyt", "jkanime" → quitar
+        clean = clean.replaceAll("(?i)/(animev1|animeav1|latinoyt|jkanime)/?$", "/");
+        return clean;
+    }
+
+    /**
+     * Normaliza: minúsculas, sin query/hash/espacios, con trailing slash.
      */
     public static String normalize(String url) {
         if (url == null) return "";
-        String clean = url.trim().toLowerCase();
-        int q = clean.indexOf('?'); if (q >= 0) clean = clean.substring(0, q);
-        int h = clean.indexOf('#'); if (h >= 0) clean = clean.substring(0, h);
+        String clean = cleanUrl(url).toLowerCase();
         if (!clean.endsWith("/")) clean += "/";
         return clean;
     }

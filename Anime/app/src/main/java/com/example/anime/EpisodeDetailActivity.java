@@ -636,24 +636,23 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private void markCurrentEpisodeWatched() {
         if (animeItem == null || animeItem.getDetailUrl() == null
                 || animeItem.getDetailUrl().trim().isEmpty()) return;
-        if (episodeMarkedWatched) return; // ya fue marcado en este episodio
+        if (episodeMarkedWatched) return; // idempotente
         episodeMarkedWatched = true;
 
-        String currentUrl = animeItem.getDetailUrl();
+        // Limpiar URL antes de usar (evita " animeav1" concatenado)
+        String currentUrl = WatchedManager.cleanUrl(animeItem.getDetailUrl());
 
-        // 1. Marcar como visto (local + Firebase via WatchedManager)
+        // 1. Marcar como visto localmente + Firebase
         WatchedManager.markWatched(this, currentUrl);
 
         // 2. Calcular URL del próximo episodio
         String nextUrl = WatchedManager.buildNextEpisodeUrl(currentUrl);
 
-        // 3. Actualizar "Continuar viendo":
-        //    - Borrar progreso del episodio actual (ya terminado)
-        //    - Si hay episodio siguiente, guardarlo en historial con progreso 0
-        clearProgressForUrl(currentUrl);
+        // 3. Actualizar historial "Continuar viendo":
+        //    - NO borrar el progreso del actual (la barra lo necesita para mostrarse)
+        //    - Guardar el SIGUIENTE episodio en historial
 
         if (nextUrl != null && !nextUrl.isEmpty()) {
-            // Construir el AnimeItem del próximo episodio
             int nextEpNum = currentEpisodeNumber + 1;
             AnimeItem nextItem = new AnimeItem(
                     animeItem.getTitulo(),
@@ -662,12 +661,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
                     nextUrl,
                     animeItem.getDayOfWeek());
             nextItem.setFuente(animeItem.getFuente());
-
-            // Guardarlo en historial (reemplaza el episodio actual)
             HomeFragment.saveToHistory(this, nextItem);
             Log.d(TAG, "Continuar viendo → siguiente episodio: " + nextUrl);
         } else {
-            // No hay episodio siguiente conocido; limpiar del historial el actual
+            // Serie terminada: quitar del historial
             HomeFragment.removeFromHistory(this, animeItem);
             Log.d(TAG, "Continuar viendo → serie terminada, removida del historial");
         }
@@ -1031,15 +1028,21 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private void startExoPlayerEndChecker() {
         nextEpisodeCountdownHandler.removeCallbacksAndMessages(null);
+        final long[] lastTickMs = {System.currentTimeMillis()};
         final Runnable[] checker = {null};
         checker[0] = () -> {
             if (exoPlayer == null || autoNextTriggered) return;
+
             long current = exoPlayer.getCurrentPosition();
             long duration = exoPlayer.getDuration();
+
+            // Actualizar UI de tiempo en tiempo real
+            updateTimeDisplay();
+
             if (duration > 0 && duration != Long.MIN_VALUE) {
                 long remaining = (duration - current) / 1000;
 
-                // ── Marcar visto cuando quedan ≤100 s ──────────────────
+                // Marcar visto cuando quedan ≤100 s
                 if (remaining <= 100 && !episodeMarkedWatched) {
                     markCurrentEpisodeWatched();
                 }
@@ -1050,6 +1053,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
                     updateNextEpisodeCountdown((int) remaining);
                 else if (remaining > 100 && nextEpisodeOverlayShown)
                     hideNextEpisodeOverlay();
+
                 if (remaining <= 2 && !autoNextTriggered) {
                     autoNextTriggered = true;
                     hideNextEpisodeOverlay();
@@ -1057,9 +1061,15 @@ public class EpisodeDetailActivity extends AppCompatActivity
                     return;
                 }
             }
-            nextEpisodeCountdownHandler.postDelayed(checker[0], 1000);
+
+            // Re-postear compensando el tiempo transcurrido para mantener ~1s exacto
+            long now = System.currentTimeMillis();
+            long elapsed = now - lastTickMs[0];
+            lastTickMs[0] = now;
+            long delay = Math.max(0, 1000 - (elapsed - 1000));
+            nextEpisodeCountdownHandler.postDelayed(checker[0], delay);
         };
-        nextEpisodeCountdownHandler.postDelayed(checker[0], 2000);
+        nextEpisodeCountdownHandler.postDelayed(checker[0], 500);
     }
 
     private void parseEpisodeUrl() {
@@ -2762,10 +2772,21 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private void saveProgressMsForUrl(long progressMs, String detailUrl) {
         if (progressMs < 0) return;
-        String msKey = getProgressMsKey(detailUrl); String secKey = getProgressSecKey(detailUrl);
-        if (msKey == null || secKey == null || detailUrl == null || detailUrl.trim().isEmpty()) return;
+        // ── Limpiar URL antes de usar como clave ──────────────────
+        String cleanDetailUrl = WatchedManager.cleanUrl(detailUrl != null ? detailUrl : "");
+        if (cleanDetailUrl.isEmpty()) return;
+
+        String msKey  = getProgressMsKey(cleanDetailUrl);
+        String secKey = getProgressSecKey(cleanDetailUrl);
+        if (msKey == null || secKey == null) return;
+
         float seconds = progressMs / 1000f;
-        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit().putLong(msKey, progressMs).putFloat(secKey, seconds).putFloat(detailUrl, seconds).apply();
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .edit()
+                .putLong(msKey, progressMs)
+                .putFloat(secKey, seconds)
+                .putFloat(cleanDetailUrl, seconds)  // clave legacy por URL directa
+                .apply();
         lastSavedPlaybackPositionMs = progressMs;
         syncCloudPlaybackProgress(false);
     }
@@ -2783,12 +2804,18 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private long getSavedProgressMs() {
         if (animeItem == null || animeItem.getDetailUrl() == null) return 0L;
-        String detailUrl = animeItem.getDetailUrl();
+        // Limpiar URL antes de buscar la clave
+        String detailUrl = WatchedManager.cleanUrl(animeItem.getDetailUrl());
+        if (detailUrl.isEmpty()) return 0L;
+
         android.content.SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         String msKey = getProgressMsKey(detailUrl);
         if (msKey != null) { long ms = prefs.getLong(msKey, 0L); if (ms > 0) return ms; }
+
+        // Legacy fallback
         long legacyMs = prefs.getLong(PREF_KEY_PROGRESS_MS_PREFIX + detailUrl, 0L);
         if (legacyMs > 0) return legacyMs;
+
         String secKey = getProgressSecKey(detailUrl);
         float seconds = secKey != null ? prefs.getFloat(secKey, 0f) : 0f;
         if (seconds <= 0f) seconds = prefs.getFloat(PREF_KEY_PROGRESS_SEC_PREFIX + detailUrl, 0f);

@@ -32,6 +32,7 @@ import com.facebook.shimmer.ShimmerFrameLayout;
 
 import com.example.anime.adapters.AnimeAdapter;
 import com.example.anime.adapters.CarouselBannerAdapter;
+import com.example.anime.adapters.ContinueWatchingAdapter;
 import com.example.anime.auth.FirebaseAuthService;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.network.JKAnimeScraper;
@@ -127,7 +128,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     private TextView tvClearHistory;
 
     // Adapters y listas existentes
-    private AnimeAdapter adapterContinue;
+    private ContinueWatchingAdapter adapterContinue;
     private AnimeAdapter adapterRecent;
 
     private List<AnimeItem> listContinue          = new ArrayList<>();
@@ -219,14 +220,22 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     }
 
     private void setupAdapters() {
-        // Continuar viendo
-        adapterContinue = new AnimeAdapter(requireContext(), listContinue, this);
+        // Continuar viendo — adapter Netflix
+        adapterContinue = new ContinueWatchingAdapter(requireContext(), listContinue, item -> {
+            // Click en la card → abrir episodio directamente
+            HomeFragment.saveToHistory(requireContext(), item);
+            Intent intent = new Intent(requireContext(), com.example.anime.activities.EpisodeDetailActivity.class);
+            intent.putExtra("anime_item", item);
+            startActivity(intent);
+        });
         adapterContinue.setOnWatchedListener(item -> loadContinueWatching());
-        LinearLayoutManager llmContinue = new LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false);
-        llmContinue.setInitialPrefetchItemCount(4);
+
+        LinearLayoutManager llmContinue = new LinearLayoutManager(
+                requireContext(), LinearLayoutManager.HORIZONTAL, false);
+        llmContinue.setInitialPrefetchItemCount(3);
         rvContinueWatching.setLayoutManager(llmContinue);
         rvContinueWatching.setAdapter(adapterContinue);
-        rvContinueWatching.setHasFixedSize(true);
+        rvContinueWatching.setHasFixedSize(false); // false porque las cards tienen altura fija
         rvContinueWatching.setItemAnimator(null);
 
         // Recientes
@@ -562,34 +571,42 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         if (!raw.isEmpty()) {
             String[] entries = raw.split("\\|\\|");
             for (String entry : entries) {
-                String[] parts = entry.split("\\|");
+                // Dividir solo en los primeros 3 pipes para evitar que títulos/episodios con "|" rompan el parse
+                String[] parts = entry.split("\\|", 4); // máximo 4 partes
                 if (parts.length < 4) continue;
 
                 String titulo   = parts[0];
                 String episodio = parts[1];
                 String imagen   = parts[2];
-                String url      = parts[3];
-                String fuente   = parts.length >= 5 ? parts[4] : "";
+                String urlRaw   = parts[3]; // puede ser "url@@fuente" o solo "url"
+
+                // Extraer URL y fuente
+                String url;
+                String fuente;
+                if (urlRaw.contains("@@")) {
+                    int sep = urlRaw.indexOf("@@");
+                    url    = WatchedManager.cleanUrl(urlRaw.substring(0, sep));
+                    fuente = urlRaw.substring(sep + 2);
+                } else {
+                    url    = WatchedManager.cleanUrl(urlRaw);
+                    fuente = ""; // no hay fuente guardada en este entry viejo
+                }
+
+                if (url.isEmpty()) continue;
 
                 // ── Comprobar si este episodio ya fue marcado como visto ──
                 if (WatchedManager.isWatched(requireContext(), url)) {
-                    // Construir URL del siguiente episodio
                     String nextUrl = WatchedManager.buildNextEpisodeUrl(url);
                     if (nextUrl != null && !nextUrl.isEmpty()) {
-                        // Calcular número del siguiente episodio
                         int nextEpNum = WatchedManager.extractEpisodeNumber(nextUrl);
                         String nextEpisodioLabel = nextEpNum > 0
-                                ? "Episodio " + nextEpNum
-                                : episodio; // fallback si no se puede calcular
-
+                                ? "Episodio " + nextEpNum : episodio;
                         AnimeItem nextItem = new AnimeItem(titulo, nextEpisodioLabel, imagen, nextUrl, 0);
                         if (!fuente.isEmpty()) nextItem.setFuente(fuente);
-                        // Agregar al inicio para mantener orden de reciente a antiguo
                         listContinue.add(0, nextItem);
                     }
-                    // Si no hay siguiente (serie terminada), no mostrar nada de esta serie
+                    // Serie terminada → no mostrar
                 } else {
-                    // Episodio no visto → mostrar normalmente
                     AnimeItem item = new AnimeItem(titulo, episodio, imagen, url, 0);
                     if (!fuente.isEmpty()) item.setFuente(fuente);
                     listContinue.add(0, item);
@@ -616,17 +633,24 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
 
     public static void removeFromHistory(Context context, AnimeItem item) {
         if (item == null || item.getDetailUrl() == null) return;
+        String cleanUrl = WatchedManager.cleanUrl(item.getDetailUrl());
+        String itemBase = getAnimeBaseUrl(cleanUrl);
+
         SharedPreferences prefs = context.getSharedPreferences(PREFS_HISTORY, Context.MODE_PRIVATE);
         String raw = prefs.getString(KEY_HISTORY, "");
         List<String> entries = new ArrayList<>();
         if (!raw.isEmpty()) {
             for (String e : raw.split("\\|\\|")) {
                 if (e.trim().isEmpty()) continue;
-                String[] parts = e.split("\\|");
+                String[] parts = e.split("\\|", 4);
                 if (parts.length >= 4) {
-                    String existingBase = getAnimeBaseUrl(parts[3]);
-                    String itemBase     = getAnimeBaseUrl(item.getDetailUrl());
-                    if (!existingBase.equals(itemBase) && !parts[3].equals(item.getDetailUrl())) entries.add(e);
+                    String urlRaw = parts[3];
+                    String existingUrl = urlRaw.contains("@@")
+                            ? urlRaw.substring(0, urlRaw.indexOf("@@")) : urlRaw;
+                    existingUrl = WatchedManager.cleanUrl(existingUrl);
+                    String existingBase = getAnimeBaseUrl(existingUrl);
+                    if (!existingBase.equals(itemBase) && !existingUrl.equals(cleanUrl))
+                        entries.add(e);
                 }
             }
         }
@@ -636,21 +660,39 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
 
     public static void saveToHistory(Context context, AnimeItem item) {
         if (item == null || item.getDetailUrl() == null) return;
+
+        // ── Limpiar URL antes de guardar (evita " animeav1" concatenado) ──
+        String cleanDetailUrl = WatchedManager.cleanUrl(item.getDetailUrl());
+        if (cleanDetailUrl.isEmpty()) return;
+
         SharedPreferences prefs = context.getSharedPreferences(PREFS_HISTORY, Context.MODE_PRIVATE);
         String raw = prefs.getString(KEY_HISTORY, "");
-        String animeBaseUrl = getAnimeBaseUrl(item.getDetailUrl());
+        String animeBaseUrl = getAnimeBaseUrl(cleanDetailUrl);
         String fuente = item.getFuente() != null ? item.getFuente() : "";
+
+        // Formato: titulo|episodio|imagen|url@@fuente
+        // Usar @@ como separador fuente para evitar conflicto con | en textos
+        String urlWithFuente = fuente.isEmpty() ? cleanDetailUrl : (cleanDetailUrl + "@@" + fuente);
         String newEntry = (item.getTitulo()    != null ? item.getTitulo()    : "") + "|"
-                + (item.getEpisodio()  != null ? item.getEpisodio()  : "") + "|"
-                + (item.getImagenUrl() != null ? item.getImagenUrl() : "") + "|"
-                + item.getDetailUrl() + "|"
-                + fuente;  // ← campo nuevo
+                        + (item.getEpisodio()  != null ? item.getEpisodio()  : "") + "|"
+                        + (item.getImagenUrl() != null ? item.getImagenUrl() : "") + "|"
+                        + urlWithFuente;
+
         List<String> entries = new ArrayList<>();
         if (!raw.isEmpty()) {
             for (String e : raw.split("\\|\\|")) {
                 if (e.trim().isEmpty()) continue;
-                String[] parts = e.split("\\|");
-                if (parts.length >= 4 && !getAnimeBaseUrl(parts[3]).equals(animeBaseUrl)) entries.add(e);
+                String[] parts = e.split("\\|", 4);
+                if (parts.length >= 4) {
+                    // Extraer solo la URL (sin la fuente que puede ir después de @@)
+                    String existingUrlRaw = parts[3];
+                    String existingUrl = existingUrlRaw.contains("@@")
+                            ? existingUrlRaw.substring(0, existingUrlRaw.indexOf("@@"))
+                            : existingUrlRaw;
+                    existingUrl = WatchedManager.cleanUrl(existingUrl);
+                    if (!getAnimeBaseUrl(existingUrl).equals(animeBaseUrl))
+                        entries.add(e);
+                }
             }
         }
         entries.add(newEntry);
