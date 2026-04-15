@@ -55,13 +55,12 @@
 
         <!-- ===== CONTROLES PERSONALIZADOS ===== -->
         <include
-            android:id="@+id/customControlsContainer"
-            layout="@layout/custom_player_controls"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_gravity="bottom"
-            android:visibility="gone"
-            android:elevation="10dp" />
+    android:id="@+id/customControlsContainer"
+    layout="@layout/custom_player_controls"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent" 
+    android:visibility="gone"
+    android:elevation="10dp" />
 
         <!-- Botón regresar estilo Crunchyroll (top-start del player) -->
         <ImageButton
@@ -88,26 +87,7 @@
             android:id="@+id/layoutPlayerEpisodeNav"
             android:elevation="11dp">
 
-            <ImageButton
-                android:id="@+id/btnPlayerPrevEpisode"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:padding="6dp"
-                android:src="@drawable/ic_atras"
-                android:background="#55000000"
-                android:tint="@color/white"
-                android:contentDescription="Episodio anterior"
-                android:layout_marginEnd="6dp" />
 
-            <ImageButton
-                android:id="@+id/btnPlayerNextEpisode"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:padding="6dp"
-                android:src="@drawable/ic_siguiente"
-                android:background="#55000000"
-                android:tint="@color/white"
-                android:contentDescription="Episodio siguiente" />
 
         </LinearLayout>
 

@@ -1233,103 +1233,183 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void navigateToEpisode(int episodeNumber) {
-        saveCurrentProgressSnapshot();
-        String newUrl = buildEpisodeUrl(episodeNumber);
-        AnimeItem newItem = new AnimeItem(animeItem.getTitulo(), "Episodio " + episodeNumber,
-                animeItem.getImagenUrl(), newUrl, animeItem.getDayOfWeek());
-        newItem.setFuente(animeItem.getFuente());
+    saveCurrentProgressSnapshot();
+    String newUrl = buildEpisodeUrl(episodeNumber);
+    AnimeItem newItem = new AnimeItem(animeItem.getTitulo(), "Episodio " + episodeNumber,
+            animeItem.getImagenUrl(), newUrl, animeItem.getDayOfWeek());
+    newItem.setFuente(animeItem.getFuente());
 
-        boolean wasFullscreen = isFullscreenMode;
-        cancelTimeout();
-        webViewEndHandler.removeCallbacksAndMessages(null);
-        webViewProgressHandler.removeCallbacksAndMessages(null);
-        nextEpisodeCountdownHandler.removeCallbacksAndMessages(null);
-        hideNextEpisodeOverlay();
-        exoPlayerPosition = 0; wasExoPlayerPlaying = false;
-        currentServerIndex = -1; isPlaying = false;
-        pageLoadedSuccessfully = false; autoNextTriggered = false;
-        nextEpisodeOverlayShown = false;
-        autoEnterFullscreenPending = true;
-        episodeMarkedWatched = false; // ← RESET al cambiar episodio
+    boolean wasFullscreen = isFullscreenMode;
+    cancelTimeout();
+    webViewEndHandler.removeCallbacksAndMessages(null);
+    webViewProgressHandler.removeCallbacksAndMessages(null);
+    nextEpisodeCountdownHandler.removeCallbacksAndMessages(null);
+    hideNextEpisodeOverlay();
+    exoPlayerPosition = 0; wasExoPlayerPlaying = false;
+    currentServerIndex = -1; isPlaying = false;
+    pageLoadedSuccessfully = false; autoNextTriggered = false;
+    nextEpisodeOverlayShown = false;
+    autoEnterFullscreenPending = true;
+    episodeMarkedWatched = false;
 
-        if (exoPlayer != null) { exoPlayer.release(); exoPlayer = null; }
-        if (webViewPlayer != null) {
-            webViewPlayer.loadUrl("about:blank");
-            webViewPlayer.setInitialScale(0);
-        }
-        serverList.clear();
-        serverAdapter.notifyDataSetChanged();
-
-        animeItem = newItem;
-        HomeFragment.saveToHistory(this, animeItem);
-        parseEpisodeUrl();
-
-        // Borrar el progreso guardado del nuevo episodio para que empiece desde 0
-        clearProgressForUrl(animeItem.getDetailUrl());
-
-        displayAnimeInfo();
-        loadEpisodeData();
-
-        if (wasFullscreen) {
-            isFullscreenMode = true;
-            applyFullscreenLayout();
-            applyWebViewFullscreenStyles(true);
-            updateFullscreenButtonIcon();
-            scheduleFullscreenReapply();
-        }
-        if (scrollContent != null) scrollContent.smoothScrollTo(0, 0);
+    if (exoPlayer != null) { exoPlayer.release(); exoPlayer = null; }
+    if (webViewPlayer != null) {
+        webViewPlayer.loadUrl("about:blank");
+        webViewPlayer.setInitialScale(0);
     }
+    serverList.clear();
+    serverAdapter.notifyDataSetChanged();
+
+    animeItem = newItem;
+    HomeFragment.saveToHistory(this, animeItem);
+    parseEpisodeUrl();
+
+    // Borrar el progreso guardado del nuevo episodio
+    clearProgressForUrl(animeItem.getDetailUrl());
+
+    displayAnimeInfo();  // ← Esto ya actualizará los textos
+    
+    // ⭐ ACTUALIZAR TAMBIÉN LOS CONTROLES PERSONALIZADOS DIRECTAMENTE
+    TextView tvPlayerTitle = findViewById(R.id.tvPlayerTitle);
+    TextView tvPlayerEpisode = findViewById(R.id.tvPlayerEpisode);
+    if (tvPlayerTitle != null) tvPlayerTitle.setText(animeItem.getTitulo());
+    if (tvPlayerEpisode != null) tvPlayerEpisode.setText("Episodio " + episodeNumber);
+    
+    loadEpisodeData();
+
+    if (wasFullscreen) {
+        isFullscreenMode = true;
+        applyFullscreenLayout();
+        applyWebViewFullscreenStyles(true);
+        updateFullscreenButtonIcon();
+        scheduleFullscreenReapply();
+    }
+    if (scrollContent != null) scrollContent.smoothScrollTo(0, 0);
+}
+
 
     private void setupCustomControls() {
-        if (customControlsContainer == null) customControlsContainer = findViewById(R.id.customControlsContainer);
-        if (customControlsContainer != null) {
-            btnPlayPause = findViewById(R.id.btnPlayPause);
-            btnSkipOpening = findViewById(R.id.btnSkipOpening);
-            btnRewind = findViewById(R.id.btnRewind);
-            btnForward = findViewById(R.id.btnForward);
-            tvCurrentTime = findViewById(R.id.tvCurrentTime);
-            tvTotalTime = findViewById(R.id.tvTotalTime);
-            seekBar = findViewById(R.id.seekBar);
+    if (customControlsContainer == null) customControlsContainer = findViewById(R.id.customControlsContainer);
+    if (customControlsContainer != null) {
+        btnPlayPause = findViewById(R.id.btnPlayPause);
+        btnSkipOpening = findViewById(R.id.btnSkipOpening);
+        btnRewind = findViewById(R.id.btnRewind);
+        btnForward = findViewById(R.id.btnForward);
+        tvCurrentTime = findViewById(R.id.tvCurrentTime);
+        tvTotalTime = findViewById(R.id.tvTotalTime);
+        seekBar = findViewById(R.id.seekBar);
 
-            // Botón de ajustes/idioma
-            ImageButton btnSettings = findViewById(R.id.btnSettings);
-            if (btnSettings != null) btnSettings.setOnClickListener(v -> showLanguageSelectorDialog());
+        // ⭐ AJUSTAR TAMAÑOS SEGÚN ORIENTACIÓN
+        adjustControlSizesForOrientation();
 
-            btnPlayPause.setOnClickListener(v -> togglePlayPause());
-            if (btnSkipOpening != null) btnSkipOpening.setOnClickListener(v -> { seekBy(87000); Toast.makeText(this, "Opening saltado OP", Toast.LENGTH_SHORT).show(); });
-            btnRewind.setOnClickListener(v -> seekBy(-10000));
-            btnForward.setOnClickListener(v -> seekBy(10000));
+        // ⭐ Configurar visibilidad de botones de navegación en landscape
+        boolean isLandscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+        if (btnPlayerBack != null) btnPlayerBack.setVisibility(isLandscape ? View.VISIBLE : View.GONE);
+        if (btnPlayerPrevEpisode != null) btnPlayerPrevEpisode.setVisibility(isLandscape ? View.VISIBLE : View.GONE);
+        if (btnPlayerNextEpisode != null) btnPlayerNextEpisode.setVisibility(isLandscape ? View.VISIBLE : View.GONE);
 
-            seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-                @Override public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
-                    if (fromUser) { long totalMs = getVideoDurationMs(); if (totalMs > 0 && tvCurrentTime != null) tvCurrentTime.setText(formatTime(progress * totalMs / 1000)); }
-                }
-                @Override public void onStartTrackingTouch(SeekBar sb) { isSeeking = true; controlsHandler.removeCallbacks(hideControlsRunnable); }
-                @Override public void onStopTrackingTouch(SeekBar sb) {
-                    isSeeking = false;
-                    long totalMs = getVideoDurationMs();
-                    if (totalMs > 0) seekToPosition(sb.getProgress() * totalMs / 1000);
-                    startControlsTimer();
-                }
+        // Botón de ajustes/idioma
+        ImageButton btnSettings = findViewById(R.id.btnSettings);
+        if (btnSettings != null) btnSettings.setOnClickListener(v -> showLanguageSelectorDialog());
+
+        btnPlayPause.setOnClickListener(v -> togglePlayPause());
+        if (btnSkipOpening != null) btnSkipOpening.setOnClickListener(v -> { seekBy(87000); Toast.makeText(this, "Opening saltado OP", Toast.LENGTH_SHORT).show(); });
+        btnRewind.setOnClickListener(v -> seekBy(-10000));
+        btnForward.setOnClickListener(v -> seekBy(10000));
+
+        seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
+                if (fromUser) { long totalMs = getVideoDurationMs(); if (totalMs > 0 && tvCurrentTime != null) tvCurrentTime.setText(formatTime(progress * totalMs / 1000)); }
+            }
+            @Override public void onStartTrackingTouch(SeekBar sb) { isSeeking = true; controlsHandler.removeCallbacks(hideControlsRunnable); }
+            @Override public void onStopTrackingTouch(SeekBar sb) {
+                isSeeking = false;
+                long totalMs = getVideoDurationMs();
+                if (totalMs > 0) seekToPosition(sb.getProgress() * totalMs / 1000);
+                startControlsTimer();
+            }
+        });
+
+        hideControlsRunnable = () -> {
+            if (customControlsContainer != null) runOnUiThread(() -> {
+                customControlsContainer.setVisibility(View.GONE);
+                if (btnPlayerBack != null) btnPlayerBack.setVisibility(View.GONE);
+                if (btnPlayerPrevEpisode != null) btnPlayerPrevEpisode.setVisibility(View.GONE);
+                if (btnPlayerNextEpisode != null) btnPlayerNextEpisode.setVisibility(View.GONE);
+                controlsVisible = false;
             });
+        };
 
-            hideControlsRunnable = () -> {
-                if (customControlsContainer != null) runOnUiThread(() -> {
-                    customControlsContainer.setVisibility(View.GONE);
-                    if (btnPlayerBack != null) btnPlayerBack.setVisibility(View.GONE);
-                    if (btnPlayerPrevEpisode != null) btnPlayerPrevEpisode.setVisibility(View.GONE);
-                    if (btnPlayerNextEpisode != null) btnPlayerNextEpisode.setVisibility(View.GONE);
-                    controlsVisible = false;
-                });
-            };
-
-            customControlsContainer.setVisibility(View.GONE);
-            if (btnPlayerBack != null) btnPlayerBack.setVisibility(View.GONE);
-            if (btnPlayerPrevEpisode != null) btnPlayerPrevEpisode.setVisibility(View.GONE);
-            if (btnPlayerNextEpisode != null) btnPlayerNextEpisode.setVisibility(View.GONE);
-            controlsVisible = false;
-        }
+        customControlsContainer.setVisibility(View.GONE);
+        if (btnPlayerBack != null) btnPlayerBack.setVisibility(View.GONE);
+        if (btnPlayerPrevEpisode != null) btnPlayerPrevEpisode.setVisibility(View.GONE);
+        if (btnPlayerNextEpisode != null) btnPlayerNextEpisode.setVisibility(View.GONE);
+        controlsVisible = false;
     }
+}
+
+// ⭐ NUEVO MÉTODO: Ajustar tamaños según orientación
+private void adjustControlSizesForOrientation() {
+    boolean isLandscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+    
+    if (isLandscape) {
+        // Tamaños para LANDSCAPE (horizontal) - más grandes
+        if (btnSkipOpening != null) {
+            btnSkipOpening.getLayoutParams().width = dpToPx(54);
+            btnSkipOpening.getLayoutParams().height = dpToPx(54);
+            btnSkipOpening.setPadding(dpToPx(12), dpToPx(12), dpToPx(12), dpToPx(12));
+        }
+        if (btnRewind != null) {
+            btnRewind.getLayoutParams().width = dpToPx(54);
+            btnRewind.getLayoutParams().height = dpToPx(54);
+            btnRewind.setPadding(dpToPx(11), dpToPx(11), dpToPx(11), dpToPx(11));
+        }
+        if (btnPlayPause != null) {
+            btnPlayPause.getLayoutParams().width = dpToPx(76);
+            btnPlayPause.getLayoutParams().height = dpToPx(76);
+            btnPlayPause.setPadding(dpToPx(18), dpToPx(18), dpToPx(18), dpToPx(18));
+        }
+        if (btnForward != null) {
+            btnForward.getLayoutParams().width = dpToPx(54);
+            btnForward.getLayoutParams().height = dpToPx(54);
+            btnForward.setPadding(dpToPx(11), dpToPx(11), dpToPx(11), dpToPx(11));
+        }
+        // Tamaños de texto
+        if (tvCurrentTime != null) tvCurrentTime.setTextSize(13);
+        if (tvTotalTime != null) tvTotalTime.setTextSize(13);
+    } else {
+        // Tamaños para PORTRAIT (vertical) - más pequeños y proporcionados
+        if (btnSkipOpening != null) {
+            btnSkipOpening.getLayoutParams().width = dpToPx(40);
+            btnSkipOpening.getLayoutParams().height = dpToPx(40);
+            btnSkipOpening.setPadding(dpToPx(9), dpToPx(9), dpToPx(9), dpToPx(9));
+        }
+        if (btnRewind != null) {
+            btnRewind.getLayoutParams().width = dpToPx(40);
+            btnRewind.getLayoutParams().height = dpToPx(40);
+            btnRewind.setPadding(dpToPx(8), dpToPx(8), dpToPx(8), dpToPx(8));
+        }
+        if (btnPlayPause != null) {
+            btnPlayPause.getLayoutParams().width = dpToPx(56);
+            btnPlayPause.getLayoutParams().height = dpToPx(56);
+            btnPlayPause.setPadding(dpToPx(14), dpToPx(14), dpToPx(14), dpToPx(14));
+        }
+        if (btnForward != null) {
+            btnForward.getLayoutParams().width = dpToPx(40);
+            btnForward.getLayoutParams().height = dpToPx(40);
+            btnForward.setPadding(dpToPx(8), dpToPx(8), dpToPx(8), dpToPx(8));
+        }
+        // Tamaños de texto más pequeños
+        if (tvCurrentTime != null) tvCurrentTime.setTextSize(11);
+        if (tvTotalTime != null) tvTotalTime.setTextSize(11);
+    }
+    
+    // Solicitar que se apliquen los cambios de layout
+    if (btnSkipOpening != null) btnSkipOpening.requestLayout();
+    if (btnRewind != null) btnRewind.requestLayout();
+    if (btnPlayPause != null) btnPlayPause.requestLayout();
+    if (btnForward != null) btnForward.requestLayout();
+}
 
     private void setupGestureDetector() {
         gestureDetector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
@@ -1827,14 +1907,26 @@ public class EpisodeDetailActivity extends AppCompatActivity
         } catch (Exception e) { return false; }
     }
 
-    private void displayAnimeInfo() {
-        tvTitle.setText(animeItem.getTitulo()); tvEpisode.setText(animeItem.getEpisodio());
-        if (getSupportActionBar() != null) getSupportActionBar().setTitle(animeItem.getTitulo());
-        if (animeItem.getImagenUrl() != null && !animeItem.getImagenUrl().isEmpty())
-            Glide.with(this).load(animeItem.getImagenUrl()).placeholder(R.drawable.ic_launcher_foreground).error(R.drawable.ic_launcher_foreground).into(ivThumbnail);
-        parseEpisodeUrl();
-        setupEpisodeNavButtons();
+  private void displayAnimeInfo() {
+    tvTitle.setText(animeItem.getTitulo()); 
+    tvEpisode.setText(animeItem.getEpisodio());
+    
+    // ⭐ ACTUALIZAR TÍTULO Y EPISODIO EN LOS CONTROLES PERSONALIZADOS
+    TextView tvPlayerTitle = findViewById(R.id.tvPlayerTitle);
+    TextView tvPlayerEpisode = findViewById(R.id.tvPlayerEpisode);
+    if (tvPlayerTitle != null) {
+        tvPlayerTitle.setText(animeItem.getTitulo());
     }
+    if (tvPlayerEpisode != null) {
+        tvPlayerEpisode.setText(animeItem.getEpisodio());
+    }
+    
+    if (getSupportActionBar() != null) getSupportActionBar().setTitle(animeItem.getTitulo());
+    if (animeItem.getImagenUrl() != null && !animeItem.getImagenUrl().isEmpty())
+        Glide.with(this).load(animeItem.getImagenUrl()).placeholder(R.drawable.ic_launcher_foreground).error(R.drawable.ic_launcher_foreground).into(ivThumbnail);
+    parseEpisodeUrl();
+    setupEpisodeNavButtons();
+}
 
     private JKAnimeScraper.EpisodeData getCachedEpisodeData(String url) {
         if (url == null || url.isEmpty()) return null;
@@ -2961,17 +3053,35 @@ public class EpisodeDetailActivity extends AppCompatActivity
         persistProgressAndFinish();
         super.onBackPressed();
     }
-
-    @Override public void onConfigurationChanged(Configuration newConfig) {
-        super.onConfigurationChanged(newConfig);
-        if (newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE) {
-            isFullscreenMode = true; playerContainer.getLayoutParams().height = ViewGroup.LayoutParams.MATCH_PARENT; playerContainer.requestLayout();
-            applyWebViewFullscreenStyles(true); updateFullscreenButtonIcon();
-        }
-        if (newConfig.orientation == Configuration.ORIENTATION_PORTRAIT) {
-            isFullscreenMode = false; applyWebViewFullscreenStyles(false); updateFullscreenButtonIcon();
-        }
+@Override public void onConfigurationChanged(Configuration newConfig) {
+    super.onConfigurationChanged(newConfig);
+    
+    // ⭐ REAJUSTAR TAMAÑOS DE CONTROLES AL ROTAR
+    adjustControlSizesForOrientation();
+    
+    if (newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+        isFullscreenMode = true; 
+        playerContainer.getLayoutParams().height = ViewGroup.LayoutParams.MATCH_PARENT; 
+        playerContainer.requestLayout();
+        applyWebViewFullscreenStyles(true); 
+        updateFullscreenButtonIcon();
+        
+        // Mostrar botones de navegación en landscape
+        if (btnPlayerBack != null) btnPlayerBack.setVisibility(View.VISIBLE);
+        if (btnPlayerPrevEpisode != null) btnPlayerPrevEpisode.setVisibility(View.VISIBLE);
+        if (btnPlayerNextEpisode != null) btnPlayerNextEpisode.setVisibility(View.VISIBLE);
     }
+    if (newConfig.orientation == Configuration.ORIENTATION_PORTRAIT) {
+        isFullscreenMode = false; 
+        applyWebViewFullscreenStyles(false); 
+        updateFullscreenButtonIcon();
+        
+        // Ocultar botones de navegación en portrait
+        if (btnPlayerBack != null) btnPlayerBack.setVisibility(View.GONE);
+        if (btnPlayerPrevEpisode != null) btnPlayerPrevEpisode.setVisibility(View.GONE);
+        if (btnPlayerNextEpisode != null) btnPlayerNextEpisode.setVisibility(View.GONE);
+    }
+}
 
     @Override protected void onDestroy() {
         stopTimeUpdater(); progressSaveHandler.removeCallbacks(progressSaver);
