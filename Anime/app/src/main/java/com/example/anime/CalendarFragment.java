@@ -10,21 +10,21 @@ import android.view.ViewGroup;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
-import android.widget.Spinner;
-import android.widget.AdapterView;
-import android.widget.ArrayAdapter;
+import android.view.MotionEvent;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.fragment.app.Fragment;
-import androidx.recyclerview.widget.GridLayoutManager;
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.PagerSnapHelper;
 import androidx.recyclerview.widget.RecyclerView;
+import androidx.recyclerview.widget.SnapHelper;
 
-import com.example.anime.adapters.AnimeAdapter;
+import com.example.anime.adapters.CalendarPagerAdapter;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.models.AnimeSchedule;
 import com.example.anime.network.JKAnimeScraper;
-import com.example.anime.AnimeDetailActivity;
+import com.google.android.material.tabs.TabLayout;
 
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -33,20 +33,22 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-public class CalendarFragment extends Fragment implements AnimeAdapter.OnAnimeClickListener {
+public class CalendarFragment extends Fragment implements CalendarPagerAdapter.OnAnimeClickListener {
 
-    private Spinner spinnerDay;
+    private TabLayout tabLayoutDays;
     private TextView tvCalendarTitle;
     private ProgressBar progressCalendar;
-    private RecyclerView rvCalendar;
-    private AnimeAdapter adapter;
-    private final List<AnimeItem> animeList = new ArrayList<>();
+    private RecyclerView rvCalendarDays;
+    private CalendarPagerAdapter pagerAdapter;
+    
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-
-    // Cache del calendario completo
+    
     private Map<String, List<AnimeSchedule>> fullScheduleCache;
     private boolean isLoading = false;
+    private boolean isUpdatingFromTab = false;
+    
+    private final String[] DAYS = {"Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"};
 
     @Nullable
     @Override
@@ -57,149 +59,143 @@ public class CalendarFragment extends Fragment implements AnimeAdapter.OnAnimeCl
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
+        
+        initViews(view);
+        setupRecyclerView();
+        setupTabLayout();
+        loadFullSchedule();
+    }
 
+    private void initViews(View view) {
+        tabLayoutDays = view.findViewById(R.id.tabLayoutDays);
         tvCalendarTitle = view.findViewById(R.id.tvCalendarTitle);
         progressCalendar = view.findViewById(R.id.progressCalendar);
-        rvCalendar = view.findViewById(R.id.rvCalendar);
-        spinnerDay = view.findViewById(R.id.spinnerDay);
+        rvCalendarDays = view.findViewById(R.id.rvCalendarDays);
+    }
 
-        adapter = new AnimeAdapter(requireContext(), animeList, this);
-        rvCalendar.setLayoutManager(new GridLayoutManager(requireContext(), 2));
-        rvCalendar.setAdapter(adapter);
 
-        tvCalendarTitle.setText("Calendario de Emisión");
+      private void setupRecyclerView() {
+    // LayoutManager horizontal
+    LinearLayoutManager layoutManager = new LinearLayoutManager(requireContext(), 
+            LinearLayoutManager.HORIZONTAL, false);
+    rvCalendarDays.setLayoutManager(layoutManager);
+    
+    // Snap helper para efecto de página
+    SnapHelper snapHelper = new PagerSnapHelper();
+    snapHelper.attachToRecyclerView(rvCalendarDays);
+    
+    pagerAdapter = new CalendarPagerAdapter(this);
+    rvCalendarDays.setAdapter(pagerAdapter);
+    
+    // Detectar cambio de página
+    rvCalendarDays.addOnScrollListener(new RecyclerView.OnScrollListener() {
+        @Override
+        public void onScrollStateChanged(@NonNull RecyclerView recyclerView, int newState) {
+            if (newState == RecyclerView.SCROLL_STATE_IDLE && !isUpdatingFromTab) {
+                updateTabFromScroll();
+            }
+        }
+    });
+}
 
-        // Configurar spinner con días de la semana
-        String[] dias = {"Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"};
-        ArrayAdapter<String> dayAdapter = new ArrayAdapter<>(requireContext(), android.R.layout.simple_spinner_item, dias);
-        dayAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        spinnerDay.setAdapter(dayAdapter);
-
-        spinnerDay.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+    private void setupTabLayout() {
+        for (String day : DAYS) {
+            tabLayoutDays.addTab(tabLayoutDays.newTab().setText(day));
+        }
+        
+        tabLayoutDays.addOnTabSelectedListener(new TabLayout.OnTabSelectedListener() {
             @Override
-            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                if (!isLoading) {
-                    loadScheduleForDay(position);
+            public void onTabSelected(TabLayout.Tab tab) {
+                if (!isUpdatingFromTab && !isLoading) {
+                    scrollToDay(tab.getPosition());
                 }
             }
 
             @Override
-            public void onNothingSelected(AdapterView<?> parent) {}
+            public void onTabUnselected(TabLayout.Tab tab) {}
+
+            @Override
+            public void onTabReselected(TabLayout.Tab tab) {
+                if (!isLoading) {
+                    scrollToDay(tab.getPosition());
+                }
+            }
         });
-
-        // Seleccionar el día real de la semana
-        spinnerDay.setSelection(getTodayIndex());
-
-        // Cargar el calendario completo al iniciar
-        loadFullSchedule();
     }
 
-    /**
-     * Carga el calendario completo una sola vez y cachea
-     */
+    private void scrollToDay(int dayIndex) {
+        if (pagerAdapter.getItemCount() > dayIndex) {
+            isUpdatingFromTab = true;
+            rvCalendarDays.smoothScrollToPosition(dayIndex);
+            mainHandler.postDelayed(() -> isUpdatingFromTab = false, 500);
+        }
+    }
+
+    private void updateTabFromScroll() {
+        LinearLayoutManager layoutManager = (LinearLayoutManager) rvCalendarDays.getLayoutManager();
+        int firstVisiblePosition = layoutManager.findFirstVisibleItemPosition();
+        if (firstVisiblePosition >= 0 && firstVisiblePosition < DAYS.length) {
+            isUpdatingFromTab = true;
+            TabLayout.Tab tab = tabLayoutDays.getTabAt(firstVisiblePosition);
+            if (tab != null && !tab.isSelected()) {
+                tab.select();
+            }
+            mainHandler.postDelayed(() -> isUpdatingFromTab = false, 500);
+        }
+    }
+
     private void loadFullSchedule() {
         if (isLoading) return;
-
+        
         isLoading = true;
         progressCalendar.setVisibility(View.VISIBLE);
-
+        
         executor.execute(() -> {
             try {
-                // Usar el nuevo método que obtiene el calendario real
                 Map<String, List<AnimeSchedule>> schedule = JKAnimeScraper.fetchFullSchedule();
-
+                
                 mainHandler.post(() -> {
                     fullScheduleCache = schedule;
                     isLoading = false;
                     progressCalendar.setVisibility(View.GONE);
-
-                    // Cargar el día seleccionado actualmente
-                    int currentDay = spinnerDay.getSelectedItemPosition();
-                    displayDaySchedule(currentDay);
+                    buildCalendarPages();
+                    
+                    int todayIndex = getTodayIndex();
+                    scrollToDay(todayIndex);
+                    TabLayout.Tab tab = tabLayoutDays.getTabAt(todayIndex);
+                    if (tab != null) tab.select();
                 });
             } catch (Exception e) {
                 mainHandler.post(() -> {
                     isLoading = false;
                     progressCalendar.setVisibility(View.GONE);
-                    Toast.makeText(requireContext(),
-                            "Error cargando calendario: " + e.getMessage(),
+                    Toast.makeText(requireContext(), 
+                            "Error: " + e.getMessage(), 
                             Toast.LENGTH_LONG).show();
                 });
             }
         });
     }
 
-    /**
-     * Carga el calendario para un día específico (callback del spinner)
-     */
-    private void loadScheduleForDay(int dayIndex) {
-        if (fullScheduleCache != null) {
-            // Si ya tenemos el cache, mostrar directamente
-            displayDaySchedule(dayIndex);
-        } else {
-            // Si no, mostrar loading y esperar
-            progressCalendar.setVisibility(View.VISIBLE);
-            // loadFullSchedule() ya está corriendo o se llamará
-        }
-    }
-
-    /**
-     * Muestra el calendario para un día específico usando el cache
-     */
-    private void displayDaySchedule(int dayIndex) {
+    private void buildCalendarPages() {
         if (fullScheduleCache == null || fullScheduleCache.isEmpty()) {
-            animeList.clear();
-            adapter.notifyDataSetChanged();
+            pagerAdapter.setDays(new ArrayList<>());
             return;
         }
-
-        String[] dayNames = {"Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"};
-        String selectedDay = dayNames[dayIndex];
-
-        List<AnimeSchedule> dayAnimes = fullScheduleCache.get(selectedDay);
-
-        // Convertir AnimeSchedule a AnimeItem para el adapter
-        List<AnimeItem> items = new ArrayList<>();
-        if (dayAnimes != null && !dayAnimes.isEmpty()) {
-            for (AnimeSchedule as : dayAnimes) {
-                AnimeItem item = new AnimeItem();
-                item.setTitulo(as.title);
-                item.setImagenUrl(as.imageUrl);
-                item.setDetailUrl(as.detailUrl);
-                item.setDayOfWeek(dayIndex);
-                item.setAnime(true); // Son animes del calendario, no episodios
-                items.add(item);
-            }
+        
+        List<CalendarPagerAdapter.DayData> days = new ArrayList<>();
+        
+        for (String dayName : DAYS) {
+            List<AnimeSchedule> animes = fullScheduleCache.get(dayName);
+            if (animes == null) animes = new ArrayList<>();
+            days.add(new CalendarPagerAdapter.DayData(dayName, animes));
         }
-
-        // Actualizar UI
-        animeList.clear();
-        animeList.addAll(items);
-        adapter.notifyDataSetChanged();
-
-        // Mostrar mensaje si no hay animes
-        if (items.isEmpty()) {
-            Toast.makeText(requireContext(),
-                    "No hay animes programados para " + selectedDay,
-                    Toast.LENGTH_SHORT).show();
-        }
+        
+        pagerAdapter.setDays(days);
     }
 
-    @Override
-    public void onAnimeClick(AnimeItem item) {
-        // Abrir detalle del anime (temporadas/episodios), no detalle de episodio
-        Intent intent = new Intent(requireContext(), AnimeDetailActivity.class);
-        intent.putExtra("detailUrl", item.getDetailUrl());
-        intent.putExtra("animeItem", item);  // Pasar el item completo con seasonUrls
-        startActivity(intent);
-    }
-
-    /**
-     * Convierte Calendar.DAY_OF_WEEK (1=Dom..7=Sáb) al índice del spinner (0=Lun..6=Dom).
-     */
     private int getTodayIndex() {
         int dow = Calendar.getInstance().get(Calendar.DAY_OF_WEEK);
-        // Calendar: 1=Sun,2=Mon,...,7=Sat  →  Spinner: 0=Lun,1=Mar,...,5=Sáb,6=Dom
         switch (dow) {
             case Calendar.MONDAY:    return 0;
             case Calendar.TUESDAY:   return 1;
@@ -210,6 +206,14 @@ public class CalendarFragment extends Fragment implements AnimeAdapter.OnAnimeCl
             case Calendar.SUNDAY:    return 6;
             default:                 return 0;
         }
+    }
+
+    @Override
+    public void onAnimeClick(AnimeItem anime) {
+        Intent intent = new Intent(requireContext(), AnimeDetailActivity.class);
+        intent.putExtra("detailUrl", anime.getDetailUrl());
+        intent.putExtra("animeItem", anime);
+        startActivity(intent);
     }
 
     @Override

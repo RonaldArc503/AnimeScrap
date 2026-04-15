@@ -199,6 +199,12 @@ public class AnimeAdapter extends RecyclerView.Adapter<AnimeAdapter.AnimeViewHol
         notifyDataSetChanged();
     }
 
+    public void updateList(List<AnimeItem> newList) {
+    animeList.clear();
+    animeList.addAll(newList);
+    notifyDataSetChanged();
+}
+
     /**
      * ViewHolder para cada card de anime
      */

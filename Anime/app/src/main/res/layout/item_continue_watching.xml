@@ -147,7 +147,7 @@
                     android:id="@+id/viewProgressFill"
                     android:layout_width="0dp"
                     android:layout_height="match_parent"
-                    android:background="#E50914" />
+                    android:background="#ED6D1CFA" />
 
             </FrameLayout>
 
