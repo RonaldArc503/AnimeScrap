@@ -21,10 +21,14 @@ import androidx.recyclerview.widget.RecyclerView;
 import androidx.recyclerview.widget.SnapHelper;
 
 import com.example.anime.adapters.CalendarPagerAdapter;
+import com.example.anime.database.entities.CachedSchedule;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.models.AnimeSchedule;
 import com.example.anime.network.JKAnimeScraper;
+import com.example.anime.repository.CacheRepository;
+import com.example.anime.utils.GsonInstance;
 import com.google.android.material.tabs.TabLayout;
+import com.google.gson.reflect.TypeToken;
 
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -35,6 +39,8 @@ import java.util.concurrent.Executors;
 
 public class CalendarFragment extends Fragment implements CalendarPagerAdapter.OnAnimeClickListener {
 
+    private static final String SCHEDULE_CACHE_KEY = "schedule_week_jkanime";
+
     private TabLayout tabLayoutDays;
     private TextView tvCalendarTitle;
     private ProgressBar progressCalendar;
@@ -43,6 +49,7 @@ public class CalendarFragment extends Fragment implements CalendarPagerAdapter.O
     
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private CacheRepository cacheRepository;
     
     private Map<String, List<AnimeSchedule>> fullScheduleCache;
     private boolean isLoading = false;
@@ -59,7 +66,7 @@ public class CalendarFragment extends Fragment implements CalendarPagerAdapter.O
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
-        
+        cacheRepository = CacheRepository.getInstance(requireContext());
         initViews(view);
         setupRecyclerView();
         setupTabLayout();
@@ -146,35 +153,77 @@ public class CalendarFragment extends Fragment implements CalendarPagerAdapter.O
 
     private void loadFullSchedule() {
         if (isLoading) return;
-        
         isLoading = true;
         progressCalendar.setVisibility(View.VISIBLE);
-        
+
         executor.execute(() -> {
             try {
+                boolean hasCachedUi = false;
+                if (cacheRepository != null) {
+                    try {
+                        CachedSchedule cachedSchedule = cacheRepository.peekSchedule(SCHEDULE_CACHE_KEY);
+                        if (cachedSchedule != null && cachedSchedule.jsonScheduleData != null
+                                && !cachedSchedule.jsonScheduleData.isEmpty()) {
+                            java.lang.reflect.Type mapType = new TypeToken<Map<String, List<AnimeSchedule>>>() {}.getType();
+                            Map<String, List<AnimeSchedule>> cachedMap = GsonInstance.getInstance()
+                                    .fromJson(cachedSchedule.jsonScheduleData, mapType);
+                            if (cachedMap != null && !cachedMap.isEmpty()) {
+                                hasCachedUi = true;
+                                final Map<String, List<AnimeSchedule>> finalCachedMap = cachedMap;
+                                mainHandler.post(() -> {
+                                    if (!isAdded()) return;
+                                    progressCalendar.setVisibility(View.GONE);
+                                    applySchedule(finalCachedMap);
+                                });
+                                if (cachedSchedule.isValid()) {
+                                    mainHandler.post(() -> isLoading = false);
+                                    return;
+                                }
+                            }
+                        }
+                    } catch (Exception e) {
+                        android.util.Log.w("CalendarFragment", "Calendar cache read failed: " + e.getMessage());
+                    }
+                }
+
+                final boolean hasCachedUiFinal = hasCachedUi;
                 Map<String, List<AnimeSchedule>> schedule = JKAnimeScraper.fetchFullSchedule();
+                if (cacheRepository != null && schedule != null && !schedule.isEmpty()) {
+                    cacheRepository.cacheScheduleAsync(
+                            SCHEDULE_CACHE_KEY,
+                            GsonInstance.getInstance().toJson(schedule),
+                            "jkanime",
+                            null
+                    );
+                }
                 
                 mainHandler.post(() -> {
-                    fullScheduleCache = schedule;
                     isLoading = false;
                     progressCalendar.setVisibility(View.GONE);
-                    buildCalendarPages();
-                    
-                    int todayIndex = getTodayIndex();
-                    scrollToDay(todayIndex);
-                    TabLayout.Tab tab = tabLayoutDays.getTabAt(todayIndex);
-                    if (tab != null) tab.select();
+                    applySchedule(schedule);
                 });
             } catch (Exception e) {
                 mainHandler.post(() -> {
                     isLoading = false;
                     progressCalendar.setVisibility(View.GONE);
-                    Toast.makeText(requireContext(), 
-                            "Error: " + e.getMessage(), 
-                            Toast.LENGTH_LONG).show();
+                    if (fullScheduleCache == null || fullScheduleCache.isEmpty()) {
+                        Toast.makeText(requireContext(),
+                                "Error: " + e.getMessage(),
+                                Toast.LENGTH_LONG).show();
+                    }
                 });
             }
         });
+    }
+
+    private void applySchedule(Map<String, List<AnimeSchedule>> schedule) {
+        fullScheduleCache = schedule;
+        buildCalendarPages();
+
+        int todayIndex = getTodayIndex();
+        scrollToDay(todayIndex);
+        TabLayout.Tab tab = tabLayoutDays.getTabAt(todayIndex);
+        if (tab != null) tab.select();
     }
 
     private void buildCalendarPages() {

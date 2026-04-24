@@ -39,6 +39,7 @@ import com.example.anime.network.JKAnimeScraper;
 import com.example.anime.network.LatinoYTScraper;
 import com.example.anime.network.AnimeV1Scraper;
 import com.example.anime.network.AnimeAV1Scraper;
+import com.example.anime.utils.LocalJsonCacheManager;
 import com.example.anime.utils.NextEpisodeValidator;
 import com.google.android.material.button.MaterialButton;
 
@@ -133,6 +134,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     // Adapters y listas existentes
     private ContinueWatchingAdapter adapterContinue;
     private AnimeAdapter adapterRecent;
+    private LocalJsonCacheManager localJsonCache;
 
     private List<AnimeItem> listContinue          = new ArrayList<>();
     private List<AnimeItem> listRecent            = new ArrayList<>();
@@ -173,6 +175,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
+        localJsonCache = LocalJsonCacheManager.getInstance(requireContext());
         bindViews(view);
         setupAdapters();
         setupListeners();
@@ -524,6 +527,36 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
             return;
         }
 
+        LocalJsonCacheManager.CacheEntry diskCarouselEntry =
+                !forceRefresh && localJsonCache != null
+                        ? localJsonCache.getEntry(LocalJsonCacheManager.KEY_HOME_CAROUSEL)
+                        : null;
+        boolean shouldRefreshFromNetwork = true;
+        if (diskCarouselEntry != null) {
+            List<AnimeItem> cachedItems = localJsonCache.parseAnimeItemList(diskCarouselEntry);
+            if (cachedItems != null && !cachedItems.isEmpty()) {
+                HOME_CAROUSEL_MEM_CACHE.clear();
+                HOME_CAROUSEL_MEM_CACHE.addAll(copyAnimeItems(cachedItems));
+                HOME_CAROUSEL_MEM_CACHE_AT = diskCarouselEntry.savedAtMs > 0L
+                        ? diskCarouselEntry.savedAtMs
+                        : System.currentTimeMillis();
+
+                carouselItems.clear();
+                carouselItems.addAll(copyAnimeItems(cachedItems));
+                if (carouselAdapter != null) carouselAdapter.notifyDataSetChanged();
+                Log.d("HomeFragment", "Carousel cache hit (disk): " + cachedItems.size()
+                        + " fresh=" + diskCarouselEntry.isFresh());
+
+                if (diskCarouselEntry.isFresh()) {
+                    shouldRefreshFromNetwork = false;
+                }
+            }
+        }
+
+        if (!shouldRefreshFromNetwork) {
+            return;
+        }
+
         executor.execute(() -> {
             try {
                 // Scrappea el carrusel de animes destacados del home de animev1.com
@@ -534,6 +567,13 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                     HOME_CAROUSEL_MEM_CACHE.clear();
                     HOME_CAROUSEL_MEM_CACHE.addAll(copyAnimeItems(featured));
                     HOME_CAROUSEL_MEM_CACHE_AT = System.currentTimeMillis();
+                    if (localJsonCache != null) {
+                        localJsonCache.putAnimeItemList(
+                                LocalJsonCacheManager.KEY_HOME_CAROUSEL,
+                                featured,
+                                HOME_CAROUSEL_CACHE_TTL_MS
+                        );
+                    }
 
                     carouselItems.clear();
                     carouselItems.addAll(featured);
@@ -742,6 +782,29 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
             return true;
         }
 
+        if (localJsonCache != null) {
+            LocalJsonCacheManager.CacheEntry recentEntry = localJsonCache.getEntry(LocalJsonCacheManager.KEY_HOME_RECENTS);
+            if (recentEntry != null) {
+                List<AnimeItem> cachedItems = localJsonCache.parseAnimeItemList(recentEntry);
+                if (cachedItems != null && !cachedItems.isEmpty()) {
+                    HOME_RECENT_MEM_CACHE.clear();
+                    HOME_RECENT_MEM_CACHE.addAll(copyAnimeItems(cachedItems));
+                    HOME_RECENT_MEM_CACHE_AT = recentEntry.savedAtMs > 0L
+                            ? recentEntry.savedAtMs
+                            : System.currentTimeMillis();
+
+                    listRecent.clear();
+                    listRecent.addAll(copyAnimeItems(cachedItems.subList(0, Math.min(30, cachedItems.size()))));
+                    adapterRecent.notifyDataSetChanged();
+                    sectionRecent.setVisibility(View.VISIBLE);
+                    setRecentLoading(false);
+                    boolean fresh = recentEntry.isFresh();
+                    Log.d("HomeFragment", "Recent cache hit (disk-json): " + listRecent.size() + " fresh=" + fresh);
+                    return fresh;
+                }
+            }
+        }
+
         SharedPreferences prefs = requireContext().getSharedPreferences(PREFS_HISTORY, Context.MODE_PRIVATE);
         String raw = prefs.getString(KEY_RECENT_CACHE, "");
         long savedAt = prefs.getLong(KEY_RECENT_CACHE_TS, 0L);
@@ -778,6 +841,14 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
             sb.append(it.getEpisodio()  != null ? it.getEpisodio()  : "").append("|");
             sb.append(it.getImagenUrl() != null ? it.getImagenUrl() : "").append("|");
             sb.append(it.getDetailUrl() != null ? it.getDetailUrl() : "");
+        }
+        List<AnimeItem> toCache = copyAnimeItems(items.subList(0, Math.min(30, items.size())));
+        if (localJsonCache != null) {
+            localJsonCache.putAnimeItemList(
+                    LocalJsonCacheManager.KEY_HOME_RECENTS,
+                    toCache,
+                    HOME_RECENT_CACHE_TTL_MS
+            );
         }
         requireContext().getSharedPreferences(PREFS_HISTORY, Context.MODE_PRIVATE)
                 .edit()
@@ -845,9 +916,15 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     private void clearHomeCaches() {
         HOME_RECENT_MEM_CACHE.clear();
         HOME_RECENT_MEM_CACHE_AT = 0L;
+        if (localJsonCache != null) {
+            localJsonCache.invalidate(LocalJsonCacheManager.KEY_HOME_RECENTS);
+        }
 
         HOME_CAROUSEL_MEM_CACHE.clear();
         HOME_CAROUSEL_MEM_CACHE_AT = 0L;
+        if (localJsonCache != null) {
+            localJsonCache.invalidate(LocalJsonCacheManager.KEY_HOME_CAROUSEL);
+        }
 
         HOME_GENRE_MEM_CACHE.clear();
         HOME_GENRE_MEM_CACHE_AT.clear();

@@ -62,6 +62,19 @@ public class CacheRepository {
         }
         return null;
     }
+
+    /**
+     * Get cached anime detail without TTL validation.
+     * Useful for cache-first UI followed by background refresh.
+     */
+    public CachedAnimeDetail peekAnimeDetail(String detailUrl) {
+        try {
+            return database.cachedAnimeDetailDao().findByUrl(detailUrl);
+        } catch (Exception e) {
+            Log.e(TAG, "Error peeking anime detail from cache: " + e.getMessage());
+            return null;
+        }
+    }
     
     /**
      * Cache anime detail (blocking operation)
@@ -236,6 +249,18 @@ public class CacheRepository {
             Log.e(TAG, "Error retrieving schedule from cache: " + e.getMessage());
         }
         return null;
+    }
+
+    /**
+     * Get cached schedule without TTL validation.
+     */
+    public CachedSchedule peekSchedule(String scheduleKey) {
+        try {
+            return database.cachedScheduleDao().findByKey(scheduleKey);
+        } catch (Exception e) {
+            Log.e(TAG, "Error peeking schedule from cache: " + e.getMessage());
+            return null;
+        }
     }
     
     /**

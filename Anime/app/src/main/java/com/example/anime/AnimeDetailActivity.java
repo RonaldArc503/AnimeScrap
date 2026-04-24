@@ -32,6 +32,8 @@ import com.example.anime.network.AnimeDetailScraper;
 import com.example.anime.network.AnimeV1Scraper;
 import com.example.anime.network.JKAnimeScraper;
 import com.example.anime.network.AnimeAV1Scraper;
+import com.example.anime.repository.CacheRepository;
+import com.example.anime.utils.GsonInstance;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -71,6 +73,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
     private String currentAnimeTitle = "";
     private String currentAnimePoster = "";
     private String currentAnimeFuente = "jkanime";
+    private CacheRepository cacheRepository;
     private ExecutorService executor = Executors.newSingleThreadExecutor();
     private Set<String> loadingSeasonUrls = new HashSet<>();
 
@@ -101,6 +104,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_anime_detail);
+        cacheRepository = CacheRepository.getInstance(this);
 
         // ── Toolbar ──────────────────────────────────────────────
         androidx.appcompat.widget.Toolbar toolbar = findViewById(R.id.toolbar);
@@ -252,6 +256,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
 
     private void fetchDetailForUrl(String url, String fuente) {
         final String cacheKey = buildDetailCacheKey(url, fuente);
+        final String normalizedUrl = normalizeDetailUrlForCache(url);
         AnimeDetail cached = getCachedAnimeDetail(cacheKey);
         if (cached != null) {
             progress.setVisibility(View.GONE);
@@ -263,6 +268,35 @@ public class AnimeDetailActivity extends AppCompatActivity {
 
         executor.execute(() -> {
             try {
+                boolean shouldFetchFromNetwork = true;
+                if (cacheRepository != null) {
+                    try {
+                        com.example.anime.database.entities.CachedAnimeDetail diskCached =
+                                cacheRepository.peekAnimeDetail(normalizedUrl);
+                        if (diskCached != null && diskCached.jsonData != null && !diskCached.jsonData.isEmpty()) {
+                            AnimeDetail diskDetail = GsonInstance.getInstance().fromJson(diskCached.jsonData, AnimeDetail.class);
+                            if (diskDetail != null) {
+                                putCachedAnimeDetail(cacheKey, diskDetail);
+                                runOnUiThread(() -> {
+                                    if (isDestroyed() || isFinishing()) return;
+                                    progress.setVisibility(View.GONE);
+                                    bindDetail(diskDetail);
+                                    if (!seasonUrls.isEmpty()) loadAdditionalSeasons(diskDetail);
+                                });
+                                shouldFetchFromNetwork = !diskCached.isValid();
+                                android.util.Log.d("AnimeDetailActivity", "Detail cache hit (disk): " + normalizedUrl
+                                        + " fresh=" + diskCached.isValid());
+                            }
+                        }
+                    } catch (Exception e) {
+                        android.util.Log.w("AnimeDetailActivity", "Error reading detail from persistent cache: " + e.getMessage());
+                    }
+                }
+
+                if (!shouldFetchFromNetwork) {
+                    return;
+                }
+
                 final AnimeDetail detail;
                 if ("animev1".equals(fuente) || (url != null && url.toLowerCase().contains("animev1.com"))) {
                     detail = AnimeV1Scraper.getAnimeDetail(url);
@@ -273,6 +307,16 @@ public class AnimeDetailActivity extends AppCompatActivity {
                 }
 
                 putCachedAnimeDetail(cacheKey, detail);
+                if (cacheRepository != null && detail != null) {
+                    cacheRepository.cacheAnimeDetail(
+                            normalizedUrl,
+                            detail.getTitle() != null ? detail.getTitle() : "",
+                            detail.getPoster() != null ? detail.getPoster() : "",
+                            detail.getDescription() != null ? detail.getDescription() : "",
+                            GsonInstance.getInstance().toJson(detail),
+                            fuente
+                    );
+                }
 
                 runOnUiThread(() -> {
                     if (isDestroyed() || isFinishing()) return;
@@ -285,6 +329,10 @@ public class AnimeDetailActivity extends AppCompatActivity {
                 runOnUiThread(() -> {
                     if (isDestroyed() || isFinishing()) return;
                     progress.setVisibility(View.GONE);
+                    if (currentDetail != null) {
+                        android.util.Log.w("AnimeDetailActivity", "Detail refresh failed but cached UI is active");
+                        return;
+                    }
                     tvDetailError.setText("Error cargando detalle: " + e.getMessage());
                     tvDetailError.setVisibility(View.VISIBLE);
                 });
