@@ -59,6 +59,7 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource;
 import com.example.anime.network.TrustAllOkHttpClient;
 import com.example.anime.utils.AudioOptimizer;
 import com.example.anime.utils.BufferOptimizer;
+import com.example.anime.utils.NextEpisodeValidator;
 import com.example.anime.video.VideoQualityManager;
 import okhttp3.OkHttpClient;
 
@@ -579,11 +580,25 @@ public class EpisodeDetailActivity extends AppCompatActivity
             if (btnPlayerPrevEpisode != null) { btnPlayerPrevEpisode.setEnabled(hasPrev); btnPlayerPrevEpisode.setAlpha(hasPrev ? 1.0f : 0.4f); }
         }
         if (btnNextEpisode != null) {
-            btnNextEpisode.setEnabled(true); btnNextEpisode.setAlpha(1.0f);
+            btnNextEpisode.setEnabled(true);
+            btnNextEpisode.setAlpha(1.0f);
             btnNextEpisode.setText("Siguiente ▶");
             btnNextEpisode.setOnClickListener(v -> checkAndNavigateNext(false));
+
+            // Si hay un pending registrado para este episodio, el siguiente NO existe aún.
+            // Deshabilitar el botón para evitar confusión.
+            if (animeItem != null && NextEpisodeValidator.hasPending(this, animeItem.getDetailUrl())) {
+                btnNextEpisode.setEnabled(false);
+                btnNextEpisode.setAlpha(0.4f);
+                btnNextEpisode.setText("Sin episodio");
+            }
         }
-        if (btnPlayerNextEpisode != null) { btnPlayerNextEpisode.setEnabled(true); btnPlayerNextEpisode.setAlpha(1.0f); }
+        if (btnPlayerNextEpisode != null) {
+            boolean hasPending = animeItem != null
+                    && NextEpisodeValidator.hasPending(this, animeItem.getDetailUrl());
+            btnPlayerNextEpisode.setEnabled(!hasPending);
+            btnPlayerNextEpisode.setAlpha(hasPending ? 0.4f : 1.0f);
+        }
     }
 
     private void checkAndNavigateNext(boolean isAutomatic) {
@@ -639,35 +654,47 @@ public class EpisodeDetailActivity extends AppCompatActivity
         if (episodeMarkedWatched) return; // idempotente
         episodeMarkedWatched = true;
 
-        // Limpiar URL antes de usar (evita " animeav1" concatenado)
+        // 1. Limpiar URL y marcar como visto
         String currentUrl = WatchedManager.cleanUrl(animeItem.getDetailUrl());
-
-        // 1. Marcar como visto localmente + Firebase
         WatchedManager.markWatched(this, currentUrl);
 
-        // 2. Calcular URL del próximo episodio
+        // 2. Calcular URL del siguiente episodio
         String nextUrl = WatchedManager.buildNextEpisodeUrl(currentUrl);
 
-        // 3. Actualizar historial "Continuar viendo":
-        //    - NO borrar el progreso del actual (la barra lo necesita para mostrarse)
-        //    - Guardar el SIGUIENTE episodio en historial
-
-        if (nextUrl != null && !nextUrl.isEmpty()) {
-            int nextEpNum = currentEpisodeNumber + 1;
-            AnimeItem nextItem = new AnimeItem(
-                    animeItem.getTitulo(),
-                    "Episodio " + nextEpNum,
-                    animeItem.getImagenUrl(),
-                    nextUrl,
-                    animeItem.getDayOfWeek());
-            nextItem.setFuente(animeItem.getFuente());
-            HomeFragment.saveToHistory(this, nextItem);
-            Log.d(TAG, "Continuar viendo → siguiente episodio: " + nextUrl);
-        } else {
+        if (nextUrl == null || nextUrl.isEmpty()) {
             // Serie terminada: quitar del historial
             HomeFragment.removeFromHistory(this, animeItem);
+            // También limpiar cualquier pending registrado
+            NextEpisodeValidator.removePendingForAnime(this, currentUrl);
             Log.d(TAG, "Continuar viendo → serie terminada, removida del historial");
+            return;
         }
+
+        // 3. Validar en background si el siguiente episodio YA está disponible
+        //    antes de guardarlo en "Continuar viendo". Esto corrige el bug principal:
+        //    series en emisión ya no avanzarán a episodios inexistentes.
+        Log.d(TAG, "Validando disponibilidad del siguiente episodio: " + nextUrl);
+
+        NextEpisodeValidator.validateAndSaveNext(
+                this,
+                animeItem,
+                currentEpisodeNumber,
+                nextUrl,
+                executor,
+                (nextItem, isNew) -> {
+                    if (nextItem != null) {
+                        // El episodio existe → guardar en historial normalmente
+                        HomeFragment.saveToHistory(this, nextItem);
+                        Log.d(TAG, "Continuar viendo → siguiente ep disponible: " + nextUrl);
+                    } else {
+                        // El episodio NO existe aún (serie en emisión):
+                        // - Se guardó un "pending" interno en NextEpisodeValidator
+                        // - Quitar el episodio actual de "Continuar viendo" para no
+                        //   mostrar contenido inaccesible
+                        HomeFragment.removeFromHistory(this, animeItem);
+                        Log.d(TAG, "Continuar viendo → ep siguiente no disponible aún, pending guardado");
+                    }
+                });
     }
 
     private boolean tryAcquireWebJsSlot() {

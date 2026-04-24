@@ -39,12 +39,15 @@ import com.example.anime.network.JKAnimeScraper;
 import com.example.anime.network.LatinoYTScraper;
 import com.example.anime.network.AnimeV1Scraper;
 import com.example.anime.network.AnimeAV1Scraper;
+import com.example.anime.utils.NextEpisodeValidator;
 import com.google.android.material.button.MaterialButton;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.Timer;
 import java.util.TimerTask;
 import java.util.concurrent.ExecutorService;
@@ -134,8 +137,11 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     private List<AnimeItem> listContinue          = new ArrayList<>();
     private List<AnimeItem> listRecent            = new ArrayList<>();
     private List<AnimeItem> allRecentItems        = new ArrayList<>();
+    private final Set<String> newEpisodeUrls      = new HashSet<>();
 
     private final ExecutorService executor    = Executors.newFixedThreadPool(4);
+    // Executor para verificaciones en background (pendientes, etc.)
+    private final ExecutorService bgExecutor  = Executors.newSingleThreadExecutor();
     private final Handler        mainHandler  = new Handler(Looper.getMainLooper());
 
     // Géneros de AnimeAV1 y AnimeV1
@@ -603,12 +609,14 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                                 ? "Episodio " + nextEpNum : episodio;
                         AnimeItem nextItem = new AnimeItem(titulo, nextEpisodioLabel, imagen, nextUrl, 0);
                         if (!fuente.isEmpty()) nextItem.setFuente(fuente);
+                        nextItem.setNewEpisode(newEpisodeUrls.contains(WatchedManager.cleanUrl(nextUrl)));
                         listContinue.add(0, nextItem);
                     }
                     // Serie terminada → no mostrar
                 } else {
                     AnimeItem item = new AnimeItem(titulo, episodio, imagen, url, 0);
                     if (!fuente.isEmpty()) item.setFuente(fuente);
+                    item.setNewEpisode(newEpisodeUrls.contains(WatchedManager.cleanUrl(url)));
                     listContinue.add(0, item);
                 }
             }
@@ -943,6 +951,48 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         else Toast.makeText(requireContext(), userMsg, Toast.LENGTH_LONG).show();
     }
 
-    @Override public void onResume()      { super.onResume(); loadContinueWatching(); }
+    private void checkPendingEpisodesAvailability() {
+        if (getContext() == null) return;
+
+        NextEpisodeValidator.checkPendingNextEpisodes(
+                requireContext(),
+                bgExecutor,
+                newItem -> {
+                    if (getContext() == null || isDetached()) return;
+
+                    String cleanUrl = WatchedManager.cleanUrl(newItem.getDetailUrl());
+                    if (!cleanUrl.isEmpty()) {
+                        newEpisodeUrls.add(cleanUrl);
+                    }
+                    saveToHistory(requireContext(), newItem);
+                    refreshContinueWatchingSection();
+
+                    Log.d("HomeFragment", "Nuevo episodio aÃ±adido a Continuar viendo: "
+                            + newItem.getTitulo() + " - " + newItem.getEpisodio());
+                });
+    }
+
+    private void refreshContinueWatchingSection() {
+        loadContinueWatching();
+        if (rvContinueWatching != null && rvContinueWatching.getAdapter() != null) {
+            rvContinueWatching.getAdapter().notifyDataSetChanged();
+        }
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        loadContinueWatching();
+        checkPendingEpisodesAvailability();
+    }
+
     @Override public void onDestroyView() { super.onDestroyView(); stopCarouselAutoScroll(); executor.shutdownNow(); }  // FIX: Cambiado a shutdownNow() para terminar threads activos inmediatamente
+
+    @Override
+    public void onDestroy() {
+        super.onDestroy();
+        if (!bgExecutor.isShutdown()) {
+            bgExecutor.shutdown();
+        }
+    }
 }

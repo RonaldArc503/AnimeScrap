@@ -81,6 +81,17 @@ public class ContinueWatchingAdapter extends RecyclerView.Adapter<ContinueWatchi
         holder.tvTitle.setText(item.getTitulo() != null ? item.getTitulo() : "");
         holder.tvEpisode.setText(item.getEpisodio() != null ? item.getEpisodio() : "");
 
+        if (holder.tvNewBadge != null) {
+            holder.tvNewBadge.setVisibility(item.isNewEpisode() ? View.VISIBLE : View.GONE);
+        }
+
+        if (holder.tvEpisode != null) {
+            String subtitle = item.getEpisodio();
+            holder.tvEpisode.setVisibility(
+                    subtitle != null && !subtitle.isEmpty() ? View.VISIBLE : View.GONE);
+            holder.tvEpisode.setText(subtitle);
+        }
+
         if (holder.tvLatBadge != null) {
             holder.tvLatBadge.setVisibility(item.isDublado() ? View.VISIBLE : View.GONE);
         }
@@ -277,6 +288,7 @@ public class ContinueWatchingAdapter extends RecyclerView.Adapter<ContinueWatchi
         TextView    tvTitle;
         TextView    tvEpisode;
         TextView    tvTime;
+        TextView    tvNewBadge;
         TextView    tvLatBadge;
         View        viewProgressFill;
         ImageButton btnMore;
@@ -287,6 +299,7 @@ public class ContinueWatchingAdapter extends RecyclerView.Adapter<ContinueWatchi
             tvTitle          = v.findViewById(R.id.tvContinueTitle);
             tvEpisode        = v.findViewById(R.id.tvContinueEpisode);
             tvTime           = v.findViewById(R.id.tvContinueTime);
+            tvNewBadge       = v.findViewById(R.id.tvNewBadge);
             tvLatBadge       = v.findViewById(R.id.tvContinueLatBadge);
             viewProgressFill = v.findViewById(R.id.viewProgressFill);
             btnMore          = v.findViewById(R.id.btnContinueMore);

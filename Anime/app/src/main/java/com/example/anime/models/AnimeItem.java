@@ -30,6 +30,10 @@ public class AnimeItem implements Serializable {
     
     /** true = anime doblado de latinoyt.com */
     private boolean isDublado = false;
+
+    // Indica que este item corresponde a un episodio reciÃ©n lanzado (badge "Nuevo")
+    // No se persiste en disco: se recalcula al detectar el pending disponible.
+    private transient boolean isNewEpisode = false;
     
     /** Fuente del anime: "jkanime" o "latinoyt" */
     private String fuente = "jkanime";
@@ -119,6 +123,14 @@ public class AnimeItem implements Serializable {
 
     public void setDublado(boolean dublado) {
         isDublado = dublado;
+    }
+
+    public boolean isNewEpisode() {
+        return isNewEpisode;
+    }
+
+    public void setNewEpisode(boolean newEpisode) {
+        isNewEpisode = newEpisode;
     }
 
     public String getFuente() {
