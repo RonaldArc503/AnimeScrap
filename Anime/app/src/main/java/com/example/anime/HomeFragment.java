@@ -229,10 +229,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         // Continuar viendo — adapter Netflix
         adapterContinue = new ContinueWatchingAdapter(requireContext(), listContinue, item -> {
             // Click en la card → abrir episodio directamente
-            HomeFragment.saveToHistory(requireContext(), item);
-            Intent intent = new Intent(requireContext(), com.example.anime.activities.EpisodeDetailActivity.class);
-            intent.putExtra("anime_item", item);
-            startActivity(intent);
+            ContinueWatchingManager.openEpisode(requireContext(), item);
         });
         adapterContinue.setOnWatchedListener(item -> loadContinueWatching());
 
@@ -914,10 +911,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
             intent.putExtra("animeItem", item);
             startActivity(intent);
         } else {
-            saveToHistory(requireContext(), item);
-            Intent intent = new Intent(requireContext(), com.example.anime.activities.EpisodeDetailActivity.class);
-            intent.putExtra("anime_item", item);
-            startActivity(intent);
+            ContinueWatchingManager.openEpisode(requireContext(), item);
         }
     }
 

@@ -50,4 +50,9 @@
     
     <!-- Settings -->
     <string name="settings">Configuración de Video</string>
+    <string name="detail_watch_now">Ver ahora</string>
+    <string name="detail_continue_watching_episode">Continuar viendo %1$s</string>
+    <string name="detail_resume_exact_point">Retomaras exactamente en %1$s</string>
+    <string name="detail_resume_pending_episode">Abrira tu episodio pendiente para seguir viendo</string>
+    <string name="detail_start_first_episode">Empieza desde el primer episodio</string>
 </resources>

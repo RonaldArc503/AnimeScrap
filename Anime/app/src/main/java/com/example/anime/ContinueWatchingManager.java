@@ -1,0 +1,300 @@
+package com.example.anime;
+
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.app.Activity;
+
+import androidx.annotation.Nullable;
+
+import com.example.anime.activities.EpisodeDetailActivity;
+import com.example.anime.models.AnimeItem;
+import com.example.anime.models.Episode;
+import com.example.anime.models.Season;
+
+import java.util.List;
+
+public final class ContinueWatchingManager {
+
+    private static final String PREFS_HISTORY = "watch_history";
+    private static final String KEY_HISTORY = "history_urls";
+
+    private static final String PREFS_PROGRESS = "video_progress";
+    private static final String PREFIX_MS = "progress_ms_";
+    private static final String PREFIX_SEC = "progress_sec_";
+
+    private ContinueWatchingManager() {}
+
+    public static final class ResumeTarget {
+        private final AnimeItem episodeItem;
+        private final long progressMs;
+        private final boolean hasProgress;
+        private final boolean fromHistory;
+
+        ResumeTarget(AnimeItem episodeItem, long progressMs, boolean hasProgress, boolean fromHistory) {
+            this.episodeItem = episodeItem;
+            this.progressMs = progressMs;
+            this.hasProgress = hasProgress;
+            this.fromHistory = fromHistory;
+        }
+
+        public AnimeItem getEpisodeItem() {
+            return episodeItem;
+        }
+
+        public long getProgressMs() {
+            return progressMs;
+        }
+
+        public boolean hasProgress() {
+            return hasProgress;
+        }
+
+        public boolean isFromHistory() {
+            return fromHistory;
+        }
+    }
+
+    public static long getSavedProgressMs(Context context, String detailUrl) {
+        if (detailUrl == null || detailUrl.trim().isEmpty()) return 0L;
+
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_PROGRESS, Context.MODE_PRIVATE);
+        String cleanUrl = WatchedManager.cleanUrl(detailUrl);
+        String identity = normalizeEpisodeIdentity(cleanUrl);
+
+        if (identity != null && !identity.isEmpty()) {
+            long ms = prefs.getLong(PREFIX_MS + identity, 0L);
+            if (ms > 0) return ms;
+        }
+
+        if (!cleanUrl.isEmpty()) {
+            long ms = prefs.getLong(PREFIX_MS + cleanUrl, 0L);
+            if (ms > 0) return ms;
+        }
+
+        long ms = prefs.getLong(PREFIX_MS + detailUrl, 0L);
+        if (ms > 0) return ms;
+
+        if (identity != null && !identity.isEmpty()) {
+            float sec = prefs.getFloat(PREFIX_SEC + identity, 0f);
+            if (sec > 0) return (long) (sec * 1000f);
+        }
+
+        if (!cleanUrl.isEmpty()) {
+            float sec = prefs.getFloat(PREFIX_SEC + cleanUrl, 0f);
+            if (sec > 0) return (long) (sec * 1000f);
+        }
+
+        float secDirect = prefs.getFloat(cleanUrl.isEmpty() ? detailUrl : cleanUrl, 0f);
+        if (secDirect > 0) return (long) (secDirect * 1000f);
+
+        secDirect = prefs.getFloat(detailUrl, 0f);
+        if (secDirect > 0) return (long) (secDirect * 1000f);
+
+        return 0L;
+    }
+
+    @Nullable
+    public static ResumeTarget resolveResumeTarget(
+            Context context,
+            String animeDetailUrl,
+            String animeTitle,
+            String posterUrl,
+            String fuente,
+            @Nullable List<Season> seasons
+    ) {
+        AnimeItem historyItem = findHistoryItemForAnime(context, animeDetailUrl);
+        if (historyItem != null) {
+            long progressMs = getSavedProgressMs(context, historyItem.getDetailUrl());
+            return new ResumeTarget(historyItem, progressMs, progressMs > 5000L, true);
+        }
+
+        AnimeItem firstEpisode = buildFirstEpisodeItem(animeTitle, posterUrl, fuente, seasons);
+        if (firstEpisode == null) return null;
+        return new ResumeTarget(firstEpisode, 0L, false, false);
+    }
+
+    public static void openEpisode(Context context, AnimeItem item) {
+        if (context == null || item == null || item.getDetailUrl() == null) return;
+        HomeFragment.saveToHistory(context, item);
+        Intent intent = new Intent(context, EpisodeDetailActivity.class);
+        intent.putExtra("anime_item", item);
+        if (!(context instanceof Activity)) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        }
+        context.startActivity(intent);
+    }
+
+    public static String buildEpisodeShortLabel(AnimeItem item) {
+        if (item == null) return "episodio";
+
+        int episodeNumber = extractEpisodeNumber(item);
+        if (episodeNumber > 0) return "E" + episodeNumber;
+
+        String raw = item.getEpisodio();
+        if (raw == null || raw.trim().isEmpty()) return "episodio";
+        return raw.trim();
+    }
+
+    public static String formatTime(long ms) {
+        long seconds = ms / 1000L;
+        long minutes = seconds / 60L;
+        long hours = minutes / 60L;
+        seconds %= 60L;
+        minutes %= 60L;
+        return hours > 0
+                ? String.format("%d:%02d:%02d", hours, minutes, seconds)
+                : String.format("%02d:%02d", minutes, seconds);
+    }
+
+    @Nullable
+    private static AnimeItem findHistoryItemForAnime(Context context, String animeDetailUrl) {
+        String targetBaseUrl = getAnimeBaseUrl(animeDetailUrl);
+        if (targetBaseUrl.isEmpty()) return null;
+
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_HISTORY, Context.MODE_PRIVATE);
+        String raw = prefs.getString(KEY_HISTORY, "");
+        if (raw == null || raw.isEmpty()) return null;
+
+        String[] entries = raw.split("\\|\\|");
+        for (int i = entries.length - 1; i >= 0; i--) {
+            String entry = entries[i];
+            if (entry == null || entry.trim().isEmpty()) continue;
+
+            String[] parts = entry.split("\\|", 4);
+            if (parts.length < 4) continue;
+
+            String title = parts[0];
+            String episode = parts[1];
+            String image = parts[2];
+            String urlRaw = parts[3];
+
+            String episodeUrl;
+            String fuente = "";
+            if (urlRaw.contains("@@")) {
+                int separatorIndex = urlRaw.indexOf("@@");
+                episodeUrl = WatchedManager.cleanUrl(urlRaw.substring(0, separatorIndex));
+                fuente = urlRaw.substring(separatorIndex + 2);
+            } else {
+                episodeUrl = WatchedManager.cleanUrl(urlRaw);
+            }
+
+            if (!getAnimeBaseUrl(episodeUrl).equals(targetBaseUrl)) continue;
+
+            AnimeItem item = new AnimeItem(title, episode, image, episodeUrl, 0);
+            if (!fuente.isEmpty()) item.setFuente(fuente);
+            return item;
+        }
+
+        return null;
+    }
+
+    @Nullable
+    private static AnimeItem buildFirstEpisodeItem(
+            String animeTitle,
+            String posterUrl,
+            String fuente,
+            @Nullable List<Season> seasons
+    ) {
+        if (seasons == null || seasons.isEmpty()) return null;
+
+        Episode firstEpisode = null;
+        int firstEpisodeNumber = Integer.MAX_VALUE;
+
+        for (Season season : seasons) {
+            if (season == null || season.getEpisodes() == null) continue;
+            for (Episode episode : season.getEpisodes()) {
+                if (episode == null || WatchedManager.cleanUrl(episode.getDetailUrl()).isEmpty()) continue;
+                int candidateNumber = extractEpisodeNumber(episode);
+                if (firstEpisode == null) {
+                    firstEpisode = episode;
+                    firstEpisodeNumber = candidateNumber > 0 ? candidateNumber : Integer.MAX_VALUE;
+                    continue;
+                }
+                if (candidateNumber > 0 && candidateNumber < firstEpisodeNumber) {
+                    firstEpisode = episode;
+                    firstEpisodeNumber = candidateNumber;
+                }
+            }
+        }
+
+        if (firstEpisode == null) return null;
+
+        AnimeItem item = new AnimeItem(
+                animeTitle,
+                buildEpisodeLabel(firstEpisode),
+                posterUrl,
+                firstEpisode.getDetailUrl(),
+                0
+        );
+        item.setFuente(fuente);
+        return item;
+    }
+
+    private static String buildEpisodeLabel(Episode episode) {
+        if (episode == null) return "Episodio";
+        if (episode.getTitle() != null && !episode.getTitle().trim().isEmpty()) {
+            return episode.getTitle().trim();
+        }
+        if (episode.getEpisodeNumber() != null && !episode.getEpisodeNumber().trim().isEmpty()) {
+            return "Episodio " + episode.getEpisodeNumber().trim();
+        }
+        int episodeNumber = extractEpisodeNumber(episode);
+        return episodeNumber > 0 ? "Episodio " + episodeNumber : "Episodio";
+    }
+
+    private static int extractEpisodeNumber(AnimeItem item) {
+        if (item == null) return -1;
+        int fromUrl = WatchedManager.extractEpisodeNumber(item.getDetailUrl());
+        if (fromUrl > 0) return fromUrl;
+        String raw = item.getEpisodio();
+        if (raw == null) return -1;
+        java.util.regex.Matcher matcher = java.util.regex.Pattern.compile("(\\d+)").matcher(raw);
+        return matcher.find() ? Integer.parseInt(matcher.group(1)) : -1;
+    }
+
+    private static int extractEpisodeNumber(Episode episode) {
+        if (episode == null) return -1;
+        if (episode.getEpisodeNumberInt() > 0) return episode.getEpisodeNumberInt();
+        if (episode.getEpisodeNumber() != null) {
+            try {
+                return Integer.parseInt(episode.getEpisodeNumber().trim());
+            } catch (Exception ignored) {}
+        }
+        return WatchedManager.extractEpisodeNumber(episode.getDetailUrl());
+    }
+
+    private static String normalizeEpisodeIdentity(String url) {
+        if (url == null) return null;
+        String clean = url.trim();
+        int queryIndex = clean.indexOf('?');
+        if (queryIndex >= 0) clean = clean.substring(0, queryIndex);
+        int hashIndex = clean.indexOf('#');
+        if (hashIndex >= 0) clean = clean.substring(0, hashIndex);
+        while (clean.endsWith("/")) clean = clean.substring(0, clean.length() - 1);
+        return clean;
+    }
+
+    private static String getAnimeBaseUrl(String url) {
+        if (url == null) return "";
+        try {
+            String clean = WatchedManager.cleanUrl(url);
+            int queryIndex = clean.indexOf('?');
+            if (queryIndex >= 0) clean = clean.substring(0, queryIndex);
+            int hashIndex = clean.indexOf('#');
+            if (hashIndex >= 0) clean = clean.substring(0, hashIndex);
+
+            String trimmed = clean.endsWith("/") ? clean.substring(0, clean.length() - 1) : clean;
+            String withoutEpisode = trimmed.replaceFirst("(?i)-(?:cap(?:i|í)?tulo|episodio|ep)-\\d+$", "");
+            if (!withoutEpisode.equals(trimmed)) {
+                return withoutEpisode.endsWith("/") ? withoutEpisode : withoutEpisode + "/";
+            }
+
+            int lastSlash = trimmed.lastIndexOf('/');
+            if (lastSlash > 0 && trimmed.substring(lastSlash + 1).matches("\\d+")) {
+                return trimmed.substring(0, lastSlash + 1);
+            }
+        } catch (Exception ignored) {}
+        return url.endsWith("/") ? url : (url + "/");
+    }
+}

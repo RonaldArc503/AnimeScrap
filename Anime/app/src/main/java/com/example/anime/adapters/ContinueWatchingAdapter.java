@@ -20,6 +20,7 @@ import com.bumptech.glide.load.engine.DiskCacheStrategy;
 import com.bumptech.glide.load.resource.bitmap.CenterCrop;
 import com.bumptech.glide.request.RequestOptions;
 import com.example.anime.AnimeDetailActivity;
+import com.example.anime.ContinueWatchingManager;
 import com.example.anime.HomeFragment;
 import com.example.anime.R;
 import com.example.anime.WatchedManager;
@@ -108,11 +109,11 @@ public class ContinueWatchingAdapter extends RecyclerView.Adapter<ContinueWatchi
 
         // Progreso — leer con la misma lógica que EpisodeDetailActivity
         // IMPORTANTE: limpiar la URL antes de buscar la clave
-        long progressMs = getSavedProgressMs(item.getDetailUrl());
+        long progressMs = ContinueWatchingManager.getSavedProgressMs(context, item.getDetailUrl());
 
         if (progressMs > 5000) {
             holder.tvTime.setVisibility(View.VISIBLE);
-            holder.tvTime.setText(formatTime(progressMs));
+            holder.tvTime.setText(ContinueWatchingManager.formatTime(progressMs));
             float ratio = Math.min(1f, (float) progressMs / ESTIMATED_DURATION_MS);
             setProgressBarWidth(holder.viewProgressFill, ratio);
         } else {
