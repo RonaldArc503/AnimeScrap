@@ -1,6 +1,6 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
     <!-- Tema oscuro estilo anime para JKAnime Scraper -->
-    <style name="Base.Theme.Anime" parent="Theme.Material3.Dark.NoActionBar">
+    <style name="Base.Theme.Anime" parent="Theme.Material3.Dark">
         <item name="colorPrimary">@color/purple_primary</item>
         <item name="colorOnPrimary">@color/white</item>
         <item name="colorSecondary">@color/pink_accent</item>
@@ -14,4 +14,17 @@
     </style>
 
     <style name="Theme.Anime" parent="Base.Theme.Anime" />
+
+    <style name="Theme.SplashActivity" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">@color/splash_background</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:statusBarColor">@color/splash_background</item>
+        <item name="android:navigationBarColor">@color/splash_background</item>
+    </style>
+
+    <style name="TabTextAppearance" parent="TextAppearance.Design.Tab">
+        <item name="android:textSize">14sp</item>
+        <item name="android:textStyle">normal</item>
+        <item name="textAllCaps">false</item>
+    </style>
 </resources>

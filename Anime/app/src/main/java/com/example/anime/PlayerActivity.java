@@ -23,6 +23,8 @@ import android.widget.Toast;
 
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.ui.PlayerView;
 
 import com.google.android.material.appbar.MaterialToolbar;
 
@@ -32,20 +34,23 @@ import java.util.HashSet;
 import java.util.Set;
 
 /**
- * Actividad de reproducción de video usando WebView.
- * Carga los reproductores jkplayer de jkanime.net que manejan internamente
- * el streaming (HLS, MP4) desde los diferentes servidores.
+ * Actividad de reproducción de video usando WebView + ExoPlayer.
  *
- * Características:
- * - JavaScript habilitado (necesario para jkplayer)
- * - Bloqueo agresivo de ads con whitelist estricta de dominios
- * - Soporte de video fullscreen nativo
- * - Referrer correcto para evitar bloqueos 403
+ * FIXES APLICADOS:
+ * - FIX AUDIO STUTTER: ExoPlayer para HLS/DASH con buffering optimizado
+ *   (2000-10000ms buffer vs WebView default 500-2000ms)
+ * - FIX BUG 2: f75s.com movido de BLOCKED_AD_DOMAINS a ALLOWED_DOMAINS
+ *   (es el CDN del JWPlayer que usa Filemoon para HLS, no es publicidad)
+ * - FIX BUG 3: Bloqueo de Cloudflare challenge más específico para no romper
+ *   scripts legítimos de Filemoon que contienen "cloudflare" en su nombre
  */
 public class PlayerActivity extends AppCompatActivity {
 
     private static final String TAG = "PlayerActivity";
 
+    // Player views
+    private ExoPlayer exoPlayer;
+    private PlayerView playerView;
     private WebView webView;
     private ProgressBar progressBar;
     private View customView;
@@ -64,18 +69,19 @@ public class PlayerActivity extends AppCompatActivity {
     private boolean pageLoaded = false;
     private Handler timeoutHandler = new Handler(Looper.getMainLooper());
     private Runnable timeoutRunnable;
-    private static final long TIMEOUT_MS = 15000;
+    private static final long TIMEOUT_MS = 40000;
 
     /**
      * Whitelist de dominios permitidos para navegación y carga de recursos.
-     * Solo estos dominios (y sus subdominios) pueden cargar en el WebView.
-     * Todo lo demás se bloquea como publicidad/redirect malicioso.
+     *
+     * FIX BUG 2: Se agregó f75s.com y variantes — es el CDN del JWPlayer
+     * usado por Filemoon (provider.hlsjs.js, etc.). Sin él el HLS no reproduce.
      */
     private static final Set<String> ALLOWED_DOMAINS = new HashSet<>(Arrays.asList(
-            // JKAnime (sitio principal + reproductores propios)
+            // JKAnime
             "jkanime.net", "jkplayers.com", "jkdesa.com", "jkdesu.com",
 
-            // Streamwish y sus CDNs/redirects
+            // Streamwish y CDNs
             "sfastwish.com", "streamwish.com", "wishembed.com", "strwish.com",
             "awish.pro", "dwish.pro", "flaswish.com", "hlswish.com",
             "wishfast.top", "embedwish.com",
@@ -89,6 +95,11 @@ public class PlayerActivity extends AppCompatActivity {
             // Filemoon
             "filemoon.sx", "filemoon.to", "filemoon.in", "moonplayer.com",
             "filemoon.link",
+
+            // FIX BUG 2: f75s.com es el CDN del JWPlayer de Filemoon, NO es ad
+            // Filemoon carga https://f75s.com/player/jw8_26/provider.hlsjs.js
+            // sin este dominio el HLS player no puede inicializarse
+            "f75s.com", "f75.xyz",
 
             // Mixdrop
             "mixdrop.co", "mixdrop.to", "mixdrop.sx", "mixdrop.club",
@@ -118,27 +129,23 @@ public class PlayerActivity extends AppCompatActivity {
             "wolfstream.tv", "upstream.to", "burstcloud.co",
             "fembed.com", "femax20.com", "feurl.com",
 
-            // CDNs comunes de video (necesarios para HLS/MP4 streaming)
+            // LatinoYT
+            "latinoyt.com",
+
+            // Adscore (necesario para LatinoYT)
+            "adsco.re", "c.adsco.re",
+
+            // CDNs comunes
             "googleapis.com", "gstatic.com", "cloudflare.com",
             "cdn.jsdelivr.net", "unpkg.com",
 
-            // Blob URLs se manejan aparte
             "blob"
     ));
 
-    /**
-     * Verifica si un dominio (o su dominio padre) está en la whitelist.
-     * Ejemplo: "cdn.jkdesa.com" matchea con "jkdesa.com".
-     */
     private static boolean isDomainAllowed(String host) {
         if (host == null || host.isEmpty()) return false;
         host = host.toLowerCase();
-
-        // Verificación directa
         if (ALLOWED_DOMAINS.contains(host)) return true;
-
-        // Verificar si algún dominio en la whitelist es sufijo del host
-        // (permite subdominios como cdn.jkdesa.com → jkdesa.com)
         for (String allowed : ALLOWED_DOMAINS) {
             if (host.equals(allowed) || host.endsWith("." + allowed)) {
                 return true;
@@ -147,19 +154,68 @@ public class PlayerActivity extends AppCompatActivity {
         return false;
     }
 
-    // Dominios de publicidad/tracking conocidos - BLOQUEAR recursos de estos
+    /**
+     * Dominios de publicidad/tracking conocidos.
+     *
+     * FIX BUG 2: Se eliminaron f75s.com y variantes de esta lista.
+     * Eran un falso positivo — f75s.com es el CDN del JWPlayer de Filemoon.
+     */
     private static final Set<String> BLOCKED_AD_DOMAINS = new HashSet<>(Arrays.asList(
+            // Google ads
             "doubleclick.net", "googlesyndication.com", "googleadservices.com",
-            "adservice.google.com", "google-analytics.com",
-            "blahlivedsnowdrop.com", "constructpreachystopper.com",
-            "backspinreentryupright.com",
+            "adservice.google.com", "google-analytics.com", "pagead.googlesyndication.com",
+            "pagead2.googlesyndication.com", "securepubads.g.doubleclick.net",
+
+            // Publicidad general
+            "blahlivedsnowdrop.com", "constructpreachystopper.com", "backspinreentryupright.com",
             "popads.net", "popcash.net", "propellerads.com",
             "adsterra.com", "exoclick.com", "juicyads.com",
             "trafficjunky.com", "pushame.com", "onclkds.com",
             "rtmark.net", "clickadu.com", "clickaine.com",
             "betteradsopt.com", "pubmatic.com", "openx.net",
             "plausible.io", "acint.net", "adtng.com",
-            "revcontent.com", "taboola.com", "outbrain.com"
+            "revcontent.com", "taboola.com", "outbrain.com",
+            "native.sharethrough.com", "cdn.advertising.com",
+
+            // Anti-adblock / fingerprinting (no confundir con f75s.com)
+            "adcash.com", "adf.ly", "linkvertise.com", "shorte.st",
+            "v2o.io", "linkz.info", "shortlinks.co",
+
+            // NOTA: bit.ly y tinyurl.com eliminados — pueden usarse en URLs legítimas
+            // de video en algunos servidores
+
+            // Anti-adblock y anti-bot
+            "fingerprint.cloudflare.com",
+            // FIX BUG 3: "challenges.cloudflare.com" se maneja en shouldInterceptRequest
+            // con un check más específico para no romper scripts legítimos
+            "ddos-guard.io", "ddos-guard.net",
+            "antibot.net", "antibot.pro",
+            "fpjs.io", "fingerprintcdn.com", "fpjs-cdn.com",
+            "captcha-api.com", "captcha-service.com",
+            "recaptcha.net",
+
+            // Google ads adicionales
+            "ads.google.com", "ads2.googlesyndication.com",
+            "mads.amazon-adsystem.com", "amazon-adsystem.com",
+            "criteo.net", "criteo.com",
+            "ade.googlesyndication.com",
+
+            // Trackers generales
+            "analytics.google.com",
+            "segment.com", "mixpanel.com",
+            "hotjar.com", "trustpilot.com",
+            "sentry.io", "cdn.sentry-cdn.com",
+
+            // Dominios de casino/spam reportados
+            "trymattresspro.com", "jnbhi.com",
+            "aire25.es", "globalshopperu.com", "haciendavillasara.com",
+            "sommerimquartier.de", "costaaraucania.cl",
+            "ldmusical.com.mx", "tonatiuh.es", "wordle.cl",
+            "s8ey.com", "srvqck27.com",
+
+            // Bot detection services
+            "datadome.co", "datadome.net", "datadome.io",
+            "perimeterx.com", "challengecdn.io"
     ));
 
     private static boolean isAdDomain(String host) {
@@ -173,12 +229,12 @@ public class PlayerActivity extends AppCompatActivity {
     }
 
     private MaterialToolbar toolbar;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_player);
 
-        // Toolbar con botón atrás
         toolbar = findViewById(R.id.toolbar);
         setSupportActionBar(toolbar);
         if (getSupportActionBar() != null) {
@@ -186,13 +242,11 @@ public class PlayerActivity extends AppCompatActivity {
         }
         toolbar.setNavigationOnClickListener(v -> getOnBackPressedDispatcher().onBackPressed());
 
-        // Título del video
         String title = getIntent().getStringExtra("video_title");
         if (title != null && getSupportActionBar() != null) {
             getSupportActionBar().setTitle(title);
         }
 
-        // Inicializar vistas
         webView = findViewById(R.id.webView);
         progressBar = findViewById(R.id.progressBar);
         webviewControls = findViewById(R.id.webviewControls);
@@ -201,13 +255,11 @@ public class PlayerActivity extends AppCompatActivity {
         wvFfwd = findViewById(R.id.wv_ffwd);
         wvFullscreen = findViewById(R.id.wv_fullscreen);
 
-        // Ocultar PlayerView si existe (ya no se usa)
         View playerView = findViewById(R.id.playerView);
         if (playerView != null) {
             playerView.setVisibility(View.GONE);
         }
 
-        // Obtener URL del embed y lista de servidores para fallback
         String embedUrl = getIntent().getStringExtra("embed_url");
         serverUrls = getIntent().getStringArrayExtra("server_urls");
         serverNames = getIntent().getStringArrayExtra("server_names");
@@ -223,12 +275,24 @@ public class PlayerActivity extends AppCompatActivity {
         }
     }
 
-    /**
-     * Configura WebView para reproducir video desde jkplayer.
-     * Bloquea popups/ads y permite video fullscreen.
-     */
     @SuppressLint("SetJavaScriptEnabled")
     private void setupWebView(String embedUrl) {
+        // Guard: no continuar si la URL es nula o vacía
+        if (embedUrl == null || embedUrl.trim().isEmpty()) {
+            Log.w(TAG, "setupWebView: URL vacía, saltando al siguiente servidor");
+            tryNextServer();
+            return;
+        }
+
+        Log.d(TAG, "=== Cargando URL: [" + embedUrl + "]");
+        
+        // FIX: Detectar HLS/DASH y usar ExoPlayer para mejor buffering
+        if (ExoPlayerHelper.isHLSorDASH(embedUrl)) {
+            Log.d(TAG, "Detectado stream HLS/DASH, usando ExoPlayer");
+            setupExoPlayer(embedUrl);
+            return;
+        }
+
         webView.setVisibility(View.VISIBLE);
         progressBar.setVisibility(View.VISIBLE);
         if (webviewControls != null) {
@@ -239,7 +303,6 @@ public class PlayerActivity extends AppCompatActivity {
             }
         }
 
-        // Configurar WebView para reproducción de video
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
@@ -253,17 +316,14 @@ public class PlayerActivity extends AppCompatActivity {
         settings.setDatabaseEnabled(true);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
 
-        // User-Agent realista
         settings.setUserAgentString(
-                "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
-                "(KHTML, like Gecko) Chrome/120.0.6099.230 Mobile Safari/537.36"
+                "Mozilla/5.0 (Linux; Android 14; Pixel 8 Pro) AppleWebKit/537.36 " +
+                        "(KHTML, like Gecko) Chrome/124.0.6367.179 Mobile Safari/537.36"
         );
 
-        // Chrome client con soporte de video fullscreen
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
             public void onShowCustomView(View view, CustomViewCallback callback) {
-                // Video fullscreen
                 if (customView != null) {
                     callback.onCustomViewHidden();
                     return;
@@ -293,19 +353,93 @@ public class PlayerActivity extends AppCompatActivity {
             @Override
             public boolean onCreateWindow(WebView view, boolean isDialog,
                                           boolean isUserGesture, android.os.Message resultMsg) {
-                // Bloquear popups/ventanas nuevas (anuncios)
+                Log.d(TAG, "Popup bloqueado (isDialog=" + isDialog + ", isUserGesture=" + isUserGesture + ")");
                 return false;
             }
         });
 
-        // Web client con WHITELIST ESTRICTA de dominios.
-        // Solo permite navegación y recursos de servidores de video conocidos.
-        // Bloquea TODOS los dominios desconocidos (ads, redirects maliciosos).
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 super.onPageStarted(view, url, favicon);
                 progressBar.setVisibility(View.VISIBLE);
+
+                view.evaluateJavascript(
+                        "(function(){" +
+                                "  'use strict';" +
+                                "  window.plmsg=true;window.adblock=true;window.blockAdblockDetection=true;" +
+                                "  window.noAds=true;window.isAdBlockEnabled=false;" +
+                                "  try{localStorage.setItem('plmsg',JSON.stringify({value:true,expiry:Date.now()+864e5}));}catch(e){}" +
+                                "  navigator.serviceWorker={controller:null,ready:Promise.resolve({active:null,controller:null}),register:function(){return Promise.reject()},getRegistrations:function(){return Promise.resolve([])}}" +
+                                "  var blockedDomains=['trymattresspro.com','jnbhi.com','aire25.es','globalshopperu.com','haciendavillasara.com','sommerimquartier.de','costaaraucania.cl','ldmusical.com.mx','tonatiuh.es','wordle.cl','s8ey.com','srvqck27.com','xml-eu-v4.srvqck27.com','datadome.co','perimeterx.com'];" +
+                                "  var origFetch=window.fetch;" +
+                                "  window.fetch=function(url){" +
+                                "    if(typeof url==='string'){" +
+                                "      var u=url.toLowerCase();" +
+                                "      if(u.includes('fpjs')||u.includes('antibot')||u.includes('ddos-guard')||u.includes('casino')||u.includes('betting')||blockedDomains.some(d=>u.includes(d))){" +
+                                "        return Promise.reject(new Error('blocked'));" +
+                                "      }" +
+                                // FIX BUG 3: ya no bloquear fetch con 'fingerprint' ni 'challenge'
+                                // genéricamente porque f75s.com usa esas palabras en rutas legítimas
+                                "    }" +
+                                "    return origFetch.apply(this,arguments);" +
+                                "  };" +
+                                "  var origXHR=XMLHttpRequest.prototype.open;" +
+                                "  XMLHttpRequest.prototype.open=function(method,url){" +
+                                "    if(typeof url==='string'){" +
+                                "      var u=url.toLowerCase();" +
+                                "      if(u.includes('fpjs')||u.includes('antibot')||u.includes('ddos-guard')||u.includes('casino')||u.includes('betting')||blockedDomains.some(d=>u.includes(d))){" +
+                                "        this._blocked=true;return;" +
+                                "      }" +
+                                "    }" +
+                                "    return origXHR.apply(this,arguments);" +
+                                "  };" +
+                                // FIX: window.open retorna objeto falso en lugar de null
+                                // para no romper players que esperan un objeto de la ventana popup
+                                "  window.open=function(url,target,features){" +
+                                "    console.log('window.open bloqueado: '+(url||''));" +
+                                "    var isSuspicious=(url&&(url.includes('casino')||url.includes('bet')||url.includes('kasyno')||blockedDomains.some(d=>url.includes(d))));" +
+                                "    if(isSuspicious||!url){" +
+                                "      return {closed:true,close:function(){},focus:function(){},blur:function(){},location:{href:url||''}};" +
+                                "    }" +
+                                "    return {closed:false,close:function(){},focus:function(){},blur:function(){},location:{href:url||''}};" +
+                                "  };" +
+                                "  document.addEventListener('click',function(e){" +
+                                "    var elem=e.target;" +
+                                "    if(elem.tagName==='A'||elem.tagName==='a'||elem.classList.contains('link')){" +
+                                "      var href=(elem.href||'').toLowerCase();" +
+                                "      if(href.includes('casino')||href.includes('betting')||href.includes('kasyno')||blockedDomains.some(d=>href.includes(d))){" +
+                                "        e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();return false;" +
+                                "      }" +
+                                "    }" +
+                                "  },true);" +
+                                "  " +
+                                "  var origPostMessage=window.postMessage;" +
+                                "  window.postMessage=function(message,targetOrigin,transfer){" +
+                                "    try{" +
+                                "      if(targetOrigin==='https://f75s.com'||targetOrigin==='*'){" +
+                                "        return origPostMessage.call(this,message,'*',transfer);" +
+                                "      }" +
+                                "    }catch(e){}" +
+                                "    return origPostMessage.apply(this,arguments);" +
+                                "  };" +
+                                "  " +
+                                "  var s=document.createElement('style');" +
+                                "  s.innerHTML='html,body{overflow:auto!important;display:block!important;visibility:visible!important;height:auto!important;}[style*=\"position: fixed\"],[style*=\"position: absolute\"],.swal2-container,.modal-backdrop,iframe[src*=\"ad\"],a[href*=\"casino\"],a[href*=\"betting\"],div[id*=\"popup\"],div[id*=\"modal\"],div[id*=\"overlay\"]{display:none!important;}';" +
+                                "  document.head.appendChild(s);" +
+                                "  " +
+                                "  var origSetTimeout=window.setTimeout;" +
+                                "  window.setTimeout=function(fn,delay){" +
+                                "    if(typeof fn==='string' && (fn.includes('popup')||fn.includes('modal')||fn.includes('overlay'))){return;}"+
+                                "    return origSetTimeout.apply(this,arguments);" +
+                                "  };" +
+                                "  " +
+                                "  var origSetInterval=window.setInterval;" +
+                                "  window.setInterval=function(fn,delay){" +
+                                "    if(typeof fn==='string' && (fn.includes('popup')||fn.includes('modal')||fn.includes('overlay'))){return;}"+
+                                "    return origSetInterval.apply(this,arguments);" +
+                                "  };" +
+                                "})();", null);
             }
 
             @Override
@@ -315,102 +449,384 @@ public class PlayerActivity extends AppCompatActivity {
                 pageLoaded = true;
                 cancelServerTimeout();
 
-                // Inyectar CSS/JS para ocultar overlays de ads que se renderizan
-                // dentro de las páginas permitidas
                 view.evaluateJavascript(
-                    "(function() {" +
-                    "  var style = document.createElement('style');" +
-                    "  style.textContent = '" +
-                    "    div[id*=\"ad\"], div[class*=\"ad-\"], div[class*=\"ads-\"]," +
-                    "    div[class*=\"popup\"], div[class*=\"overlay\"]:not(video):not([class*=\"player\"])," +
-                    "    div[class*=\"banner\"], iframe[src*=\"ad\"]," +
-                    "    a[href*=\"bet\"], a[href*=\"casino\"], a[target=\"_blank\"][href*=\"http\"]" +
-                    "    { display: none !important; visibility: hidden !important;" +
-                    "      width: 0 !important; height: 0 !important; }" +
-                    "  ';" +
-                    "  document.head.appendChild(style);" +
-                    "})();", null);
+                        "(function(){" +
+                                "  try{navigator.serviceWorker.controller=null;}catch(e){}" +
+                                "  if(navigator.serviceWorker){" +
+                                "    navigator.serviceWorker.register=function(){return Promise.reject(new Error('SW blocked'));};" +
+                                "  }" +
+                                // FIX BUG 3: Worker blocking solo para dominios de fingerprinting reales,
+                                // NO para f75s.com que es el CDN del JWPlayer de Filemoon
+                                "  var oldWorker=window.Worker;" +
+                                "  if(oldWorker){" +
+                                "    window.Worker=function(url){" +
+                                "      if(typeof url==='string'&&(url.includes('fpjs')||url.includes('antibot')||url.includes('ddos-guard'))){" +
+                                "        throw new Error('Worker blocked');" +
+                                "      }" +
+                                "      return new oldWorker(url);" +
+                                "    };" +
+                                "  }" +
+                                "})();", null);
 
-                // Auto-play ultra agresivo: mute, play, unmute
                 view.evaluateJavascript(
-                    "(function(){" +
-                    "  try{localStorage.setItem('plmsg'," +
-                    "    JSON.stringify({value:true,expiry:Date.now()+864e5}));" +
-                    "  }catch(e){}" +
-                    "  function killOverlays(){" +
-                    "    var sel='.swal2-container,.swal2-backdrop,.swal-overlay," +
-                    "      .swal-modal,[class*=blockdiv],[class*=modal-backdrop]," +
-                    "      [class*=popup-overlay],div[style*=z-index][style*=fixed]';" +
-                    "    var els=document.querySelectorAll(sel);" +
-                    "    for(var i=0;i<els.length;i++){" +
-                    "      if(!els[i].querySelector('video'))els[i].remove();" +
-                    "    }" +
-                    "    var btns=document.querySelectorAll('.swal2-confirm,.swal2-close," +
-                    "      .swal-button,.swal-button--confirm,[class*=accept-btn]," +
-                    "      [class*=close-btn],button[class*=confirm]');" +
-                    "    for(var j=0;j<btns.length;j++)btns[j].click();" +
-                    "    document.body.style.overflow='auto';" +
-                    "    document.body.classList.remove('swal2-shown','swal2-height-auto');" +
-                    "  }" +
-                    "  function forcePlay(){" +
-                    "    killOverlays();" +
-                    "    try{if(typeof jwplayer!=='undefined'){" +
-                    "      var p=jwplayer();if(p&&p.play)p.play();" +
-                    "    }}catch(e){}" +
-                    "    var plays=document.querySelectorAll('.jw-icon-playback," +
-                    "      .jw-display-icon-container,.jw-display-icon-display," +
-                    "      .vjs-big-play-button,.plyr__control--overlaid," +
-                    "      [class*=play-btn],button[aria-label=Play]," +
-                    "      .video-js .vjs-play-control');" +
-                    "    for(var k=0;k<plays.length;k++)plays[k].click();" +
-                    "    var vids=document.querySelectorAll('video');" +
-                    "    for(var l=0;l<vids.length;l++){" +
-                    "      try{vids[l].muted=true;}catch(e){}" +
-                    "      vids[l].play().then(function(){" +
-                    "        setTimeout(function(){try{vids[l].muted=false;}catch(e){}},500);" +
-                    "      }).catch(function(){});" +
-                    "    }" +
-                    "  }" +
-                    "  var obs=new MutationObserver(function(){killOverlays();});" +
-                    "  if(document.body)obs.observe(document.body," +
-                    "    {childList:true,subtree:true});" +
-                    "  var n=0;var iv=setInterval(function(){" +
-                    "    forcePlay();n++;if(n>60)clearInterval(iv);" +
-                    "  },500);" +
-                    "  setTimeout(function(){obs.disconnect();},15000);" +
-                    "})();", null);
+                        "(function() {" +
+                                "  var style = document.createElement('style');" +
+                                "  style.textContent = '" +
+                                "    div[id*=\"ad\"],div[class*=\"ad-\"],div[class*=\"ads-\"]," +
+                                "    div[class*=\"advertisement\"],div[class*=\"advert\"]," +
+                                "    div[class*=\"popup\"],div[class*=\"modal\"],div[class*=\"overlay\"]," +
+                                "    div[class*=\"banner\"],div[class*=\"promotion\"]," +
+                                "    div[class*=\"block\"],div[class*=\"notice\"],div[class*=\"announcement\"]," +
+                                "    iframe[src*=\"ad\"],iframe[src*=\"popup\"]," +
+                                "    a[href*=\"bet\"],a[href*=\"casino\"],a[href*=\"crypto\"],a[href*=\"forex\"]," +
+                                "    a[target=\"_blank\"][href*=\"http\"]," +
+                                "    [id*=\"adzone\"],[id*=\"popup\"],[id*=\"overlay\"],[id*=\"modal\"]," +
+                                "    [id*=\"msg\"],[id*=\"message\"],[id*=\"announcement\"]," +
+                                "    [class*=\"adv-\"],[class*=\"promo-\"],[class*=\"sponsor-\"]," +
+                                "    [class*=\"countdown\"],[class*=\"timer\"],[class*=\"wait\"]," +
+                                "    [class*=\"blockdiv\"],[class*=\"block_\"],.swal2-container,.swal2-backdrop," +
+                                "    .modal-backdrop,.modal-dialog,.modal--visible,.popup-overlay,.popup--visible" +
+                                "    {display:none!important;visibility:hidden!important;width:0!important;height:0!important;" +
+                                "     position:absolute!important;left:-9999px!important;opacity:0!important;pointer-events:none!important;}" +
+                                "    html,body,#wrapper,#main{display:block!important;overflow:auto!important;visibility:visible!important;height:auto!important;}" +
+                                "  ';" +
+                                "  document.head.appendChild(style);" +
+                                "  document.body.style.overflow='auto';" +
+                                "  document.body.style.display='block';" +
+                                "  document.documentElement.style.overflow='auto';" +
+                                "})();", null);
+
+                // INYECTAR VIEWPORT META TAG
                 view.evaluateJavascript(
-                    "(function(){"+
-                    "  var s=document.createElement('style');"+
-                    "  s.textContent='"+
-                    "    .jw-controls,.jw-display,.jw-logo,.jw-overlays,.jw-rightclick,.jw-title,.jw-controlbar,.jw-button-container,"+
-                    "    .vjs-control-bar,.vjs-big-play-button,.vjs-tech,"+
-                    "    .plyr__controls,.plyr__control,.plyr__poster,"+
-                    "    .video-controls,[class*=\"controls\"],[id*=\"controls\"]"+
-                    "    {display:none!important;opacity:0!important;visibility:hidden!important;}"+
-                    "  ';"+
-                    "  document.head.appendChild(s);"+
-                    "})();", null);
+                        "(function(){" +
+                                "  var viewport=document.querySelector('meta[name=\"viewport\"]');"+
+                                "  if(!viewport){viewport=document.createElement('meta');viewport.name='viewport';document.head.appendChild(viewport);}"+
+                                "  viewport.content='width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no,viewport-fit=cover';"+
+                                "})();", null);
+                
+                // SCROLL A (0,0) PARA ASEGURAR POSICIÓN CORRECTA
                 view.evaluateJavascript(
-                    "(function(){"+
-                    "  try{"+
-                    "    var sn=(window.servername||new URLSearchParams(location.search).get('s')||'');"+
-                    "    if(sn){"+
-                    "      var key='msj_'+sn;"+
-                    "      localStorage.setItem(key, JSON.stringify({value:true,expiry:Date.now()+1440*60000}));"+
-                    "    }"+
-                    "    if(typeof hideMsj==='function'){ hideMsj(1440); }"+
-                    "    var msj=document.getElementById('msjad');"+
-                    "    if(msj){ msj.style.display='none'; }"+
-                    "  }catch(e){}"+
-                    "})();", null);
+                        "(function(){" +
+                                "  function scrollTop(){"+
+                                "    window.scrollX=0;window.scrollY=0;"+
+                                "    document.documentElement.scrollTop=0;document.documentElement.scrollLeft=0;"+
+                                "    document.body.scrollTop=0;document.body.scrollLeft=0;"+
+                                "    if(window.visualViewport){window.visualViewport.pageTop=0;window.visualViewport.pageLeft=0;}"+
+                                "  }"+
+                                "  scrollTop();"+
+                                "  setTimeout(scrollTop,50);"+
+                                "  setTimeout(scrollTop,100);"+
+                                "})();", null);
+                
+                // CSS INTELIGENTE para FileMoon fullscreen - NO DESTRUYE ESTRUCTURA
+                view.evaluateJavascript(
+                        "(function(){" +
+                                "  var style=document.createElement('style');"+
+                                "  style.innerHTML='"+
+                                // Viewport y layout base
+                                "    html{width:100%!important;height:100%!important;margin:0!important;padding:0!important;overflow:hidden!important;background:#000!important;}"+
+                                "    body{width:100%!important;height:100%!important;margin:0!important;padding:0!important;overflow:hidden!important;background:#000!important;position:relative!important;}"+
+                                // Remover scroll
+                                "    html,body{overflow:hidden!important;-webkit-overflow-scrolling:touch!important;}"+
+                                // Contenedores principales fullscreen
+                                "    #root,#app,#__next,#player,.player-container,.video-container,.embed-container{"+
+                                "      width:100%!important;height:100%!important;margin:0!important;padding:0!important;"+
+                                "      position:absolute!important;top:0!important;left:0!important;z-index:10!important;"+
+                                "      display:flex!important;align-items:center!important;justify-content:center!important;"+
+                                "    }"+
+                                // iframes y videos FULLSCREEN - SIN ESTRUCTURA MODIFICADA
+                                "    iframe{width:100%!important;height:100%!important;margin:0!important;padding:0!important;"+
+                                "           position:absolute!important;top:0!important;left:0!important;"+
+                                "           z-index:9999!important;max-width:100%!important;max-height:100%!important;border:none!important;}"+
+                                "    video{width:100%!important;height:100%!important;margin:0!important;padding:0!important;"+
+                                "          position:absolute!important;top:0!important;left:0!important;z-index:9998!important;"+
+                                "          max-width:100%!important;max-height:100%!important;}"+
+                                // Esconder elementos UI innecesarios SOLO
+                                "    header,footer,.header,.footer,.controls,.topbar,.navbar,nav,[id*=\"menu\"],[id*=\"nav\"]{"+
+                                "      display:none!important;visibility:hidden!important;position:absolute!important;left:-9999px!important;"+
+                                "    }"+
+                                "    .ad,.ads,.advertisement,[id*=\"ad-\"],[id*=\"popup\"],[id*=\"overlay\"],[id*=\"modal\"]{"+
+                                "      display:none!important;visibility:hidden!important;width:0!important;height:0!important;"+
+                                "    }"+
+                                "  ';"+
+                                "  var head=document.head || document.getElementsByTagName('head')[0];"+
+                                "  head.appendChild(style);"+
+                                // Preparar root container
+                                "  setTimeout(function(){"+
+                                "    var root=document.querySelector('#root') || document.querySelector('#app') || document.querySelector('#__next') || document.body;"+
+                                "    if(root){"+
+                                "      root.style.cssText='width:100%!important;height:100%!important;margin:0!important;padding:0!important;position:fixed!important;top:0!important;left:0!important;overflow:hidden!important;z-index:10;';"+
+                                "    }"+
+                                "    var iframes=document.querySelectorAll('iframe');"+
+                                "    for(var i=0;i<iframes.length;i++){"+
+                                "      iframes[i].style.cssText='width:100%!important;height:100%!important;position:fixed!important;top:0!important;left:0!important;margin:0!important;padding:0!important;z-index:9999!important;border:none!important;';"+
+                                "    }"+
+                                "  },100);"+
+                                "})();", null);
+                
+                // LIMPIEZA: Eliminar elementos que no sean video/iframe cada 200ms
+                view.evaluateJavascript(
+                        "(function(){"+
+                                "  function cleanupDOM(){"+
+                                "    try{"+
+                                "      var body=document.body;"+
+                                "      var kids=body.querySelectorAll('*');"+
+                                "      kids.forEach(function(el){"+
+                                "        var tag=el.tagName.toLowerCase();"+
+                                "        if(tag!=='iframe'&&tag!=='video'&&tag!=='script'&&tag!=='style'&&tag!=='canvas'){"+
+                                "          if(!el.querySelector('video')&&!el.querySelector('iframe')){"+
+                                "            if(el.classList&&(el.classList.contains('modal')||el.classList.contains('popup')||el.classList.contains('menu')||el.classList.contains('nav')||el.classList.contains('ad')||el.id.toLowerCase().includes('ad'))){"+
+                                "              el.style.display='none!important';"+
+                                "              el.style.visibility='hidden!important';"+
+                                "            }"+
+                                "          }"+
+                                "        }"+
+                                "      });"+
+                                "    }catch(e){}"+
+                                "  }"+
+                                "  if(window.__cleanupIv){clearInterval(window.__cleanupIv);}"+
+                                "  var cleanupRuns=0;"+
+                                "  window.__cleanupIv=setInterval(function(){"+
+                                "    cleanupDOM();"+
+                                "    cleanupRuns++;"+
+                                "    if(cleanupRuns>=120){clearInterval(window.__cleanupIv);window.__cleanupIv=null;}"+
+                                "  },400);"+
+                                "  cleanupDOM();"+
+                                "})();", null);
+
+
+
+                
+                // ANTI-SCROLL: Prevenir scroll y mantener posición en (0,0)
+                view.evaluateJavascript(
+                        "(function(){" +
+                                "  function preventScroll(e){e.preventDefault();}"+
+                                "  function resetScroll(){"+
+                                "    window.scrollX=0;window.scrollY=0;"+
+                                "    document.documentElement.scrollTop=0;document.documentElement.scrollLeft=0;"+
+                                "    document.body.scrollTop=0;document.body.scrollLeft=0;"+
+                                "  }"+
+                                "  document.addEventListener('touchmove',preventScroll,{passive:false});"+
+                                "  document.addEventListener('scroll',function(e){resetScroll();},true);"+
+                                "  window.addEventListener('scroll',resetScroll);"+
+                                "  document.documentElement.style.overflowY='hidden';"+
+                                "  document.body.style.overflowY='hidden';"+
+                                "  if(window.__resetIv){clearInterval(window.__resetIv);}"+
+                                "  var resetRuns=0;"+
+                                "  window.__resetIv=setInterval(function(){"+
+                                "    resetScroll();"+
+                                "    resetRuns++;"+
+                                "    if(resetRuns>=120){clearInterval(window.__resetIv);window.__resetIv=null;}"+
+                                "  },250);"+
+                                "})();", null);
+                view.evaluateJavascript(
+                        "(function(){" +
+                                "  var blocked=['ddos-guard.io','antibot.net','fpjs.io','doubleclick.net'];" +
+                                "  var origFetch=window.fetch;" +
+                                "  window.fetch=function(){" +
+                                "    var url=arguments[0];if(typeof url==='string'){" +
+                                "      for(var b of blocked){if(url.includes(b)){return Promise.reject('blocked');}}" +
+                                "    }return origFetch.apply(this,arguments);" +
+                                "  };" +
+                                "  var origXHR=XMLHttpRequest.prototype.open;" +
+                                "  XMLHttpRequest.prototype.open=function(m,u){" +
+                                "    for(var b of blocked){if(u&&u.includes(b)){return;}}" +
+                                "    return origXHR.apply(this,arguments);" +
+                                "  };" +
+                                "  if(navigator.serviceWorker){navigator.serviceWorker.getRegistrations().then(function(r){" +
+                                "    r.forEach(function(reg){reg.unregister();});});};" +
+                                "  window.Notification=undefined;" +
+                                "  window.SharedWorker=function(){};" +
+                                "})();", null);
+
+                view.evaluateJavascript(
+                        "(function(){" +
+                                "  try{localStorage.setItem('plmsg',JSON.stringify({value:true,expiry:Date.now()+864e5}));}catch(e){}" +
+                                "  " +
+                                "  function killAllPopups(){" +
+                                "    var selectors=[" +
+                                "      'div[style*=\"position: fixed\"],div[style*=\"position: absolute\"]," +
+                                "      div[style*=\"z-index\"],'," +
+                                "      '.swal2-container,.swal2-backdrop,.swal-overlay,.swal-modal," +
+                                "      .noty_container,.nt-notif,.toastr,'," +
+                                "      '[class*=\"blockdiv\"],[class*=\"block_\"],[class*=\"modal-backdrop\"]," +
+                                "      [class*=\"modal-dialog\"],[class*=\"close-btn\"],[class*=\"close-button\"],'," +
+                                "      '[id*=\"adzone\"],[id*=\"popup\"],[id*=\"overlay\"],[id*=\"modal\"]," +
+                                "      [id*=\"fullscreen-popup\"],[id*=\"layer\"],[id*=\"mask\"],'," +
+                                "      '[id*=\"msg\"],[id*=\"message\"],[id*=\"announcement\"],[id*=\"notification\"],'," +
+                                "      '[class*=\"countdown\"],[class*=\"timer\"],[class*=\"wait\"]," +
+                                "      [class*=\"advertisement\"],[class*=\"advert-\"],[class*=\"sponsor-\"],'," +
+                                "      '[class*=\"promo-\"],[class*=\"notice\"],[class*=\"banner\"]:not([class*=\"player\"]),'," +
+                                "      '[class*=\"ad-\"]:not([class*=\"video\"])'," +
+                                "      '.popup,.popup-overlay,.popup-container,.popup-wrapper,'," +
+                                "      '.modal,.modal-overlay,.modal-container,.modal-bg,'," +
+                                "      'div[onclick*=\"close\"],div[onclick*=\"skip\"],iframe[src*=\"ad\"],iframe[src*=\"doubleclick\"]'," +
+                                "      ].join(',');" +
+                                "    try{" +
+                                "      document.querySelectorAll(selectors).forEach(function(e){" +
+                                "        if(e && !e.contains(document.querySelector('video')))" +
+                                "          && !e.contains(document.querySelector('[class*=\"player\"]'))){" +
+                                "          e.style.cssText='display:none!important;visibility:hidden!important;width:0!important;height:0!important;" +
+                                "            position:absolute!important;left:-9999px!important;opacity:0!important;pointer-events:none!important;z-index:-999!important;';" +
+                                "          try{e.remove();}catch(r){}" +
+                                "        }" +
+                                "      });" +
+                                "    }catch(e){}" +
+                                "    document.body.style.cssText='overflow:auto!important;display:block!important;visibility:visible!important;height:auto!important;width:auto!important;';" +
+                                "    document.documentElement.style.cssText='overflow:auto!important;height:auto!important;';" +
+                                "    document.querySelectorAll('body > *').forEach(function(el){" +
+                                "      if(el.style.position==='fixed'||el.style.position==='absolute'){" +
+                                "        var zindex=parseInt(window.getComputedStyle(el).zIndex)||0;" +
+                                "        if(zindex>100 && !el.contains(document.querySelector('video'))){" +
+                                "          el.style.display='none!important';" +
+                                "        }" +
+                                "      }" +
+                                "    });" +
+                                "  }" +
+                                "  " +
+                                "  function aggressiveCloseButtons(){" +
+                                "    var closeSelectors=[" +
+                                "      '.close,.close-btn,.close-button,.close-icon,.close-modal,.close-popup," +
+                                "      button[onclick*=\"close\"],button[onclick*=\"skip\"],button[onclick*=\"hide\"]," +
+                                "      button.close,.swal2-close,.swal2-confirm,.swal-button,a[onclick*=\"close\"]," +
+                                "      [class*=\"close\"],.btn-close,input[value*=\"close\"],input[value*=\"skip\"]" +
+                                "      ];" +
+                                "    try{" +
+                                "      document.querySelectorAll(closeSelectors.join(',')).forEach(function(btn){" +
+                                "        try{" +
+                                "          if(btn.offsetParent!==null || btn.offsetHeight > 0){" +
+                                "            btn.click();" +
+                                "            btn.dispatchEvent(new Event('click',{bubbles:true}));" +
+                                "          }" +
+                                "        }catch(e){}" +
+                                "      });" +
+                                "    }catch(e){}" +
+                                "  }" +
+                                "  " +
+                                "  function forceAutoplay(){" +
+                                "    try{" +
+                                "      if(typeof jwplayer==='function'){" +
+                                "        try{var p=jwplayer();if(p&&typeof p.play==='function'){p.play();return;}}catch(e){}" +
+                                "        try{var instances=jwplayer.getInstances();if(instances.length>0){instances[0].play();return;}}catch(e){}" +
+                                "      }" +
+                                "    }catch(e){}" +
+                                "    try{" +
+                                "      var videos=document.querySelectorAll('video');" +
+                                "      if(videos.length>0){" +
+                                "        var v=videos[0];" +
+                                "        if(v.paused){" +
+                                "          v.muted=true;" +
+                                "          var playPromise=v.play();" +
+                                "          if(playPromise!==undefined){playPromise.catch(function(error){});}" +
+                                "        }" +
+                                "      }" +
+                                "    }catch(e){}" +
+                                "  }" +
+                                "  " +
+                                "  function removeBlockingElements(){" +
+                                "    try{" +
+                                "      var problematicCSS=['pointer-events:none','display:none','visibility:hidden','height:0','width:0'];" +
+                                "      document.querySelectorAll('*').forEach(function(el){" +
+                                "        var style=window.getComputedStyle(el);" +
+                                "        if((style.pointerEvents==='none'||style.display==='none'||style.visibility==='hidden')" +
+                                "          && !el.closest('video') && !el.closest('[class*=\"player\"]')){" +
+                                "          if(!el.textContent.includes('video')){" +
+                                "            el.style.display='block!important';" +
+                                "            el.style.visibility='visible!important';" +
+                                "            el.style.pointerEvents='auto!important';" +
+                                "          }" +
+                                "        }" +
+                                "      });" +
+                                "    }catch(e){}" +
+                                "  }" +
+                                "  " +
+                                "  var mutationObserver=new MutationObserver(function(mutations){" +
+                                "    killAllPopups();" +
+                                "    aggressiveCloseButtons();" +
+                                "    removeBlockingElements();" +
+                                "    forceAutoplay();" +
+                                "  });" +
+                                "  " +
+                                "  if(document.body){" +
+                                "    mutationObserver.observe(document.documentElement,{" +
+                                "      childList:true," +
+                                "      subtree:true," +
+                                "      attributes:true," +
+                                "      attributeFilter:['style','class','id','onclick','data-action']" +
+                                "    });" +
+                                "  }" +
+                                "  " +
+                                "  var iterationCount=0;" +
+                                "  var maxIterations=140;" +
+                                "  var blockingInterval=setInterval(function(){" +
+                                "    killAllPopups();" +
+                                "    aggressiveCloseButtons();" +
+                                "    removeBlockingElements();" +
+                                "    forceAutoplay();" +
+                                "    " +
+                                "    document.querySelectorAll('header,footer,nav,aside,.navbar,.header,.footer,.menu,.sidebar,[class*=\"nav\"],[class*=\"menu\"]').forEach(function(el){"+
+                                "      el.style.display='none!important';"+
+                                "    });"+
+                                "    " +
+                                "    document.querySelectorAll('video,iframe,[class*=\"player\"],[class*=\"video\"]').forEach(function(el){"+
+                                "      el.style.position='fixed!important';"+
+                                "      el.style.top='0!important';"+
+                                "      el.style.left='0!important';"+
+                                "      el.style.width='100vw!important';"+
+                                "      el.style.height='100vh!important';"+
+                                "      el.style.zIndex='9999!important';"+
+                                "      el.style.margin='0!important';"+
+                                "      el.style.padding='0!important';"+
+                                "    });"+
+                                "    " +
+                                "    iterationCount++;" +
+                                "    if(iterationCount>=maxIterations){clearInterval(blockingInterval);}" +
+                                "  },160);" +
+                                "  " +
+                                "  setTimeout(function(){mutationObserver.disconnect();clearInterval(blockingInterval);},45000);" +
+                                "})();", null);
+
+                view.evaluateJavascript(
+                        "(function(){"+
+                                "  try{"+
+                                "    var sn=(window.servername||new URLSearchParams(location.search).get('s')||'');"+
+                                "    if(sn){"+
+                                "      var key='msj_'+sn;"+
+                                "      localStorage.setItem(key, JSON.stringify({value:true,expiry:Date.now()+1440*60000}));"+
+                                "    }"+
+                                "    if(typeof hideMsj==='function'){ hideMsj(1440); }"+
+                                "    var msj=document.getElementById('msjad');"+
+                                "    if(msj){ msj.style.display='none'; }"+
+                                "  }catch(e){}"+
+                                "})();", null);
+
+                view.evaluateJavascript(
+                        "(function(){"+
+                                "  try{"+
+                                "    window._adscore_disabled=true;"+
+                                "    window.COMSCORE_DISABLED=true;"+
+                                "    window.adblock=true;"+
+                                "  }catch(e){}"+
+                                "  try{"+
+                                "    var origXHRSend=XMLHttpRequest.prototype.send;"+
+                                "    XMLHttpRequest.prototype.send=function(data){"+
+                                "      if(this.__proto__.constructor.name==='XMLHttpRequest'){"+
+                                "        var url=(this._url||'').toLowerCase();"+
+                                "        if(url.includes('adscore')||url.includes('datadome')||url.includes('perimeterx')){"+
+                                "          this.onload=null;this.onerror=null;"+
+                                "          return;"+
+                                "        }"+
+                                "      }"+
+                                "      return origXHRSend.apply(this,arguments);"+
+                                "    };"+
+                                "  }catch(e){}"+
+                                "})();", null);
             }
 
             @Override
             public void onReceivedError(WebView view, int errorCode,
                                         String description, String failingUrl) {
                 super.onReceivedError(view, errorCode, description, failingUrl);
-                // Si la página principal falló, probar siguiente servidor
                 if (failingUrl != null && failingUrl.equals(view.getUrl())) {
                     tryNextServer();
                 }
@@ -421,81 +837,89 @@ public class PlayerActivity extends AppCompatActivity {
                 String url = request.getUrl().toString();
                 String host = request.getUrl().getHost();
 
-                // Siempre permitir blob: URLs (usados por reproductores HLS/Mega)
                 if (url.startsWith("blob:")) return false;
 
-                // Permitir URLs de video directo (.m3u8, .mp4)
                 if (url.contains(".m3u8") || url.contains(".mp4") || url.contains(".ts")) {
                     return false;
                 }
 
-                // Verificar si el dominio está en la whitelist
                 if (isDomainAllowed(host)) {
                     Log.d(TAG, "Navegación PERMITIDA: " + url);
-                    return false; // Cargar en WebView
+                    return false;
                 }
 
-                // BLOQUEAR todo lo demás (ads, redirects, dominios desconocidos)
-                Log.d(TAG, "Navegación BLOQUEADA (ad/redirect): " + url);
+                Log.d(TAG, "Navegación BLOQUEADA: " + url);
                 return true;
             }
 
-            /**
-             * Intercepta TODAS las solicitudes de recursos (scripts, imágenes, iframes, etc.)
-             * y bloquea las que provienen de dominios de publicidad.
-             * Esto evita que scripts de ads se carguen y generen redirects.
-             */
             @Nullable
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 String host = request.getUrl().getHost();
                 String url = request.getUrl().toString();
+                String lowerUrl = url.toLowerCase();
 
-                // Permitir blob: URLs
-                if (url.startsWith("blob:") || url.startsWith("data:")) {
+                if (lowerUrl.startsWith("blob:") || lowerUrl.startsWith("data:")) {
                     return super.shouldInterceptRequest(view, request);
                 }
 
-                // Permitir dominios en la whitelist
                 if (isDomainAllowed(host)) {
                     return super.shouldInterceptRequest(view, request);
                 }
 
-                // Permitir URLs de video/media directo
-                if (url.contains(".m3u8") || url.contains(".mp4") || url.contains(".ts") ||
-                    url.contains(".wasm") || url.contains("/hls") || url.contains("/video") ||
-                    url.contains("master.txt") || url.contains("index.txt")) {
+                if (lowerUrl.contains(".m3u8") || lowerUrl.contains(".mp4") || lowerUrl.contains(".ts") ||
+                        lowerUrl.contains(".wasm") || lowerUrl.contains("/hls") || lowerUrl.contains("/video") ||
+                        lowerUrl.contains("master.txt") || lowerUrl.contains("index.txt")) {
                     return super.shouldInterceptRequest(view, request);
                 }
 
-                // Bloquear scripts que muestran overlays/popups de JKAnime
-                if (url.contains("playermsj.js") || url.contains("popunder") ||
-                    url.contains("adblock") || url.contains("swal") ||
-                    url.contains("sweetalert")) {
-                    Log.d(TAG, "BLOQUEADO overlay script: " + url);
+                // FIX BUG 3: Bloqueo de Cloudflare challenge más específico.
+                // Antes bloqueaba cualquier URL con "cloudflare" + "challenge" lo cual
+                // rompía scripts legítimos. Ahora solo bloquea el endpoint real de challenge.
+                boolean isCloudflareChallengeEndpoint =
+                        lowerUrl.contains("challenges.cloudflare.com") ||
+                                lowerUrl.contains("challenge-platform/h/") ||
+                                lowerUrl.contains("/cdn-cgi/challenge-platform");
+
+                if (lowerUrl.contains("playermsj.js") || lowerUrl.contains("popunder") ||
+                        lowerUrl.contains("adblock") || lowerUrl.contains("antiblock") || lowerUrl.contains("anti-ad") ||
+                        lowerUrl.contains("swal") || lowerUrl.contains("sweetalert") ||
+                        lowerUrl.contains("recaptcha") ||
+                        isCloudflareChallengeEndpoint ||          // FIX BUG 3
+                        lowerUrl.contains("fpjs.io") || lowerUrl.contains("bot-check") ||
+                        lowerUrl.contains("/js/ad") || lowerUrl.contains("/js/pop") ||
+                        lowerUrl.contains("analytics") && !isDomainAllowed(host) ||
+                        lowerUrl.contains("pixel") && lowerUrl.contains("track") ||
+                        lowerUrl.contains("popup") || lowerUrl.contains("banner.js")) {
+                    Log.d(TAG, "BLOQUEADO script: " + url);
                     return new WebResourceResponse("application/javascript", "UTF-8",
-                            new ByteArrayInputStream("// blocked".getBytes()));
-                }
-                // Bloquear dominios de publicidad conocidos
-                if (isAdDomain(host)) {
-                    Log.d(TAG, "BLOQUEADO recurso ad: " + url);
-                    return new WebResourceResponse(
-                            "text/plain", "UTF-8",
-                            new ByteArrayInputStream("".getBytes())
-                    );
+                            new ByteArrayInputStream("console.log('blocked');".getBytes()));
                 }
 
-                // Permitir dominios desconocidos (CDNs de video usan dominios aleatorios)
+                if (isAdDomain(host)) {
+                    Log.d(TAG, "BLOQUEADO dominio ad: " + url);
+                    return new WebResourceResponse("text/plain", "UTF-8",
+                            new ByteArrayInputStream("".getBytes()));
+                }
+
+                if (request.getUrl().getPath() != null &&
+                        request.getUrl().getPath().contains("iframe")) {
+                    if (lowerUrl.contains("/ad") || lowerUrl.contains("banner") ||
+                            lowerUrl.contains("popads")) {
+                        Log.d(TAG, "BLOQUEADO iframe ad: " + url);
+                        return new WebResourceResponse("text/html", "UTF-8",
+                                new ByteArrayInputStream("<html></html>".getBytes()));
+                    }
+                }
+
                 return super.shouldInterceptRequest(view, request);
             }
         });
 
-        // Cargar con Referer de jkanime para evitar 403
         java.util.Map<String, String> headers = new java.util.HashMap<>();
         headers.put("Referer", "https://jkanime.net/");
         webView.loadUrl(prepareEmbedUrl(embedUrl), headers);
 
-        // Timeout: si no carga, probar siguiente servidor
         startServerTimeout();
 
         if (wvFullscreen != null) {
@@ -504,13 +928,13 @@ public class PlayerActivity extends AppCompatActivity {
         if (wvRew != null) {
             wvRew.setOnClickListener(v -> evalJS(
                     "(function(){try{if(typeof jwplayer!=='undefined'){var p=jwplayer();if(p&&p.seek){p.seek(Math.max(0,(p.getPosition()||0)-10));return;}}}catch(e){}" +
-                    "var v=document.querySelector('video');if(v){v.currentTime=Math.max(0,v.currentTime-10);} })();"
+                            "var v=document.querySelector('video');if(v){v.currentTime=Math.max(0,v.currentTime-10);} })();"
             ));
         }
         if (wvFfwd != null) {
             wvFfwd.setOnClickListener(v -> evalJS(
                     "(function(){try{if(typeof jwplayer!=='undefined'){var p=jwplayer();if(p&&p.seek){p.seek((p.getPosition()||0)+10);return;}}}catch(e){}" +
-                    "var v=document.querySelector('video');if(v){v.currentTime=v.currentTime+10;} })();"
+                            "var v=document.querySelector('video');if(v){v.currentTime=v.currentTime+10;} })();"
             ));
         }
         if (wvPlayPause != null) {
@@ -528,9 +952,6 @@ public class PlayerActivity extends AppCompatActivity {
         }
     }
 
-    /**
-     * Intenta cargar el siguiente servidor disponible.
-     */
     private void tryNextServer() {
         cancelServerTimeout();
         if (serverUrls == null || serverUrls.length == 0) return;
@@ -551,13 +972,20 @@ public class PlayerActivity extends AppCompatActivity {
 
             pageLoaded = false;
             progressBar.setVisibility(View.VISIBLE);
+
+            String nextUrl = serverUrls[currentIndex];
+            if (nextUrl == null || nextUrl.trim().isEmpty()) {
+                Log.w(TAG, "URL vacía para servidor " + name + ", saltando");
+                tryNextServer();
+                return;
+            }
+
             java.util.Map<String, String> headers = new java.util.HashMap<>();
             headers.put("Referer", "https://jkanime.net/");
-            webView.loadUrl(prepareEmbedUrl(serverUrls[currentIndex]), headers);
+            webView.loadUrl(prepareEmbedUrl(nextUrl), headers);
             startServerTimeout();
         } else {
-            Toast.makeText(this, R.string.all_servers_failed,
-                    Toast.LENGTH_LONG).show();
+            Toast.makeText(this, R.string.all_servers_failed, Toast.LENGTH_LONG).show();
         }
     }
 
@@ -581,7 +1009,6 @@ public class PlayerActivity extends AppCompatActivity {
 
     @Override
     public void onBackPressed() {
-        // Si hay video fullscreen, salir de fullscreen primero
         if (customView != null) {
             if (customViewCallback != null) {
                 customViewCallback.onCustomViewHidden();
@@ -593,7 +1020,6 @@ public class PlayerActivity extends AppCompatActivity {
             webView.setVisibility(View.VISIBLE);
             return;
         }
-        // Si WebView puede ir atrás, navegar atrás
         if (webView != null && webView.canGoBack()) {
             webView.goBack();
             return;
@@ -604,28 +1030,22 @@ public class PlayerActivity extends AppCompatActivity {
     @Override
     protected void onPause() {
         super.onPause();
-        if (webView != null) {
-            webView.onPause();
-        }
+        if (webView != null) webView.onPause();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        if (webView != null) {
-            webView.onResume();
-        }
+        if (webView != null) webView.onResume();
     }
 
     @Override
     protected void onDestroy() {
         cancelServerTimeout();
+        releaseExoPlayer();
         if (webView != null) {
-            // Remover WebView del layout antes de destruirlo (evita warning)
             ViewGroup parent = (ViewGroup) webView.getParent();
-            if (parent != null) {
-                parent.removeView(webView);
-            }
+            if (parent != null) parent.removeView(webView);
             webView.stopLoading();
             webView.clearHistory();
             webView.clearCache(true);
@@ -636,31 +1056,48 @@ public class PlayerActivity extends AppCompatActivity {
     }
 
     private void evalJS(String js) {
-        if (webView != null) {
-            webView.evaluateJavascript(js, null);
-        }
+        if (webView != null) webView.evaluateJavascript(js, null);
     }
 
     private String prepareEmbedUrl(String url) {
         try {
             Uri u = Uri.parse(url);
             String host = u.getHost() != null ? u.getHost().toLowerCase() : "";
+            
+            // FIX: Convertir URLs de descarga /d/ a embed /e/ en filemoon para evitar ads
+            if (host.contains("filemoon")) {
+                String path = u.getPath() != null ? u.getPath() : "";
+                if (path.startsWith("/d/")) {
+                    // Convertir a ruta canónica /e/{id} para evitar abrir la app web completa
+                    String rawId = path.substring(3);
+                    int slashIdx = rawId.indexOf('/');
+                    String fileId = slashIdx > 0 ? rawId.substring(0, slashIdx) : rawId;
+                    String embedPath = "/e/" + fileId;
+                    Uri.Builder builder = new Uri.Builder()
+                            .scheme(u.getScheme())
+                            .authority(u.getAuthority())
+                            .path(embedPath);
+                    for (String param : u.getQueryParameterNames()) {
+                        builder.appendQueryParameter(param, u.getQueryParameter(param));
+                    }
+                    url = builder.build().toString();
+                    Log.d(TAG, "Filemoon /d/ → /e/: " + url);
+                }
+            }
+            
+            u = Uri.parse(url);
+            host = u.getHost() != null ? u.getHost().toLowerCase() : "";
             boolean likelySupportsAutoplay =
                     host.contains("wish") || host.contains("voe") ||
-                    host.contains("filemoon") || host.contains("mixdrop") ||
-                    host.contains("mp4upload") || host.contains("streamtape") ||
-                    host.contains("dood") || host.contains("ok.ru");
+                            host.contains("filemoon") || host.contains("mixdrop") ||
+                            host.contains("mp4upload") || host.contains("streamtape") ||
+                            host.contains("dood") || host.contains("ok.ru") ||
+                            host.contains("burstcloud") || host.contains("latinoyt");
             if (!likelySupportsAutoplay) return url;
             Uri.Builder b = u.buildUpon();
-            if (u.getQueryParameter("autoplay") == null) {
-                b.appendQueryParameter("autoplay", "1");
-            }
-            if (u.getQueryParameter("muted") == null) {
-                b.appendQueryParameter("muted", "1");
-            }
-            if (u.getQueryParameter("autostart") == null) {
-                b.appendQueryParameter("autostart", "true");
-            }
+            if (u.getQueryParameter("autoplay") == null) b.appendQueryParameter("autoplay", "1");
+            if (u.getQueryParameter("muted") == null) b.appendQueryParameter("muted", "1");
+            if (u.getQueryParameter("autostart") == null) b.appendQueryParameter("autostart", "true");
             return b.build().toString();
         } catch (Exception e) {
             return url;
@@ -699,5 +1136,84 @@ public class PlayerActivity extends AppCompatActivity {
         View decor = getWindow().getDecorView();
         decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
         if (toolbar != null) toolbar.setVisibility(View.VISIBLE);
+    }
+
+    /**
+     * Configura ExoPlayer para reproducción de HLS/DASH
+     * con buffering optimizado para evitar stuttering
+     */
+    private void setupExoPlayer(String hlsUrl) {
+        Log.d(TAG, "Inicializando ExoPlayer para: " + hlsUrl);
+        
+        // Crear PlayerView si no existe
+        if (playerView == null) {
+            playerView = findViewById(R.id.playerView);
+        }
+        
+        // Crear ExoPlayer con configuración de buffer optimizada
+        exoPlayer = ExoPlayerHelper.createOptimizedPlayer(this);
+        playerView.setPlayer(exoPlayer);
+        playerView.setVisibility(View.VISIBLE);
+        progressBar.setVisibility(View.VISIBLE);
+        
+        // Configurar listeners
+        ExoPlayerHelper.setupPlayerListener(exoPlayer, new ExoPlayerHelper.PlayerEventListener() {
+            @Override
+            public void onBuffering() {
+                Log.d(TAG, "ExoPlayer: Buffering...");
+                progressBar.setVisibility(View.VISIBLE);
+            }
+            
+            @Override
+            public void onReady() {
+                Log.d(TAG, "ExoPlayer: Listo para reproducir");
+                progressBar.setVisibility(View.GONE);
+                pageLoaded = true;
+                cancelServerTimeout();
+            }
+            
+            @Override
+            public void onEnded() {
+                Log.d(TAG, "ExoPlayer: Reproducción finalizada");
+            }
+            
+            @Override
+            public void onError(String errorMessage) {
+                Log.e(TAG, "ExoPlayer error: " + errorMessage);
+                Toast.makeText(PlayerActivity.this, 
+                    "Error en reproducción: " + errorMessage, 
+                    Toast.LENGTH_SHORT).show();
+                progressBar.setVisibility(View.GONE);
+                
+                // Intentar siguiente servidor si falla
+                tryNextServer();
+            }
+            
+            @Override
+            public void onPlayingChanged(boolean isPlaying) {
+                Log.d(TAG, "ExoPlayer playing: " + isPlaying);
+                if (isPlaying) {
+                    progressBar.setVisibility(View.GONE);
+                }
+            }
+        });
+        
+        // Cargar URL con ExoPlayer
+        ExoPlayerHelper.loadUrl(exoPlayer, hlsUrl, "https://jkanime.net/");
+        startServerTimeout();
+    }
+    
+    /**
+     * Libera recursos de ExoPlayer
+     */
+    private void releaseExoPlayer() {
+        if (exoPlayer != null) {
+            Log.d(TAG, "Liberando ExoPlayer");
+            exoPlayer.release();
+            exoPlayer = null;
+        }
+        if (playerView != null) {
+            playerView.setPlayer(null);
+        }
     }
 }

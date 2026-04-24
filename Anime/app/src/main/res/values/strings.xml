@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">JKAnime Scraper</string>
+    <string name="app_name">AnimeRC</string>
     <string name="search_hint">Buscar anime…</string>
     <string name="btn_search">Buscar</string>
     <string name="latest_episodes">Últimos episodios</string>
@@ -29,4 +29,25 @@
     <string name="subtitle_language">Japonés Sub. Español</string>
     <string name="episode">Episodio</string>
     <string name="select_server">Toca un servidor para reproducir</string>
+    <string name="selecciona_semana">Selecciona semana</string>
+    <string name="selecciona_dia">Selecciona día</string>
+    
+    <!-- Episode Navigation -->
+    <string name="next_episode">Siguiente ▶</string>
+    <string name="skip_opening">Opening saltado OP</string>
+    <string name="rewind_10s">⏪ -10 segundos</string>
+    <string name="forward_10s">⏩ +10 segundos</string>
+    <string name="parse_url_error">No se pudo parsear URL: %s</string>
+    <string name="no_more_episodes">No hay más episodios disponibles</string>
+    <string name="no_next_episode">No hay episodio siguiente disponible</string>
+    <string name="changing_playback_mode">Cambiando modo de reproducción...</string>
+    
+    <!-- WebView Navigation -->
+    <string name="window_open_blocked">window.open bloqueado</string>
+    <string name="go_to_anime">🎬 Ir al Anime</string>
+    <string name="next_episode_label">Siguiente episodio ▶</string>
+    <string name="next_episode_countdown">%ds</string>
+    
+    <!-- Settings -->
+    <string name="settings">Configuración de Video</string>
 </resources>

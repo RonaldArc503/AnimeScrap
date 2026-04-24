@@ -7,6 +7,7 @@ public class Episode implements Serializable {
     private String episodeNumber;
     private String detailUrl;
     private String thumbnail;
+    private int episodeNumberInt = -1;
 
     public Episode() {}
 
@@ -28,4 +29,7 @@ public class Episode implements Serializable {
 
     public String getThumbnail() { return thumbnail; }
     public void setThumbnail(String thumbnail) { this.thumbnail = thumbnail; }
+
+    public int getEpisodeNumberInt() { return episodeNumberInt; }
+    public void setEpisodeNumberInt(int episodeNumberInt) { this.episodeNumberInt = episodeNumberInt; }
 }

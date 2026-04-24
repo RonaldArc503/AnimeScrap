@@ -3,36 +3,61 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="horizontal"
-    android:padding="8dp"
-    android:gravity="center_vertical">
+    android:gravity="center_vertical"
+    android:paddingHorizontal="4dp"
+    android:paddingVertical="6dp"
+    android:background="?attr/selectableItemBackground">
 
-    <ImageView
-        android:id="@+id/ivEpThumb"
-        android:layout_width="80dp"
-        android:layout_height="48dp"
-        android:scaleType="centerCrop"
-        android:contentDescription="Episode thumb" />
+    <!-- Episode number badge -->
+    <TextView
+        android:id="@+id/tvEpNumber"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:gravity="center"
+        android:textColor="@color/purple_primary"
+        android:textStyle="bold"
+        android:textSize="13sp"
+        android:background="@drawable/bg_episode_number" />
 
-    <LinearLayout
+    <!-- Episode title -->
+    <TextView
+        android:id="@+id/tvEpTitle"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_weight="1"
-        android:orientation="vertical"
-        android:paddingStart="12dp">
+        android:textColor="@color/white"
+        android:textSize="14sp"
+        android:paddingStart="12dp"
+        android:paddingEnd="8dp" />
 
-        <TextView
-            android:id="@+id/tvEpTitle"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:textColor="@color/white"
-            android:textSize="14sp" />
+    <!-- Star icon or progress indicator container -->
+    <FrameLayout
+        android:layout_width="32dp"
+        android:layout_height="32dp"
+        android:layout_marginEnd="4dp">
 
-        <TextView
-            android:id="@+id/tvEpNumber"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:textColor="@color/text_secondary"
-            android:textSize="12sp" />
-    </LinearLayout>
+        <!-- Watch icon (shown when watched or not started) -->
+        <ImageView
+            android:id="@+id/ivEpAction"
+            android:layout_width="20dp"
+            android:layout_height="20dp"
+            android:src="@drawable/ic_play_arrow_small"
+            android:contentDescription="Play"
+            android:layout_gravity="center" />
+
+        <!-- Circular progress (shown when in progress) -->
+        <ProgressBar
+            android:id="@+id/progressCircular"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:layout_gravity="center"
+            android:visibility="gone"
+            android:indeterminate="false"
+            android:max="100"
+            android:progress="0"
+            android:progressDrawable="@drawable/circular_progress"
+            style="@android:style/Widget.ProgressBar.Horizontal" />
+
+    </FrameLayout>
 
 </LinearLayout>

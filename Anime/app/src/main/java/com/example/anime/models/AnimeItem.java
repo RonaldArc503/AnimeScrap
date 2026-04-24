@@ -1,6 +1,8 @@
 package com.example.anime.models;
 
 import java.io.Serializable;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Modelo que representa un item de anime (episodio reciente o resultado de búsqueda).
@@ -11,20 +13,66 @@ import java.io.Serializable;
  */
 public class AnimeItem implements Serializable {
 
+    // 0=Lunes, 1=Martes, ..., 6=Domingo
+    private int dayOfWeek = 0;
+
+    /** true = serie de anime completa, false = episodio individual */
+    private boolean isAnime = false;
+
+    /** true = tiene audio en español latino */
+    private boolean hasLatino = false;
+
     private String titulo;
     private String episodio;
     private String imagenUrl;
     private String detailUrl;
     private String sinopsis;
+    
+    /** true = anime doblado de latinoyt.com */
+    private boolean isDublado = false;
+
+    // Indica que este item corresponde a un episodio reciÃ©n lanzado (badge "Nuevo")
+    // No se persiste en disco: se recalcula al detectar el pending disponible.
+    private transient boolean isNewEpisode = false;
+    
+    /** Fuente del anime: "jkanime" o "latinoyt" */
+    private String fuente = "jkanime";
+    
+    /** URLs de temporadas adicionales del mismo anime (para evitar duplicados en búsqueda) */
+    private List<String> seasonUrls = new ArrayList<>();
 
     public AnimeItem() {
     }
 
-    public AnimeItem(String titulo, String episodio, String imagenUrl, String detailUrl) {
+    public AnimeItem(String titulo, String episodio, String imagenUrl, String detailUrl, int dayOfWeek) {
         this.titulo = titulo;
         this.episodio = episodio;
         this.imagenUrl = imagenUrl;
         this.detailUrl = detailUrl;
+        this.dayOfWeek = dayOfWeek;
+    }
+    public int getDayOfWeek() {
+        return dayOfWeek;
+    }
+
+    public void setDayOfWeek(int dayOfWeek) {
+        this.dayOfWeek = dayOfWeek;
+    }
+
+    public boolean isAnime() {
+        return isAnime;
+    }
+
+    public void setAnime(boolean anime) {
+        isAnime = anime;
+    }
+
+    public boolean isHasLatino() {
+        return hasLatino;
+    }
+
+    public void setHasLatino(boolean hasLatino) {
+        this.hasLatino = hasLatino;
     }
 
     // ================== Getters y Setters ==================
@@ -67,6 +115,61 @@ public class AnimeItem implements Serializable {
 
     public void setSinopsis(String sinopsis) {
         this.sinopsis = sinopsis;
+    }
+
+    public boolean isDublado() {
+        return isDublado;
+    }
+
+    public void setDublado(boolean dublado) {
+        isDublado = dublado;
+    }
+
+    public boolean isNewEpisode() {
+        return isNewEpisode;
+    }
+
+    public void setNewEpisode(boolean newEpisode) {
+        isNewEpisode = newEpisode;
+    }
+
+    public String getFuente() {
+        return fuente;
+    }
+
+    public void setFuente(String fuente) {
+        this.fuente = fuente;
+    }
+
+    public List<String> getSeasonUrls() {
+        return seasonUrls;
+    }
+
+    public void setSeasonUrls(List<String> seasonUrls) {
+        this.seasonUrls = seasonUrls != null ? seasonUrls : new ArrayList<>();
+    }
+
+    public void addSeasonUrl(String url) {
+        if (url != null && !url.isEmpty()) {
+            this.seasonUrls.add(url);
+        }
+    }
+
+    // Aliases para compatibilidad
+    public void setPortada(String portada) {
+        this.imagenUrl = portada;
+    }
+
+    public String getPortada() {
+        return imagenUrl;
+    }
+
+    public void setDescripcion(String descripcion) {
+        this.sinopsis = descripcion;
+    }
+
+    public String getDescripcion() {
+        return sinopsis;
     }
 
     @Override

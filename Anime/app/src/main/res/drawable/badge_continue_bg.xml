@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fondo del badge "▶ CONTINUAR" — rojo Netflix semitransparente -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#CC3C09B6" />
+    <corners android:radius="4dp" />
+</shape>

@@ -1,0 +1,274 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  ESTRUCTURA:
+  [ARRIBA]  ← | Título/Ep | ◀ ▶ ⚙
+  [CENTRO]  skip-OP  ↺10  ▶▶  ↻10
+  [ABAJO]   00:00 ──●────── 32:11  ⛶
+-->
+<androidx.constraintlayout.widget.ConstraintLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/customControlsContainer"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:visibility="gone"
+    android:elevation="10dp">
+
+    <!-- ── GRADIENTE SUPERIOR ── -->
+    <View
+        android:id="@+id/gradientTop"
+        android:layout_width="0dp"
+        android:layout_height="90dp"
+        android:background="@drawable/player_gradient_top"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
+
+    <!-- ── GRADIENTE INFERIOR ── -->
+    <View
+        android:id="@+id/gradientBottom"
+        android:layout_width="0dp"
+        android:layout_height="90dp"
+        android:background="@drawable/player_gradient_bottom"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
+
+    <!-- ══════════════════════════════════
+         FILA SUPERIOR
+         ══════════════════════════════════ -->
+    <LinearLayout
+        android:id="@+id/rowTop"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingHorizontal="16dp"
+        android:paddingTop="12dp"
+        android:paddingBottom="8dp"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent">
+
+        <!-- Botón atrás -->
+        <ImageButton
+            android:id="@+id/btnPlayerBack"
+            android:layout_width="42dp"
+            android:layout_height="42dp"
+            android:background="@drawable/btn_player_circle_ghost"
+            android:src="@drawable/ic_arrow_back"
+            android:tint="@color/white"
+            android:scaleType="centerInside"
+            android:padding="10dp"
+            android:contentDescription="Regresar"
+            android:visibility="gone" />
+
+        <!-- Título + episodio (ocupa el espacio del medio) -->
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:layout_marginHorizontal="12dp">
+
+            <TextView
+                android:id="@+id/tvPlayerTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textColor="@color/white"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                android:maxLines="1"
+                android:ellipsize="end" />
+
+            <TextView
+                android:id="@+id/tvPlayerEpisode"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textColor="#B0B8D8"
+                android:textSize="12sp"
+                android:maxLines="1" />
+
+        </LinearLayout>
+
+        <!-- Episodio anterior -->
+        <ImageButton
+            android:id="@+id/btnPlayerPrevEpisode"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:background="@drawable/btn_player_square_ghost"
+            android:src="@drawable/ic_atras"
+            android:tint="#B0B8D8"
+            android:scaleType="centerInside"
+            android:padding="8dp"
+            android:contentDescription="Episodio anterior"
+            android:layout_marginEnd="8dp"
+            android:visibility="gone" />
+
+        <!-- Episodio siguiente -->
+        <ImageButton
+            android:id="@+id/btnPlayerNextEpisode"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:background="@drawable/btn_player_square_ghost"
+            android:src="@drawable/ic_siguiente"
+            android:tint="#B0B8D8"
+            android:scaleType="centerInside"
+            android:padding="8dp"
+            android:contentDescription="Episodio siguiente"
+            android:layout_marginEnd="8dp"
+            android:visibility="gone" />
+
+        <!-- Settings -->
+        <ImageButton
+            android:id="@+id/btnSettings"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:background="@drawable/btn_player_square_ghost"
+            android:src="@drawable/ic_settings"
+            android:tint="#B0B8D8"
+            android:scaleType="centerInside"
+            android:padding="8dp"
+            android:contentDescription="Ajustes" />
+
+    </LinearLayout>
+
+    <!-- ══════════════════════════════════
+         FILA CENTRAL — controles de reproducción
+         centrados verticalmente en el player
+         ══════════════════════════════════ -->
+    <!-- FILA CENTRAL — controles de reproducción -->
+    <LinearLayout
+        android:id="@+id/rowCenter"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintHorizontal_bias="0.43">  <!-- ← AÑADE ESTO, valor entre 0 y 1, 0.3 = 30% desde la izquierda -->
+        <!-- Skip Opening -->
+        <ImageButton
+            android:id="@+id/btnSkipOpening"
+            android:layout_width="54dp"
+            android:layout_height="54dp"
+            android:background="@drawable/btn_player_circle_accent"
+            android:src="@drawable/ic_op"
+            android:tint="#EAE4FA"
+            android:scaleType="centerInside"
+            android:padding="12dp"
+            android:layout_marginEnd="28dp"
+            android:contentDescription="Saltar opening (90s)" />
+
+        <!-- Retroceder 10s -->
+        <ImageButton
+            android:id="@+id/btnRewind"
+            android:layout_width="54dp"
+            android:layout_height="54dp"
+            android:background="@drawable/btn_player_circle_ghost"
+            android:src="@drawable/ic_replay_10"
+            android:tint="#FFFFFF"
+            android:scaleType="centerInside"
+            android:padding="11dp"
+            android:contentDescription="Retroceder 10s" />
+
+        <!-- Play / Pause — botón principal grande -->
+        <ImageButton
+            android:id="@+id/btnPlayPause"
+            android:layout_width="76dp"
+            android:layout_height="76dp"
+            android:background="@drawable/btn_play_primary"
+            android:src="@drawable/ic_play_arrow"
+            android:tint="@color/white"
+            android:scaleType="centerInside"
+            android:padding="18dp"
+            android:layout_marginHorizontal="20dp"
+            android:contentDescription="Reproducir / Pausar"
+            android:elevation="4dp" />
+
+        <!-- Adelantar 10s -->
+        <ImageButton
+            android:id="@+id/btnForward"
+            android:layout_width="54dp"
+            android:layout_height="54dp"
+            android:background="@drawable/btn_player_circle_ghost"
+            android:src="@drawable/ic_forward_10"
+            android:tint="#FFFFFF"
+            android:scaleType="centerInside"
+            android:padding="11dp"
+            android:contentDescription="Adelantar 10s" />
+
+    </LinearLayout>
+
+    <!-- ══════════════════════════════════
+         FILA INFERIOR — barra de tiempo + fullscreen
+         ══════════════════════════════════ -->
+    <LinearLayout
+        android:id="@+id/rowBottom"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingHorizontal="16dp"
+        android:paddingBottom="16dp"
+        android:paddingTop="8dp"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent">
+
+        <!-- Tiempo actual -->
+        <TextView
+            android:id="@+id/tvCurrentTime"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:textColor="#B0B0CC"
+            android:textSize="13sp"
+            android:fontFamily="monospace"
+            android:text="00:00"
+            android:paddingEnd="10dp" />
+
+        <!-- SeekBar -->
+        <SeekBar
+            android:id="@+id/seekBar"
+            android:layout_width="0dp"
+            android:layout_height="28dp"
+            android:layout_weight="1"
+            android:max="1000"
+            android:progress="0"
+            android:progressTint="#7C5CFC"
+            android:progressBackgroundTint="#33FFFFFF"
+            android:thumbTint="#FFFFFF"
+            android:paddingStart="0dp"
+            android:paddingEnd="0dp"
+            android:minHeight="4dp"
+            android:maxHeight="4dp" />
+
+        <!-- Tiempo total -->
+        <TextView
+            android:id="@+id/tvTotalTime"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:textColor="#66B0B0CC"
+            android:textSize="13sp"
+            android:fontFamily="monospace"
+            android:text="00:00"
+            android:paddingStart="10dp" />
+
+        <!-- Fullscreen — a la par del bar -->
+        <ImageButton
+            android:id="@+id/btnFullscreen"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:background="@drawable/btn_player_square_ghost"
+            android:src="@drawable/ic_full"
+            android:tint="#B0B8D8"
+            android:scaleType="centerInside"
+            android:padding="8dp"
+            android:layout_marginStart="10dp"
+            android:contentDescription="Pantalla completa" />
+
+    </LinearLayout>
+
+</androidx.constraintlayout.widget.ConstraintLayout>

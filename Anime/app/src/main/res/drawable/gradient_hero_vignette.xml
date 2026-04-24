@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- gradient_hero_vignette.xml
+     Viñeta sutil en los 4 bordes para dar profundidad. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Borde izquierdo -->
+    <item>
+        <shape>
+            <gradient
+                android:type="linear"
+                android:angle="0"
+                android:startColor="#881A1A2A"
+                android:endColor="#000D0D12" />
+        </shape>
+    </item>
+    <!-- Borde derecho (leve tinte violeta) -->
+    <item>
+        <shape>
+            <gradient
+                android:type="linear"
+                android:angle="180"
+                android:startColor="#33120B24"
+                android:endColor="#000D0D12" />
+        </shape>
+    </item>
+</layer-list>

@@ -80,7 +80,7 @@ public class ServerAdapter extends RecyclerView.Adapter<ServerAdapter.ServerView
                 server.getNombre() != null ? server.getNombre() : "Servidor " + (position + 1)
         );
 
-        // Determinar estado visual
+        // FIX ERROR 4 & 5: Determinar estado visual - respeta prioridad: ERROR > ACTIVE > SELECTED > NORMAL
         ServerState state;
         if (errorPositions.contains(position)) {
             state = ServerState.ERROR;
@@ -164,6 +164,8 @@ public class ServerAdapter extends RecyclerView.Adapter<ServerAdapter.ServerView
     public void setSelected(int position) {
         int prev = selectedPosition;
         selectedPosition = position;
+        // Permitir reintento manual del mismo servidor aunque estuviera en ERROR.
+        if (position >= 0) errorPositions.remove(position);
         if (prev >= 0) notifyItemChanged(prev);
         if (position >= 0) notifyItemChanged(position);
     }
@@ -177,11 +179,16 @@ public class ServerAdapter extends RecyclerView.Adapter<ServerAdapter.ServerView
         if (position >= 0) notifyItemChanged(position);
     }
 
-    /** Marca un servidor como fallido */
+    /** Marca un servidor como fallido - con notificación visual mejorada */
     public void setError(int position) {
+        // FIX ERROR 5: Marcar como error y limpiar selección
         errorPositions.add(position);
         if (position == selectedPosition) selectedPosition = -1;
+        if (position == activePosition) activePosition = -1;
         notifyItemChanged(position);
+        
+        // Log para debugging
+        android.util.Log.d("ServerAdapter", "Server " + position + " marked as ERROR");
     }
 
     /** Resetea todos los estados */
