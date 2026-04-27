@@ -20,32 +20,48 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.bumptech.glide.Glide;
 import com.example.anime.AnimeDetailActivity;
 import com.example.anime.R;
+import com.example.anime.managers.AnimeSourceResolver;
+import com.example.anime.managers.RecommendationManager;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.network.AnimeAV1Scraper;
+import com.example.anime.network.JikanApiClient;
 import com.google.android.material.appbar.MaterialToolbar;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class GeneroAnimeActivity extends AppCompatActivity {
 
-    public static final String EXTRA_GENERO_SLUG  = "genero_slug";
+    public static final String EXTRA_GENERO_SLUG = "genero_slug";
     public static final String EXTRA_GENERO_NOMBRE = "genero_nombre";
+    public static final String EXTRA_MODULE_TYPE = "module_type";
+
+    public static final String MODULE_POPULAR = "home_popular";
+    public static final String MODULE_RECOMMENDATIONS = "home_recommendations";
+
+    private static final int POPULAR_PAGE_SIZE = 25;
+    private static final int POPULAR_MAX_PAGES = 20;
 
     private RecyclerView rvAnimes;
     private ProgressBar progressBar;
     private ProgressBar progressPaging;
     private GeneroAdapter adapter;
-    private List<AnimeItem> animeList = new ArrayList<>();
+    private final List<AnimeItem> animeList = new ArrayList<>();
 
     private String generoSlug;
+    private String moduleType;
     private int currentPage = 1;
     private int totalPages = 1;
     private boolean isLoading = false;
-    private boolean initialLoadDone = false;
 
+    private RecommendationManager recommendationManager;
+    private AnimeSourceResolver animeSourceResolver;
+
+    private final Set<String> seenUrls = new HashSet<>();
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
@@ -54,9 +70,18 @@ public class GeneroAnimeActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_genero_anime);
 
-        generoSlug  = getIntent().getStringExtra(EXTRA_GENERO_SLUG);
+        generoSlug = getIntent().getStringExtra(EXTRA_GENERO_SLUG);
+        moduleType = getIntent().getStringExtra(EXTRA_MODULE_TYPE);
+
         String nombre = getIntent().getStringExtra(EXTRA_GENERO_NOMBRE);
-        if (nombre == null) nombre = "Anime";
+        if (nombre == null || nombre.trim().isEmpty()) {
+            nombre = "Anime";
+        }
+
+        if (isSpecialModule()) {
+            recommendationManager = new RecommendationManager(this);
+            animeSourceResolver = new AnimeSourceResolver();
+        }
 
         MaterialToolbar toolbar = findViewById(R.id.toolbar);
         setSupportActionBar(toolbar);
@@ -66,9 +91,9 @@ public class GeneroAnimeActivity extends AppCompatActivity {
         }
         toolbar.setNavigationOnClickListener(v -> finish());
 
-        progressBar   = findViewById(R.id.progressBar);
+        progressBar = findViewById(R.id.progressBar);
         progressPaging = findViewById(R.id.progressPaging);
-        rvAnimes      = findViewById(R.id.rvAnimes);
+        rvAnimes = findViewById(R.id.rvAnimes);
 
         GridLayoutManager glm = new GridLayoutManager(this, 3);
         rvAnimes.setLayoutManager(glm);
@@ -80,16 +105,15 @@ public class GeneroAnimeActivity extends AppCompatActivity {
         });
         rvAnimes.setAdapter(adapter);
 
-        // Paginación infinita
         rvAnimes.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
             public void onScrolled(@NonNull RecyclerView rv, int dx, int dy) {
-                if (dy <= 0 || isLoading) return;
+                if (dy <= 0 || isLoading || !canLoadNextPage()) return;
                 GridLayoutManager lm = (GridLayoutManager) rv.getLayoutManager();
                 if (lm == null) return;
                 int total = lm.getItemCount();
                 int lastVisible = lm.findLastVisibleItemPosition();
-                if (lastVisible >= total - 6 && currentPage < totalPages) {
+                if (lastVisible >= total - 6) {
                     currentPage++;
                     loadPage(currentPage);
                 }
@@ -99,20 +123,67 @@ public class GeneroAnimeActivity extends AppCompatActivity {
         loadInitial();
     }
 
+    private boolean isSpecialModule() {
+        return MODULE_POPULAR.equals(moduleType) || MODULE_RECOMMENDATIONS.equals(moduleType);
+    }
+
+    private boolean isModulePopular() {
+        return MODULE_POPULAR.equals(moduleType);
+    }
+
+    private boolean isModuleRecommendations() {
+        return MODULE_RECOMMENDATIONS.equals(moduleType);
+    }
+
+    private boolean canLoadNextPage() {
+        if (isModuleRecommendations()) {
+            return false;
+        }
+        return currentPage < totalPages;
+    }
+
     private void loadInitial() {
         progressBar.setVisibility(View.VISIBLE);
         executor.execute(() -> {
             try {
+                if (isModulePopular()) {
+                    totalPages = POPULAR_MAX_PAGES;
+                    List<AnimeItem> pageItems = loadPopularItems(1);
+                    mainHandler.post(() -> {
+                        progressBar.setVisibility(View.GONE);
+                        int inserted = appendUnique(pageItems);
+                        if (inserted == 0) {
+                            totalPages = 1;
+                            Toast.makeText(this, "No se encontraron animes populares", Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                    return;
+                }
+
+                if (isModuleRecommendations()) {
+                    List<AnimeItem> items = recommendationManager != null
+                            ? recommendationManager.getPersonalizedRecommendations(90)
+                            : new ArrayList<>();
+                    totalPages = 1;
+                    mainHandler.post(() -> {
+                        progressBar.setVisibility(View.GONE);
+                        int inserted = appendUnique(items);
+                        if (inserted == 0) {
+                            Toast.makeText(this, "Aun no hay recomendaciones suficientes", Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                    return;
+                }
+
                 int pages = AnimeAV1Scraper.getTotalPages(generoSlug);
                 List<AnimeItem> items = AnimeAV1Scraper.fetchByGenre(generoSlug, 1, 30);
                 for (AnimeItem item : items) item.setFuente("animeav1");
+
                 mainHandler.post(() -> {
                     progressBar.setVisibility(View.GONE);
                     totalPages = pages;
-                    animeList.addAll(items);
-                    adapter.notifyDataSetChanged();
-                    initialLoadDone = true;
-                    if (items.isEmpty()) {
+                    int inserted = appendUnique(items);
+                    if (inserted == 0) {
                         Toast.makeText(this, "No se encontraron animes", Toast.LENGTH_SHORT).show();
                     }
                 });
@@ -129,29 +200,85 @@ public class GeneroAnimeActivity extends AppCompatActivity {
         if (isLoading) return;
         isLoading = true;
         progressPaging.setVisibility(View.VISIBLE);
+
         executor.execute(() -> {
             try {
+                if (isModulePopular()) {
+                    List<AnimeItem> pageItems = loadPopularItems(page);
+                    mainHandler.post(() -> {
+                        progressPaging.setVisibility(View.GONE);
+                        isLoading = false;
+                        int inserted = appendUnique(pageItems);
+                        if (inserted == 0) {
+                            totalPages = Math.min(totalPages, page);
+                        }
+                    });
+                    return;
+                }
+
                 List<AnimeItem> items = AnimeAV1Scraper.fetchByGenre(generoSlug, page, 30);
                 for (AnimeItem item : items) item.setFuente("animeav1");
+
                 mainHandler.post(() -> {
                     progressPaging.setVisibility(View.GONE);
                     isLoading = false;
-                    int start = animeList.size();
-                    animeList.addAll(items);
-                    adapter.notifyItemRangeInserted(start, items.size());
+                    appendUnique(items);
                 });
             } catch (Exception e) {
                 mainHandler.post(() -> {
                     progressPaging.setVisibility(View.GONE);
                     isLoading = false;
-                    currentPage--;
+                    currentPage = Math.max(1, currentPage - 1);
                 });
             }
         });
     }
 
+    private List<AnimeItem> loadPopularItems(int page) throws Exception {
+        List<String> titles = JikanApiClient.fetchTopAnimeTitles(POPULAR_PAGE_SIZE, page);
+        List<AnimeItem> resolved = animeSourceResolver != null
+                ? animeSourceResolver.resolvePreferAnimeAV1(titles, POPULAR_PAGE_SIZE)
+                : new ArrayList<>();
+
+        for (AnimeItem item : resolved) {
+            if (item == null) continue;
+            if (item.getFuente() == null || item.getFuente().trim().isEmpty()) {
+                item.setFuente("animeav1");
+                item.setDublado(true);
+            }
+            item.setAnime(true);
+        }
+
+        return resolved;
+    }
+
+    private int appendUnique(List<AnimeItem> items) {
+        if (items == null || items.isEmpty()) return 0;
+
+        int inserted = 0;
+        int start = animeList.size();
+
+        for (AnimeItem item : items) {
+            if (item == null || item.getDetailUrl() == null || item.getDetailUrl().trim().isEmpty()) continue;
+            String key = item.getDetailUrl().trim().toLowerCase();
+            if (seenUrls.contains(key)) continue;
+            seenUrls.add(key);
+            animeList.add(item);
+            inserted++;
+        }
+
+        if (inserted > 0) {
+            adapter.notifyItemRangeInserted(start, inserted);
+        }
+
+        return inserted;
+    }
+
     @Override
-    public boolean onSupportNavigateUp() { finish(); return true; }
+    public boolean onSupportNavigateUp() {
+        finish();
+        return true;
+    }
 
     @Override
     protected void onDestroy() {
@@ -159,8 +286,9 @@ public class GeneroAnimeActivity extends AppCompatActivity {
         executor.shutdown();
     }
 
-    // ── Adapter interno ──
-    interface OnItemClick { void onClick(AnimeItem item); }
+    interface OnItemClick {
+        void onClick(AnimeItem item);
+    }
 
     static class GeneroAdapter extends RecyclerView.Adapter<GeneroAdapter.VH> {
         private final List<AnimeItem> list;
@@ -171,7 +299,8 @@ public class GeneroAnimeActivity extends AppCompatActivity {
             this.listener = listener;
         }
 
-        @NonNull @Override
+        @NonNull
+        @Override
         public VH onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
             View v = LayoutInflater.from(parent.getContext())
                     .inflate(R.layout.item_anime_grid, parent, false);
@@ -190,15 +319,19 @@ public class GeneroAnimeActivity extends AppCompatActivity {
             holder.itemView.setOnClickListener(v -> listener.onClick(item));
         }
 
-        @Override public int getItemCount() { return list.size(); }
+        @Override
+        public int getItemCount() {
+            return list.size();
+        }
 
         static class VH extends RecyclerView.ViewHolder {
             ImageView ivPoster;
             TextView tvTitle;
+
             VH(@NonNull View v) {
                 super(v);
                 ivPoster = v.findViewById(R.id.ivPoster);
-                tvTitle  = v.findViewById(R.id.tvTitle);
+                tvTitle = v.findViewById(R.id.tvTitle);
             }
         }
     }

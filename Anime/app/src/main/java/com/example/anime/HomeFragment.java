@@ -34,11 +34,13 @@ import com.example.anime.adapters.AnimeAdapter;
 import com.example.anime.adapters.CarouselBannerAdapter;
 import com.example.anime.adapters.ContinueWatchingAdapter;
 import com.example.anime.auth.FirebaseAuthService;
+import com.example.anime.managers.AnimeSourceResolver;
+import com.example.anime.managers.RecommendationManager;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.network.JKAnimeScraper;
-import com.example.anime.network.LatinoYTScraper;
 import com.example.anime.network.AnimeV1Scraper;
 import com.example.anime.network.AnimeAV1Scraper;
+import com.example.anime.network.JikanApiClient;
 import com.example.anime.utils.LocalJsonCacheManager;
 import com.example.anime.utils.NextEpisodeValidator;
 import com.google.android.material.button.MaterialButton;
@@ -46,6 +48,7 @@ import com.google.android.material.button.MaterialButton;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -65,6 +68,11 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     private static final long HOME_RECENT_CACHE_TTL_MS = 8 * 60 * 1000L;
     private static final long HOME_CAROUSEL_CACHE_TTL_MS = 15 * 60 * 1000L;
     private static final long HOME_GENRE_CACHE_TTL_MS = 15 * 60 * 1000L;
+    private static final long HOME_RECOMMENDATIONS_CACHE_TTL_MS = 12 * 60 * 1000L;
+    private static final long HOME_POPULAR_CACHE_TTL_MS = 10 * 60 * 1000L;
+    private static final int HOME_MODULE_ITEMS = 16;
+    private static final String CACHE_KEY_HOME_RECOMMENDATIONS = "home:recommendations";
+    private static final String CACHE_KEY_HOME_POPULAR = "home:popular";
 
     // Cache en memoria para evitar requests cada vez que se recrea HomeFragment.
     private static final List<AnimeItem> HOME_RECENT_MEM_CACHE = new ArrayList<>();
@@ -135,6 +143,8 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     private ContinueWatchingAdapter adapterContinue;
     private AnimeAdapter adapterRecent;
     private LocalJsonCacheManager localJsonCache;
+    private RecommendationManager recommendationManager;
+    private AnimeSourceResolver animeSourceResolver;
 
     private List<AnimeItem> listContinue          = new ArrayList<>();
     private List<AnimeItem> listRecent            = new ArrayList<>();
@@ -176,6 +186,8 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
         localJsonCache = LocalJsonCacheManager.getInstance(requireContext());
+        recommendationManager = new RecommendationManager(requireContext());
+        animeSourceResolver = new AnimeSourceResolver();
         bindViews(view);
         setupAdapters();
         setupListeners();
@@ -231,7 +243,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     private void setupAdapters() {
         // Continuar viendo — adapter Netflix
         adapterContinue = new ContinueWatchingAdapter(requireContext(), listContinue, item -> {
-            // Click en la card → abrir episodio directamente
+            // Click en la card ? abrir episodio directamente
             ContinueWatchingManager.openEpisode(requireContext(), item);
         });
         adapterContinue.setOnWatchedListener(item -> loadContinueWatching());
@@ -283,13 +295,258 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         loadContinueWatching();
         boolean freshRecentCache = !forceRefresh && loadCachedRecents();
         loadRecentEpisodes(forceRefresh, freshRecentCache);
+        if (genreContainer != null) {
+            genreContainer.removeAllViews();
+        }
+        loadSmartRecommendations(forceRefresh);
+        loadMostPopular(forceRefresh);
         loadAnimeAV1Generos(forceRefresh);   // AnimeAV1 — Romance, Acción, etc. (Horizontal)
-        loadAnimeV1Generos(forceRefresh);    // AnimeV1 géneros (Horizontal)
     }
 
-    // ══════════════════════════════════════
+    @FunctionalInterface
+    private interface SectionItemsLoader {
+        List<AnimeItem> load() throws Exception;
+    }
+
+    private static final class HomeSectionBinding {
+        final LinearLayout section;
+        final List<AnimeItem> sectionItems;
+        final AnimeAdapter adapter;
+
+        HomeSectionBinding(LinearLayout section, List<AnimeItem> sectionItems, AnimeAdapter adapter) {
+            this.section = section;
+            this.sectionItems = sectionItems;
+            this.adapter = adapter;
+        }
+    }
+
+    private void loadSmartRecommendations(boolean forceRefresh) {
+        loadDynamicModuleSection(
+                "Nuestras recomendaciones",
+                0xFF00ACC1,
+                CACHE_KEY_HOME_RECOMMENDATIONS,
+                HOME_RECOMMENDATIONS_CACHE_TTL_MS,
+                forceRefresh,
+                () -> openModuleSeeMore(com.example.anime.activities.GeneroAnimeActivity.MODULE_RECOMMENDATIONS, "Nuestras recomendaciones"),
+                () -> recommendationManager != null
+                        ? recommendationManager.getPersonalizedRecommendations(HOME_MODULE_ITEMS)
+                        : new ArrayList<>()
+        );
+    }
+
+    private void loadMostPopular(boolean forceRefresh) {
+        loadDynamicModuleSection(
+                "Lo mas popular",
+                0xFFFF9800,
+                CACHE_KEY_HOME_POPULAR,
+                HOME_POPULAR_CACHE_TTL_MS,
+                forceRefresh,
+                () -> openModuleSeeMore(com.example.anime.activities.GeneroAnimeActivity.MODULE_POPULAR, "Lo mas popular"),
+                () -> {
+                    List<AnimeItem> resolved = new ArrayList<>();
+
+                    try {
+                        List<String> topTitles = JikanApiClient.fetchTopAnimeTitles(24);
+                        if (animeSourceResolver != null) {
+                            resolved.addAll(animeSourceResolver.resolvePreferAnimeAV1(topTitles, HOME_MODULE_ITEMS));
+                        }
+                    } catch (Exception e) {
+                        Log.w("HomeFragment", "Popular module Jikan fetch failed, using AV1 fallback", e);
+                    }
+
+                    if (resolved.size() < HOME_MODULE_ITEMS) {
+                        List<AnimeItem> av1Fallback = AnimeAV1Scraper.fetchByGenre("accion", 1, HOME_MODULE_ITEMS);
+                        for (AnimeItem item : av1Fallback) {
+                            if (item == null) continue;
+                            item.setAnime(true);
+                            item.setFuente("animeav1");
+                            item.setDublado(true);
+                        }
+                        appendUniqueItems(resolved, av1Fallback, HOME_MODULE_ITEMS);
+                    }
+                    return resolved;
+                }
+        );
+    }
+
+    private void loadDynamicModuleSection(
+            String title,
+            int accentColor,
+            String cacheKey,
+            long ttlMs,
+            boolean forceRefresh,
+            Runnable onSeeMore,
+            SectionItemsLoader loader
+    ) {
+        if (!isAdded() || genreContainer == null) return;
+
+        HomeSectionBinding binding = createHomeSection(title, accentColor, onSeeMore);
+        genreContainer.addView(binding.section);
+
+        List<AnimeItem> cachedItems = getGenreCache(cacheKey, ttlMs, forceRefresh);
+        if (cachedItems != null) {
+            binding.sectionItems.addAll(cachedItems);
+            binding.adapter.notifyDataSetChanged();
+            binding.section.setVisibility(cachedItems.isEmpty() ? View.GONE : View.VISIBLE);
+            return;
+        }
+
+        executor.execute(() -> {
+            try {
+                List<AnimeItem> items = loader.load();
+                List<AnimeItem> normalized = normalizeHomeModuleItems(items);
+                mainHandler.post(() -> {
+                    if (!isAdded()) return;
+                    putGenreCache(cacheKey, normalized);
+                    binding.sectionItems.clear();
+                    binding.sectionItems.addAll(normalized);
+                    binding.adapter.notifyDataSetChanged();
+                    binding.section.setVisibility(normalized.isEmpty() ? View.GONE : View.VISIBLE);
+                });
+            } catch (Exception e) {
+                Log.e("HomeFragment", "Error loading dynamic module " + title, e);
+                mainHandler.post(() -> {
+                    if (isAdded()) binding.section.setVisibility(View.GONE);
+                });
+            }
+        });
+    }
+
+    private HomeSectionBinding createHomeSection(String title, int accentColor, @Nullable Runnable onSeeMore) {
+        Context ctx = requireContext();
+
+        LinearLayout section = new LinearLayout(ctx);
+        section.setOrientation(LinearLayout.VERTICAL);
+        section.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout header = new LinearLayout(ctx);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dpToPx(16), dpToPx(14), dpToPx(16), dpToPx(10));
+
+        View bar = new View(ctx);
+        LinearLayout.LayoutParams barP = new LinearLayout.LayoutParams(dpToPx(4), dpToPx(20));
+        barP.setMarginEnd(dpToPx(10));
+        bar.setLayoutParams(barP);
+        bar.setBackgroundColor(accentColor);
+        header.addView(bar);
+
+        TextView tvNombre = new TextView(ctx);
+        LinearLayout.LayoutParams tvP = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        tvNombre.setLayoutParams(tvP);
+        tvNombre.setText(title);
+        tvNombre.setTextColor(0xFFFFFFFF);
+        tvNombre.setTextSize(16);
+        tvNombre.setTypeface(tvNombre.getTypeface(), Typeface.BOLD);
+        header.addView(tvNombre);
+
+        if (onSeeMore != null) {
+            TextView tvVerMas = new TextView(ctx);
+            tvVerMas.setText("Ver más ▶");
+            tvVerMas.setTextColor(accentColor);
+            tvVerMas.setTextSize(13);
+            tvVerMas.setPadding(dpToPx(8), dpToPx(4), 0, dpToPx(4));
+            tvVerMas.setOnClickListener(v -> onSeeMore.run());
+            header.addView(tvVerMas);
+        }
+
+        section.addView(header);
+
+        RecyclerView rv = new RecyclerView(ctx);
+        rv.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        rv.setPadding(dpToPx(12), 0, dpToPx(12), 0);
+        rv.setClipToPadding(false);
+        rv.setItemAnimator(null);
+
+        List<AnimeItem> sectionList = new ArrayList<>();
+        AnimeAdapter sectionAdapter = new AnimeAdapter(ctx, sectionList, this);
+        LinearLayoutManager llm = new LinearLayoutManager(ctx, LinearLayoutManager.HORIZONTAL, false);
+        rv.setLayoutManager(llm);
+        rv.setAdapter(sectionAdapter);
+        section.addView(rv);
+
+        View divider = new View(ctx);
+        LinearLayout.LayoutParams divP = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(1));
+        divP.setMargins(dpToPx(16), dpToPx(12), dpToPx(16), 0);
+        divider.setLayoutParams(divP);
+        divider.setBackgroundColor(0xFF2A2A45);
+        section.addView(divider);
+
+        return new HomeSectionBinding(section, sectionList, sectionAdapter);
+    }
+
+    private void openModuleSeeMore(String moduleType, String title) {
+        if (!isAdded()) return;
+        Intent intent = new Intent(requireContext(), com.example.anime.activities.GeneroAnimeActivity.class);
+        intent.putExtra(com.example.anime.activities.GeneroAnimeActivity.EXTRA_MODULE_TYPE, moduleType);
+        intent.putExtra(com.example.anime.activities.GeneroAnimeActivity.EXTRA_GENERO_NOMBRE, title);
+        startActivity(intent);
+    }
+
+    private List<AnimeItem> normalizeHomeModuleItems(List<AnimeItem> source) {
+        List<AnimeItem> normalized = new ArrayList<>();
+        if (source == null || source.isEmpty()) return normalized;
+
+        Set<String> seen = new LinkedHashSet<>();
+        for (AnimeItem item : source) {
+            if (item == null || item.getTitulo() == null || item.getDetailUrl() == null) continue;
+            String key = item.getDetailUrl().trim().toLowerCase();
+            if (key.isEmpty() || seen.contains(key)) continue;
+            seen.add(key);
+
+            AnimeItem clean = copyAnimeItem(item);
+            clean.setAnime(true);
+            if (clean.getFuente() == null || clean.getFuente().trim().isEmpty()) {
+                clean.setFuente("animeav1");
+                clean.setDublado(true);
+            }
+            normalized.add(clean);
+            if (normalized.size() >= HOME_MODULE_ITEMS) break;
+        }
+        return normalized;
+    }
+
+    private void appendUniqueItems(List<AnimeItem> target, List<AnimeItem> source, int limit) {
+        if (target == null || source == null || target.size() >= limit) return;
+        Set<String> seen = new HashSet<>();
+        for (AnimeItem item : target) {
+            if (item != null && item.getDetailUrl() != null) {
+                seen.add(item.getDetailUrl().trim().toLowerCase());
+            }
+        }
+        for (AnimeItem item : source) {
+            if (target.size() >= limit) break;
+            if (item == null || item.getDetailUrl() == null) continue;
+            String key = item.getDetailUrl().trim().toLowerCase();
+            if (key.isEmpty() || seen.contains(key)) continue;
+            seen.add(key);
+            target.add(copyAnimeItem(item));
+        }
+    }
+
+    private AnimeItem copyAnimeItem(AnimeItem source) {
+        AnimeItem copy = new AnimeItem(
+                source.getTitulo(),
+                source.getEpisodio(),
+                source.getImagenUrl(),
+                source.getDetailUrl(),
+                source.getDayOfWeek()
+        );
+        copy.setAnime(source.isAnime());
+        copy.setHasLatino(source.isHasLatino());
+        copy.setDublado(source.isDublado());
+        copy.setFuente(source.getFuente());
+        copy.setSinopsis(source.getSinopsis());
+        copy.setSeasonUrls(source.getSeasonUrls());
+        return copy;
+    }
+
+    // --------------------------------------
     // AnimeAV1 Sections
-    // ══════════════════════════════════════
+    // --------------------------------------
 
     private void loadAnimeAV1Generos(boolean forceRefresh) {
         if (genreContainer == null) return;
@@ -403,9 +660,9 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         });
     }
 
-    // ══════════════════════════════════════
+    // --------------------------------------
     // AnimeV1 Sections
-    // ══════════════════════════════════════
+    // --------------------------------------
 
     private void loadAnimeV1Generos(boolean forceRefresh) {
         if (genreContainer == null) return;
@@ -513,9 +770,9 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         });
     }
 
-    // ══════════════════════════════════════
+    // --------------------------------------
     // Existing Methods
-    // ══════════════════════════════════════
+    // --------------------------------------
 
     private void loadCarouselBanners(boolean forceRefresh) {
         if (!forceRefresh && isCacheFresh(HOME_CAROUSEL_MEM_CACHE_AT, HOME_CAROUSEL_CACHE_TTL_MS)
@@ -637,7 +894,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
 
                 if (url.isEmpty()) continue;
 
-                // ── Comprobar si este episodio ya fue marcado como visto ──
+                // -- Comprobar si este episodio ya fue marcado como visto --
                 if (WatchedManager.isWatched(requireContext(), url)) {
                     String nextUrl = WatchedManager.buildNextEpisodeUrl(url);
                     if (nextUrl != null && !nextUrl.isEmpty()) {
@@ -649,7 +906,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                         nextItem.setNewEpisode(newEpisodeUrls.contains(WatchedManager.cleanUrl(nextUrl)));
                         listContinue.add(0, nextItem);
                     }
-                    // Serie terminada → no mostrar
+                    // Serie terminada ? no mostrar
                 } else {
                     AnimeItem item = new AnimeItem(titulo, episodio, imagen, url, 0);
                     if (!fuente.isEmpty()) item.setFuente(fuente);
@@ -706,7 +963,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     public static void saveToHistory(Context context, AnimeItem item) {
         if (item == null || item.getDetailUrl() == null) return;
 
-        // ── Limpiar URL antes de guardar (evita " animeav1" concatenado) ──
+        // -- Limpiar URL antes de guardar (evita " animeav1" concatenado) --
         String cleanDetailUrl = WatchedManager.cleanUrl(item.getDetailUrl());
         if (cleanDetailUrl.isEmpty()) return;
 
@@ -1067,3 +1324,4 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         }
     }
 }
+
