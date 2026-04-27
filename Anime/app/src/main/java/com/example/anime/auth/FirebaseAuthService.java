@@ -9,6 +9,7 @@ import androidx.annotation.NonNull;
 import com.example.anime.FavoritesManager;
 import com.example.anime.WatchedManager;
 import com.example.anime.models.User;
+import com.example.anime.utils.LocalJsonCacheManager;
 import com.google.android.gms.auth.api.signin.GoogleSignIn;
 import com.google.android.gms.auth.api.signin.GoogleSignInAccount;
 import com.google.android.gms.tasks.OnCompleteListener;
@@ -64,6 +65,7 @@ public class FirebaseAuthService {
     private static final String APP_DATA_UPDATED_AT = "updatedAt";
 
     private static final int MAX_HISTORY = 30;
+    public static final long USER_PROFILE_CACHE_TTL_MS = 15 * 60 * 1000L;
     
     private FirebaseAuthService(Context context) {
         this.context = context.getApplicationContext();
@@ -251,6 +253,9 @@ public class FirebaseAuthService {
                     public void onDataChange(@NonNull DataSnapshot snapshot) {
                         if (snapshot.exists()) {
                             User user = snapshot.getValue(User.class);
+                            if (user != null) {
+                                cacheUserProfile(user);
+                            }
                             Log.d(TAG, "User loaded from database: " + uid);
                             listener.onSuccess(user);
                         } else {
@@ -294,6 +299,26 @@ public class FirebaseAuthService {
             userRef.child("profileImageUrl").setValue(profileImageUrl);
         }
         if (listener != null) listener.onSuccess(true);
+    }
+
+    public User getCachedUserProfile(String uid) {
+        if (uid == null || uid.trim().isEmpty()) return null;
+        return LocalJsonCacheManager.getInstance(context).getUserProfileAllowStale(uid);
+    }
+
+    public boolean isUserProfileCacheFresh(String uid, long maxAgeMs) {
+        if (uid == null || uid.trim().isEmpty()) return false;
+        LocalJsonCacheManager.CacheEntry entry = LocalJsonCacheManager.getInstance(context)
+                .getEntry(LocalJsonCacheManager.profileUserKey(uid));
+        if (entry == null || entry.savedAtMs <= 0L) return false;
+        long ttlToUse = maxAgeMs > 0L ? maxAgeMs : USER_PROFILE_CACHE_TTL_MS;
+        return (System.currentTimeMillis() - entry.savedAtMs) <= ttlToUse;
+    }
+
+    public void cacheUserProfile(User user) {
+        if (user == null || user.uid == null || user.uid.trim().isEmpty()) return;
+        LocalJsonCacheManager.getInstance(context)
+                .putUserProfile(user.uid, user, USER_PROFILE_CACHE_TTL_MS);
     }
 
     /**

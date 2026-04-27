@@ -153,22 +153,29 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
             showLoggedInState();
             bindUserFallback(firebaseUser);
 
-            // Load user data from Firebase database to enrich the header.
-            authService.loadUserFromDatabase(firebaseUser.getUid(), new FirebaseAuthService.OnAuthCompleteListener() {
-                @Override
-                public void onSuccess(User user) {
-                    if (!isAdded()) return;
-                    if (user != null) {
-                        bindUserData(user.displayName, user.email);
-                    }
-                }
+            User cachedUser = authService.getCachedUserProfile(firebaseUser.getUid());
+            if (cachedUser != null) {
+                bindUserData(cachedUser.displayName, cachedUser.email);
+            }
 
-                @Override
-                public void onError(String error) {
-                    if (!isAdded()) return;
-                    Toast.makeText(requireContext(), "No se pudo actualizar el perfil", Toast.LENGTH_SHORT).show();
-                }
-            });
+            if (!authService.isUserProfileCacheFresh(firebaseUser.getUid(), FirebaseAuthService.USER_PROFILE_CACHE_TTL_MS)) {
+                // Load user data from Firebase only when local cache is stale.
+                authService.loadUserFromDatabase(firebaseUser.getUid(), new FirebaseAuthService.OnAuthCompleteListener() {
+                    @Override
+                    public void onSuccess(User user) {
+                        if (!isAdded()) return;
+                        if (user != null) {
+                            bindUserData(user.displayName, user.email);
+                        }
+                    }
+
+                    @Override
+                    public void onError(String error) {
+                        if (!isAdded() || cachedUser != null) return;
+                        Toast.makeText(requireContext(), "No se pudo actualizar el perfil", Toast.LENGTH_SHORT).show();
+                    }
+                });
+            }
         } else {
             showLoggedOutState();
         }

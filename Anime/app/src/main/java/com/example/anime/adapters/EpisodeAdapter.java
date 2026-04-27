@@ -9,16 +9,37 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.recyclerview.widget.DiffUtil;
 import androidx.recyclerview.widget.RecyclerView;
 
-import com.example.anime.ProgressManager;
+import com.bumptech.glide.Glide;
+import com.bumptech.glide.load.engine.DiskCacheStrategy;
+import com.bumptech.glide.load.resource.bitmap.CenterCrop;
+import com.bumptech.glide.request.RequestOptions;
+import com.example.anime.ContinueWatchingManager;
 import com.example.anime.R;
 import com.example.anime.WatchedManager;
 import com.example.anime.models.Episode;
+import com.google.android.material.card.MaterialCardView;
 
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
+import java.util.Set;
 
 public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.VH> {
+
+    private static final Object PAYLOAD_PLAYBACK_STATE = "payload_playback_state";
+    private static final long MIN_PROGRESS_MS = 5_000L;
+    private static final long ESTIMATED_EPISODE_DURATION_MS = 24L * 60L * 1_000L;
+
+    private static final RequestOptions THUMBNAIL_OPTIONS = new RequestOptions()
+            .placeholder(R.drawable.ic_launcher_foreground)
+            .error(R.drawable.ic_launcher_foreground)
+            .diskCacheStrategy(DiskCacheStrategy.AUTOMATIC)
+            .transform(new CenterCrop());
 
     public interface OnEpisodeClick {
         void onEpisodeClick(Episode episode);
@@ -29,100 +50,308 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.VH> {
     }
 
     private final Context ctx;
+    private final LayoutInflater inflater;
     private List<Episode> episodes;
     private final OnEpisodeClick listener;
     private final EpisodeWatchedChecker watchedChecker;
+    @Nullable private final String animeTitle;
+    @Nullable private final String fallbackPosterUrl;
+    private Set<String> watchedUrls = new HashSet<>();
 
     public EpisodeAdapter(Context ctx, List<Episode> episodes, OnEpisodeClick listener) {
-        this(ctx, episodes, listener, null);
+        this(ctx, episodes, listener, null, null, null);
     }
 
-    public EpisodeAdapter(Context ctx, List<Episode> episodes, OnEpisodeClick listener, EpisodeWatchedChecker watchedChecker) {
+    public EpisodeAdapter(Context ctx,
+                          List<Episode> episodes,
+                          OnEpisodeClick listener,
+                          EpisodeWatchedChecker watchedChecker) {
+        this(ctx, episodes, listener, watchedChecker, null, null);
+    }
+
+    public EpisodeAdapter(Context ctx,
+                          List<Episode> episodes,
+                          OnEpisodeClick listener,
+                          EpisodeWatchedChecker watchedChecker,
+                          @Nullable String animeTitle,
+                          @Nullable String fallbackPosterUrl) {
         this.ctx = ctx;
-        this.episodes = episodes;
+        this.inflater = LayoutInflater.from(ctx);
+        this.episodes = episodes != null ? new ArrayList<>(episodes) : new ArrayList<>();
         this.listener = listener;
         this.watchedChecker = watchedChecker;
+        this.animeTitle = animeTitle;
+        this.fallbackPosterUrl = fallbackPosterUrl;
+        refreshWatchedSnapshot();
+        setHasStableIds(true);
     }
 
-    /**
-     * Actualiza la lista de episodios y refresca el adapter.
-     */
     public void updateEpisodes(List<Episode> newEpisodes) {
-        this.episodes = newEpisodes;
-        notifyDataSetChanged();
+        List<Episode> safeNewEpisodes = newEpisodes != null ? new ArrayList<>(newEpisodes) : new ArrayList<>();
+        DiffUtil.DiffResult diff = DiffUtil.calculateDiff(new EpisodeDiffCallback(this.episodes, safeNewEpisodes));
+        this.episodes = safeNewEpisodes;
+        diff.dispatchUpdatesTo(this);
+    }
+
+    public void refreshPlaybackState() {
+        refreshWatchedSnapshot();
+        if (getItemCount() > 0) {
+            notifyItemRangeChanged(0, getItemCount(), PAYLOAD_PLAYBACK_STATE);
+        }
     }
 
     @NonNull
     @Override
     public VH onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-        View v = LayoutInflater.from(ctx).inflate(R.layout.item_episode, parent, false);
+        View v = inflater.inflate(R.layout.item_episode, parent, false);
         return new VH(v);
     }
 
     @Override
     public void onBindViewHolder(@NonNull VH holder, int position) {
-        Episode e = episodes.get(position);
+        bindFull(holder, episodes.get(position), position);
+    }
 
-        // Number badge
-        String num = e.getEpisodeNumber();
-        if (num == null || num.trim().isEmpty()) {
-            num = String.valueOf(position + 1);
+    @Override
+    public void onBindViewHolder(@NonNull VH holder, int position, @NonNull List<Object> payloads) {
+        Episode episode = episodes.get(position);
+        if (!payloads.isEmpty() && payloads.contains(PAYLOAD_PLAYBACK_STATE)) {
+            bindPlaybackState(holder, episode);
+            return;
         }
-        holder.tvNumber.setText(num);
+        bindFull(holder, episode, position);
+    }
 
-        // Title
-        String title = e.getTitle();
-        if (title == null || title.trim().isEmpty()) {
-            title = "Episodio " + num;
-        }
-        holder.tvTitle.setText(title);
+    private void bindFull(@NonNull VH holder, @NonNull Episode episode, int position) {
+        String episodeNumber = resolveEpisodeNumber(episode, position);
+        String episodeLabel = "Ep. " + episodeNumber;
 
-        // Watched state and progress
-        boolean watched = (watchedChecker != null && e.getDetailUrl() != null)
-            ? watchedChecker.isWatched(e.getDetailUrl())
-            : WatchedManager.isWatched(ctx, e.getDetailUrl());
-        int progressPercent = ProgressManager.getProgressPercent(ctx, e.getDetailUrl());
-
-        if (watched) {
-            // Completamente visto
-            holder.tvTitle.setTextColor(ctx.getColor(R.color.text_secondary));
-            holder.tvNumber.setAlpha(0.45f);
-            holder.ivEpAction.setImageResource(R.drawable.ic_episode_watched);
-            holder.ivEpAction.setVisibility(View.VISIBLE);
-            holder.progressCircular.setVisibility(View.GONE);
-        } else if (progressPercent > 0) {
-            // En progreso - mostrar círculo con progreso
-            holder.tvTitle.setTextColor(ctx.getColor(R.color.white));
-            holder.tvNumber.setAlpha(1.0f);
-            holder.ivEpAction.setVisibility(View.GONE);
-            holder.progressCircular.setProgress(progressPercent);
-            holder.progressCircular.setVisibility(View.VISIBLE);
+        if (animeTitle != null && !animeTitle.trim().isEmpty()) {
+            holder.tvAnimeName.setText(animeTitle.trim());
+            holder.tvAnimeName.setVisibility(View.VISIBLE);
         } else {
-            // No iniciado
-            holder.tvTitle.setTextColor(ctx.getColor(R.color.white));
-            holder.tvNumber.setAlpha(1.0f);
-            holder.ivEpAction.setImageResource(R.drawable.ic_play_arrow_small);
-            holder.ivEpAction.setVisibility(View.VISIBLE);
-            holder.progressCircular.setVisibility(View.GONE);
+            holder.tvAnimeName.setVisibility(View.GONE);
         }
+
+        holder.tvEpisodeLabel.setText(episodeLabel);
+
+        String episodeTitle = episode.getTitle();
+        if (episodeTitle == null || episodeTitle.trim().isEmpty()) {
+            episodeTitle = episodeLabel;
+        }
+        holder.tvEpisodeTitle.setText(episodeTitle.trim());
+
+        bindThumbnail(holder, episode);
+        bindPlaybackState(holder, episode);
 
         holder.itemView.setOnClickListener(v -> {
-            if (listener != null) listener.onEpisodeClick(e);
+            if (listener != null) listener.onEpisodeClick(episode);
         });
     }
 
-    @Override public int getItemCount() { return episodes.size(); }
+    private void bindThumbnail(@NonNull VH holder, @NonNull Episode episode) {
+        String imageUrl = firstNonEmpty(episode.getThumbnail(), fallbackPosterUrl);
+        if (imageUrl == null || imageUrl.isEmpty()) {
+            holder.ivEpisodeThumb.setImageResource(R.drawable.ic_launcher_foreground);
+            return;
+        }
+
+        Glide.with(holder.ivEpisodeThumb)
+                .load(imageUrl)
+                .thumbnail(0.25f)
+                .apply(THUMBNAIL_OPTIONS)
+                .into(holder.ivEpisodeThumb);
+    }
+
+    private void bindPlaybackState(@NonNull VH holder, @NonNull Episode episode) {
+        String detailUrl = episode.getDetailUrl();
+        boolean watched = isWatched(detailUrl);
+        long progressMs = ContinueWatchingManager.getSavedProgressMs(ctx, detailUrl);
+        int progressPercent = resolveProgressPercent(watched, progressMs);
+
+        holder.viewWatchedOverlay.setVisibility(watched ? View.VISIBLE : View.GONE);
+        holder.ivEpisodeThumb.setAlpha(watched ? 0.72f : 1f);
+
+        if (watched) {
+            holder.cardEpisode.setCardBackgroundColor(ctx.getColor(R.color.surface_dark));
+            holder.cardEpisode.setStrokeColor(ctx.getColor(R.color.divider));
+            holder.ivStateIcon.setImageResource(R.drawable.ic_episode_watched);
+            holder.ivStateIcon.setAlpha(1f);
+            holder.progressBar.setVisibility(View.VISIBLE);
+            holder.progressBar.setProgress(100);
+            holder.tvEpisodeTitle.setTextColor(ctx.getColor(R.color.text_secondary));
+            holder.tvEpisodeLabel.setTextColor(ctx.getColor(R.color.text_secondary));
+            holder.tvStateBadge.setText("Visto");
+            holder.tvStateBadge.setTextColor(ctx.getColor(R.color.success));
+            holder.tvTimeLeft.setVisibility(View.GONE);
+            holder.tvProgressBadge.setVisibility(View.GONE);
+        } else if (progressPercent > 0) {
+            holder.cardEpisode.setCardBackgroundColor(ctx.getColor(R.color.card_dark));
+            holder.cardEpisode.setStrokeColor(ctx.getColor(R.color.purple_primary));
+            holder.ivStateIcon.setImageResource(R.drawable.ic_play_arrow_small);
+            holder.ivStateIcon.setAlpha(1f);
+            holder.progressBar.setVisibility(View.VISIBLE);
+            holder.progressBar.setProgress(progressPercent);
+            holder.tvEpisodeTitle.setTextColor(ctx.getColor(R.color.text_primary));
+            holder.tvEpisodeLabel.setTextColor(ctx.getColor(R.color.text_secondary));
+            holder.tvStateBadge.setText("En progreso");
+            holder.tvStateBadge.setTextColor(ctx.getColor(R.color.badge_info_text));
+            long remainingMs = Math.max(0L, ESTIMATED_EPISODE_DURATION_MS - Math.max(0L, progressMs));
+            holder.tvTimeLeft.setText(ContinueWatchingManager.formatTime(remainingMs) + " restantes");
+            holder.tvTimeLeft.setVisibility(View.VISIBLE);
+            holder.tvProgressBadge.setText(progressPercent + "%");
+            holder.tvProgressBadge.setVisibility(View.VISIBLE);
+        } else {
+            holder.cardEpisode.setCardBackgroundColor(ctx.getColor(R.color.card_dark));
+            holder.cardEpisode.setStrokeColor(ctx.getColor(R.color.divider));
+            holder.ivStateIcon.setImageResource(R.drawable.ic_play_arrow_small);
+            holder.ivStateIcon.setAlpha(0.9f);
+            holder.progressBar.setVisibility(View.GONE);
+            holder.progressBar.setProgress(0);
+            holder.tvEpisodeTitle.setTextColor(ctx.getColor(R.color.text_primary));
+            holder.tvEpisodeLabel.setTextColor(ctx.getColor(R.color.text_secondary));
+            holder.tvStateBadge.setText("Sin empezar");
+            holder.tvStateBadge.setTextColor(ctx.getColor(R.color.text_tertiary));
+            holder.tvTimeLeft.setVisibility(View.GONE);
+            holder.tvProgressBadge.setVisibility(View.GONE);
+        }
+
+        holder.tvAnimeName.setTextColor(ctx.getColor(R.color.text_tertiary));
+    }
+
+    private void refreshWatchedSnapshot() {
+        watchedUrls = WatchedManager.getWatchedUrls(ctx);
+    }
+
+    private boolean isWatched(@Nullable String detailUrl) {
+        if (detailUrl == null || detailUrl.trim().isEmpty()) return false;
+
+        String clean = WatchedManager.cleanUrl(detailUrl);
+        boolean cached = watchedUrls.contains(detailUrl)
+                || watchedUrls.contains(clean)
+                || watchedUrls.contains(WatchedManager.normalize(clean));
+        if (cached) return true;
+
+        return watchedChecker != null && watchedChecker.isWatched(detailUrl);
+    }
+
+    private int resolveProgressPercent(boolean watched, long progressMs) {
+        if (watched) return 100;
+        if (progressMs < MIN_PROGRESS_MS) return 0;
+
+        int estimated = (int) ((progressMs * 100L) / ESTIMATED_EPISODE_DURATION_MS);
+        if (estimated <= 0) return 1;
+        return Math.min(estimated, 99);
+    }
+
+    @Nullable
+    private String firstNonEmpty(@Nullable String preferred, @Nullable String fallback) {
+        if (preferred != null && !preferred.trim().isEmpty()) return preferred.trim();
+        if (fallback != null && !fallback.trim().isEmpty()) return fallback.trim();
+        return null;
+    }
+
+    private String resolveEpisodeNumber(@NonNull Episode episode, int position) {
+        String epNumber = episode.getEpisodeNumber();
+        if (epNumber == null || epNumber.trim().isEmpty()) {
+            if (episode.getEpisodeNumberInt() > 0) {
+                return String.valueOf(episode.getEpisodeNumberInt());
+            }
+            return String.valueOf(position + 1);
+        }
+        return epNumber.trim();
+    }
+
+    @Override
+    public long getItemId(int position) {
+        Episode e = episodes.get(position);
+        String key = e.getDetailUrl();
+        if (key == null || key.isEmpty()) {
+            key = (e.getEpisodeNumber() == null ? "" : e.getEpisodeNumber())
+                    + "|" + (e.getTitle() == null ? "" : e.getTitle())
+                    + "|" + position;
+        }
+        return key.hashCode();
+    }
+
+    @Override
+    public int getItemCount() {
+        return episodes.size();
+    }
 
     static class VH extends RecyclerView.ViewHolder {
-        TextView tvTitle, tvNumber;
-        ImageView ivEpAction;
-        ProgressBar progressCircular;
+        final MaterialCardView cardEpisode;
+        final ImageView ivEpisodeThumb;
+        final ImageView ivStateIcon;
+        final View viewWatchedOverlay;
+        final ProgressBar progressBar;
+        final TextView tvAnimeName;
+        final TextView tvEpisodeLabel;
+        final TextView tvEpisodeTitle;
+        final TextView tvStateBadge;
+        final TextView tvTimeLeft;
+        final TextView tvProgressBadge;
+
         VH(@NonNull View itemView) {
             super(itemView);
-            tvTitle = itemView.findViewById(R.id.tvEpTitle);
-            tvNumber = itemView.findViewById(R.id.tvEpNumber);
-            ivEpAction = itemView.findViewById(R.id.ivEpAction);
-            progressCircular = itemView.findViewById(R.id.progressCircular);
+            cardEpisode = itemView.findViewById(R.id.cardEpisode);
+            ivEpisodeThumb = itemView.findViewById(R.id.ivEpisodeThumb);
+            ivStateIcon = itemView.findViewById(R.id.ivEpisodeState);
+            viewWatchedOverlay = itemView.findViewById(R.id.viewWatchedOverlay);
+            progressBar = itemView.findViewById(R.id.pbThumbProgress);
+            tvAnimeName = itemView.findViewById(R.id.tvEpisodeAnime);
+            tvEpisodeLabel = itemView.findViewById(R.id.tvEpisodeNumber);
+            tvEpisodeTitle = itemView.findViewById(R.id.tvEpisodeTitle);
+            tvStateBadge = itemView.findViewById(R.id.tvEpisodeStateBadge);
+            tvTimeLeft = itemView.findViewById(R.id.tvEpisodeTimeLeft);
+            tvProgressBadge = itemView.findViewById(R.id.tvProgressBadge);
+        }
+    }
+
+    private static class EpisodeDiffCallback extends DiffUtil.Callback {
+        private final List<Episode> oldList;
+        private final List<Episode> newList;
+
+        EpisodeDiffCallback(List<Episode> oldList, List<Episode> newList) {
+            this.oldList = oldList;
+            this.newList = newList;
+        }
+
+        @Override
+        public int getOldListSize() {
+            return oldList.size();
+        }
+
+        @Override
+        public int getNewListSize() {
+            return newList.size();
+        }
+
+        @Override
+        public boolean areItemsTheSame(int oldItemPosition, int newItemPosition) {
+            Episode oldItem = oldList.get(oldItemPosition);
+            Episode newItem = newList.get(newItemPosition);
+
+            String oldUrl = oldItem.getDetailUrl();
+            String newUrl = newItem.getDetailUrl();
+            if (oldUrl != null && !oldUrl.isEmpty() && newUrl != null && !newUrl.isEmpty()) {
+                return oldUrl.equals(newUrl);
+            }
+
+            return Objects.equals(oldItem.getEpisodeNumber(), newItem.getEpisodeNumber())
+                    && oldItem.getEpisodeNumberInt() == newItem.getEpisodeNumberInt();
+        }
+
+        @Override
+        public boolean areContentsTheSame(int oldItemPosition, int newItemPosition) {
+            Episode oldItem = oldList.get(oldItemPosition);
+            Episode newItem = newList.get(newItemPosition);
+            return Objects.equals(oldItem.getTitle(), newItem.getTitle())
+                    && Objects.equals(oldItem.getEpisodeNumber(), newItem.getEpisodeNumber())
+                    && Objects.equals(oldItem.getDetailUrl(), newItem.getDetailUrl())
+                    && Objects.equals(oldItem.getThumbnail(), newItem.getThumbnail())
+                    && oldItem.getEpisodeNumberInt() == newItem.getEpisodeNumberInt();
         }
     }
 }
+

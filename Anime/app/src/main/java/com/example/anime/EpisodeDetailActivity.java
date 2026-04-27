@@ -215,7 +215,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private static final String PREF_AUDIO_LANGUAGE = "pref_audio_language";
     private static final String PREF_LANGUAGE_VALUE = "language_preference"; // "dub" o "sub"
     // Cambiar de "sub" a "dub" como preferencia por defecto
-    private String currentAudioPreference = "dub"; // Default: dub (español latino)
+    private String currentAudioPreference = "dub"; // Default: dub (espaÃ±ol latino)
     private boolean isShowingLanguageDialog = false;
     private ImageButton btnPlayPause;
     private ImageButton btnSkipOpening;
@@ -284,6 +284,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private boolean autoNextTriggered = false;
     private boolean episodeMarkedWatched = false;
     private boolean nextEpisodeOverlayShown = false;
+    @Nullable
+    private Boolean nextEpisodeAvailable = null;
+    private String nextEpisodeAvailabilityUrl = "";
+    private boolean nextEpisodeAvailabilityCheckInFlight = false;
     private boolean autoplayGestureSent = false;
     private int autoplayKickCount = 0;
     private long lastAutoplayKickAtMs = 0L;
@@ -321,7 +325,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             "cdn.jkanime.net", "static.jkanime.net", "img.jkanime.net",
             "playmudos.com",
             "animev1.com",
-            "animeav1.com", // ← AGREGADO: permitir animeav1
+            "animeav1.com", // â† AGREGADO: permitir animeav1
             
             "latinoyt.com", "burstcloud.co", "burstcloud.net",
             "sfastwish.com", "streamwish.com", "wishembed.com", "strwish.com",
@@ -565,12 +569,14 @@ public class EpisodeDetailActivity extends AppCompatActivity
         return normalized;
     }
 
-    private void setupEpisodeNavButtons() {
+        private void setupEpisodeNavButtons() {
         if (currentEpisodeNumber <= 0 || animeBaseUrl.isEmpty()) {
             if (btnPrevEpisode != null) { btnPrevEpisode.setEnabled(false); btnPrevEpisode.setAlpha(0.4f); }
-            if (btnNextEpisode != null) { btnNextEpisode.setEnabled(false); btnNextEpisode.setAlpha(0.4f); }
             if (btnPlayerPrevEpisode != null) { btnPlayerPrevEpisode.setEnabled(false); btnPlayerPrevEpisode.setAlpha(0.4f); }
-            if (btnPlayerNextEpisode != null) { btnPlayerNextEpisode.setEnabled(false); btnPlayerNextEpisode.setAlpha(0.4f); }
+            nextEpisodeAvailable = Boolean.FALSE;
+            nextEpisodeAvailabilityUrl = "";
+            nextEpisodeAvailabilityCheckInFlight = false;
+            syncNextEpisodeUi();
             return;
         }
         if (btnPrevEpisode != null) {
@@ -580,74 +586,138 @@ public class EpisodeDetailActivity extends AppCompatActivity
             if (btnPlayerPrevEpisode != null) { btnPlayerPrevEpisode.setEnabled(hasPrev); btnPlayerPrevEpisode.setAlpha(hasPrev ? 1.0f : 0.4f); }
         }
         if (btnNextEpisode != null) {
-            btnNextEpisode.setEnabled(true);
-            btnNextEpisode.setAlpha(1.0f);
-            btnNextEpisode.setText("Siguiente ▶");
             btnNextEpisode.setOnClickListener(v -> checkAndNavigateNext(false));
-
-            // Si hay un pending registrado para este episodio, el siguiente NO existe aún.
-            // Deshabilitar el botón para evitar confusión.
-            if (animeItem != null && NextEpisodeValidator.hasPending(this, animeItem.getDetailUrl())) {
-                btnNextEpisode.setEnabled(false);
-                btnNextEpisode.setAlpha(0.4f);
-                btnNextEpisode.setText("Sin episodio");
-            }
         }
         if (btnPlayerNextEpisode != null) {
-            boolean hasPending = animeItem != null
-                    && NextEpisodeValidator.hasPending(this, animeItem.getDetailUrl());
-            btnPlayerNextEpisode.setEnabled(!hasPending);
-            btnPlayerNextEpisode.setAlpha(hasPending ? 0.4f : 1.0f);
+            btnPlayerNextEpisode.setOnClickListener(v -> checkAndNavigateNext(false));
         }
+        requestNextEpisodeAvailabilityCheck();
     }
 
-    private void checkAndNavigateNext(boolean isAutomatic) {
+        private void checkAndNavigateNext(boolean isAutomatic) {
         if (currentEpisodeNumber <= 0 || animeBaseUrl.isEmpty()) return;
         if (isAutomatic) {
             markCurrentEpisodeWatched(); // idempotente por el flag episodeMarkedWatched
         }
         int nextEp = currentEpisodeNumber + 1;
         String nextUrl = buildEpisodeUrl(nextEp);
-        if (!isAutomatic && btnNextEpisode != null) {
-            btnNextEpisode.setEnabled(false);
-            btnNextEpisode.setText("...");
+        if (Boolean.FALSE.equals(nextEpisodeAvailable) && nextUrl.equals(nextEpisodeAvailabilityUrl)) {
+            hideNextEpisodeOverlay();
+            if (!isAutomatic) {
+                Toast.makeText(this, "No hay episodio siguiente disponible", Toast.LENGTH_SHORT).show();
+            }
+            return;
         }
-        if (!isAutomatic && btnPlayerNextEpisode != null) {
-            btnPlayerNextEpisode.setEnabled(false);
-            btnPlayerNextEpisode.setAlpha(0.4f);
+        if (Boolean.TRUE.equals(nextEpisodeAvailable) && nextUrl.equals(nextEpisodeAvailabilityUrl)) {
+            navigateToEpisode(nextEp);
+            return;
         }
         executor.execute(() -> {
             boolean exists = episodeExists(nextUrl);
             mainHandler.post(() -> {
+                nextEpisodeAvailabilityCheckInFlight = false;
+                nextEpisodeAvailabilityUrl = nextUrl;
+                nextEpisodeAvailable = exists;
+                syncNextEpisodeUi();
                 if (exists) {
-                    if (!isAutomatic && btnNextEpisode != null) {
-                        btnNextEpisode.setEnabled(true);
-                        btnNextEpisode.setText("Siguiente ▶");
-                    }
-                    if (!isAutomatic && btnPlayerNextEpisode != null) {
-                        btnPlayerNextEpisode.setEnabled(true);
-                        btnPlayerNextEpisode.setAlpha(1.0f);
-                    }
                     navigateToEpisode(nextEp);
                 } else {
-                    if (btnNextEpisode != null) {
-                        btnNextEpisode.setEnabled(false);
-                        btnNextEpisode.setAlpha(0.4f);
-                        btnNextEpisode.setText("Siguiente ▶");
+                    hideNextEpisodeOverlay();
+                    if (!isAutomatic) {
+                        Toast.makeText(this, "No hay episodio siguiente disponible", Toast.LENGTH_SHORT).show();
                     }
-                    if (btnPlayerNextEpisode != null) {
-                        btnPlayerNextEpisode.setEnabled(false);
-                        btnPlayerNextEpisode.setAlpha(0.4f);
-                    }
-                    Toast.makeText(this,
-                            isAutomatic ? "No hay más episodios disponibles"
-                                        : "No hay episodio siguiente disponible",
-                            isAutomatic ? Toast.LENGTH_LONG : Toast.LENGTH_SHORT).show();
                 }
             });
         });
     }
 
+    private void requestNextEpisodeAvailabilityCheck() {
+        if (currentEpisodeNumber <= 0 || animeBaseUrl.isEmpty()) {
+            nextEpisodeAvailable = Boolean.FALSE;
+            nextEpisodeAvailabilityUrl = "";
+            nextEpisodeAvailabilityCheckInFlight = false;
+            syncNextEpisodeUi();
+            return;
+        }
+        String nextUrl = buildEpisodeUrl(currentEpisodeNumber + 1);
+        if (nextUrl == null || nextUrl.isEmpty()) {
+            nextEpisodeAvailable = Boolean.FALSE;
+            nextEpisodeAvailabilityUrl = "";
+            nextEpisodeAvailabilityCheckInFlight = false;
+            syncNextEpisodeUi();
+            return;
+        }
+        if (animeItem != null && NextEpisodeValidator.hasPending(this, animeItem.getDetailUrl())) {
+            nextEpisodeAvailable = Boolean.FALSE;
+            nextEpisodeAvailabilityUrl = nextUrl;
+            nextEpisodeAvailabilityCheckInFlight = false;
+            syncNextEpisodeUi();
+            return;
+        }
+        if (nextUrl.equals(nextEpisodeAvailabilityUrl) && nextEpisodeAvailable != null) {
+            syncNextEpisodeUi();
+            return;
+        }
+        if (nextEpisodeAvailabilityCheckInFlight && nextUrl.equals(nextEpisodeAvailabilityUrl)) {
+            return;
+        }
+        nextEpisodeAvailabilityUrl = nextUrl;
+        nextEpisodeAvailable = null;
+        nextEpisodeAvailabilityCheckInFlight = true;
+        syncNextEpisodeUi();
+        executor.execute(() -> {
+            boolean exists = episodeExists(nextUrl);
+            mainHandler.post(() -> {
+                String currentExpected = (currentEpisodeNumber > 0 && !animeBaseUrl.isEmpty())
+                        ? buildEpisodeUrl(currentEpisodeNumber + 1)
+                        : "";
+                if (!nextUrl.equals(currentExpected)) {
+                    return;
+                }
+                nextEpisodeAvailabilityCheckInFlight = false;
+                nextEpisodeAvailabilityUrl = nextUrl;
+                nextEpisodeAvailable = exists;
+                syncNextEpisodeUi();
+            });
+        });
+    }
+    private boolean isNextEpisodeKnownAvailable() {
+        return Boolean.TRUE.equals(nextEpisodeAvailable);
+    }
+    private boolean isLandscapeNow() {
+        return getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+    }
+    private boolean shouldShowPlayerNextEpisodeButton() {
+        return controlsVisible && isLandscapeNow() && isNextEpisodeKnownAvailable();
+    }
+    private void syncNextEpisodeUi() {
+        runOnUiThread(() -> {
+            boolean showNext = isNextEpisodeKnownAvailable();
+            if (btnNextEpisode != null) {
+                if (showNext) {
+                    btnNextEpisode.setVisibility(View.VISIBLE);
+                    btnNextEpisode.setEnabled(true);
+                    btnNextEpisode.setAlpha(1.0f);
+                    btnNextEpisode.setText("Siguiente");
+                } else {
+                    btnNextEpisode.setVisibility(View.GONE);
+                    btnNextEpisode.setEnabled(false);
+                    btnNextEpisode.setAlpha(0.4f);
+                    btnNextEpisode.setText("Sin episodio");
+                }
+            }
+            if (btnPlayerNextEpisode != null) {
+                btnPlayerNextEpisode.setEnabled(showNext);
+                btnPlayerNextEpisode.setAlpha(showNext ? 1.0f : 0.4f);
+                btnPlayerNextEpisode.setVisibility(shouldShowPlayerNextEpisodeButton()
+                        ? View.VISIBLE
+                        : View.GONE);
+            }
+            if (!showNext) {
+                hideNextEpisodeOverlay();
+            }
+        });
+    }
     private void markCurrentEpisodeWatched() {
         if (animeItem == null || animeItem.getDetailUrl() == null
                 || animeItem.getDetailUrl().trim().isEmpty()) return;
@@ -664,15 +734,15 @@ public class EpisodeDetailActivity extends AppCompatActivity
         if (nextUrl == null || nextUrl.isEmpty()) {
             // Serie terminada: quitar del historial
             HomeFragment.removeFromHistory(this, animeItem);
-            // También limpiar cualquier pending registrado
+            // TambiÃ©n limpiar cualquier pending registrado
             NextEpisodeValidator.removePendingForAnime(this, currentUrl);
-            Log.d(TAG, "Continuar viendo → serie terminada, removida del historial");
+            Log.d(TAG, "Continuar viendo â†’ serie terminada, removida del historial");
             return;
         }
 
-        // 3. Validar en background si el siguiente episodio YA está disponible
+        // 3. Validar en background si el siguiente episodio YA estÃ¡ disponible
         //    antes de guardarlo en "Continuar viendo". Esto corrige el bug principal:
-        //    series en emisión ya no avanzarán a episodios inexistentes.
+        //    series en emisiÃ³n ya no avanzarÃ¡n a episodios inexistentes.
         Log.d(TAG, "Validando disponibilidad del siguiente episodio: " + nextUrl);
 
         NextEpisodeValidator.validateAndSaveNext(
@@ -683,16 +753,16 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 executor,
                 (nextItem, isNew) -> {
                     if (nextItem != null) {
-                        // El episodio existe → guardar en historial normalmente
+                        // El episodio existe â†’ guardar en historial normalmente
                         HomeFragment.saveToHistory(this, nextItem);
-                        Log.d(TAG, "Continuar viendo → siguiente ep disponible: " + nextUrl);
+                        Log.d(TAG, "Continuar viendo â†’ siguiente ep disponible: " + nextUrl);
                     } else {
-                        // El episodio NO existe aún (serie en emisión):
-                        // - Se guardó un "pending" interno en NextEpisodeValidator
+                        // El episodio NO existe aÃºn (serie en emisiÃ³n):
+                        // - Se guardÃ³ un "pending" interno en NextEpisodeValidator
                         // - Quitar el episodio actual de "Continuar viendo" para no
                         //   mostrar contenido inaccesible
                         HomeFragment.removeFromHistory(this, animeItem);
-                        Log.d(TAG, "Continuar viendo → ep siguiente no disponible aún, pending guardado");
+                        Log.d(TAG, "Continuar viendo â†’ ep siguiente no disponible aÃºn, pending guardado");
                     }
                 });
     }
@@ -1040,7 +1110,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private void fallbackToWebView() {
         if (currentServerIndex >= 0 && currentServerIndex < serverList.size()) {
             String embedUrl = serverList.get(currentServerIndex).getEmbedUrl();
-            Toast.makeText(this, "Cambiando modo de reproducción...", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Cambiando modo de reproducciÃ³n...", Toast.LENGTH_SHORT).show();
             stopExoStallMonitor();
             if (exoPlayer != null) {
                 if (exoPlayerView != null) exoPlayerView.setPlayer(null);
@@ -1054,7 +1124,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void startExoPlayerEndChecker() {
-        nextEpisodeCountdownHandler.removeCallbacksAndMessages(null);
         final long[] lastTickMs = {System.currentTimeMillis()};
         final Runnable[] checker = {null};
         checker[0] = () -> {
@@ -1069,19 +1138,19 @@ public class EpisodeDetailActivity extends AppCompatActivity
             if (duration > 0 && duration != Long.MIN_VALUE) {
                 long remaining = (duration - current) / 1000;
 
-                // Marcar visto cuando quedan ≤100 s
+                // Marcar visto cuando quedan â‰¤100 s
                 if (remaining <= 100 && !episodeMarkedWatched) {
                     markCurrentEpisodeWatched();
                 }
 
-                if (remaining <= 100 && remaining > 0 && !nextEpisodeOverlayShown)
+                if (remaining <= 100 && remaining > 0 && isNextEpisodeKnownAvailable() && !nextEpisodeOverlayShown)
                     showNextEpisodeOverlay((int) remaining);
-                else if (remaining <= 100 && remaining > 0 && nextEpisodeOverlayShown)
+                else if (remaining <= 100 && remaining > 0 && isNextEpisodeKnownAvailable() && nextEpisodeOverlayShown)
                     updateNextEpisodeCountdown((int) remaining);
-                else if (remaining > 100 && nextEpisodeOverlayShown)
+                else if ((remaining > 100 || !isNextEpisodeKnownAvailable()) && nextEpisodeOverlayShown)
                     hideNextEpisodeOverlay();
 
-                if (remaining <= 2 && !autoNextTriggered) {
+                if (remaining <= 2 && !autoNextTriggered && isNextEpisodeKnownAvailable()) {
                     autoNextTriggered = true;
                     hideNextEpisodeOverlay();
                     checkAndNavigateNext(true);
@@ -1177,15 +1246,15 @@ public class EpisodeDetailActivity extends AppCompatActivity
         String[] options;
         int selectedIndex = 0;
         if (hasDub) {
-            options = new String[]{"🇯🇵 Japonés (Subtitulado)", "🇪🇸 Español Latino (Doblado)"};
+            options = new String[]{"ðŸ‡¯ðŸ‡µ JaponÃ©s (Subtitulado)", "ðŸ‡ªðŸ‡¸ EspaÃ±ol Latino (Doblado)"};
             selectedIndex = "dub".equals(currentAudioPreference) ? 1 : 0;
         } else {
-            options = new String[]{"🇯🇵 Japonés (Subtitulado)"};
+            options = new String[]{"ðŸ‡¯ðŸ‡µ JaponÃ©s (Subtitulado)"};
             selectedIndex = 0;
         }
 
         new androidx.appcompat.app.AlertDialog.Builder(this)
-                .setTitle("🎵 Seleccionar idioma de audio")
+                .setTitle("ðŸŽµ Seleccionar idioma de audio")
                 .setSingleChoiceItems(options, selectedIndex, (dialog, which) -> {
                     String newPreference;
                     if (hasDub && which == 1) {
@@ -1201,8 +1270,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
                                 .apply();
                         Toast.makeText(this,
                                 currentAudioPreference.equals("dub") ?
-                                        "🇪🇸 Cambiando a Español Latino..." :
-                                        "🇯🇵 Cambiando a Japonés Subtitulado...",
+                                        "ðŸ‡ªðŸ‡¸ Cambiando a EspaÃ±ol Latino..." :
+                                        "ðŸ‡¯ðŸ‡µ Cambiando a JaponÃ©s Subtitulado...",
                                 Toast.LENGTH_SHORT).show();
                         reloadServersByLanguage();
                     }
@@ -1227,11 +1296,11 @@ public class EpisodeDetailActivity extends AppCompatActivity
         for (Server server : serverList) {
             String serverName = server.getNombre() != null ? server.getNombre().toLowerCase() : "";
             if ("dub".equals(currentAudioPreference)) {
-                if (serverName.contains("dub") || serverName.contains("latino") || serverName.contains("español") || serverName.contains("doblado")) {
+                if (serverName.contains("dub") || serverName.contains("latino") || serverName.contains("espaÃ±ol") || serverName.contains("doblado")) {
                     dubServers.add(server);
                 }
             } else {
-                if (!serverName.contains("dub") && !serverName.contains("latino") && !serverName.contains("español") && !serverName.contains("doblado")) {
+                if (!serverName.contains("dub") && !serverName.contains("latino") && !serverName.contains("espaÃ±ol") && !serverName.contains("doblado")) {
                     subServers.add(server);
                 }
             }
@@ -1244,7 +1313,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         if (filteredServers.isEmpty()) {
             filteredServers = new ArrayList<>(serverList);
             Toast.makeText(this,
-                "No hay servidores en " + ("dub".equals(currentAudioPreference) ? "Español Latino" : "Japonés Subtitulado") +
+                "No hay servidores en " + ("dub".equals(currentAudioPreference) ? "EspaÃ±ol Latino" : "JaponÃ©s Subtitulado") +
                 ", usando disponibles", Toast.LENGTH_SHORT).show();
         }
 
@@ -1278,6 +1347,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
     nextEpisodeOverlayShown = false;
     autoEnterFullscreenPending = true;
     episodeMarkedWatched = false;
+    nextEpisodeAvailable = null;
+    nextEpisodeAvailabilityUrl = "";
+    nextEpisodeAvailabilityCheckInFlight = false;
 
     if (exoPlayer != null) { exoPlayer.release(); exoPlayer = null; }
     if (webViewPlayer != null) {
@@ -1294,9 +1366,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
     // Borrar el progreso guardado del nuevo episodio
     clearProgressForUrl(animeItem.getDetailUrl());
 
-    displayAnimeInfo();  // ← Esto ya actualizará los textos
+    displayAnimeInfo();  // â† Esto ya actualizarÃ¡ los textos
     
-    // ⭐ ACTUALIZAR TAMBIÉN LOS CONTROLES PERSONALIZADOS DIRECTAMENTE
+    // â­ ACTUALIZAR TAMBIÃ‰N LOS CONTROLES PERSONALIZADOS DIRECTAMENTE
     TextView tvPlayerTitle = findViewById(R.id.tvPlayerTitle);
     TextView tvPlayerEpisode = findViewById(R.id.tvPlayerEpisode);
     if (tvPlayerTitle != null) tvPlayerTitle.setText(animeItem.getTitulo());
@@ -1326,16 +1398,16 @@ public class EpisodeDetailActivity extends AppCompatActivity
         tvTotalTime = findViewById(R.id.tvTotalTime);
         seekBar = findViewById(R.id.seekBar);
 
-        // ⭐ AJUSTAR TAMAÑOS SEGÚN ORIENTACIÓN
+        // â­ AJUSTAR TAMAÃ‘OS SEGÃšN ORIENTACIÃ“N
         adjustControlSizesForOrientation();
 
-        // ⭐ Configurar visibilidad de botones de navegación en landscape
+        // â­ Configurar visibilidad de botones de navegaciÃ³n en landscape
         boolean isLandscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
         if (btnPlayerBack != null) btnPlayerBack.setVisibility(isLandscape ? View.VISIBLE : View.GONE);
         if (btnPlayerPrevEpisode != null) btnPlayerPrevEpisode.setVisibility(isLandscape ? View.VISIBLE : View.GONE);
-        if (btnPlayerNextEpisode != null) btnPlayerNextEpisode.setVisibility(isLandscape ? View.VISIBLE : View.GONE);
+        if (btnPlayerNextEpisode != null) btnPlayerNextEpisode.setVisibility(shouldShowPlayerNextEpisodeButton() ? View.VISIBLE : View.GONE);
 
-        // Botón de ajustes/idioma
+        // BotÃ³n de ajustes/idioma
         ImageButton btnSettings = findViewById(R.id.btnSettings);
         if (btnSettings != null) btnSettings.setOnClickListener(v -> showLanguageSelectorDialog());
 
@@ -1375,12 +1447,12 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 }
 
-// ⭐ NUEVO MÉTODO: Ajustar tamaños según orientación
+// â­ NUEVO MÃ‰TODO: Ajustar tamaÃ±os segÃºn orientaciÃ³n
 private void adjustControlSizesForOrientation() {
     boolean isLandscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
     
     if (isLandscape) {
-        // Tamaños para LANDSCAPE (horizontal) - más grandes
+        // TamaÃ±os para LANDSCAPE (horizontal) - mÃ¡s grandes
         if (btnSkipOpening != null) {
             btnSkipOpening.getLayoutParams().width = dpToPx(54);
             btnSkipOpening.getLayoutParams().height = dpToPx(54);
@@ -1401,11 +1473,11 @@ private void adjustControlSizesForOrientation() {
             btnForward.getLayoutParams().height = dpToPx(54);
             btnForward.setPadding(dpToPx(11), dpToPx(11), dpToPx(11), dpToPx(11));
         }
-        // Tamaños de texto
+        // TamaÃ±os de texto
         if (tvCurrentTime != null) tvCurrentTime.setTextSize(13);
         if (tvTotalTime != null) tvTotalTime.setTextSize(13);
     } else {
-        // Tamaños para PORTRAIT (vertical) - más pequeños y proporcionados
+        // TamaÃ±os para PORTRAIT (vertical) - mÃ¡s pequeÃ±os y proporcionados
         if (btnSkipOpening != null) {
             btnSkipOpening.getLayoutParams().width = dpToPx(40);
             btnSkipOpening.getLayoutParams().height = dpToPx(40);
@@ -1426,7 +1498,7 @@ private void adjustControlSizesForOrientation() {
             btnForward.getLayoutParams().height = dpToPx(40);
             btnForward.setPadding(dpToPx(8), dpToPx(8), dpToPx(8), dpToPx(8));
         }
-        // Tamaños de texto más pequeños
+        // TamaÃ±os de texto mÃ¡s pequeÃ±os
         if (tvCurrentTime != null) tvCurrentTime.setTextSize(11);
         if (tvTotalTime != null) tvTotalTime.setTextSize(11);
     }
@@ -1499,7 +1571,7 @@ private void adjustControlSizesForOrientation() {
             customControlsContainer.setVisibility(View.VISIBLE);
             if (btnPlayerBack != null) btnPlayerBack.setVisibility(isLandscape ? View.VISIBLE : View.GONE);
             if (btnPlayerPrevEpisode != null) btnPlayerPrevEpisode.setVisibility(isLandscape ? View.VISIBLE : View.GONE);
-            if (btnPlayerNextEpisode != null) btnPlayerNextEpisode.setVisibility(isLandscape ? View.VISIBLE : View.GONE);
+            if (btnPlayerNextEpisode != null) btnPlayerNextEpisode.setVisibility(shouldShowPlayerNextEpisodeButton() ? View.VISIBLE : View.GONE);
             controlsVisible = true; updateTimeDisplay();
             controlsHandler.removeCallbacks(hideControlsRunnable);
             controlsHandler.postDelayed(hideControlsRunnable, 3000);
@@ -1513,7 +1585,7 @@ private void adjustControlSizesForOrientation() {
             customControlsContainer.setVisibility(View.VISIBLE);
             if (btnPlayerBack != null) btnPlayerBack.setVisibility(isLandscape ? View.VISIBLE : View.GONE);
             if (btnPlayerPrevEpisode != null) btnPlayerPrevEpisode.setVisibility(isLandscape ? View.VISIBLE : View.GONE);
-            if (btnPlayerNextEpisode != null) btnPlayerNextEpisode.setVisibility(isLandscape ? View.VISIBLE : View.GONE);
+            if (btnPlayerNextEpisode != null) btnPlayerNextEpisode.setVisibility(shouldShowPlayerNextEpisodeButton() ? View.VISIBLE : View.GONE);
             controlsVisible = true; updateTimeDisplay();
             controlsHandler.removeCallbacks(hideControlsRunnable);
             controlsHandler.postDelayed(hideControlsRunnable, 3000);
@@ -1535,12 +1607,12 @@ private void adjustControlSizesForOrientation() {
     private void startControlsTimer() { controlsHandler.removeCallbacks(hideControlsRunnable); controlsHandler.postDelayed(hideControlsRunnable, 3000); }
 
     private void showNextEpisodeOverlay(int secondsRemaining) {
-        if (nextEpisodeOverlayShown || currentEpisodeNumber <= 0 || animeBaseUrl.isEmpty()) return;
+        if (nextEpisodeOverlayShown || !isNextEpisodeKnownAvailable() || currentEpisodeNumber <= 0 || animeBaseUrl.isEmpty()) return;
         nextEpisodeOverlayShown = true;
         runOnUiThread(() -> {
             if (layoutNextEpisodeOverlay != null) {
                 layoutNextEpisodeOverlay.setVisibility(View.VISIBLE);
-                tvNextEpisodeLabel.setText("Siguiente episodio ▶");
+                tvNextEpisodeLabel.setText("Siguiente episodio â–¶");
                 tvNextEpisodeCountdown.setText(secondsRemaining + "s");
             }
         });
@@ -1552,7 +1624,6 @@ private void adjustControlSizesForOrientation() {
 
     private void hideNextEpisodeOverlay() {
         nextEpisodeOverlayShown = false;
-        nextEpisodeCountdownHandler.removeCallbacksAndMessages(null);
         runOnUiThread(() -> { if (layoutNextEpisodeOverlay != null) layoutNextEpisodeOverlay.setVisibility(View.GONE); });
     }
 
@@ -1938,7 +2009,7 @@ private void adjustControlSizesForOrientation() {
     tvTitle.setText(animeItem.getTitulo()); 
     tvEpisode.setText(animeItem.getEpisodio());
     
-    // ⭐ ACTUALIZAR TÍTULO Y EPISODIO EN LOS CONTROLES PERSONALIZADOS
+    // â­ ACTUALIZAR TÃTULO Y EPISODIO EN LOS CONTROLES PERSONALIZADOS
     TextView tvPlayerTitle = findViewById(R.id.tvPlayerTitle);
     TextView tvPlayerEpisode = findViewById(R.id.tvPlayerEpisode);
     if (tvPlayerTitle != null) {
@@ -1974,7 +2045,7 @@ private void adjustControlSizesForOrientation() {
         progressBar.setVisibility(View.GONE);
         if (tvSynopsis != null) { if (data.sinopsis != null && !data.sinopsis.isEmpty()) tvSynopsis.setText(data.sinopsis); else tvSynopsis.setText(R.string.no_synopsis); }
 
-        if (data.isLatino && tvLatinoBadgeEpisode != null) { tvLatinoBadgeEpisode.setVisibility(View.VISIBLE); tvSubtitle.setText("Español Latino"); }
+        if (data.isLatino && tvLatinoBadgeEpisode != null) { tvLatinoBadgeEpisode.setVisibility(View.VISIBLE); tvSubtitle.setText("EspaÃ±ol Latino"); }
         else if (tvLatinoBadgeEpisode != null) tvLatinoBadgeEpisode.setVisibility(View.GONE);
 
         if (data.servers.isEmpty()) {
@@ -1987,17 +2058,17 @@ private void adjustControlSizesForOrientation() {
         // Ordenar servidores (para AnimeAV1, DUB primero)
         List<Server> sorted = sortServersByPriority(data.servers);
 
-        // Para AnimeAV1, filtrar según la preferencia de idioma del usuario
+        // Para AnimeAV1, filtrar segÃºn la preferencia de idioma del usuario
         if (isAnimeAV1Source()) {
             List<Server> filteredByLang = new ArrayList<>();
             for (Server server : sorted) {
                 String serverName = server.getNombre() != null ? server.getNombre().toLowerCase() : "";
                 if ("dub".equals(currentAudioPreference)) {
-                    if (serverName.contains("dub") || serverName.contains("latino") || serverName.contains("español") || serverName.contains("doblado")) {
+                    if (serverName.contains("dub") || serverName.contains("latino") || serverName.contains("espaÃ±ol") || serverName.contains("doblado")) {
                         filteredByLang.add(server);
                     }
                 } else {
-                    if (!serverName.contains("dub") && !serverName.contains("latino") && !serverName.contains("español") && !serverName.contains("doblado")) {
+                    if (!serverName.contains("dub") && !serverName.contains("latino") && !serverName.contains("espaÃ±ol") && !serverName.contains("doblado")) {
                         filteredByLang.add(server);
                     }
                 }
@@ -2070,14 +2141,14 @@ private void adjustControlSizesForOrientation() {
 
     private JKAnimeScraper.EpisodeData fetchEpisodeDataBySource(String episodeUrl) throws Exception {
         if (isAnimeV1Source() || (episodeUrl != null && episodeUrl.contains("animev1.com"))) {
-            Log.d(TAG, "fetchEpisodeDataBySource → AnimeV1Scraper: " + episodeUrl);
+            Log.d(TAG, "fetchEpisodeDataBySource â†’ AnimeV1Scraper: " + episodeUrl);
             return AnimeV1Scraper.getEpisodeData(episodeUrl);
         }
         if (isAnimeAV1Source() || (episodeUrl != null && episodeUrl.contains("animeav1.com"))) {
-            Log.d(TAG, "fetchEpisodeDataBySource → AnimeAV1Scraper: " + episodeUrl);
+            Log.d(TAG, "fetchEpisodeDataBySource â†’ AnimeAV1Scraper: " + episodeUrl);
             return mapAnimeAV1EpisodeData(AnimeAV1Scraper.getEpisodeData(episodeUrl));
         }
-        Log.d(TAG, "fetchEpisodeDataBySource → JKAnimeScraper: " + episodeUrl);
+        Log.d(TAG, "fetchEpisodeDataBySource â†’ JKAnimeScraper: " + episodeUrl);
         return JKAnimeScraper.getEpisodeData(episodeUrl);
     }
 
@@ -2215,19 +2286,19 @@ private void adjustControlSizesForOrientation() {
         }
         if (position == 0) serverRetryCount = 0;
 
-        // Si es AnimeAV1 y la posición es 0 (auto-play), priorizar servidores DUB/Latino
+        // Si es AnimeAV1 y la posiciÃ³n es 0 (auto-play), priorizar servidores DUB/Latino
         if (isAnimeAV1Source() && position == 0 && serverList.size() > 0) {
             // Primero buscar cualquier servidor DUB/Latino
             int dubIndex = -1;
             for (int i = 0; i < serverList.size(); i++) {
                 String serverName = serverList.get(i).getNombre() != null ? serverList.get(i).getNombre().toLowerCase() : "";
-                if (serverName.contains("dub") || serverName.contains("latino") || serverName.contains("español") || serverName.contains("doblado")) {
+                if (serverName.contains("dub") || serverName.contains("latino") || serverName.contains("espaÃ±ol") || serverName.contains("doblado")) {
                     dubIndex = i; break;
                 }
             }
             if (dubIndex != -1) {
                 position = dubIndex;
-                Log.d(TAG, "Auto-play: usando servidor DUB en posición " + dubIndex);
+                Log.d(TAG, "Auto-play: usando servidor DUB en posiciÃ³n " + dubIndex);
             }
 
             // Luego respetar la preferencia del usuario si aplica
@@ -2352,17 +2423,17 @@ private void adjustControlSizesForOrientation() {
 
         try { Uri u = Uri.parse(embedUrl); currentPlaybackHost = u.getHost() == null ? "" : u.getHost().toLowerCase(); } catch (Exception e) { currentPlaybackHost = ""; }
 
-        // Restaurar posición guardada del episodio
+        // Restaurar posiciÃ³n guardada del episodio
         long savedPositionMs = getSavedProgressMs();
         if (savedPositionMs > 500) {
-            Log.d(TAG, "Restaurando posición guardada: " + savedPositionMs + "ms");
+            Log.d(TAG, "Restaurando posiciÃ³n guardada: " + savedPositionMs + "ms");
             webViewPlayer.postDelayed(() -> {
                 try {
                     String seekJs = "var video = document.querySelector('video'); if (video) { video.currentTime = " + (savedPositionMs / 1000.0) + "; }";
                     webViewPlayer.evaluateJavascript(seekJs, null);
                     Log.d(TAG, "Seek ejecutado a: " + (savedPositionMs / 1000.0) + "s");
                 } catch (Exception e) {
-                    Log.e(TAG, "Error restaurando posición: " + e.getMessage());
+                    Log.e(TAG, "Error restaurando posiciÃ³n: " + e.getMessage());
                 }
             }, 1500);
         }
@@ -2490,7 +2561,7 @@ private void adjustControlSizesForOrientation() {
         VideoQualityManager.Quality finalQuality = qualityManager.getFinalQuality();
         Log.d(TAG, "VIDEO QUALITY: User selected: " + selectedQuality + " | Will use: " + finalQuality);
         
-        // Configurar máximo bitrate según calidad seleccionada
+        // Configurar mÃ¡ximo bitrate segÃºn calidad seleccionada
         int maxBitrateKbps;
         int maxWidth;
         int maxHeight;
@@ -2541,7 +2612,7 @@ private void adjustControlSizesForOrientation() {
                 .setForceLowestBitrate(false)
                 .setMinVideoBitrate(0)
                 .setMaxVideoBitrate(maxBitrateKbps * 1000)
-                .setMaxVideoSize(maxWidth, maxHeight));  // Aplicar límite según calidad seleccionada (convertir de kbps a bps)
+                .setMaxVideoSize(maxWidth, maxHeight));  // Aplicar lÃ­mite segÃºn calidad seleccionada (convertir de kbps a bps)
 
         exoPlayer = new androidx.media3.exoplayer.ExoPlayer.Builder(this)
                 .setLoadControl(loadControl)
@@ -2833,7 +2904,7 @@ private void adjustControlSizesForOrientation() {
         progressSaver = new Runnable() {
             @Override
             public void run() {
-                // Solo guardar si hay reproducción real, no en pausa
+                // Solo guardar si hay reproducciÃ³n real, no en pausa
                 if (isPlaying) {
                     if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
                         long currentMs = (long) (lastKnownWebCurrentTimeSec * 1000f);
@@ -2891,7 +2962,7 @@ private void adjustControlSizesForOrientation() {
 
     private void saveProgressMsForUrl(long progressMs, String detailUrl) {
         if (progressMs < 0) return;
-        // ── Limpiar URL antes de usar como clave ──────────────────
+        // â”€â”€ Limpiar URL antes de usar como clave â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
         String cleanDetailUrl = WatchedManager.cleanUrl(detailUrl != null ? detailUrl : "");
         if (cleanDetailUrl.isEmpty()) return;
 
@@ -3083,7 +3154,7 @@ private void adjustControlSizesForOrientation() {
 @Override public void onConfigurationChanged(Configuration newConfig) {
     super.onConfigurationChanged(newConfig);
     
-    // ⭐ REAJUSTAR TAMAÑOS DE CONTROLES AL ROTAR
+    // â­ REAJUSTAR TAMAÃ‘OS DE CONTROLES AL ROTAR
     adjustControlSizesForOrientation();
     
     if (newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE) {
@@ -3093,17 +3164,17 @@ private void adjustControlSizesForOrientation() {
         applyWebViewFullscreenStyles(true); 
         updateFullscreenButtonIcon();
         
-        // Mostrar botones de navegación en landscape
+        // Mostrar botones de navegaciÃ³n en landscape
         if (btnPlayerBack != null) btnPlayerBack.setVisibility(View.VISIBLE);
         if (btnPlayerPrevEpisode != null) btnPlayerPrevEpisode.setVisibility(View.VISIBLE);
-        if (btnPlayerNextEpisode != null) btnPlayerNextEpisode.setVisibility(View.VISIBLE);
+        if (btnPlayerNextEpisode != null) btnPlayerNextEpisode.setVisibility(shouldShowPlayerNextEpisodeButton() ? View.VISIBLE : View.GONE);
     }
     if (newConfig.orientation == Configuration.ORIENTATION_PORTRAIT) {
         isFullscreenMode = false; 
         applyWebViewFullscreenStyles(false); 
         updateFullscreenButtonIcon();
         
-        // Ocultar botones de navegación en portrait
+        // Ocultar botones de navegaciÃ³n en portrait
         if (btnPlayerBack != null) btnPlayerBack.setVisibility(View.GONE);
         if (btnPlayerPrevEpisode != null) btnPlayerPrevEpisode.setVisibility(View.GONE);
         if (btnPlayerNextEpisode != null) btnPlayerNextEpisode.setVisibility(View.GONE);
@@ -3129,11 +3200,11 @@ private void adjustControlSizesForOrientation() {
             audioOptimizer.releaseAudioFocus();
         }
         cloudSyncExecutor.shutdownNow();
-        executor.shutdownNow();  // FIX: Cambiar de shutdown() a shutdownNow() para terminar rápidamente
+        executor.shutdownNow();  // FIX: Cambiar de shutdown() a shutdownNow() para terminar rÃ¡pidamente
         super.onDestroy();
     }
 
-    // ==================== MÉTODOS PÚBLICOS ====================
+    // ==================== MÃ‰TODOS PÃšBLICOS ====================
 
     public MaterialButton getBtnNextEpisode() { return btnNextEpisode; }
     public ImageButton getBtnPlayPause() { return btnPlayPause; }
@@ -3217,23 +3288,23 @@ private void adjustControlSizesForOrientation() {
                             String state = parts[0];
                             int remaining = parts.length > 1 ? Integer.parseInt(parts[1]) : 0;
 
-                            // ── Marcar visto cuando quedan ≤100 s ──────────────
+                            // â”€â”€ Marcar visto cuando quedan â‰¤100 s â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
                             if ((state.equals("near") || state.equals("ending") || state.equals("ended"))
                                     && !episodeMarkedWatched) {
                                 mainHandler.post(this::markCurrentEpisodeWatched);
                             }
 
-                            if ((state.equals("ended") || state.equals("ending")) && !autoNextTriggered) {
+                            if ((state.equals("ended") || state.equals("ending")) && !autoNextTriggered && isNextEpisodeKnownAvailable()) {
                                 autoNextTriggered = true;
                                 mainHandler.post(() -> {
                                     hideNextEpisodeOverlay();
                                     checkAndNavigateNext(true);
                                 });
-                            } else if (state.equals("near") && !nextEpisodeOverlayShown)
+                            } else if (state.equals("near") && isNextEpisodeKnownAvailable() && !nextEpisodeOverlayShown)
                                 mainHandler.post(() -> showNextEpisodeOverlay(remaining));
-                            else if (state.equals("near") && nextEpisodeOverlayShown)
+                            else if (state.equals("near") && isNextEpisodeKnownAvailable() && nextEpisodeOverlayShown)
                                 mainHandler.post(() -> updateNextEpisodeCountdown(remaining));
-                            else if (state.equals("playing") && nextEpisodeOverlayShown)
+                            else if ((!state.equals("near") || !isNextEpisodeKnownAvailable()) && nextEpisodeOverlayShown)
                                 mainHandler.post(() -> hideNextEpisodeOverlay());
 
                             if (!autoNextTriggered)
@@ -3248,3 +3319,6 @@ private void adjustControlSizesForOrientation() {
         webViewEndHandler.postDelayed(checker[0], 10000);
     }
 }
+
+
+

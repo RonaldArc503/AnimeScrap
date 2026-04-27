@@ -533,6 +533,8 @@ public class AnimeV1Scraper {
             String epNum = extractEpNumberFromUrl(href);
             ep.setEpisodeNumber(epNum.isEmpty() ? link.text().trim() : epNum);
             ep.setTitle(link.text().trim());
+            ep.setEpisodeNumberInt(parseEpNumber(ep.getEpisodeNumber()));
+            ep.setThumbnail(resolveEpisodeThumbnail(link, detail.getPoster()));
             episodes.add(ep);
         }
 
@@ -846,6 +848,27 @@ public class AnimeV1Scraper {
                 src.contains("spinner") || src.endsWith("logo.svg")) return null;
 
         return src.isEmpty() ? null : src;
+    }
+
+    private static String resolveEpisodeThumbnail(Element link, String fallbackPoster) {
+        if (link != null) {
+            String directImage = extractImg(link);
+            if (directImage != null && !directImage.isEmpty()) return directImage;
+
+            Element parent = link.parent();
+            int depth = 0;
+            while (parent != null && depth < 4) {
+                String parentImage = extractImg(parent);
+                if (parentImage != null && !parentImage.isEmpty()) return parentImage;
+                parent = parent.parent();
+                depth++;
+            }
+        }
+
+        if (fallbackPoster != null && !fallbackPoster.trim().isEmpty()) {
+            return fallbackPoster.trim();
+        }
+        return null;
     }
 
     /** Extrae el número de episodio desde una URL tipo /ver/{slug}-{num}. */

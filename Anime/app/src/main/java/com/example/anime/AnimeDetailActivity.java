@@ -22,9 +22,9 @@ import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.resource.drawable.DrawableTransitionOptions;
 import com.google.android.material.appbar.CollapsingToolbarLayout;
 import com.google.android.material.floatingactionbutton.FloatingActionButton;
+import com.google.android.material.button.MaterialButton;
 import com.example.anime.adapters.SeasonAdapter;
 import com.example.anime.models.AnimeItem;
-import com.example.anime.activities.EpisodeDetailActivity;
 import com.example.anime.models.AnimeDetail;
 import com.example.anime.models.Episode;
 import com.example.anime.models.Season;
@@ -32,11 +32,14 @@ import com.example.anime.network.AnimeDetailScraper;
 import com.example.anime.network.AnimeV1Scraper;
 import com.example.anime.network.JKAnimeScraper;
 import com.example.anime.network.AnimeAV1Scraper;
+import com.example.anime.repository.CacheRepository;
+import com.example.anime.utils.GsonInstance;
 
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
@@ -52,9 +55,11 @@ public class AnimeDetailActivity extends AppCompatActivity {
     // ─── Views info ───────────────────────────────────────────────
     private TextView tvAnimeTitle, tvAnimeSynopsis, tvSynopsisToggle;
     private TextView tvEpisodeCount, tvStatus, tvDetailError, tvLatinoBadge;
-    private View viewStatusDot, layoutStats, layoutSynopsisOuter, layoutRelated;
+    private TextView tvPrimaryActionHint;
+    private View viewStatusDot, layoutStats, layoutSynopsisOuter, layoutRelated, layoutPrimaryAction;
     private LinearLayout llRelatedItems;
     private CardView cardPoster;
+    private MaterialButton btnPrimaryAction;
 
     // ─── Episodes ─────────────────────────────────────────────────
     private RecyclerView rvSeasons;
@@ -65,6 +70,11 @@ public class AnimeDetailActivity extends AppCompatActivity {
     private SeasonAdapter seasonAdapter;
     private List<String> seasonUrls = new ArrayList<>();
     private AnimeItem parentAnimeItem;
+    private AnimeDetail currentDetail;
+    private String currentAnimeTitle = "";
+    private String currentAnimePoster = "";
+    private String currentAnimeFuente = "jkanime";
+    private CacheRepository cacheRepository;
     private ExecutorService executor = Executors.newSingleThreadExecutor();
     private Set<String> loadingSeasonUrls = new HashSet<>();
 
@@ -95,6 +105,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_anime_detail);
+        cacheRepository = CacheRepository.getInstance(this);
 
         // ── Toolbar ──────────────────────────────────────────────
         androidx.appcompat.widget.Toolbar toolbar = findViewById(R.id.toolbar);
@@ -117,7 +128,10 @@ public class AnimeDetailActivity extends AppCompatActivity {
         tvStatus          = findViewById(R.id.tvStatus);
         tvDetailError     = findViewById(R.id.tvDetailError);
         tvLatinoBadge     = findViewById(R.id.tvLatinoBadge);
+        btnPrimaryAction  = findViewById(R.id.btnPrimaryAction);
+        tvPrimaryActionHint = findViewById(R.id.tvPrimaryActionHint);
         viewStatusDot     = findViewById(R.id.viewStatusDot);
+        layoutPrimaryAction = findViewById(R.id.layoutPrimaryAction);
         layoutStats       = findViewById(R.id.layoutStats);
         layoutSynopsisOuter = findViewById(R.id.layoutSynopsisOuter);
         layoutRelated     = findViewById(R.id.layoutRelated);
@@ -180,6 +194,14 @@ public class AnimeDetailActivity extends AppCompatActivity {
                 .setInterpolator(new AccelerateDecelerateInterpolator())
                 .start();
 
+        layoutPrimaryAction.setAlpha(0f);
+        layoutPrimaryAction.setTranslationY(24f);
+        layoutPrimaryAction.animate()
+                .alpha(1f).translationY(0f)
+                .setDuration(420).setStartDelay(260)
+                .setInterpolator(new AccelerateDecelerateInterpolator())
+                .start();
+
         // Stats row entrada
         layoutStats.setAlpha(0f);
         layoutStats.setTranslationY(24f);
@@ -235,6 +257,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
 
     private void fetchDetailForUrl(String url, String fuente) {
         final String cacheKey = buildDetailCacheKey(url, fuente);
+        final String normalizedUrl = normalizeDetailUrlForCache(url);
         AnimeDetail cached = getCachedAnimeDetail(cacheKey);
         if (cached != null) {
             progress.setVisibility(View.GONE);
@@ -246,6 +269,35 @@ public class AnimeDetailActivity extends AppCompatActivity {
 
         executor.execute(() -> {
             try {
+                boolean shouldFetchFromNetwork = true;
+                if (cacheRepository != null) {
+                    try {
+                        com.example.anime.database.entities.CachedAnimeDetail diskCached =
+                                cacheRepository.peekAnimeDetail(normalizedUrl);
+                        if (diskCached != null && diskCached.jsonData != null && !diskCached.jsonData.isEmpty()) {
+                            AnimeDetail diskDetail = GsonInstance.getInstance().fromJson(diskCached.jsonData, AnimeDetail.class);
+                            if (diskDetail != null) {
+                                putCachedAnimeDetail(cacheKey, diskDetail);
+                                runOnUiThread(() -> {
+                                    if (isDestroyed() || isFinishing()) return;
+                                    progress.setVisibility(View.GONE);
+                                    bindDetail(diskDetail);
+                                    if (!seasonUrls.isEmpty()) loadAdditionalSeasons(diskDetail);
+                                });
+                                shouldFetchFromNetwork = !diskCached.isValid();
+                                android.util.Log.d("AnimeDetailActivity", "Detail cache hit (disk): " + normalizedUrl
+                                        + " fresh=" + diskCached.isValid());
+                            }
+                        }
+                    } catch (Exception e) {
+                        android.util.Log.w("AnimeDetailActivity", "Error reading detail from persistent cache: " + e.getMessage());
+                    }
+                }
+
+                if (!shouldFetchFromNetwork) {
+                    return;
+                }
+
                 final AnimeDetail detail;
                 if ("animev1".equals(fuente) || (url != null && url.toLowerCase().contains("animev1.com"))) {
                     detail = AnimeV1Scraper.getAnimeDetail(url);
@@ -256,6 +308,16 @@ public class AnimeDetailActivity extends AppCompatActivity {
                 }
 
                 putCachedAnimeDetail(cacheKey, detail);
+                if (cacheRepository != null && detail != null) {
+                    cacheRepository.cacheAnimeDetail(
+                            normalizedUrl,
+                            detail.getTitle() != null ? detail.getTitle() : "",
+                            detail.getPoster() != null ? detail.getPoster() : "",
+                            detail.getDescription() != null ? detail.getDescription() : "",
+                            GsonInstance.getInstance().toJson(detail),
+                            fuente
+                    );
+                }
 
                 runOnUiThread(() -> {
                     if (isDestroyed() || isFinishing()) return;
@@ -268,6 +330,10 @@ public class AnimeDetailActivity extends AppCompatActivity {
                 runOnUiThread(() -> {
                     if (isDestroyed() || isFinishing()) return;
                     progress.setVisibility(View.GONE);
+                    if (currentDetail != null) {
+                        android.util.Log.w("AnimeDetailActivity", "Detail refresh failed but cached UI is active");
+                        return;
+                    }
                     tvDetailError.setText("Error cargando detalle: " + e.getMessage());
                     tvDetailError.setVisibility(View.VISIBLE);
                 });
@@ -321,6 +387,8 @@ public class AnimeDetailActivity extends AppCompatActivity {
     // ═══════════════════════════════════════════════════════════════
 
     private void bindDetail(AnimeDetail detail) {
+        currentDetail = detail;
+
         String resolvedTitle = detail.getTitle() != null ? detail.getTitle().trim() : "";
         if (resolvedTitle.isEmpty() && parentAnimeItem != null && parentAnimeItem.getTitulo() != null) {
             resolvedTitle = parentAnimeItem.getTitulo().trim();
@@ -329,9 +397,19 @@ public class AnimeDetailActivity extends AppCompatActivity {
             resolvedTitle = buildTitleFromDetailUrl(detailUrl);
         }
 
+        String resolvedPoster = detail.getPoster() != null ? detail.getPoster().trim() : "";
+        if (resolvedPoster.isEmpty() && parentAnimeItem != null && parentAnimeItem.getImagenUrl() != null) {
+            resolvedPoster = parentAnimeItem.getImagenUrl().trim();
+        }
+
         final String animeTitle  = resolvedTitle;
-        final String animePoster = detail.getPoster() != null ? detail.getPoster() : "";
+        final String animePoster = resolvedPoster;
         final String animeFuente = detectFuente();
+        currentAnimeTitle = animeTitle;
+        currentAnimePoster = animePoster;
+        currentAnimeFuente = animeFuente;
+
+        prepareEpisodesForDisplay(detail, animePoster, animeFuente);
 
         // ── Título ────────────────────────────────────────────────
         tvAnimeTitle.setText(animeTitle);
@@ -379,17 +457,22 @@ public class AnimeDetailActivity extends AppCompatActivity {
         if (seasons == null || seasons.isEmpty()) {
             tvDetailError.setText("No se encontraron episodios");
             tvDetailError.setVisibility(View.VISIBLE);
+            if (layoutPrimaryAction != null) layoutPrimaryAction.setVisibility(View.GONE);
             layoutStats.setVisibility(View.GONE);
             return;
         }
 
         int totalEps = 0;
-        for (Season s : seasons) totalEps += s.getEpisodes().size();
+        for (Season s : seasons) {
+            if (s != null && s.getEpisodes() != null) totalEps += s.getEpisodes().size();
+        }
 
         if (totalEps > 0) {
             tvEpisodeCount.setText(String.valueOf(totalEps));
             layoutStats.setVisibility(View.VISIBLE);
         }
+
+        refreshPrimaryAction(detail.getSeasons(), animeTitle, animePoster, animeFuente);
 
         // ── FAB favorito ──────────────────────────────────────────
         final AnimeItem favItem = new AnimeItem(animeTitle, "", animePoster, detailUrl, 0);
@@ -425,12 +508,12 @@ public class AnimeDetailActivity extends AppCompatActivity {
                     0);
                 epItem.setFuente(parentAnimeItem != null && parentAnimeItem.getFuente() != null
                     ? parentAnimeItem.getFuente() : animeFuente);
-                Intent i = new Intent(AnimeDetailActivity.this, EpisodeDetailActivity.class);
-                i.putExtra("anime_item", epItem);
-                startActivity(i);
+                ContinueWatchingManager.openEpisode(AnimeDetailActivity.this, epItem);
             },
             // Checker de episodio visto → WatchedManager
-            episodeUrl -> WatchedManager.isWatched(this, episodeUrl)
+            episodeUrl -> WatchedManager.isWatched(this, episodeUrl),
+            animeTitle,
+            animePoster
         );
         rvSeasons.setAdapter(seasonAdapter);
 
@@ -443,6 +526,113 @@ public class AnimeDetailActivity extends AppCompatActivity {
     // ═══════════════════════════════════════════════════════════════
     //  RELACIONADOS — precuela / secuela
     // ═══════════════════════════════════════════════════════════════
+
+    private void prepareEpisodesForDisplay(AnimeDetail detail, String animePoster, String animeFuente) {
+        if (detail == null || detail.getSeasons() == null) return;
+
+        String posterFallback = animePoster != null ? animePoster.trim() : "";
+        boolean isJkAnimeSource = isFromJkAnimeSource(animeFuente);
+        for (Season season : detail.getSeasons()) {
+            if (season == null || season.getEpisodes() == null) continue;
+
+            for (Episode episode : season.getEpisodes()) {
+                if (episode == null) continue;
+
+                if ((episode.getTitle() == null || episode.getTitle().trim().isEmpty())
+                        && episode.getEpisodeNumber() != null
+                        && !episode.getEpisodeNumber().trim().isEmpty()) {
+                    episode.setTitle("Episodio " + episode.getEpisodeNumber().trim());
+                }
+
+                String episodeThumbnail = episode.getThumbnail();
+                boolean missingThumbnail = episodeThumbnail == null || episodeThumbnail.trim().isEmpty();
+                boolean brokenJkPreview = !missingThumbnail
+                        && isJkAnimeSource
+                        && isLikelyBrokenJkPreview(episodeThumbnail);
+
+                if ((missingThumbnail || brokenJkPreview)
+                        && !posterFallback.isEmpty()) {
+                    episode.setThumbnail(posterFallback);
+                }
+            }
+        }
+    }
+
+    private boolean isFromJkAnimeSource(String animeFuente) {
+        if (animeFuente == null) return true;
+        String source = animeFuente.trim().toLowerCase(Locale.ROOT);
+        return source.isEmpty() || "jkanime".equals(source);
+    }
+
+    private boolean isLikelyBrokenJkPreview(String thumbnail) {
+        if (thumbnail == null) return false;
+        String value = thumbnail.trim();
+        if (value.isEmpty()) return false;
+
+        String lower = value.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("http://")
+                || lower.startsWith("https://")
+                || lower.startsWith("content://")
+                || lower.startsWith("android.resource://")
+                || lower.startsWith("file://")
+                || lower.startsWith("data:image/")) {
+            return false;
+        }
+
+        if (lower.startsWith("jkvideo_") || lower.startsWith("/jkvideo_")) {
+            return true;
+        }
+
+        int queryIndex = lower.indexOf('?');
+        if (queryIndex >= 0) {
+            lower = lower.substring(0, queryIndex);
+        }
+
+        return lower.endsWith(".jpg")
+                || lower.endsWith(".jpeg")
+                || lower.endsWith(".png")
+                || lower.endsWith(".webp");
+    }
+
+    private void refreshPrimaryAction(List<Season> seasons, String animeTitle, String animePoster, String animeFuente) {
+        if (btnPrimaryAction == null || layoutPrimaryAction == null || detailUrl == null || detailUrl.isEmpty()) {
+            return;
+        }
+
+        ContinueWatchingManager.ResumeTarget target = ContinueWatchingManager.resolveResumeTarget(
+                this,
+                detailUrl,
+                animeTitle,
+                animePoster,
+                animeFuente,
+                seasons
+        );
+
+        if (target == null || target.getEpisodeItem() == null) {
+            layoutPrimaryAction.setVisibility(View.GONE);
+            return;
+        }
+
+        layoutPrimaryAction.setVisibility(View.VISIBLE);
+        AnimeItem episodeItem = target.getEpisodeItem();
+        String episodeLabel = ContinueWatchingManager.buildEpisodeShortLabel(episodeItem);
+
+        if (target.hasProgress()) {
+            btnPrimaryAction.setText(getString(R.string.detail_continue_watching_episode, episodeLabel));
+            tvPrimaryActionHint.setText(getString(
+                    R.string.detail_resume_exact_point,
+                    ContinueWatchingManager.formatTime(target.getProgressMs())
+            ));
+        } else if (target.isFromHistory()) {
+            btnPrimaryAction.setText(getString(R.string.detail_continue_watching_episode, episodeLabel));
+            tvPrimaryActionHint.setText(getString(R.string.detail_resume_pending_episode));
+        } else {
+            btnPrimaryAction.setText(getString(R.string.detail_watch_now));
+            tvPrimaryActionHint.setText(getString(R.string.detail_start_first_episode));
+        }
+
+        btnPrimaryAction.setOnClickListener(v -> ContinueWatchingManager.openEpisode(this, episodeItem));
+    }
 
     private void bindRelated(AnimeDetail detail, String fuente) {
         List<AnimeDetail.RelatedAnime> related = detail.getRelated();
@@ -540,10 +730,14 @@ public class AnimeDetailActivity extends AppCompatActivity {
                                 if (!mainDetail.getSeasons().contains(season))
                                     mainDetail.getSeasons().add(season);
                             }
+                            prepareEpisodesForDisplay(mainDetail, currentAnimePoster, currentAnimeFuente);
                             if (seasonAdapter != null) seasonAdapter.notifyDataSetChanged();
                             int totalEps = 0;
-                            for (Season s : mainDetail.getSeasons()) totalEps += s.getEpisodes().size();
+                            for (Season s : mainDetail.getSeasons()) {
+                                if (s != null && s.getEpisodes() != null) totalEps += s.getEpisodes().size();
+                            }
                             if (totalEps > 0) tvEpisodeCount.setText(String.valueOf(totalEps));
+                            refreshPrimaryAction(mainDetail.getSeasons(), currentAnimeTitle, currentAnimePoster, currentAnimeFuente);
                         });
                     }
                 } catch (Exception e) {
@@ -610,7 +804,15 @@ public class AnimeDetailActivity extends AppCompatActivity {
         super.onResume();
         // Refrescar badges de "Visto" al volver de un episodio
         if (seasonAdapter != null) {
-            seasonAdapter.notifyDataSetChanged();
+            seasonAdapter.refreshEpisodeStatuses();
+        }
+        if (currentDetail != null && currentDetail.getSeasons() != null && !currentDetail.getSeasons().isEmpty()) {
+            refreshPrimaryAction(
+                    currentDetail.getSeasons(),
+                    currentAnimeTitle,
+                    currentAnimePoster,
+                    currentAnimeFuente
+            );
         }
         if (detailUrl != null && !detailUrl.isEmpty()
                 && (seasonAdapter == null || seasonAdapter.getItemCount() == 0)) {

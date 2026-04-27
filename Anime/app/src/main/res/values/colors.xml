@@ -11,8 +11,10 @@
     <color name="card_dark">#1C1C30</color>
     <color name="text_primary">#FFFFFF</color>
     <color name="text_secondary">#9E9EB8</color>
+    <color name="text_tertiary">#7B7B98</color>
     <color name="search_bg">#252540</color>
     <color name="divider">#2A2A45</color>
+    <color name="badge_info_text">#C9D4FF</color>
     <color name="success">#4CAF50</color>
     <color name="error">#FF5252</color>
     <color name="warning">#FFC107</color>

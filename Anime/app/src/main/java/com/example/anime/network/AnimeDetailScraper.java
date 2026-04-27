@@ -21,6 +21,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class AnimeDetailScraper {
     private static final String TAG = "AnimeDetailScraper";
@@ -325,6 +327,7 @@ public class AnimeDetailScraper {
             Log.w(TAG, "No episodes detected for " + sourceUrl);
         }
 
+        applyEpisodeThumbnailFallback(seasons, detail.getPoster());
         detail.setSeasons(seasons);
         return detail;
     }
@@ -508,8 +511,9 @@ public class AnimeDetailScraper {
         if (doc == null || slug == null || slug.isEmpty()) return episodes;
 
         Map<Integer, String> byEpisode = new LinkedHashMap<>();
+        Map<Integer, String> thumbnailByEpisode = new LinkedHashMap<>();
 
-        java.util.regex.Pattern episodePattern = java.util.regex.Pattern.compile(
+        Pattern episodePattern = Pattern.compile(
                 "https?://[^\\s\"']+/anime/" + java.util.regex.Pattern.quote(slug) +
                         "-(?:capitulo|episodio)-(\\d+)/?",
                 java.util.regex.Pattern.CASE_INSENSITIVE);
@@ -521,12 +525,16 @@ public class AnimeDetailScraper {
             String clean = href.split("[#?]", 2)[0];
             if (!clean.endsWith("/")) clean += "/";
 
-            java.util.regex.Matcher m = episodePattern.matcher(clean);
+            Matcher m = episodePattern.matcher(clean);
             if (m.find()) {
                 try {
                     int ep = Integer.parseInt(m.group(1));
                     if (ep > 0 && ep < 10000 && !byEpisode.containsKey(ep)) {
                         byEpisode.put(ep, clean);
+                        String thumbnail = extractEpisodeThumbnail(a);
+                        if (thumbnail != null) {
+                            thumbnailByEpisode.put(ep, thumbnail);
+                        }
                     }
                 } catch (Exception ignored) {}
             }
@@ -534,11 +542,11 @@ public class AnimeDetailScraper {
 
         // Buscar en HTML raw
         String rawHtml = doc.html();
-        java.util.regex.Pattern rawPattern = java.util.regex.Pattern.compile(
+        Pattern rawPattern = Pattern.compile(
                 "(?:https?://[^\\s\"']+)?/anime/" + java.util.regex.Pattern.quote(slug) +
                         "-(?:capitulo|episodio)-(\\d+)/?",
                 java.util.regex.Pattern.CASE_INSENSITIVE);
-        java.util.regex.Matcher rawMatcher = rawPattern.matcher(rawHtml);
+        Matcher rawMatcher = rawPattern.matcher(rawHtml);
         while (rawMatcher.find()) {
             try {
                 int ep = Integer.parseInt(rawMatcher.group(1));
@@ -561,9 +569,86 @@ public class AnimeDetailScraper {
             e.setEpisodeNumberInt(ep);
             e.setTitle("Episodio " + ep);
             e.setDetailUrl(byEpisode.get(ep));
+            e.setThumbnail(thumbnailByEpisode.get(ep));
             episodes.add(e);
         }
         return episodes;
+    }
+
+    private static String extractEpisodeThumbnail(Element link) {
+        if (link == null) return null;
+
+        String direct = extractImageCandidate(link);
+        if (direct != null) return direct;
+
+        Element current = link;
+        for (int depth = 0; current != null && depth < 5; depth++) {
+            String candidate = extractImageCandidate(current);
+            if (candidate != null) return candidate;
+
+            for (Element child : current.children()) {
+                candidate = extractImageCandidate(child);
+                if (candidate != null) return candidate;
+            }
+            current = current.parent();
+        }
+
+        return null;
+    }
+
+    private static String extractImageCandidate(Element element) {
+        if (element == null) return null;
+
+        String[] attributeKeys = {
+                "data-setbg", "data-src", "data-lazy-src", "data-original",
+                "data-thumb", "data-thumbnail", "poster", "src"
+        };
+        for (String key : attributeKeys) {
+            String value = element.absUrl(key);
+            if (value.isEmpty()) value = element.attr(key);
+            String normalized = normalizeThumbnailCandidate(value);
+            if (normalized != null) return normalized;
+        }
+
+        Element img = element.selectFirst("img");
+        if (img != null && img != element) {
+            for (String key : attributeKeys) {
+                String value = img.absUrl(key);
+                if (value.isEmpty()) value = img.attr(key);
+                String normalized = normalizeThumbnailCandidate(value);
+                if (normalized != null) return normalized;
+            }
+        }
+
+        String style = element.attr("style");
+        if (style != null && !style.isEmpty()) {
+            Matcher matcher = Pattern.compile("url\\((['\"]?)([^'\")]+)\\1\\)", Pattern.CASE_INSENSITIVE)
+                    .matcher(style);
+            if (matcher.find()) {
+                String value = matcher.group(2);
+                if (value != null && value.startsWith("//")) value = "https:" + value;
+                String normalized = normalizeThumbnailCandidate(value);
+                if (normalized != null) return normalized;
+            }
+        }
+
+        return null;
+    }
+
+    private static String normalizeThumbnailCandidate(String candidate) {
+        if (candidate == null) return null;
+        String normalized = candidate.trim();
+        if (normalized.isEmpty()) return null;
+        if (normalized.startsWith("//")) normalized = "https:" + normalized;
+
+        String lower = normalized.toLowerCase();
+        if (lower.contains("placeholder")
+                || lower.contains("blank.gif")
+                || lower.contains("spinner")
+                || lower.endsWith("logo.svg")) {
+            return null;
+        }
+        return normalized;
     }
 
     private static String cleanText(String t) {
@@ -624,6 +709,22 @@ public class AnimeDetailScraper {
             }
         } catch (Exception e) {
             Log.d(TAG, "Could not detect additional seasons: " + e.getMessage());
+        }
+    }
+
+    private static void applyEpisodeThumbnailFallback(List<Season> seasons, String fallbackPoster) {
+        if (seasons == null || seasons.isEmpty()) return;
+        if (fallbackPoster == null || fallbackPoster.trim().isEmpty()) return;
+
+        String safeFallback = fallbackPoster.trim();
+        for (Season season : seasons) {
+            if (season == null || season.getEpisodes() == null) continue;
+            for (Episode episode : season.getEpisodes()) {
+                if (episode == null) continue;
+                if (episode.getThumbnail() == null || episode.getThumbnail().trim().isEmpty()) {
+                    episode.setThumbnail(safeFallback);
+                }
+            }
         }
     }
 }
