@@ -325,7 +325,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         TextView tvNombre = new TextView(ctx);
         LinearLayout.LayoutParams tvP = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         tvNombre.setLayoutParams(tvP);
-        tvNombre.setText("AnimeAV1 — " + nombre);
+        tvNombre.setText(nombre);
         tvNombre.setTextColor(0xFFFFFFFF);
         tvNombre.setTextSize(16);
         tvNombre.setTypeface(tvNombre.getTypeface(), Typeface.BOLD);
@@ -339,7 +339,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         tvVerMas.setOnClickListener(v -> {
             Intent intent = new Intent(ctx, com.example.anime.activities.GeneroAnimeActivity.class);
             intent.putExtra(com.example.anime.activities.GeneroAnimeActivity.EXTRA_GENERO_SLUG, slug);
-            intent.putExtra(com.example.anime.activities.GeneroAnimeActivity.EXTRA_GENERO_NOMBRE, "AnimeAV1 — " + nombre);
+            intent.putExtra(com.example.anime.activities.GeneroAnimeActivity.EXTRA_GENERO_NOMBRE, nombre);
             startActivity(intent);
         });
         header.addView(tvVerMas);
