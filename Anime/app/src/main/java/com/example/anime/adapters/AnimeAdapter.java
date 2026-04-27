@@ -26,6 +26,7 @@ import com.example.anime.FavoritesManager;
 import com.example.anime.R;
 import com.example.anime.models.AnimeItem;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -194,16 +195,18 @@ public class AnimeAdapter extends RecyclerView.Adapter<AnimeAdapter.AnimeViewHol
      * Actualiza la lista completa de datos y refresca la vista
      */
     public void updateData(List<AnimeItem> newList) {
+        List<AnimeItem> snapshot = newList == null ? new ArrayList<>() : new ArrayList<>(newList);
         animeList.clear();
-        animeList.addAll(newList);
+        animeList.addAll(snapshot);
         notifyDataSetChanged();
     }
 
     public void updateList(List<AnimeItem> newList) {
-    animeList.clear();
-    animeList.addAll(newList);
-    notifyDataSetChanged();
-}
+        List<AnimeItem> snapshot = newList == null ? new ArrayList<>() : new ArrayList<>(newList);
+        animeList.clear();
+        animeList.addAll(snapshot);
+        notifyDataSetChanged();
+    }
 
     /**
      * ViewHolder para cada card de anime

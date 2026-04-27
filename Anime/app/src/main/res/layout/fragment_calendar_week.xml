@@ -25,10 +25,13 @@
         android:layout_height="wrap_content"
         android:background="@color/surface_dark"
         app:tabIndicatorColor="@color/purple_primary"
+        app:tabIndicatorFullWidth="false"
+        app:tabPaddingStart="14dp"
+        app:tabPaddingEnd="14dp"
         app:tabSelectedTextColor="@color/purple_primary"
         app:tabTextColor="@color/text_secondary"
         app:tabMode="scrollable"
-        app:tabGravity="fill" />
+        app:tabGravity="start" />
 
     <!-- ProgressBar de carga -->
     <ProgressBar
