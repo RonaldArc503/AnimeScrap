@@ -4,12 +4,12 @@ import android.content.Context;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.TextView;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
-
-import android.widget.TextView;
 
 import com.example.anime.R;
 import com.example.anime.models.Episode;
@@ -22,28 +22,52 @@ public class SeasonAdapter extends RecyclerView.Adapter<SeasonAdapter.VH> {
 
     /**
      * Maximum episodes shown per season initially.
-     * Prevents ANR when RecyclerView inside NestedScrollView inflates ALL items at once.
+     * Prevents long blocking binds when a season has a large episode count.
      */
     private static final int MAX_INITIAL_EPISODES = 30;
+    private static final Object PAYLOAD_EPISODE_STATUS = "payload_episode_status";
 
     private final Context ctx;
     private final List<Season> seasons;
     private final EpisodeAdapter.OnEpisodeClick episodeClick;
     private final EpisodeAdapter.EpisodeWatchedChecker watchedChecker;
     private final RecyclerView.RecycledViewPool episodePool;
-    /** Track which seasons have been expanded to show all episodes */
-    private final boolean[] expanded;
+    private final List<Boolean> expandedStates;
+    @Nullable private final String animeTitle;
+    @Nullable private final String animePoster;
 
     public SeasonAdapter(Context ctx, List<Season> seasons, EpisodeAdapter.OnEpisodeClick listener) {
-        this(ctx, seasons, listener, null);
+        this(ctx, seasons, listener, null, null, null);
     }
 
-    public SeasonAdapter(Context ctx, List<Season> seasons, EpisodeAdapter.OnEpisodeClick listener,
+    public SeasonAdapter(Context ctx,
+                         List<Season> seasons,
+                         EpisodeAdapter.OnEpisodeClick listener,
                          EpisodeAdapter.EpisodeWatchedChecker watchedChecker) {
-        this.ctx = ctx; this.seasons = seasons; this.episodeClick = listener;
+        this(ctx, seasons, listener, watchedChecker, null, null);
+    }
+
+    public SeasonAdapter(Context ctx,
+                         List<Season> seasons,
+                         EpisodeAdapter.OnEpisodeClick listener,
+                         EpisodeAdapter.EpisodeWatchedChecker watchedChecker,
+                         @Nullable String animeTitle,
+                         @Nullable String animePoster) {
+        this.ctx = ctx;
+        this.seasons = seasons;
+        this.episodeClick = listener;
         this.watchedChecker = watchedChecker;
         this.episodePool = new RecyclerView.RecycledViewPool();
-        this.expanded = new boolean[seasons.size()];
+        this.expandedStates = new ArrayList<>();
+        this.animeTitle = animeTitle;
+        this.animePoster = animePoster;
+        ensureExpandedCapacity(seasons != null ? seasons.size() - 1 : -1);
+    }
+
+    public void refreshEpisodeStatuses() {
+        if (getItemCount() > 0) {
+            notifyItemRangeChanged(0, getItemCount(), PAYLOAD_EPISODE_STATUS);
+        }
     }
 
     @NonNull
@@ -51,65 +75,118 @@ public class SeasonAdapter extends RecyclerView.Adapter<SeasonAdapter.VH> {
     public VH onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
         View v = LayoutInflater.from(ctx).inflate(R.layout.item_season, parent, false);
         VH holder = new VH(v);
-        // Configurar inner RecyclerView una sola vez en create, no en bind
-        holder.rvEpisodes.setLayoutManager(new LinearLayoutManager(ctx, LinearLayoutManager.VERTICAL, false));
-        holder.rvEpisodes.setHasFixedSize(true);
+
+        LinearLayoutManager manager = new LinearLayoutManager(ctx, LinearLayoutManager.VERTICAL, false);
+        manager.setInitialPrefetchItemCount(8);
+        holder.rvEpisodes.setLayoutManager(manager);
+        holder.rvEpisodes.setHasFixedSize(false);
         holder.rvEpisodes.setRecycledViewPool(episodePool);
-        holder.rvEpisodes.setItemViewCacheSize(4);
+        holder.rvEpisodes.setItemViewCacheSize(6);
         holder.rvEpisodes.setNestedScrollingEnabled(false);
         return holder;
     }
 
     @Override
     public void onBindViewHolder(@NonNull VH holder, int position) {
-        Season s = seasons.get(position);
-        holder.tvSeasonTitle.setText(s.getName() == null ? "" : s.getName());
+        bindSeason(holder, position);
+    }
 
-        List<Episode> allEpisodes = s.getEpisodes();
-        int totalCount = allEpisodes != null ? allEpisodes.size() : 0;
+    @Override
+    public void onBindViewHolder(@NonNull VH holder, int position, @NonNull List<Object> payloads) {
+        if (!payloads.isEmpty() && payloads.contains(PAYLOAD_EPISODE_STATUS)) {
+            EpisodeAdapter adapter = (EpisodeAdapter) holder.rvEpisodes.getAdapter();
+            if (adapter != null) {
+                adapter.refreshPlaybackState();
+                return;
+            }
+        }
+        bindSeason(holder, position);
+    }
+
+    private void bindSeason(@NonNull VH holder, int position) {
+        ensureExpandedCapacity(position);
+
+        Season season = seasons.get(position);
+        holder.tvSeasonTitle.setText(season.getName() == null ? "" : season.getName());
+
+        List<Episode> allEpisodes = season.getEpisodes() != null
+                ? season.getEpisodes()
+                : new ArrayList<>();
+
+        int totalCount = allEpisodes.size();
         holder.tvSeasonEpisodeCount.setText(totalCount + " eps");
 
-        // Determine which episodes to show
-        boolean isExpanded = expanded[position];
+        boolean isExpanded = expandedStates.get(position);
         boolean needsCap = totalCount > MAX_INITIAL_EPISODES && !isExpanded;
+
         List<Episode> visibleEpisodes = needsCap
                 ? new ArrayList<>(allEpisodes.subList(0, MAX_INITIAL_EPISODES))
-                : (allEpisodes != null ? allEpisodes : new ArrayList<>());
+                : new ArrayList<>(allEpisodes);
 
-        // Reusar adapter si es posible, no recrear en cada bind
         EpisodeAdapter existingAdapter = (EpisodeAdapter) holder.rvEpisodes.getAdapter();
         if (existingAdapter != null) {
             existingAdapter.updateEpisodes(visibleEpisodes);
         } else {
-            holder.rvEpisodes.setAdapter(new EpisodeAdapter(ctx, visibleEpisodes, episodeClick, watchedChecker));
+            holder.rvEpisodes.setAdapter(new EpisodeAdapter(
+                    ctx,
+                    visibleEpisodes,
+                    episodeClick,
+                    watchedChecker,
+                    animeTitle,
+                    animePoster
+            ));
         }
 
-        // Show/hide "Ver todos" button
+        bindShowAllToggle(holder, position, totalCount, needsCap, isExpanded);
+    }
+
+    private void bindShowAllToggle(@NonNull VH holder,
+                                   int position,
+                                   int totalCount,
+                                   boolean needsCap,
+                                   boolean isExpanded) {
         if (needsCap) {
             int remaining = totalCount - MAX_INITIAL_EPISODES;
-            holder.tvShowAll.setText("▼ Ver todos los " + totalCount + " episodios (" + remaining + " más)");
+            holder.tvShowAll.setText("v Ver todos los " + totalCount + " episodios (" + remaining + " mas)");
             holder.tvShowAll.setVisibility(View.VISIBLE);
             holder.tvShowAll.setOnClickListener(v -> {
-                expanded[position] = true;
+                expandedStates.set(position, true);
                 notifyItemChanged(position);
             });
-        } else if (isExpanded && totalCount > MAX_INITIAL_EPISODES) {
-            holder.tvShowAll.setText("▲ Mostrar menos");
+            return;
+        }
+
+        if (isExpanded && totalCount > MAX_INITIAL_EPISODES) {
+            holder.tvShowAll.setText("^ Mostrar menos");
             holder.tvShowAll.setVisibility(View.VISIBLE);
             holder.tvShowAll.setOnClickListener(v -> {
-                expanded[position] = false;
+                expandedStates.set(position, false);
                 notifyItemChanged(position);
             });
-        } else {
-            holder.tvShowAll.setVisibility(View.GONE);
+            return;
+        }
+
+        holder.tvShowAll.setVisibility(View.GONE);
+        holder.tvShowAll.setOnClickListener(null);
+    }
+
+    private void ensureExpandedCapacity(int targetIndex) {
+        while (targetIndex >= 0 && expandedStates.size() <= targetIndex) {
+            expandedStates.add(false);
         }
     }
 
-    @Override public int getItemCount() { return seasons.size(); }
+    @Override
+    public int getItemCount() {
+        return seasons != null ? seasons.size() : 0;
+    }
 
     static class VH extends RecyclerView.ViewHolder {
-        TextView tvSeasonTitle, tvSeasonEpisodeCount, tvShowAll;
-        RecyclerView rvEpisodes;
+        final TextView tvSeasonTitle;
+        final TextView tvSeasonEpisodeCount;
+        final TextView tvShowAll;
+        final RecyclerView rvEpisodes;
+
         VH(@NonNull View itemView) {
             super(itemView);
             tvSeasonTitle = itemView.findViewById(R.id.tvSeasonTitle);
@@ -119,3 +196,4 @@ public class SeasonAdapter extends RecyclerView.Adapter<SeasonAdapter.VH> {
         }
     }
 }
+

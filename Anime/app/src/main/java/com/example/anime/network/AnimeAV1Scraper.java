@@ -280,6 +280,7 @@ public class AnimeAV1Scraper implements AnimeSource {
                 ep.setDetailUrl(href);
                 ep.setEpisodeNumber(epNumber);
                 ep.setTitle("Episodio " + epNumber);
+                ep.setThumbnail(resolveEpisodeThumbnail(epLink, detail.getPoster()));
                 try {
                     ep.setEpisodeNumberInt(Integer.parseInt(epNumber));
                 } catch (Exception e) {
@@ -309,6 +310,7 @@ public class AnimeAV1Scraper implements AnimeSource {
                         ep.setDetailUrl(href);
                         ep.setEpisodeNumber(epNum);
                         ep.setTitle("Episodio " + epNum);
+                        ep.setThumbnail(resolveEpisodeThumbnail(link, detail.getPoster()));
                         try {
                             ep.setEpisodeNumberInt(Integer.parseInt(epNum));
                         } catch (Exception e) {
@@ -321,6 +323,7 @@ public class AnimeAV1Scraper implements AnimeSource {
         }
 
         episodes.sort((a, b) -> Integer.compare(a.getEpisodeNumberInt(), b.getEpisodeNumberInt()));
+        applyEpisodeThumbnailFallback(episodes, detail.getPoster());
 
         Season season = new Season("Episodios");
         season.setEpisodes(episodes);
@@ -613,6 +616,54 @@ public class AnimeAV1Scraper implements AnimeSource {
             normalized = "https:" + normalized;
         }
         return normalized;
+    }
+
+    private static void applyEpisodeThumbnailFallback(List<Episode> episodes, String fallbackPoster) {
+        if (episodes == null || episodes.isEmpty()) return;
+        if (fallbackPoster == null || fallbackPoster.trim().isEmpty()) return;
+
+        String safeFallback = fallbackPoster.trim();
+        for (Episode episode : episodes) {
+            if (episode == null) continue;
+            if (episode.getThumbnail() == null || episode.getThumbnail().trim().isEmpty()) {
+                episode.setThumbnail(safeFallback);
+            }
+        }
+    }
+
+    private static String resolveEpisodeThumbnail(Element link, String fallbackPoster) {
+        if (link != null) {
+            String direct = extractImageFromElement(link);
+            if (direct != null && !direct.isEmpty()) return direct;
+
+            Element parent = link.parent();
+            int depth = 0;
+            while (parent != null && depth < 4) {
+                String parentImage = extractImageFromElement(parent);
+                if (parentImage != null && !parentImage.isEmpty()) return parentImage;
+                parent = parent.parent();
+                depth++;
+            }
+        }
+
+        if (fallbackPoster != null && !fallbackPoster.trim().isEmpty()) {
+            return fallbackPoster.trim();
+        }
+        return null;
+    }
+
+    private static String extractImageFromElement(Element element) {
+        if (element == null) return null;
+        Element img = element.selectFirst("img");
+        if (img == null) return null;
+
+        String image = img.absUrl("src");
+        if (image.isEmpty()) image = img.absUrl("data-src");
+        if (image.isEmpty()) image = img.absUrl("data-lazy-src");
+        if (image.isEmpty()) image = img.attr("src");
+        if (image.isEmpty()) image = img.attr("data-src");
+        if (image.isEmpty()) image = img.attr("data-lazy-src");
+        return image.isEmpty() ? null : image;
     }
 
     public static int getTotalPages(String genreSlug) throws IOException {

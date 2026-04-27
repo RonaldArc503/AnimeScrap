@@ -39,6 +39,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
@@ -396,12 +397,19 @@ public class AnimeDetailActivity extends AppCompatActivity {
             resolvedTitle = buildTitleFromDetailUrl(detailUrl);
         }
 
+        String resolvedPoster = detail.getPoster() != null ? detail.getPoster().trim() : "";
+        if (resolvedPoster.isEmpty() && parentAnimeItem != null && parentAnimeItem.getImagenUrl() != null) {
+            resolvedPoster = parentAnimeItem.getImagenUrl().trim();
+        }
+
         final String animeTitle  = resolvedTitle;
-        final String animePoster = detail.getPoster() != null ? detail.getPoster() : "";
+        final String animePoster = resolvedPoster;
         final String animeFuente = detectFuente();
         currentAnimeTitle = animeTitle;
         currentAnimePoster = animePoster;
         currentAnimeFuente = animeFuente;
+
+        prepareEpisodesForDisplay(detail, animePoster, animeFuente);
 
         // ── Título ────────────────────────────────────────────────
         tvAnimeTitle.setText(animeTitle);
@@ -455,7 +463,9 @@ public class AnimeDetailActivity extends AppCompatActivity {
         }
 
         int totalEps = 0;
-        for (Season s : seasons) totalEps += s.getEpisodes().size();
+        for (Season s : seasons) {
+            if (s != null && s.getEpisodes() != null) totalEps += s.getEpisodes().size();
+        }
 
         if (totalEps > 0) {
             tvEpisodeCount.setText(String.valueOf(totalEps));
@@ -501,7 +511,9 @@ public class AnimeDetailActivity extends AppCompatActivity {
                 ContinueWatchingManager.openEpisode(AnimeDetailActivity.this, epItem);
             },
             // Checker de episodio visto → WatchedManager
-            episodeUrl -> WatchedManager.isWatched(this, episodeUrl)
+            episodeUrl -> WatchedManager.isWatched(this, episodeUrl),
+            animeTitle,
+            animePoster
         );
         rvSeasons.setAdapter(seasonAdapter);
 
@@ -514,6 +526,73 @@ public class AnimeDetailActivity extends AppCompatActivity {
     // ═══════════════════════════════════════════════════════════════
     //  RELACIONADOS — precuela / secuela
     // ═══════════════════════════════════════════════════════════════
+
+    private void prepareEpisodesForDisplay(AnimeDetail detail, String animePoster, String animeFuente) {
+        if (detail == null || detail.getSeasons() == null) return;
+
+        String posterFallback = animePoster != null ? animePoster.trim() : "";
+        boolean isJkAnimeSource = isFromJkAnimeSource(animeFuente);
+        for (Season season : detail.getSeasons()) {
+            if (season == null || season.getEpisodes() == null) continue;
+
+            for (Episode episode : season.getEpisodes()) {
+                if (episode == null) continue;
+
+                if ((episode.getTitle() == null || episode.getTitle().trim().isEmpty())
+                        && episode.getEpisodeNumber() != null
+                        && !episode.getEpisodeNumber().trim().isEmpty()) {
+                    episode.setTitle("Episodio " + episode.getEpisodeNumber().trim());
+                }
+
+                String episodeThumbnail = episode.getThumbnail();
+                boolean missingThumbnail = episodeThumbnail == null || episodeThumbnail.trim().isEmpty();
+                boolean brokenJkPreview = !missingThumbnail
+                        && isJkAnimeSource
+                        && isLikelyBrokenJkPreview(episodeThumbnail);
+
+                if ((missingThumbnail || brokenJkPreview)
+                        && !posterFallback.isEmpty()) {
+                    episode.setThumbnail(posterFallback);
+                }
+            }
+        }
+    }
+
+    private boolean isFromJkAnimeSource(String animeFuente) {
+        if (animeFuente == null) return true;
+        String source = animeFuente.trim().toLowerCase(Locale.ROOT);
+        return source.isEmpty() || "jkanime".equals(source);
+    }
+
+    private boolean isLikelyBrokenJkPreview(String thumbnail) {
+        if (thumbnail == null) return false;
+        String value = thumbnail.trim();
+        if (value.isEmpty()) return false;
+
+        String lower = value.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("http://")
+                || lower.startsWith("https://")
+                || lower.startsWith("content://")
+                || lower.startsWith("android.resource://")
+                || lower.startsWith("file://")
+                || lower.startsWith("data:image/")) {
+            return false;
+        }
+
+        if (lower.startsWith("jkvideo_") || lower.startsWith("/jkvideo_")) {
+            return true;
+        }
+
+        int queryIndex = lower.indexOf('?');
+        if (queryIndex >= 0) {
+            lower = lower.substring(0, queryIndex);
+        }
+
+        return lower.endsWith(".jpg")
+                || lower.endsWith(".jpeg")
+                || lower.endsWith(".png")
+                || lower.endsWith(".webp");
+    }
 
     private void refreshPrimaryAction(List<Season> seasons, String animeTitle, String animePoster, String animeFuente) {
         if (btnPrimaryAction == null || layoutPrimaryAction == null || detailUrl == null || detailUrl.isEmpty()) {
@@ -651,9 +730,12 @@ public class AnimeDetailActivity extends AppCompatActivity {
                                 if (!mainDetail.getSeasons().contains(season))
                                     mainDetail.getSeasons().add(season);
                             }
+                            prepareEpisodesForDisplay(mainDetail, currentAnimePoster, currentAnimeFuente);
                             if (seasonAdapter != null) seasonAdapter.notifyDataSetChanged();
                             int totalEps = 0;
-                            for (Season s : mainDetail.getSeasons()) totalEps += s.getEpisodes().size();
+                            for (Season s : mainDetail.getSeasons()) {
+                                if (s != null && s.getEpisodes() != null) totalEps += s.getEpisodes().size();
+                            }
                             if (totalEps > 0) tvEpisodeCount.setText(String.valueOf(totalEps));
                             refreshPrimaryAction(mainDetail.getSeasons(), currentAnimeTitle, currentAnimePoster, currentAnimeFuente);
                         });
@@ -722,7 +804,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
         super.onResume();
         // Refrescar badges de "Visto" al volver de un episodio
         if (seasonAdapter != null) {
-            seasonAdapter.notifyDataSetChanged();
+            seasonAdapter.refreshEpisodeStatuses();
         }
         if (currentDetail != null && currentDetail.getSeasons() != null && !currentDetail.getSeasons().isEmpty()) {
             refreshPrimaryAction(

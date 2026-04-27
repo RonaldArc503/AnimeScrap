@@ -1285,12 +1285,11 @@ public class JKAnimeScraper implements AnimeSource {
         detail.setTitle(extractAnimeTitle(doc, normalizedDetailUrl));
 
         // ── Poster ────────────────────────────────────────────────
-        Element img = doc.selectFirst("div.anime_pic img, div.movpic img, .anime__details__pic img, img[src*='cdn.jkdesa.com/assets/images/animes/image']");
-        if (img != null) {
-            String poster = img.absUrl("src");
-            if (poster.isEmpty()) poster = img.attr("data-setbg");
-            if (poster.isEmpty()) poster = img.absUrl("data-src");
+        String poster = extractPosterUrl(doc);
+        if (!poster.isEmpty()) {
             detail.setPoster(poster);
+        } else {
+            Log.w(TAG, "No poster found for detail: " + normalizedDetailUrl);
         }
 
         // ── Sinopsis ──────────────────────────────────────────────
@@ -1331,6 +1330,8 @@ public class JKAnimeScraper implements AnimeSource {
         if (!episodes.isEmpty()) {
             sortEpisodesByNumber(episodes);
         }
+
+        applyEpisodeThumbnailFallback(episodes, detail.getPoster());
 
         if (!episodes.isEmpty()) {
             Season defaultSeason = new Season("Episodios");
@@ -1430,6 +1431,118 @@ public class JKAnimeScraper implements AnimeSource {
         title = title.replaceAll("(?i)\\s*\\|\\s*jkanime\\s*$", "");
 
         return title.trim();
+    }
+
+    private static String extractPosterUrl(Document doc) {
+        if (doc == null) return "";
+
+        String[] metaSelectors = {
+                "meta[property=og:image]",
+                "meta[name=og:image]",
+                "meta[name=twitter:image]",
+                "meta[name=twitter:image:src]"
+        };
+        for (String selector : metaSelectors) {
+            Element meta = doc.selectFirst(selector);
+            if (meta == null) continue;
+            String fromMeta = normalizeImageUrl(meta.absUrl("content"), meta.attr("content"));
+            if (!fromMeta.isEmpty()) return fromMeta;
+        }
+
+        String[] imageSelectors = {
+                "img[data-animepic]",
+                "div.anime_pic img",
+                "div.movpic img",
+                ".anime__details__pic img",
+                ".anime__item__pic img",
+                ".d-thumb img",
+                ".poster img",
+                "figure img",
+                "img[src*='assets/images/animes/image']"
+        };
+        for (String selector : imageSelectors) {
+            Element img = doc.selectFirst(selector);
+            if (img == null) continue;
+
+            String[] attrs = {"data-animepic", "data-src", "data-lazy-src", "src"};
+            for (String attr : attrs) {
+                String candidate = normalizeImageUrl(img.absUrl(attr), img.attr(attr));
+                if (!candidate.isEmpty()) return candidate;
+            }
+        }
+
+        String[] bgSelectors = {
+                ".anime__details__pic[data-setbg]",
+                ".anime_pic[data-setbg]",
+                ".movpic[data-setbg]",
+                "[data-setbg]",
+                ".anime__details__pic[style*=background-image]",
+                ".anime_pic[style*=background-image]",
+                ".movpic[style*=background-image]"
+        };
+        for (String selector : bgSelectors) {
+            Element box = doc.selectFirst(selector);
+            if (box == null) continue;
+
+            String fromDataSetBg = normalizeImageUrl(box.absUrl("data-setbg"), box.attr("data-setbg"));
+            if (!fromDataSetBg.isEmpty()) return fromDataSetBg;
+
+            String style = box.attr("style");
+            if (style != null && !style.isEmpty()) {
+                Matcher matcher = Pattern.compile("url\\((['\"]?)([^'\")]+)\\1\\)", Pattern.CASE_INSENSITIVE)
+                        .matcher(style);
+                if (matcher.find()) {
+                    String fromStyle = normalizeImageUrl(matcher.group(2), matcher.group(2));
+                    if (!fromStyle.isEmpty()) return fromStyle;
+                }
+            }
+        }
+
+        String html = doc.html();
+        Matcher matcher = Pattern.compile(
+                "https?://[^\\s\"']+\\.(?:jpg|jpeg|png|webp)(?:\\?[^\"'\\s]*)?",
+                Pattern.CASE_INSENSITIVE
+        ).matcher(html);
+        while (matcher.find()) {
+            String candidate = normalizeImageUrl(matcher.group(), matcher.group());
+            if (candidate.isEmpty()) continue;
+
+            String lower = candidate.toLowerCase();
+            if (lower.contains("assets/images/animes/image") || lower.contains("/uploads/")) {
+                return candidate;
+            }
+        }
+
+        return "";
+    }
+
+    private static String normalizeImageUrl(String preferred, String fallback) {
+        String candidate = preferred != null ? preferred.trim() : "";
+        if (candidate.isEmpty()) candidate = fallback != null ? fallback.trim() : "";
+        if (candidate.isEmpty()) return "";
+
+        if (candidate.startsWith("//")) candidate = "https:" + candidate;
+        if (candidate.startsWith("/")) candidate = BASE_URL.substring(0, BASE_URL.length() - 1) + candidate;
+        if (!candidate.startsWith("http://") && !candidate.startsWith("https://")
+                && !candidate.contains("://")
+                && !candidate.startsWith("data:")
+                && !candidate.startsWith("blob:")) {
+            candidate = BASE_URL + candidate.replaceFirst("^\\./", "");
+        }
+
+        String lower = candidate.toLowerCase();
+        if (lower.contains("placeholder")
+                || lower.contains("blank.gif")
+                || lower.contains("spinner")
+                || lower.contains("no-image")
+                || lower.endsWith("logo.svg")) {
+            return "";
+        }
+
+        if (!candidate.startsWith("http://") && !candidate.startsWith("https://")) {
+            return "";
+        }
+        return candidate;
     }
 
     private static boolean isNoiseHeading(String title) {
@@ -1620,6 +1733,7 @@ public class JKAnimeScraper implements AnimeSource {
                     ep.setEpisodeNumber(number);
                     ep.setTitle("Episodio " + number);
                     ep.setDetailUrl(detailUrl + number + "/");
+                    ep.setThumbnail(extractEpisodeThumbnail(epObj));
 
                     try {
                         ep.setEpisodeNumberInt(Integer.parseInt(number.split("\\.")[0]));
@@ -1681,6 +1795,7 @@ public class JKAnimeScraper implements AnimeSource {
             if (label.isEmpty()) label = "Episodio " + number;
             ep.setTitle(label);
             ep.setDetailUrl(detailUrl + number + "/");
+            ep.setThumbnail(extractEpisodeThumbnail(link));
 
             try {
                 ep.setEpisodeNumberInt(Integer.parseInt(number.split("\\.")[0]));
@@ -1711,6 +1826,106 @@ public class JKAnimeScraper implements AnimeSource {
         if (!episodes.isEmpty()) {
             Log.d(TAG, "Loaded " + episodes.size() + " episodes from HTML fallback");
         }
+    }
+
+    private static String extractEpisodeThumbnail(JsonObject epObj) {
+        if (epObj == null) return null;
+
+        String[] directKeys = {
+                "image", "img", "thumb", "thumbnail", "poster",
+                "cover", "preview", "background", "bg", "photo"
+        };
+        for (String key : directKeys) {
+            if (!epObj.has(key) || epObj.get(key).isJsonNull()) continue;
+            String value = epObj.get(key).getAsString();
+            String normalized = normalizeThumbnailCandidate(value);
+            if (normalized != null) return normalized;
+        }
+
+        String[] nestedKeys = {"data", "attributes", "episode"};
+        for (String key : nestedKeys) {
+            if (!epObj.has(key) || !epObj.get(key).isJsonObject()) continue;
+            String nested = extractEpisodeThumbnail(epObj.getAsJsonObject(key));
+            if (nested != null) return nested;
+        }
+
+        return null;
+    }
+
+    private static String extractEpisodeThumbnail(Element link) {
+        if (link == null) return null;
+
+        String direct = extractImageCandidate(link);
+        if (direct != null) return direct;
+
+        Element current = link;
+        for (int depth = 0; current != null && depth < 5; depth++) {
+            String candidate = extractImageCandidate(current);
+            if (candidate != null) return candidate;
+
+            for (Element sibling : current.children()) {
+                candidate = extractImageCandidate(sibling);
+                if (candidate != null) return candidate;
+            }
+            current = current.parent();
+        }
+
+        return null;
+    }
+
+    private static String extractImageCandidate(Element element) {
+        if (element == null) return null;
+
+        String[] attributeKeys = {
+                "data-setbg", "data-src", "data-lazy-src", "data-original",
+                "data-thumb", "data-thumbnail", "poster", "src"
+        };
+        for (String key : attributeKeys) {
+            String value = element.absUrl(key);
+            if (value.isEmpty()) value = element.attr(key);
+            String normalized = normalizeThumbnailCandidate(value);
+            if (normalized != null) return normalized;
+        }
+
+        Element img = element.selectFirst("img");
+        if (img != null && img != element) {
+            for (String key : attributeKeys) {
+                String value = img.absUrl(key);
+                if (value.isEmpty()) value = img.attr(key);
+                String normalized = normalizeThumbnailCandidate(value);
+                if (normalized != null) return normalized;
+            }
+        }
+
+        String style = element.attr("style");
+        if (style != null && !style.isEmpty()) {
+            Matcher matcher = Pattern.compile("url\\((['\"]?)([^'\")]+)\\1\\)", Pattern.CASE_INSENSITIVE)
+                    .matcher(style);
+            if (matcher.find()) {
+                String value = matcher.group(2);
+                if (value != null && value.startsWith("//")) value = "https:" + value;
+                String normalized = normalizeThumbnailCandidate(value);
+                if (normalized != null) return normalized;
+            }
+        }
+
+        return null;
+    }
+
+    private static String normalizeThumbnailCandidate(String candidate) {
+        if (candidate == null) return null;
+        String normalized = candidate.trim();
+        if (normalized.isEmpty()) return null;
+        if (normalized.startsWith("//")) normalized = "https:" + normalized;
+
+        String lower = normalized.toLowerCase();
+        if (lower.contains("placeholder")
+                || lower.contains("blank.gif")
+                || lower.contains("spinner")
+                || lower.endsWith("logo.svg")) {
+            return null;
+        }
+        return normalized;
     }
 
     private static void buildEpisodesFromStaticCount(Document doc, String detailUrl, List<Episode> episodes) {
@@ -1786,6 +2001,19 @@ public class JKAnimeScraper implements AnimeSource {
             }
             return Integer.compare(aNum, bNum);
         });
+    }
+
+    private static void applyEpisodeThumbnailFallback(List<Episode> episodes, String fallbackPoster) {
+        if (episodes == null || episodes.isEmpty()) return;
+        if (fallbackPoster == null || fallbackPoster.trim().isEmpty()) return;
+
+        String safeFallback = fallbackPoster.trim();
+        for (Episode episode : episodes) {
+            if (episode == null) continue;
+            if (episode.getThumbnail() == null || episode.getThumbnail().trim().isEmpty()) {
+                episode.setThumbnail(safeFallback);
+            }
+        }
     }
 
     public static void clearDetailCache() {
