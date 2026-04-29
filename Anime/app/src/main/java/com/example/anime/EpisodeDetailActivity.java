@@ -319,6 +319,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private LinearLayout layoutNextEpisodeOverlay;
     private TextView tvNextEpisodeLabel;
     private TextView tvNextEpisodeCountdown;
+    private ImageView ivSeekFeedbackLeft;
+    private ImageView ivSeekFeedbackRight;
 
     private static final Set<String> ALLOWED_DOMAINS = new HashSet<>(Arrays.asList(
             "jkanime.net", "jkplayers.com", "jkdesa.com", "jkdesu.com",
@@ -482,6 +484,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
         layoutNextEpisodeOverlay = findViewById(R.id.layoutNextEpisodeOverlay);
         tvNextEpisodeLabel = findViewById(R.id.tvNextEpisodeLabel);
         tvNextEpisodeCountdown = findViewById(R.id.tvNextEpisodeCountdown);
+        ivSeekFeedbackLeft = findViewById(R.id.ivSeekFeedbackLeft);
+        ivSeekFeedbackRight = findViewById(R.id.ivSeekFeedbackRight);
         if (layoutNextEpisodeOverlay != null) {
             layoutNextEpisodeOverlay.setOnClickListener(v -> {
                 hideNextEpisodeOverlay();
@@ -1509,8 +1513,16 @@ private void adjustControlSizesForOrientation() {
         gestureDetector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
             @Override public boolean onDoubleTap(MotionEvent e) {
                 float x = e.getX(); int width = playerContainer.getWidth();
-                if (x < width / 3f) { seekBy(-10000); showControlsTemporarily(); }
-                else if (x > 2 * width / 3f) { seekBy(10000); showControlsTemporarily(); }
+                if (x < width / 3f) {
+                    hidePlayerControlsImmediate();
+                    seekBy(-10000, false);
+                    showSeekFeedback(false);
+                }
+                else if (x > 2 * width / 3f) {
+                    hidePlayerControlsImmediate();
+                    seekBy(10000, false);
+                    showSeekFeedback(true);
+                }
                 else togglePlayPause();
                 return true;
             }
@@ -1543,14 +1555,41 @@ private void adjustControlSizesForOrientation() {
     }
 
     private void seekBy(long millis) {
+        seekBy(millis, true);
+    }
+
+    private void seekBy(long millis, boolean showControls) {
         if (exoPlayer != null) {
             long newPos = Math.max(0, Math.min(exoPlayer.getCurrentPosition() + millis, exoPlayer.getDuration()));
-            exoPlayer.seekTo(newPos); updateTimeDisplay(); showControlsTemporarily();
+            exoPlayer.seekTo(newPos);
+            updateTimeDisplay();
+            if (showControls) showControlsTemporarily();
         } else if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
             float s = millis / 1000.0f;
             webViewPlayer.evaluateJavascript("(function(){var v=document.querySelectorAll('video');if(v.length>0){v[0].currentTime=Math.max(0,Math.min(v[0].duration,v[0].currentTime+" + s + "));}})()", null);
-            showControlsTemporarily();
+            if (showControls) showControlsTemporarily();
         }
+    }
+
+    private void showSeekFeedback(boolean forward) {
+        ImageView target = forward ? ivSeekFeedbackRight : ivSeekFeedbackLeft;
+        if (target == null) return;
+        target.animate().cancel();
+        target.setVisibility(View.VISIBLE);
+        target.setAlpha(0f);
+        target.setScaleX(0.82f);
+        target.setScaleY(0.82f);
+        target.animate()
+                .alpha(1f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(110)
+                .withEndAction(() -> target.animate()
+                        .alpha(0f)
+                        .setDuration(180)
+                        .withEndAction(() -> target.setVisibility(View.GONE))
+                        .start())
+                .start();
     }
 
     private void toggleControls() {

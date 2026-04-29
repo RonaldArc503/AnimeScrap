@@ -148,20 +148,7 @@
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintHorizontal_bias="0.43">  <!-- ← AÑADE ESTO, valor entre 0 y 1, 0.3 = 30% desde la izquierda -->
-        <!-- Skip Opening -->
-        <ImageButton
-            android:id="@+id/btnSkipOpening"
-            android:layout_width="54dp"
-            android:layout_height="54dp"
-            android:background="@drawable/btn_player_circle_accent"
-            android:src="@drawable/ic_op"
-            android:tint="#EAE4FA"
-            android:scaleType="centerInside"
-            android:padding="12dp"
-            android:layout_marginEnd="28dp"
-            android:contentDescription="Saltar opening (90s)" />
-
+        app:layout_constraintHorizontal_bias="0.56">
         <!-- Retroceder 10s -->
         <ImageButton
             android:id="@+id/btnRewind"
@@ -199,6 +186,19 @@
             android:scaleType="centerInside"
             android:padding="11dp"
             android:contentDescription="Adelantar 10s" />
+
+        <!-- Skip Opening -->
+        <ImageButton
+            android:id="@+id/btnSkipOpening"
+            android:layout_width="54dp"
+            android:layout_height="54dp"
+            android:background="@drawable/btn_player_circle_accent"
+            android:src="@drawable/ic_op"
+            android:tint="#EAE4FA"
+            android:scaleType="centerInside"
+            android:padding="12dp"
+            android:layout_marginStart="28dp"
+            android:contentDescription="Saltar opening (90s)" />
 
     </LinearLayout>
 
