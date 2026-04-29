@@ -895,25 +895,12 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
 
                 if (url.isEmpty()) continue;
 
-                // -- Comprobar si este episodio ya fue marcado como visto --
-                if (WatchedManager.isWatched(requireContext(), url)) {
-                    String nextUrl = WatchedManager.buildNextEpisodeUrl(url);
-                    if (nextUrl != null && !nextUrl.isEmpty()) {
-                        int nextEpNum = WatchedManager.extractEpisodeNumber(nextUrl);
-                        String nextEpisodioLabel = nextEpNum > 0
-                                ? "Episodio " + nextEpNum : episodio;
-                        AnimeItem nextItem = new AnimeItem(titulo, nextEpisodioLabel, imagen, nextUrl, 0);
-                        if (!fuente.isEmpty()) nextItem.setFuente(fuente);
-                        nextItem.setNewEpisode(newEpisodeUrls.contains(WatchedManager.cleanUrl(nextUrl)));
-                        listContinue.add(0, nextItem);
-                    }
-                    // Serie terminada ? no mostrar
-                } else {
-                    AnimeItem item = new AnimeItem(titulo, episodio, imagen, url, 0);
-                    if (!fuente.isEmpty()) item.setFuente(fuente);
-                    item.setNewEpisode(newEpisodeUrls.contains(WatchedManager.cleanUrl(url)));
-                    listContinue.add(0, item);
-                }
+                // Mostrar siempre el episodio real guardado en historial.
+                // No reemplazar automáticamente por el siguiente episodio.
+                AnimeItem item = new AnimeItem(titulo, episodio, imagen, url, 0);
+                if (!fuente.isEmpty()) item.setFuente(fuente);
+                item.setNewEpisode(newEpisodeUrls.contains(WatchedManager.cleanUrl(url)));
+                listContinue.add(0, item);
             }
         }
 
