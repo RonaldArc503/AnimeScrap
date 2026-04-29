@@ -8,8 +8,6 @@ import com.example.anime.auth.FirebaseAuthService;
 
 import java.util.HashSet;
 import java.util.Set;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 /** Guarda qué episodios han sido reproducidos (por URL) usando SharedPreferences. */
 public class WatchedManager {
@@ -17,8 +15,6 @@ public class WatchedManager {
     private static final String TAG   = "WatchedManager";
     private static final String PREFS = "watched_episodes";
     private static final String KEY   = "watched_urls";
-
-    private static final ExecutorService syncExecutor = Executors.newSingleThreadExecutor();
 
     private WatchedManager() {}
 
@@ -190,13 +186,10 @@ public class WatchedManager {
     }
 
     private static void syncToCloud(Context ctx) {
-        final Context appCtx = ctx.getApplicationContext();
-        syncExecutor.execute(() -> {
-            try {
-                FirebaseAuthService.getInstance(appCtx).syncAppDataFromLocal();
-            } catch (Exception e) {
-                Log.w(TAG, "Cloud sync failed: " + e.getMessage());
-            }
-        });
+        try {
+            FirebaseAuthService.getInstance(ctx.getApplicationContext()).syncAppDataFromLocal();
+        } catch (Exception e) {
+            Log.w(TAG, "Cloud sync failed: " + e.getMessage());
+        }
     }
 }

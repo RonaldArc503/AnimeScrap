@@ -43,10 +43,11 @@ public class SearchActivity extends AppCompatActivity implements AnimeAdapter.On
     private TextView tvEmpty;
     private SearchListAdapter adapter;
     private final List<AnimeItem> items = new ArrayList<>();
-    private final ExecutorService executor = Executors.newFixedThreadPool(4);
+    private final ExecutorService executor = Executors.newFixedThreadPool(2);
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private Runnable debounceRunnable;
     private static final long DEBOUNCE_MS = 500;
+    private volatile int activeSearchToken = 0;
 
     private CacheRepository cacheRepository;
 
@@ -105,6 +106,8 @@ public class SearchActivity extends AppCompatActivity implements AnimeAdapter.On
     }
 
     private void doSearch(String q) {
+        final int token = ++activeSearchToken;
+
         if (q.isEmpty()) {
             items.clear();
             adapter.notifyDataSetChanged();
@@ -146,6 +149,7 @@ public class SearchActivity extends AppCompatActivity implements AnimeAdapter.On
             final List<AnimeItem> finalResults = resultsToShow;
 
             mainHandler.post(() -> {
+                if (token != activeSearchToken || isFinishing()) return;
                 progress.setVisibility(View.GONE);
                 if (finalResults.isEmpty()) {
                     tvEmpty.setVisibility(View.VISIBLE);
@@ -313,6 +317,8 @@ public class SearchActivity extends AppCompatActivity implements AnimeAdapter.On
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        activeSearchToken++;
+        mainHandler.removeCallbacksAndMessages(null);
         executor.shutdownNow();
     }
 }

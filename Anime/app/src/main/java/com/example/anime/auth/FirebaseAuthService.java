@@ -2,6 +2,8 @@ package com.example.anime.auth;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 
 import androidx.annotation.NonNull;
@@ -64,8 +66,22 @@ public class FirebaseAuthService {
     private static final String APP_DATA_VIDEO_PROGRESS = "videoProgressMsJson";
     private static final String APP_DATA_UPDATED_AT = "updatedAt";
 
+    private static final String PREFS_SYNC_STATE = "firebase_sync_state";
+    private static final String KEY_PENDING_APP_DATA_SYNC = "pending_app_data_sync";
+    private static final String KEY_LAST_SUCCESSFUL_SYNC_AT = "last_successful_sync_at";
+
     private static final int MAX_HISTORY = 30;
     public static final long USER_PROFILE_CACHE_TTL_MS = 15 * 60 * 1000L;
+    private static final long CLOUD_SYNC_DEBOUNCE_MS = 2500L;
+    private static final long CLOUD_SYNC_MIN_INTERVAL_MS = 12000L;
+    private static final long CLOUD_SYNC_RETRY_DELAY_MS = 15000L;
+
+    private final Handler syncHandler = new Handler(Looper.getMainLooper());
+    private final Object syncLock = new Object();
+    private volatile boolean syncInFlight = false;
+    private volatile boolean pendingSyncRequest = false;
+    private volatile long lastSyncAttemptAt = 0L;
+    private final Runnable syncRunnable = this::executePendingLocalSync;
     
     private FirebaseAuthService(Context context) {
         this.context = context.getApplicationContext();
@@ -326,15 +342,22 @@ public class FirebaseAuthService {
      * Used after local mutations (favorite/history/watched changes).
      */
     public void syncAppDataFromLocal() {
-        FirebaseUser currentUser = getCurrentUser();
-        if (currentUser == null) return;
+        scheduleLocalAppDataSync(false);
+    }
 
-        String favoritesJson = sanitizeFavoritesJson(FavoritesManager.getFavoritesJson(context));
-        String historyRaw = sanitizeHistoryRaw(getLocalHistoryRaw());
-        Set<String> watchedUrls = WatchedManager.getWatchedUrls(context);
-        String videoProgressJson = sanitizeVideoProgressJson(getLocalVideoProgressJson());
+    /**
+     * Triggers immediate app-data sync, bypassing debounce.
+     */
+    public void syncAppDataFromLocalImmediate() {
+        scheduleLocalAppDataSync(true);
+    }
 
-        pushAppData(currentUser.getUid(), favoritesJson, historyRaw, watchedUrls, videoProgressJson, null);
+    /**
+     * Retries cloud sync when a previous push failed.
+     */
+    public void retryPendingAppDataSync() {
+        if (!hasPendingAppDataSync()) return;
+        scheduleLocalAppDataSync(true);
     }
 
     /**
@@ -381,6 +404,65 @@ public class FirebaseAuthService {
                 });
     }
 
+    private void scheduleLocalAppDataSync(boolean immediate) {
+        FirebaseUser currentUser = getCurrentUser();
+        if (currentUser == null) return;
+
+        saveSyncState(true, getLastSuccessfulSyncAt());
+
+        synchronized (syncLock) {
+            pendingSyncRequest = true;
+            syncHandler.removeCallbacks(syncRunnable);
+
+            long delayMs = immediate ? 0L : CLOUD_SYNC_DEBOUNCE_MS;
+            if (!immediate && lastSyncAttemptAt > 0L) {
+                long elapsed = System.currentTimeMillis() - lastSyncAttemptAt;
+                if (elapsed < CLOUD_SYNC_MIN_INTERVAL_MS) {
+                    delayMs = Math.max(delayMs, CLOUD_SYNC_MIN_INTERVAL_MS - elapsed);
+                }
+            }
+            syncHandler.postDelayed(syncRunnable, delayMs);
+        }
+    }
+
+    private void executePendingLocalSync() {
+        FirebaseUser currentUser = getCurrentUser();
+        if (currentUser == null) return;
+
+        synchronized (syncLock) {
+            if (syncInFlight) {
+                syncHandler.postDelayed(syncRunnable, CLOUD_SYNC_DEBOUNCE_MS);
+                return;
+            }
+            syncInFlight = true;
+            pendingSyncRequest = false;
+            lastSyncAttemptAt = System.currentTimeMillis();
+        }
+
+        String favoritesJson = sanitizeFavoritesJson(FavoritesManager.getFavoritesJson(context));
+        String historyRaw = sanitizeHistoryRaw(getLocalHistoryRaw());
+        Set<String> watchedUrls = WatchedManager.getWatchedUrls(context);
+        String videoProgressJson = sanitizeVideoProgressJson(getLocalVideoProgressJson());
+
+        pushAppData(currentUser.getUid(), favoritesJson, historyRaw, watchedUrls, videoProgressJson,
+                (success, message) -> {
+                    boolean shouldRunAgain;
+                    synchronized (syncLock) {
+                        syncInFlight = false;
+                        shouldRunAgain = pendingSyncRequest;
+                    }
+
+                    if (shouldRunAgain) {
+                        scheduleLocalAppDataSync(false);
+                        return;
+                    }
+
+                    if (!success) {
+                        syncHandler.postDelayed(() -> scheduleLocalAppDataSync(true), CLOUD_SYNC_RETRY_DELAY_MS);
+                    }
+                });
+    }
+
     private void pushAppData(String uid,
                              String favoritesJson,
                              String historyRaw,
@@ -398,10 +480,12 @@ public class FirebaseAuthService {
                 .updateChildren(payload)
                 .addOnSuccessListener(unused -> {
                     Log.d(TAG, "App data synced to cloud: " + uid);
+                    saveSyncState(false, System.currentTimeMillis());
                     if (listener != null) listener.onComplete(true, "");
                 })
                 .addOnFailureListener(e -> {
                     Log.w(TAG, "App data sync failed: " + e.getMessage());
+                    saveSyncState(true, getLastSuccessfulSyncAt());
                     if (listener != null) listener.onComplete(false, e.getMessage());
                 });
     }
@@ -419,6 +503,26 @@ public class FirebaseAuthService {
 
         WatchedManager.replaceWatchedUrls(context, watchedUrls);
         applyVideoProgressJson(videoProgressJson);
+    }
+
+    public boolean hasPendingAppDataSync() {
+        return context.getSharedPreferences(PREFS_SYNC_STATE, Context.MODE_PRIVATE)
+                .getBoolean(KEY_PENDING_APP_DATA_SYNC, false);
+    }
+
+    public long getLastSuccessfulSyncAt() {
+        return context.getSharedPreferences(PREFS_SYNC_STATE, Context.MODE_PRIVATE)
+                .getLong(KEY_LAST_SUCCESSFUL_SYNC_AT, 0L);
+    }
+
+    private void saveSyncState(boolean pending, long lastSuccessfulAt) {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_SYNC_STATE, Context.MODE_PRIVATE);
+        SharedPreferences.Editor editor = prefs.edit();
+        editor.putBoolean(KEY_PENDING_APP_DATA_SYNC, pending);
+        if (lastSuccessfulAt > 0L) {
+            editor.putLong(KEY_LAST_SUCCESSFUL_SYNC_AT, lastSuccessfulAt);
+        }
+        editor.apply();
     }
 
     private String getLocalHistoryRaw() {

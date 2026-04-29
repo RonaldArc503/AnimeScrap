@@ -65,11 +65,11 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     private static final String KEY_RECENT_CACHE_TS = "home_cache_recent_ts";
     private static final int    MAX_HISTORY    = 30;
 
-    private static final long HOME_RECENT_CACHE_TTL_MS = 8 * 60 * 1000L;
-    private static final long HOME_CAROUSEL_CACHE_TTL_MS = 15 * 60 * 1000L;
-    private static final long HOME_GENRE_CACHE_TTL_MS = 15 * 60 * 1000L;
-    private static final long HOME_RECOMMENDATIONS_CACHE_TTL_MS = 12 * 60 * 1000L;
-    private static final long HOME_POPULAR_CACHE_TTL_MS = 10 * 60 * 1000L;
+    private static final long HOME_RECENT_CACHE_TTL_MS = 20 * 60 * 1000L;
+    private static final long HOME_CAROUSEL_CACHE_TTL_MS = 60 * 60 * 1000L;
+    private static final long HOME_GENRE_CACHE_TTL_MS = 6 * 60 * 60 * 1000L;
+    private static final long HOME_RECOMMENDATIONS_CACHE_TTL_MS = 45 * 60 * 1000L;
+    private static final long HOME_POPULAR_CACHE_TTL_MS = 2 * 60 * 60 * 1000L;
     private static final int HOME_MODULE_ITEMS = 16;
     private static final String CACHE_KEY_HOME_RECOMMENDATIONS = "home:recommendations";
     private static final String CACHE_KEY_HOME_POPULAR = "home:popular";
@@ -83,6 +83,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
 
     private static final Map<String, List<AnimeItem>> HOME_GENRE_MEM_CACHE = new HashMap<>();
     private static final Map<String, Long> HOME_GENRE_MEM_CACHE_AT = new HashMap<>();
+    private static final Set<String> HOME_GENRE_DISK_KEYS = new HashSet<>();
 
     private static final String[][] GENRES = {
             {"Acción", "accion"}, {"Romance", "romance"}, {"Aventura", "aventura"},
@@ -293,13 +294,13 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         loadCarouselBanners(forceRefresh);
         startCarouselAutoScroll();
         loadContinueWatching();
-        boolean freshRecentCache = !forceRefresh && loadCachedRecents();
-        loadRecentEpisodes(forceRefresh, freshRecentCache);
         if (genreContainer != null) {
             genreContainer.removeAllViews();
         }
+        loadMostPopular(forceRefresh); // Priorizar "Más popular" en el arranque
         loadSmartRecommendations(forceRefresh);
-        loadMostPopular(forceRefresh);
+        boolean freshRecentCache = !forceRefresh && loadCachedRecents();
+        loadRecentEpisodes(forceRefresh, freshRecentCache);
         loadAnimeAV1Generos(forceRefresh);   // AnimeAV1 — Romance, Acción, etc. (Horizontal)
     }
 
@@ -397,7 +398,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                 List<AnimeItem> normalized = normalizeHomeModuleItems(items);
                 mainHandler.post(() -> {
                     if (!isAdded()) return;
-                    putGenreCache(cacheKey, normalized);
+                    putGenreCache(cacheKey, normalized, ttlMs);
                     binding.sectionItems.clear();
                     binding.sectionItems.addAll(normalized);
                     binding.adapter.notifyDataSetChanged();
@@ -646,7 +647,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                 }
                 mainHandler.post(() -> {
                     if (!isAdded()) return;
-                    putGenreCache(cacheKey, items);
+                    putGenreCache(cacheKey, items, HOME_GENRE_CACHE_TTL_MS);
                     sectionList.addAll(items);
                     sectionAdapter.notifyDataSetChanged();
                     section.setVisibility(items.isEmpty() ? View.GONE : View.VISIBLE);
@@ -759,7 +760,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                 for (AnimeItem item : items) item.setFuente("animev1");
                 mainHandler.post(() -> {
                     if (!isAdded()) return;
-                    putGenreCache(cacheKey, items);
+                    putGenreCache(cacheKey, items, HOME_GENRE_CACHE_TTL_MS);
                     sectionList.addAll(items);
                     sectionAdapter.notifyDataSetChanged();
                     section.setVisibility(items.isEmpty() ? View.GONE : View.VISIBLE);
@@ -1185,6 +1186,12 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
 
         HOME_GENRE_MEM_CACHE.clear();
         HOME_GENRE_MEM_CACHE_AT.clear();
+        if (localJsonCache != null) {
+            for (String diskKey : HOME_GENRE_DISK_KEYS) {
+                localJsonCache.invalidate(diskKey);
+            }
+        }
+        HOME_GENRE_DISK_KEYS.clear();
 
         if (isAdded()) {
             requireContext().getSharedPreferences(PREFS_HISTORY, Context.MODE_PRIVATE)
@@ -1198,16 +1205,43 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     @Nullable
     private List<AnimeItem> getGenreCache(String key, long ttlMs, boolean forceRefresh) {
         if (forceRefresh) return null;
+
         Long savedAt = HOME_GENRE_MEM_CACHE_AT.get(key);
         List<AnimeItem> cached = HOME_GENRE_MEM_CACHE.get(key);
-        if (savedAt == null || cached == null) return null;
-        if (!isCacheFresh(savedAt, ttlMs)) return null;
-        return copyAnimeItems(cached);
+        if (savedAt != null && cached != null && isCacheFresh(savedAt, ttlMs)) {
+            return copyAnimeItems(cached);
+        }
+
+        if (localJsonCache == null) return null;
+        String diskKey = LocalJsonCacheManager.homeGenreKey(key);
+        HOME_GENRE_DISK_KEYS.add(diskKey);
+        LocalJsonCacheManager.CacheEntry entry = localJsonCache.getEntry(diskKey);
+        if (entry == null || !isCacheFresh(entry.savedAtMs, ttlMs)) {
+            return null;
+        }
+
+        List<AnimeItem> diskItems = localJsonCache.parseAnimeItemList(entry);
+        if (diskItems == null || diskItems.isEmpty()) {
+            return null;
+        }
+
+        HOME_GENRE_MEM_CACHE.put(key, copyAnimeItems(diskItems));
+        HOME_GENRE_MEM_CACHE_AT.put(key, entry.savedAtMs > 0L ? entry.savedAtMs : System.currentTimeMillis());
+        return copyAnimeItems(diskItems);
     }
 
-    private void putGenreCache(String key, List<AnimeItem> items) {
-        HOME_GENRE_MEM_CACHE.put(key, copyAnimeItems(items));
-        HOME_GENRE_MEM_CACHE_AT.put(key, System.currentTimeMillis());
+    private void putGenreCache(String key, List<AnimeItem> items, long ttlMs) {
+        List<AnimeItem> safeItems = copyAnimeItems(items);
+        long now = System.currentTimeMillis();
+
+        HOME_GENRE_MEM_CACHE.put(key, safeItems);
+        HOME_GENRE_MEM_CACHE_AT.put(key, now);
+
+        if (localJsonCache != null) {
+            String diskKey = LocalJsonCacheManager.homeGenreKey(key);
+            localJsonCache.putAnimeItemList(diskKey, safeItems, ttlMs);
+            HOME_GENRE_DISK_KEYS.add(diskKey);
+        }
     }
 
     private static boolean isCacheFresh(long savedAt, long ttlMs) {

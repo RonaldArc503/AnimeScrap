@@ -2,35 +2,34 @@ package com.example.anime.repository;
 
 import android.content.Context;
 import android.util.Log;
+
 import com.example.anime.database.AppDatabase;
 import com.example.anime.database.entities.CachedAnimeDetail;
 import com.example.anime.database.entities.CachedEpisodeList;
-import com.example.anime.database.entities.CachedSearchResult;
 import com.example.anime.database.entities.CachedSchedule;
-import com.example.anime.utils.GsonInstance;  // FIX FASE 2: Singleton Gson
-import com.google.gson.Gson;
-import java.util.List;
+import com.example.anime.database.entities.CachedSearchResult;
+
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
- * Central repository for cache operations
- * Handles all database interactions for caching
- * Non-blocking operations using AsyncTask-like patterns
+ * Central repository for cache operations.
  */
 public class CacheRepository {
-    
+
     private static final String TAG = "CacheRepository";
-    
+
     private final AppDatabase database;
-    
+    private final ExecutorService ioExecutor;
+
     private static volatile CacheRepository INSTANCE;
-    
+
     private CacheRepository(Context context) {
         this.database = AppDatabase.getInstance(context.getApplicationContext());
+        this.ioExecutor = Executors.newSingleThreadExecutor();
     }
-    
-    /**
-     * Get singleton instance of CacheRepository
-     */
+
     public static CacheRepository getInstance(Context context) {
         if (INSTANCE == null) {
             synchronized (CacheRepository.class) {
@@ -41,12 +40,9 @@ public class CacheRepository {
         }
         return INSTANCE;
     }
-    
+
     // ==================== ANIME DETAIL CACHE ====================
-    
-    /**
-     * Get cached anime detail if valid, null otherwise
-     */
+
     public CachedAnimeDetail getAnimeDetail(String detailUrl) {
         try {
             CachedAnimeDetail cached = database.cachedAnimeDetailDao().findByUrl(detailUrl);
@@ -63,10 +59,6 @@ public class CacheRepository {
         return null;
     }
 
-    /**
-     * Get cached anime detail without TTL validation.
-     * Useful for cache-first UI followed by background refresh.
-     */
     public CachedAnimeDetail peekAnimeDetail(String detailUrl) {
         try {
             return database.cachedAnimeDetailDao().findByUrl(detailUrl);
@@ -75,12 +67,9 @@ public class CacheRepository {
             return null;
         }
     }
-    
-    /**
-     * Cache anime detail (blocking operation)
-     */
+
     public void cacheAnimeDetail(String detailUrl, String title, String posterUrl,
-                                  String synopsis, String jsonData, String source) {
+                                 String synopsis, String jsonData, String source) {
         try {
             CachedAnimeDetail cached = new CachedAnimeDetail(detailUrl, title, posterUrl,
                     synopsis, jsonData, source);
@@ -90,22 +79,16 @@ public class CacheRepository {
             Log.e(TAG, "Error caching anime detail: " + e.getMessage());
         }
     }
-    
-    /**
-     * Cache anime detail (async)
-     */
+
     public void cacheAnimeDetailAsync(String detailUrl, String title, String posterUrl,
                                       String synopsis, String jsonData, String source,
                                       Runnable onComplete) {
-        new Thread(() -> {
+        ioExecutor.execute(() -> {
             cacheAnimeDetail(detailUrl, title, posterUrl, synopsis, jsonData, source);
             if (onComplete != null) onComplete.run();
-        }).start();
+        });
     }
-    
-    /**
-     * Delete specific anime detail
-     */
+
     public void deleteAnimeDetail(String detailUrl) {
         try {
             database.cachedAnimeDetailDao().deleteByUrl(detailUrl);
@@ -113,12 +96,9 @@ public class CacheRepository {
             Log.e(TAG, "Error deleting anime detail: " + e.getMessage());
         }
     }
-    
+
     // ==================== EPISODE LIST CACHE ====================
-    
-    /**
-     * Get cached episode list if valid, null otherwise
-     */
+
     public CachedEpisodeList getEpisodeList(String animeDetailUrl) {
         try {
             CachedEpisodeList cached = database.cachedEpisodeListDao().findByAnimeUrl(animeDetailUrl);
@@ -134,10 +114,7 @@ public class CacheRepository {
         }
         return null;
     }
-    
-    /**
-     * Cache episode list (blocking)
-     */
+
     public void cacheEpisodeList(String animeDetailUrl, String animeTitle,
                                  String jsonServersData, String source) {
         try {
@@ -149,22 +126,16 @@ public class CacheRepository {
             Log.e(TAG, "Error caching episode list: " + e.getMessage());
         }
     }
-    
-    /**
-     * Cache episode list (async)
-     */
+
     public void cacheEpisodeListAsync(String animeDetailUrl, String animeTitle,
                                       String jsonServersData, String source,
                                       Runnable onComplete) {
-        new Thread(() -> {
+        ioExecutor.execute(() -> {
             cacheEpisodeList(animeDetailUrl, animeTitle, jsonServersData, source);
             if (onComplete != null) onComplete.run();
-        }).start();
+        });
     }
-    
-    /**
-     * Delete specific episode list
-     */
+
     public void deleteEpisodeList(String animeDetailUrl) {
         try {
             database.cachedEpisodeListDao().deleteByAnimeUrl(animeDetailUrl);
@@ -172,69 +143,61 @@ public class CacheRepository {
             Log.e(TAG, "Error deleting episode list: " + e.getMessage());
         }
     }
-    
+
     // ==================== SEARCH CACHE ====================
-    
-    /**
-     * Get cached search results if valid, null otherwise
-     */
+
     public CachedSearchResult getSearchResults(String query, String source) {
         try {
+            String safeQuery = normalizeQuery(query);
+            String safeSource = normalizeSource(source);
             CachedSearchResult cached = database.cachedSearchResultDao()
-                    .findByQueryAndSource(query, source);
+                    .findByQueryAndSource(safeQuery, safeSource);
             if (cached != null && cached.isValid()) {
-                Log.d(TAG, "Cache HIT for search: " + query + " (source: " + source + ")");
+                Log.d(TAG, "Cache HIT for search: " + safeQuery + " (source: " + safeSource + ")");
                 return cached;
             } else if (cached != null) {
-                Log.d(TAG, "Cache EXPIRED for search: " + query);
-                deleteSearchResults(query, source);
+                Log.d(TAG, "Cache EXPIRED for search: " + safeQuery);
+                deleteSearchResults(safeQuery, safeSource);
             }
         } catch (Exception e) {
             Log.e(TAG, "Error retrieving search results from cache: " + e.getMessage());
         }
         return null;
     }
-    
-    /**
-     * Cache search results (blocking)
-     */
+
     public void cacheSearchResults(String query, String source, String jsonResults) {
         try {
-            CachedSearchResult cached = new CachedSearchResult(query, source, jsonResults);
+            String safeQuery = normalizeQuery(query);
+            String safeSource = normalizeSource(source);
+            CachedSearchResult cached = new CachedSearchResult(safeQuery, safeSource, jsonResults);
             database.cachedSearchResultDao().insert(cached);
-            Log.d(TAG, "Cached search results for: " + query);
+            Log.d(TAG, "Cached search results for: " + safeQuery + " (" + safeSource + ")");
         } catch (Exception e) {
             Log.e(TAG, "Error caching search results: " + e.getMessage());
         }
     }
-    
-    /**
-     * Cache search results (async)
-     */
+
     public void cacheSearchResultsAsync(String query, String source, String jsonResults,
-                                       Runnable onComplete) {
-        new Thread(() -> {
+                                        Runnable onComplete) {
+        ioExecutor.execute(() -> {
             cacheSearchResults(query, source, jsonResults);
             if (onComplete != null) onComplete.run();
-        }).start();
+        });
     }
-    
-    /**
-     * Delete specific search result
-     */
+
     public void deleteSearchResults(String query, String source) {
         try {
-            database.cachedSearchResultDao().deleteByQueryAndSource(query, source);
+            database.cachedSearchResultDao().deleteByQueryAndSource(
+                    normalizeQuery(query),
+                    normalizeSource(source)
+            );
         } catch (Exception e) {
             Log.e(TAG, "Error deleting search results: " + e.getMessage());
         }
     }
-    
+
     // ==================== SCHEDULE CACHE ====================
-    
-    /**
-     * Get cached schedule if valid, null otherwise
-     */
+
     public CachedSchedule getSchedule(String scheduleKey) {
         try {
             CachedSchedule cached = database.cachedScheduleDao().findByKey(scheduleKey);
@@ -251,9 +214,6 @@ public class CacheRepository {
         return null;
     }
 
-    /**
-     * Get cached schedule without TTL validation.
-     */
     public CachedSchedule peekSchedule(String scheduleKey) {
         try {
             return database.cachedScheduleDao().findByKey(scheduleKey);
@@ -262,10 +222,7 @@ public class CacheRepository {
             return null;
         }
     }
-    
-    /**
-     * Cache schedule (blocking)
-     */
+
     public void cacheSchedule(String scheduleKey, String jsonScheduleData, String source) {
         try {
             CachedSchedule cached = new CachedSchedule(scheduleKey, jsonScheduleData, source);
@@ -275,21 +232,15 @@ public class CacheRepository {
             Log.e(TAG, "Error caching schedule: " + e.getMessage());
         }
     }
-    
-    /**
-     * Cache schedule (async)
-     */
+
     public void cacheScheduleAsync(String scheduleKey, String jsonScheduleData, String source,
-                                  Runnable onComplete) {
-        new Thread(() -> {
+                                   Runnable onComplete) {
+        ioExecutor.execute(() -> {
             cacheSchedule(scheduleKey, jsonScheduleData, source);
             if (onComplete != null) onComplete.run();
-        }).start();
+        });
     }
-    
-    /**
-     * Delete specific schedule
-     */
+
     public void deleteSchedule(String scheduleKey) {
         try {
             database.cachedScheduleDao().deleteByKey(scheduleKey);
@@ -297,12 +248,9 @@ public class CacheRepository {
             Log.e(TAG, "Error deleting schedule: " + e.getMessage());
         }
     }
-    
+
     // ==================== GENERAL CACHE OPERATIONS ====================
-    
-    /**
-     * Clear all cache data
-     */
+
     public void clearAllCache() {
         try {
             database.clearAllCache();
@@ -311,10 +259,7 @@ public class CacheRepository {
             Log.e(TAG, "Error clearing all cache: " + e.getMessage());
         }
     }
-    
-    /**
-     * Clear only expired entries (should be called on app startup)
-     */
+
     public void clearExpiredCache() {
         try {
             database.clearExpiredCache();
@@ -323,34 +268,36 @@ public class CacheRepository {
             Log.e(TAG, "Error clearing expired cache: " + e.getMessage());
         }
     }
-    
-    /**
-     * Clear all cache asynchronously
-     */
+
     public void clearAllCacheAsync(Runnable onComplete) {
-        new Thread(() -> {
+        ioExecutor.execute(() -> {
             clearAllCache();
             if (onComplete != null) onComplete.run();
-        }).start();
+        });
     }
-    
-    /**
-     * Get cache statistics
-     */
+
     public String getCacheStats() {
         try {
             int animeDetails = database.cachedAnimeDetailDao().getCount();
             int episodeLists = database.cachedEpisodeListDao().getCount();
             int searches = database.cachedSearchResultDao().getCount();
             int schedules = database.cachedScheduleDao().getCount();
-            
+
             return String.format(
-                "Cache Stats: Anime Details=%d, Episode Lists=%d, Searches=%d, Schedules=%d",
-                animeDetails, episodeLists, searches, schedules
+                    "Cache Stats: Anime Details=%d, Episode Lists=%d, Searches=%d, Schedules=%d",
+                    animeDetails, episodeLists, searches, schedules
             );
         } catch (Exception e) {
             Log.e(TAG, "Error getting cache stats: " + e.getMessage());
             return "Cache Stats: Unavailable";
         }
+    }
+
+    private String normalizeQuery(String query) {
+        return query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private String normalizeSource(String source) {
+        return source == null ? "" : source.trim().toLowerCase(Locale.ROOT);
     }
 }
