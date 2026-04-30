@@ -147,6 +147,7 @@
                             android:paddingBottom="4dp"
                             android:clipToPadding="false"
                             android:orientation="horizontal"
+                            android:layoutAnimation="@anim/layout_animation_continue_watching"
                             app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager" />
 
                         <View

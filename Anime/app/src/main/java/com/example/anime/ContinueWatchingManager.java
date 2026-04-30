@@ -116,6 +116,7 @@ public final class ContinueWatchingManager {
 
     public static void openEpisode(Context context, AnimeItem item) {
         if (context == null || item == null || item.getDetailUrl() == null) return;
+        HomeFragment.clearNewEpisodeFlag(context, item.getDetailUrl());
         HomeFragment.saveToHistory(context, item);
         Intent intent = new Intent(context, EpisodeDetailActivity.class);
         intent.putExtra("anime_item", item);

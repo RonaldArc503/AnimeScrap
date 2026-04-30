@@ -7,6 +7,7 @@ import android.util.Log;
 import com.example.anime.auth.FirebaseAuthService;
 
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Set;
 
 /** Guarda qué episodios han sido reproducidos (por URL) usando SharedPreferences. */
@@ -94,37 +95,43 @@ public class WatchedManager {
                             java.util.regex.Pattern.CASE_INSENSITIVE)
                     .matcher(noSlash);
             if (av1.find()) {
-                int next = Integer.parseInt(av1.group(2)) + 1;
-                return av1.group(1) + next + "/";
+                return av1.group(1) + incrementEpisodeToken(av1.group(2)) + "/";
             }
 
-            // LatinoYT: -capitulo-N o -episodio-N
+            // LatinoYT y similares: -capitulo-N / -episodio-N / -ep-N
             java.util.regex.Matcher lat = java.util.regex.Pattern
-                    .compile("^(https?://[^/]+/anime/.+?-(?:capitulo|episodio)-)(\\d+)(/?)$",
+                    .compile("^(https?://[^/]+/.+?-(?:capitulo|episodio|ep)-)(\\d+)$",
                             java.util.regex.Pattern.CASE_INSENSITIVE)
-                    .matcher(clean);
+                    .matcher(noSlash);
             if (lat.find()) {
-                int next = Integer.parseInt(lat.group(2)) + 1;
-                return lat.group(1) + next + (lat.group(3).isEmpty() ? "/" : lat.group(3));
+                return lat.group(1) + incrementEpisodeToken(lat.group(2)) + "/";
             }
 
             // AnimeV1: https://animev1.com/ver/slug-NUMBER
             java.util.regex.Matcher v1 = java.util.regex.Pattern
-                    .compile("^(https?://animev1\\.com/ver/.+-)(\\d+)(/?)$",
+                    .compile("^(https?://animev1\\.com/ver/.+-)(\\d+)$",
                             java.util.regex.Pattern.CASE_INSENSITIVE)
-                    .matcher(clean);
+                    .matcher(noSlash);
             if (v1.find()) {
-                int next = Integer.parseInt(v1.group(2)) + 1;
-                return v1.group(1) + next + (v1.group(3).isEmpty() ? "/" : v1.group(3));
+                return v1.group(1) + incrementEpisodeToken(v1.group(2)) + "/";
             }
 
             // JKAnime genérico: termina en /NUMBER o /NUMBER/
             java.util.regex.Matcher gen = java.util.regex.Pattern
-                    .compile("^(.+/)(\\d+)(/?)$")
-                    .matcher(clean);
+                    .compile("^(.+/)(\\d+)$")
+                    .matcher(noSlash);
             if (gen.find()) {
-                int next = Integer.parseInt(gen.group(2)) + 1;
-                return gen.group(1) + next + "/";
+                return gen.group(1) + incrementEpisodeToken(gen.group(2)) + "/";
+            }
+
+            // Fallback: si la URL termina en cualquier bloque numérico, incrementarlo.
+            java.util.regex.Matcher fallback = java.util.regex.Pattern
+                    .compile("^(.*?)(\\d+)(/?)$")
+                    .matcher(clean);
+            if (fallback.find()) {
+                return fallback.group(1)
+                        + incrementEpisodeToken(fallback.group(2))
+                        + (fallback.group(3).isEmpty() ? "/" : fallback.group(3));
             }
         } catch (Exception e) {
             Log.w(TAG, "buildNextEpisodeUrl failed for: " + currentEpisodeUrl, e);
@@ -150,6 +157,16 @@ public class WatchedManager {
             if (m.find()) return Integer.parseInt(m.group(1));
         } catch (Exception ignored) {}
         return -1;
+    }
+
+    private static String incrementEpisodeToken(String numericToken) {
+        if (numericToken == null || numericToken.isEmpty()) return "1";
+        int width = numericToken.length();
+        long value = Long.parseLong(numericToken);
+        long next = value + 1L;
+        String nextRaw = String.valueOf(next);
+        if (nextRaw.length() >= width) return nextRaw;
+        return String.format(Locale.US, "%0" + width + "d", next);
     }
 
     // ─────────────────────────────────────────────────────────────

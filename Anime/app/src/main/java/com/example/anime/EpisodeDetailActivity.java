@@ -726,6 +726,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
         // 1. Limpiar URL y marcar como visto
         String currentUrl = WatchedManager.cleanUrl(animeItem.getDetailUrl());
         WatchedManager.markWatched(this, currentUrl);
+        // Remover de inmediato para que no siga apareciendo en "Continuar viendo".
+        // Si el siguiente episodio existe, se vuelve a guardar en el callback.
+        HomeFragment.removeFromHistory(this, animeItem);
 
         // 2. Calcular URL del siguiente episodio
         String nextUrl = WatchedManager.buildNextEpisodeUrl(currentUrl);
@@ -3051,17 +3054,31 @@ private void adjustControlSizesForOrientation() {
         if (exoPlayer != null) {
             try {
                 exoPlayerPosition = exoPlayer.getCurrentPosition();
+                long durationMs = exoPlayer.getDuration();
+                if (!episodeMarkedWatched && durationMs > 0
+                        && durationMs != androidx.media3.common.C.TIME_UNSET
+                        && (durationMs - exoPlayerPosition) <= 100_000L) {
+                    markCurrentEpisodeWatched();
+                }
                 saveProgressMs(exoPlayerPosition);
             } catch (Exception ignored) {}
             syncCloudPlaybackProgress(true);
         }
         if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
             final String episodeUrl = animeItem != null ? animeItem.getDetailUrl() : null;
-            webViewPlayer.evaluateJavascript("(function(){try{var v=document.querySelector('video');if(v&&isFinite(v.currentTime)){return Math.floor(v.currentTime*1000);}return 0;}catch(e){return 0;}})();",
+            webViewPlayer.evaluateJavascript("(function(){try{var v=document.querySelector('video');if(!v)return '0,0,0';var c=isFinite(v.currentTime)?Math.floor(v.currentTime*1000):0;var d=isFinite(v.duration)?Math.floor(v.duration*1000):0;var e=v.ended?1:0;return c+','+d+','+e;}catch(e){return '0,0,0';}})();",
                     value -> {
                         try {
                             if (value != null && !"null".equals(value)) {
-                                long ms = Long.parseLong(value.replace("\"", ""));
+                                String clean = value.replace("\"", "");
+                                String[] parts = clean.split(",");
+                                long ms = parts.length > 0 ? Long.parseLong(parts[0]) : 0L;
+                                long durationMs = parts.length > 1 ? Long.parseLong(parts[1]) : 0L;
+                                boolean ended = parts.length > 2 && "1".equals(parts[2]);
+                                if (!episodeMarkedWatched && (ended
+                                        || (durationMs > 0 && (durationMs - ms) <= 100_000L))) {
+                                    markCurrentEpisodeWatched();
+                                }
                                 if (ms > 0) saveProgressMsForUrl(ms, episodeUrl);
                             }
                         } catch (Exception ignored) {}
@@ -3185,7 +3202,6 @@ private void adjustControlSizesForOrientation() {
             return;
         }
         persistProgressAndFinish();
-        super.onBackPressed();
     }
 @Override public void onConfigurationChanged(Configuration newConfig) {
     super.onConfigurationChanged(newConfig);
@@ -3235,8 +3251,8 @@ private void adjustControlSizesForOrientation() {
         if (audioOptimizer != null) {
             audioOptimizer.releaseAudioFocus();
         }
-        cloudSyncExecutor.shutdownNow();
-        executor.shutdownNow();  // FIX: Cambiar de shutdown() a shutdownNow() para terminar rÃƒÂ¡pidamente
+        cloudSyncExecutor.shutdown();
+        executor.shutdown();
         super.onDestroy();
     }
 
@@ -3355,6 +3371,7 @@ private void adjustControlSizesForOrientation() {
         webViewEndHandler.postDelayed(checker[0], 10000);
     }
 }
+
 
 
 

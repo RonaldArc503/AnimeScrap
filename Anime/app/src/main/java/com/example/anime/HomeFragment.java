@@ -61,6 +61,8 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
 
     private static final String PREFS_HISTORY  = "watch_history";
     private static final String KEY_HISTORY    = "history_urls";
+    private static final String PREFS_NEW_EPISODES = "continue_watching_new_episodes";
+    private static final String KEY_NEW_EPISODE_URLS = "new_episode_urls";
     private static final String KEY_RECENT_CACHE = "home_cache_recent";
     private static final String KEY_RECENT_CACHE_TS = "home_cache_recent_ts";
     private static final int    MAX_HISTORY    = 30;
@@ -154,6 +156,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     private List<AnimeItem> listRecent            = new ArrayList<>();
     private List<AnimeItem> allRecentItems        = new ArrayList<>();
     private final Set<String> newEpisodeUrls      = new HashSet<>();
+    private boolean continueWatchingEntranceAnimated = false;
 
     private final ExecutorService executor    = Executors.newFixedThreadPool(6);
     // Executor para verificaciones en background (pendientes, etc.)
@@ -950,6 +953,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         SharedPreferences prefs = requireContext().getSharedPreferences(PREFS_HISTORY, Context.MODE_PRIVATE);
         String raw = prefs.getString(KEY_HISTORY, "");
         listContinue.clear();
+        hydrateNewEpisodeUrlsFromStorage();
 
         if (!raw.isEmpty()) {
             String[] entries = raw.split("\\|\\|");
@@ -981,7 +985,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                 // No reemplazar automáticamente por el siguiente episodio.
                 AnimeItem item = new AnimeItem(titulo, episodio, imagen, url, 0);
                 if (!fuente.isEmpty()) item.setFuente(fuente);
-                item.setNewEpisode(newEpisodeUrls.contains(WatchedManager.cleanUrl(url)));
+                item.setNewEpisode(newEpisodeUrls.contains(normalizeEpisodeUrlForFlag(url)));
                 listContinue.add(0, item);
             }
         }
@@ -989,13 +993,111 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         if (!listContinue.isEmpty()) {
             sectionContinueWatching.setVisibility(View.VISIBLE);
             adapterContinue.notifyDataSetChanged();
+            animateContinueWatchingEntranceIfNeeded();
         } else {
             sectionContinueWatching.setVisibility(View.GONE);
+            continueWatchingEntranceAnimated = false;
+        }
+    }
+
+    private void hydrateNewEpisodeUrlsFromStorage() {
+        if (!isAdded()) return;
+        newEpisodeUrls.clear();
+        newEpisodeUrls.addAll(readNewEpisodeUrls(requireContext()));
+    }
+
+    private void animateContinueWatchingEntranceIfNeeded() {
+        if (continueWatchingEntranceAnimated || rvContinueWatching == null || sectionContinueWatching == null) return;
+        continueWatchingEntranceAnimated = true;
+
+        sectionContinueWatching.setAlpha(0f);
+        sectionContinueWatching.setTranslationY(dpToPx(10));
+        sectionContinueWatching.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(260L)
+                .start();
+
+        rvContinueWatching.post(rvContinueWatching::scheduleLayoutAnimation);
+    }
+
+    private static String normalizeEpisodeUrlForFlag(String detailUrl) {
+        return WatchedManager.cleanUrl(detailUrl);
+    }
+
+    private static Set<String> readNewEpisodeUrls(Context context) {
+        Set<String> result = new HashSet<>();
+        if (context == null) return result;
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NEW_EPISODES, Context.MODE_PRIVATE);
+        String raw = prefs.getString(KEY_NEW_EPISODE_URLS, "");
+        if (raw == null || raw.isEmpty()) return result;
+        for (String url : raw.split("\\|\\|")) {
+            String clean = normalizeEpisodeUrlForFlag(url);
+            if (!clean.isEmpty()) result.add(clean);
+        }
+        return result;
+    }
+
+    private static void writeNewEpisodeUrls(Context context, Set<String> urls) {
+        if (context == null) return;
+        String joined = urls == null || urls.isEmpty() ? "" : String.join("||", urls);
+        context.getSharedPreferences(PREFS_NEW_EPISODES, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_NEW_EPISODE_URLS, joined)
+                .apply();
+    }
+
+    public static void markNewEpisodeFlag(Context context, String detailUrl) {
+        if (context == null) return;
+        String clean = normalizeEpisodeUrlForFlag(detailUrl);
+        if (clean.isEmpty()) return;
+        Set<String> urls = readNewEpisodeUrls(context);
+        if (urls.add(clean)) {
+            writeNewEpisodeUrls(context, urls);
+        }
+    }
+
+    public static void clearNewEpisodeFlag(Context context, String detailUrl) {
+        if (context == null) return;
+        String clean = normalizeEpisodeUrlForFlag(detailUrl);
+        if (clean.isEmpty()) return;
+        Set<String> urls = readNewEpisodeUrls(context);
+        if (urls.remove(clean)) {
+            writeNewEpisodeUrls(context, urls);
+        }
+    }
+
+    private static void clearAllNewEpisodeFlags(Context context) {
+        if (context == null) return;
+        context.getSharedPreferences(PREFS_NEW_EPISODES, Context.MODE_PRIVATE)
+                .edit()
+                .remove(KEY_NEW_EPISODE_URLS)
+                .apply();
+    }
+
+    private static void removeNewEpisodeFlagsForAnime(Context context, String animeBaseUrl) {
+        if (context == null || animeBaseUrl == null || animeBaseUrl.isEmpty()) return;
+        Set<String> urls = readNewEpisodeUrls(context);
+        if (urls.isEmpty()) return;
+
+        Set<String> filtered = new HashSet<>();
+        for (String url : urls) {
+            String clean = normalizeEpisodeUrlForFlag(url);
+            if (clean.isEmpty()) continue;
+            if (!animeBaseUrl.equals(getAnimeBaseUrl(clean))) {
+                filtered.add(clean);
+            }
+        }
+
+        if (filtered.size() != urls.size()) {
+            writeNewEpisodeUrls(context, filtered);
         }
     }
 
     private void clearHistory() {
         requireContext().getSharedPreferences(PREFS_HISTORY, Context.MODE_PRIVATE).edit().remove(KEY_HISTORY).apply();
+        clearAllNewEpisodeFlags(requireContext());
+        newEpisodeUrls.clear();
         syncCloudAppData(requireContext());
         listContinue.clear();
         adapterContinue.notifyDataSetChanged();
@@ -1007,6 +1109,8 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         if (item == null || item.getDetailUrl() == null) return;
         String cleanUrl = WatchedManager.cleanUrl(item.getDetailUrl());
         String itemBase = getAnimeBaseUrl(cleanUrl);
+        removeNewEpisodeFlagsForAnime(context, itemBase);
+        clearNewEpisodeFlag(context, cleanUrl);
 
         SharedPreferences prefs = context.getSharedPreferences(PREFS_HISTORY, Context.MODE_PRIVATE);
         String raw = prefs.getString(KEY_HISTORY, "");
@@ -1405,6 +1509,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                     String cleanUrl = WatchedManager.cleanUrl(newItem.getDetailUrl());
                     if (!cleanUrl.isEmpty()) {
                         newEpisodeUrls.add(cleanUrl);
+                        markNewEpisodeFlag(requireContext(), cleanUrl);
                     }
                     saveToHistory(requireContext(), newItem);
                     refreshContinueWatchingSection();
