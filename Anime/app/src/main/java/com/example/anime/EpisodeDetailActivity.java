@@ -152,16 +152,18 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private static final long EXO_STALL_MIN_ELAPSED_MS = 3200L;
     private static final long EXO_STALL_MIN_POSITION_ADVANCE_MS = 120L;
     private static final long EXO_STALL_RESET_WINDOW_MS = 60000L;
+    private static final long EXO_LONG_BUFFERING_MS = 8000L;
+    private static final long EXO_LONG_BUFFERING_MIN_INTERVAL_MS = 20000L;
     private static final long WEB_JS_EVAL_STALE_MS = 2500L;
     private static final long WEB_PROGRESS_ACTIVE_INTERVAL_MS = 1000L;
     private static final long WEB_PROGRESS_IDLE_INTERVAL_MS = 3500L;
-    private static final long WEB_END_DETECTOR_INTERVAL_MS = 1000L;
+    private static final long WEB_END_DETECTOR_INTERVAL_MS = 3000L;
     private static final long WEB_PROBE_INTERVAL_MS = 1800L;
     private static final long WEB_BOOTSTRAP_VERIFY_INTERVAL_MS = 1500L;
     private static final long FULLSCREEN_REAPPLY_DEBOUNCE_MS = 1800L;
     private static final long WEB_PROGRESS_ACTIVE_INTERVAL_ULTRA_MS = 1000L;
     private static final long WEB_PROGRESS_IDLE_INTERVAL_ULTRA_MS = 5000L;
-    private static final long WEB_END_DETECTOR_INTERVAL_ULTRA_MS = 1000L;
+    private static final long WEB_END_DETECTOR_INTERVAL_ULTRA_MS = 4000L;
     private static final long WEB_PROBE_INTERVAL_ULTRA_MS = 2400L;
     private static final long WEB_BOOTSTRAP_VERIFY_INTERVAL_ULTRA_MS = 2000L;
     private static final long FULLSCREEN_REAPPLY_DEBOUNCE_ULTRA_MS = 2500L;
@@ -175,7 +177,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private static final long WEB_JS_MIN_INTERVAL_ULTRA_MS = 1200L;
     private static final long WEB_PROGRESS_SAVE_MIN_INTERVAL_MS = 5000L;
     private static final long MIN_PROGRESS_DELTA_MS = 2000L;
-    private static final int NEXT_EPISODE_TRIGGER_SECONDS = 105;
 
     private static final String USER_AGENT =
             "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
@@ -242,7 +243,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private ServerAdapter serverAdapter;
     private List<Server> serverList;
-    private final List<Server> allServers = new ArrayList<>();
     // Keep the original unfiltered episode data so dialogs and heuristics can inspect all servers
     private JKAnimeScraper.EpisodeData currentEpisodeData;
     private AnimeItem animeItem;
@@ -278,6 +278,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private long exoLastObservedRealtimeMs = 0L;
     private int exoStallRecoveryAttempts = 0;
     private long exoLastRecoveryAtMs = 0L;
+    @Nullable
+    private Runnable exoLongBufferingRunnable;
+    private long lastExoLongBufferingAtMs = 0L;
 
     private GestureDetector gestureDetector;
     private boolean isFullscreenMode = false;
@@ -690,10 +693,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private boolean isNextEpisodeKnownAvailable() {
         return Boolean.TRUE.equals(nextEpisodeAvailable);
     }
-    // Show countdown while availability is unknown; hide only when explicitly unavailable.
-    private boolean canShowNextEpisodeCountdown() {
-        return !Boolean.FALSE.equals(nextEpisodeAvailable);
-    }
     private boolean isLandscapeNow() {
         return getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
     }
@@ -944,8 +943,11 @@ public class EpisodeDetailActivity extends AppCompatActivity
                         } else if (exoStabilityLevel == 1 && exoRecentBufferingCount >= (EXO_REBUFFER_THRESHOLD + 2)) {
                             applyExoStabilityFallback();
                         }
+
+                        scheduleExoLongBufferingCheck();
                     }
                 } else if (state == androidx.media3.common.Player.STATE_READY) {
+                    cancelExoLongBufferingCheck();
                     if (exoBufferingStartedAtMs > 0L) {
                         long bufferingMs = System.currentTimeMillis() - exoBufferingStartedAtMs;
                         Log.w(TAG, "ExoPlayer READY after buffering " + bufferingMs + "ms");
@@ -969,12 +971,15 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 }
                 if (state == androidx.media3.common.Player.STATE_ENDED && !autoNextTriggered) {
                     stopExoStallMonitor();
+                    cancelExoLongBufferingCheck();
                     autoNextTriggered = true; hideNextEpisodeOverlay(); checkAndNavigateNext(true);
                 }
             }
             @Override public void onPlayerError(androidx.media3.common.PlaybackException error) {
                 stopExoStallMonitor();
+                cancelExoLongBufferingCheck();
                 Log.e(TAG, "ExoPlayer error: " + error.getMessage());
+                isPlaying = false;
                 runOnUiThread(() -> { if (!isLatinoYTSource()) onServerLoadFailed(); else fallbackToWebView(); });
             }
             @Override public void onIsPlayingChanged(boolean isPlayingNow) {
@@ -994,6 +999,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         exoStallRunnable = null;
         exoLastObservedPositionMs = -1L;
         exoLastObservedRealtimeMs = 0L;
+        cancelExoLongBufferingCheck();
     }
 
     private void startExoStallMonitor() {
@@ -1071,6 +1077,35 @@ public class EpisodeDetailActivity extends AppCompatActivity
         }
     }
 
+    private void scheduleExoLongBufferingCheck() {
+        cancelExoLongBufferingCheck();
+        exoLongBufferingRunnable = () -> {
+            if (exoPlayer == null) return;
+            if (exoPlayer.getPlaybackState() != androidx.media3.common.Player.STATE_BUFFERING) return;
+
+            long now = System.currentTimeMillis();
+            if ((now - lastExoLongBufferingAtMs) < EXO_LONG_BUFFERING_MIN_INTERVAL_MS) return;
+            lastExoLongBufferingAtMs = now;
+
+            if (exoStabilityLevel < 2) {
+                applyExoStabilityFallback();
+                mainHandler.postDelayed(exoLongBufferingRunnable, EXO_LONG_BUFFERING_MS);
+                return;
+            }
+
+            Log.w(TAG, "ExoPlayer prolonged buffering: switching server");
+            onServerLoadFailed();
+        };
+        mainHandler.postDelayed(exoLongBufferingRunnable, EXO_LONG_BUFFERING_MS);
+    }
+
+    private void cancelExoLongBufferingCheck() {
+        if (exoLongBufferingRunnable != null) {
+            mainHandler.removeCallbacks(exoLongBufferingRunnable);
+            exoLongBufferingRunnable = null;
+        }
+    }
+
     private void applyExoStabilityFallback() {
         if (exoTrackSelector == null) return;
         try {
@@ -1132,6 +1167,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void startExoPlayerEndChecker() {
+        final long[] lastTickMs = {System.currentTimeMillis()};
         final Runnable[] checker = {null};
         checker[0] = () -> {
             if (exoPlayer == null || autoNextTriggered) return;
@@ -1150,14 +1186,14 @@ public class EpisodeDetailActivity extends AppCompatActivity
                     markCurrentEpisodeWatched();
                 }
 
-                if (remaining <= NEXT_EPISODE_TRIGGER_SECONDS && remaining > 0 && canShowNextEpisodeCountdown() && !nextEpisodeOverlayShown)
+                if (remaining <= 100 && remaining > 0 && isNextEpisodeKnownAvailable() && !nextEpisodeOverlayShown)
                     showNextEpisodeOverlay((int) remaining);
-                else if (remaining <= NEXT_EPISODE_TRIGGER_SECONDS && remaining > 0 && canShowNextEpisodeCountdown() && nextEpisodeOverlayShown)
+                else if (remaining <= 100 && remaining > 0 && isNextEpisodeKnownAvailable() && nextEpisodeOverlayShown)
                     updateNextEpisodeCountdown((int) remaining);
-                else if ((remaining > NEXT_EPISODE_TRIGGER_SECONDS || !canShowNextEpisodeCountdown()) && nextEpisodeOverlayShown)
+                else if ((remaining > 100 || !isNextEpisodeKnownAvailable()) && nextEpisodeOverlayShown)
                     hideNextEpisodeOverlay();
 
-                if (remaining <= 0 && !autoNextTriggered && isNextEpisodeKnownAvailable()) {
+                if (remaining <= 2 && !autoNextTriggered && isNextEpisodeKnownAvailable()) {
                     autoNextTriggered = true;
                     hideNextEpisodeOverlay();
                     checkAndNavigateNext(true);
@@ -1165,8 +1201,12 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 }
             }
 
-            // Tick cada segundo para countdown fluido
-            nextEpisodeCountdownHandler.postDelayed(checker[0], 1000);
+            // Re-postear compensando el tiempo transcurrido para mantener ~1s exacto
+            long now = System.currentTimeMillis();
+            long elapsed = now - lastTickMs[0];
+            lastTickMs[0] = now;
+            long delay = Math.max(0, 1000 - (elapsed - 1000));
+            nextEpisodeCountdownHandler.postDelayed(checker[0], delay);
         };
         nextEpisodeCountdownHandler.postDelayed(checker[0], 500);
     }
@@ -1290,83 +1330,41 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void reloadServersByLanguage() {
-        if (!isAnimeAV1Source()) return;
-        updateServersForPreference(false);
-    }
-
-    private void updateServersForPreference(boolean autoPlay) {
-        if (serverList == null) return;
-
-        List<Server> base = !allServers.isEmpty() ? allServers
-                : (currentEpisodeData != null && currentEpisodeData.servers != null)
-                    ? currentEpisodeData.servers : serverList;
+        if (!isAnimeAV1Source() || serverList == null || serverList.isEmpty()) return;
 
         List<Server> filteredServers = new ArrayList<>();
-        if (!isAnimeAV1Source()) {
-            filteredServers.addAll(base);
-        } else {
-            List<Server> dubServers = new ArrayList<>();
-            List<Server> subServers = new ArrayList<>();
+        List<Server> dubServers = new ArrayList<>();
+        List<Server> subServers = new ArrayList<>();
 
-            for (Server server : base) {
-                String serverName = server.getNombre() != null ? server.getNombre().toLowerCase() : "";
-                if ("dub".equals(currentAudioPreference)) {
-                    if (serverName.contains("dub") || serverName.contains("latino") || serverName.contains("espanol") || serverName.contains("doblado")) {
-                        dubServers.add(server);
-                    }
-                } else {
-                    if (!serverName.contains("dub") && !serverName.contains("latino") && !serverName.contains("espanol") && !serverName.contains("doblado")) {
-                        subServers.add(server);
-                    }
+        for (Server server : serverList) {
+            String serverName = server.getNombre() != null ? server.getNombre().toLowerCase() : "";
+            if ("dub".equals(currentAudioPreference)) {
+                if (serverName.contains("dub") || serverName.contains("latino") || serverName.contains("espanol") || serverName.contains("doblado")) {
+                    dubServers.add(server);
+                }
+            } else {
+                if (!serverName.contains("dub") && !serverName.contains("latino") && !serverName.contains("espanol") && !serverName.contains("doblado")) {
+                    subServers.add(server);
                 }
             }
+        }
 
-            // Primero agregar DUB, luego SUB (para mantener prioridad)
-            filteredServers.addAll(dubServers);
-            filteredServers.addAll(subServers);
+        // Primero agregar DUB, luego SUB (para mantener prioridad)
+        filteredServers.addAll(dubServers);
+        filteredServers.addAll(subServers);
 
-            if (filteredServers.isEmpty()) {
-                filteredServers = new ArrayList<>(base);
-                Toast.makeText(this,
-                    "No hay servidores en " + ("dub".equals(currentAudioPreference) ? "Espanol Latino" : "Japones Subtitulado") +
-                    ", usando disponibles", Toast.LENGTH_SHORT).show();
-            }
+        if (filteredServers.isEmpty()) {
+            filteredServers = new ArrayList<>(serverList);
+            Toast.makeText(this,
+                "No hay servidores en " + ("dub".equals(currentAudioPreference) ? "Espanol Latino" : "Japones Subtitulado") +
+                ", usando disponibles", Toast.LENGTH_SHORT).show();
         }
 
         serverList.clear();
         serverList.addAll(filteredServers);
         serverAdapter.notifyDataSetChanged();
-        tvServersLabel.setText(getString(R.string.servers_available) + " (" + serverList.size() + ")");
 
-        if (!autoPlay) {
-            if (!serverList.isEmpty()) playServer(0);
-            return;
-        }
-
-        // Buscar servidor latino si hay y la preferencia es DUB
-        if (isAnimeAV1Source() && "dub".equals(currentAudioPreference)) {
-            int dubIndex = -1;
-            for (int i = 0; i < serverList.size(); i++) {
-                String name = serverList.get(i).getNombre() != null ? serverList.get(i).getNombre().toLowerCase() : "";
-                if (name.contains("dub") || name.contains("latino")) {
-                    dubIndex = i;
-                    break;
-                }
-            }
-            if (dubIndex != -1) {
-                currentServerIndex = dubIndex;
-                playServer(currentServerIndex);
-                return;
-            }
-        }
-
-        // Fallback normal
-        if (currentServerIndex < 0 || currentServerIndex >= serverList.size())
-            currentServerIndex = getSavedSuccessfulServerIndex();
-        if (currentServerIndex >= 0 && currentServerIndex < serverList.size())
-            playServer(currentServerIndex);
-        else
-            autoPlayBestServer();
+        if (!serverList.isEmpty()) playServer(0);
     }
 
     private String buildEpisodeUrl(int episodeNumber) {
@@ -1402,7 +1400,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
         webViewPlayer.setInitialScale(0);
     }
     serverList.clear();
-    allServers.clear();
     serverAdapter.notifyDataSetChanged();
 
     animeItem = newItem;
@@ -1688,7 +1685,7 @@ private void adjustControlSizesForOrientation() {
     private void startControlsTimer() { controlsHandler.removeCallbacks(hideControlsRunnable); controlsHandler.postDelayed(hideControlsRunnable, 3000); }
 
     private void showNextEpisodeOverlay(int secondsRemaining) {
-        if (nextEpisodeOverlayShown || !canShowNextEpisodeCountdown() || currentEpisodeNumber <= 0 || animeBaseUrl.isEmpty()) return;
+        if (nextEpisodeOverlayShown || !isNextEpisodeKnownAvailable() || currentEpisodeNumber <= 0 || animeBaseUrl.isEmpty()) return;
         nextEpisodeOverlayShown = true;
         runOnUiThread(() -> {
             if (layoutNextEpisodeOverlay != null) {
@@ -1818,7 +1815,6 @@ private void adjustControlSizesForOrientation() {
                 if (!isJKAnimeDirectUrl(url)) injectJavaScriptToKillMessages(view);
                 else injectJKAnimePopupBlockOnly(view);
                 injectAggressiveAdBlock(view, url);
-                injectMp4UploadLogoBlock(view, url);
                 injectByseEmbedMode(view);
                 view.evaluateJavascript(
                         "(function(){try{window.open=function(){return null;};document.addEventListener('click',function(e){var a=e.target&&e.target.closest?e.target.closest('a'):null;if(!a) return;var h=(a.getAttribute('href')||'').toLowerCase();if(!h) return;if(h.startsWith('javascript:')||h.includes('ad')||h.includes('popup')||h.includes('click')||h.includes('track')||h.includes('redirect')){e.preventDefault();e.stopPropagation();}},true);}catch(e){}})();", null);
@@ -1937,23 +1933,6 @@ private void adjustControlSizesForOrientation() {
 
         String js = "(function(){try{var bad=" + badKeywords + ";function isBad(u){if(!u)return false;u=(u+'').toLowerCase();for(var i=0;i<bad.length;i++){if(u.indexOf(bad[i])>=0)return true;}return false;}window.open=function(){return null;};try{Object.defineProperty(window,'open',{value:function(){return null;},writable:false});}catch(e){}document.querySelectorAll('a[target=\\\"_blank\\\"]').forEach(function(a){a.removeAttribute('target');});function stopEvt(e){var t=e.target;var a=t&&t.closest?t.closest('a,button,[onclick],[data-href],[data-url]'):null;var href='';var oc='';if(a){href=(a.getAttribute('href')||a.getAttribute('data-href')||a.getAttribute('data-url')||'');oc=(a.getAttribute('onclick')||'');}var cls=((a&&a.className)||'')+'';if(isBad(href)||isBad(oc)||isBad(cls)){e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();return false;}}document.addEventListener('click',stopEvt,true);document.addEventListener('touchstart',stopEvt,true);document.addEventListener('mousedown',stopEvt,true);var sel='iframe[src*=\\\"ad\\\"],iframe[src*=\\\"doubleclick\\\"],iframe[src*=\\\"googlesyndication\\\"],[class*=\\\"popup\\\"],[class*=\\\"overlay\\\"],[class*=\\\"banner\\\"],[class*=\\\"ads\\\"],[id*=\\\"popup\\\"],[id*=\\\"overlay\\\"],[id*=\\\"banner\\\"],[id*=\\\"ad\\\"]';function kill(){try{document.querySelectorAll(sel).forEach(function(el){if(el&&(!el.querySelector||(!el.querySelector('video')&&!el.querySelector('iframe[src*=\\\"f75s\\\"]')))){el.remove();}});}catch(e){}try{document.querySelectorAll('a').forEach(function(a){var h=(a.getAttribute('href')||'');if(isBad(h)){a.removeAttribute('href');a.style.pointerEvents='none';}});}catch(e){}}kill();if(!window.__adblkIv){var __adblkCnt=0;window.__adblkIv=setInterval(function(){kill();__adblkCnt++;if(__adblkCnt>=18){clearInterval(window.__adblkIv);window.__adblkIv=null;}},1200);}if(!window.__adblkObs){window.__adblkObs=new MutationObserver(function(){kill();});window.__adblkObs.observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style','id','onclick','href']});}}catch(e){}})();";
 
-        view.evaluateJavascript(js, null);
-    }
-
-    private void injectMp4UploadLogoBlock(WebView view, String pageUrl) {
-        if (view == null) return;
-        String lowerUrl = pageUrl == null ? "" : pageUrl.toLowerCase();
-        if (!lowerUrl.contains("mp4upload.com")) return;
-
-        String js = "(function(){try{" +
-                "var css='.vjs-logo,.vjs-logo-min,[class*=\\\"vjs-logo\\\"],.vjs-logo img{display:none!important;visibility:hidden!important;opacity:0!important;pointer-events:none!important;}';" +
-                "var st=document.getElementById('__mp4upload_logo_block');" +
-                "if(!st){st=document.createElement('style');st.id='__mp4upload_logo_block';document.head.appendChild(st);}st.textContent=css;" +
-                "function kill(){try{document.querySelectorAll('.vjs-logo,.vjs-logo-min,[class*=\\\"vjs-logo\\\"]').forEach(function(el){el.remove();});}catch(e){}}" +
-                "kill();" +
-                "if(!window.__mp4logoObs){window.__mp4logoObs=new MutationObserver(function(){kill();});window.__mp4logoObs.observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style']});}" +
-                "if(!window.__mp4logoIv){var c=0;window.__mp4logoIv=setInterval(function(){kill();c++;if(c>=40){clearInterval(window.__mp4logoIv);window.__mp4logoIv=null;}},500);}" +
-                "}catch(e){}})();";
         view.evaluateJavascript(js, null);
     }
 
@@ -2141,7 +2120,6 @@ private void adjustControlSizesForOrientation() {
     }
 
     private void applyEpisodeData(JKAnimeScraper.EpisodeData data) {
-        currentEpisodeData = data;
         progressBar.setVisibility(View.GONE);
         if (tvSynopsis != null) { if (data.sinopsis != null && !data.sinopsis.isEmpty()) tvSynopsis.setText(data.sinopsis); else tvSynopsis.setText(R.string.no_synopsis); }
 
@@ -2158,11 +2136,57 @@ private void adjustControlSizesForOrientation() {
         // Ordenar servidores (para AnimeAV1, DUB primero)
         List<Server> sorted = sortServersByPriority(data.servers);
 
-        attemptedAutoServerIndexes.clear();
-        allServers.clear();
-        allServers.addAll(sorted);
+        // Para AnimeAV1, filtrar segÃƒÂºn la preferencia de idioma del usuario
+        if (isAnimeAV1Source()) {
+            List<Server> filteredByLang = new ArrayList<>();
+            for (Server server : sorted) {
+                String serverName = server.getNombre() != null ? server.getNombre().toLowerCase() : "";
+                if ("dub".equals(currentAudioPreference)) {
+                    if (serverName.contains("dub") || serverName.contains("latino") || serverName.contains("espanol") || serverName.contains("doblado")) {
+                        filteredByLang.add(server);
+                    }
+                } else {
+                    if (!serverName.contains("dub") && !serverName.contains("latino") && !serverName.contains("espanol") && !serverName.contains("doblado")) {
+                        filteredByLang.add(server);
+                    }
+                }
+            }
+            if (!filteredByLang.isEmpty()) {
+                sorted = filteredByLang;
+                Log.d(TAG, "Filtered by language preference (" + currentAudioPreference + "): " + sorted.size() + " servers");
+            }
+        }
 
-        updateServersForPreference(true);
+        attemptedAutoServerIndexes.clear();
+        serverList.clear(); 
+        serverList.addAll(sorted);
+        serverAdapter.notifyDataSetChanged();
+        tvServersLabel.setText(getString(R.string.servers_available) + " (" + serverList.size() + ")");
+
+        // Buscar servidor latino si hay y la preferencia es DUB
+        if (isAnimeAV1Source() && "dub".equals(currentAudioPreference)) {
+            int dubIndex = -1;
+            for (int i = 0; i < serverList.size(); i++) {
+                String name = serverList.get(i).getNombre() != null ? serverList.get(i).getNombre().toLowerCase() : "";
+                if (name.contains("dub") || name.contains("latino")) {
+                    dubIndex = i;
+                    break;
+                }
+            }
+            if (dubIndex != -1) {
+                currentServerIndex = dubIndex;
+                playServer(currentServerIndex);
+                return;
+            }
+        }
+
+        // Fallback normal
+        if (currentServerIndex < 0 || currentServerIndex >= serverList.size()) 
+            currentServerIndex = getSavedSuccessfulServerIndex();
+        if (currentServerIndex >= 0 && currentServerIndex < serverList.size()) 
+            playServer(currentServerIndex);
+        else 
+            autoPlayBestServer();
         prefetchNextEpisode();
     }
 
@@ -2339,9 +2363,33 @@ private void adjustControlSizesForOrientation() {
             tvCurrentServer.setTextColor(getColor(R.color.error)); loadingOverlay.setVisibility(View.VISIBLE); progressPlayer.setVisibility(View.GONE); return;
         }
         if (position == 0) serverRetryCount = 0;
-        if (position == currentServerIndex && isPlaying && pageLoadedSuccessfully) {
-            Log.d(TAG, "playServer: duplicate request ignored for active index " + position);
-            return;
+
+        // Si es AnimeAV1 y la posiciÃƒÂ³n es 0 (auto-play), priorizar servidores DUB/Latino
+        if (isAnimeAV1Source() && position == 0 && serverList.size() > 0) {
+            // Primero buscar cualquier servidor DUB/Latino
+            int dubIndex = -1;
+            for (int i = 0; i < serverList.size(); i++) {
+                String serverName = serverList.get(i).getNombre() != null ? serverList.get(i).getNombre().toLowerCase() : "";
+                if (serverName.contains("dub") || serverName.contains("latino") || serverName.contains("espanol") || serverName.contains("doblado")) {
+                    dubIndex = i; break;
+                }
+            }
+            if (dubIndex != -1) {
+                position = dubIndex;
+                Log.d(TAG, "Auto-play: usando servidor DUB en posiciÃƒÂ³n " + dubIndex);
+            }
+
+            // Luego respetar la preferencia del usuario si aplica
+            int preferredIndex = -1;
+            for (int i = 0; i < serverList.size(); i++) {
+                String serverName = serverList.get(i).getNombre() != null ? serverList.get(i).getNombre().toLowerCase() : "";
+                if ("dub".equals(currentAudioPreference)) {
+                    if (serverName.contains("dub") || serverName.contains("latino")) { preferredIndex = i; break; }
+                } else {
+                    if (!serverName.contains("dub") && !serverName.contains("latino")) { preferredIndex = i; break; }
+                }
+            }
+            if (preferredIndex != -1) position = preferredIndex;
         }
 
         Server server = serverList.get(position);
@@ -2671,6 +2719,7 @@ private void adjustControlSizesForOrientation() {
 
         setupExoPlayerAutoNext(exoPlayer);
         exoPlayer.setMediaSource(mediaSource); exoPlayer.prepare();
+        startTimeout();
 
         // Only restore position from previous playback in same episode, not from navigation
         long savedMs = getSavedProgressMs();
@@ -3330,8 +3379,8 @@ private void adjustControlSizesForOrientation() {
                         "if(v.ended)return 'ended,0';" +
                         "if(!v.duration||isNaN(v.duration))return 'playing,0';" +
                         "var r=v.duration-v.currentTime;" +
-                        "if(r<=0)return 'ending,0';" +
-                        "if(r<=" + NEXT_EPISODE_TRIGGER_SECONDS + ")return 'near,'+Math.floor(r);" +
+                        "if(r<=2)return 'ending,'+Math.floor(r);" +
+                        "if(r<=100)return 'near,'+Math.floor(r);" +
                         "return 'playing,'+Math.floor(r);})();",
                         result -> {
                             releaseWebJsSlot();
@@ -3353,11 +3402,11 @@ private void adjustControlSizesForOrientation() {
                                     hideNextEpisodeOverlay();
                                     checkAndNavigateNext(true);
                                 });
-                            } else if (state.equals("near") && canShowNextEpisodeCountdown() && !nextEpisodeOverlayShown)
+                            } else if (state.equals("near") && isNextEpisodeKnownAvailable() && !nextEpisodeOverlayShown)
                                 mainHandler.post(() -> showNextEpisodeOverlay(remaining));
-                            else if (state.equals("near") && canShowNextEpisodeCountdown() && nextEpisodeOverlayShown)
+                            else if (state.equals("near") && isNextEpisodeKnownAvailable() && nextEpisodeOverlayShown)
                                 mainHandler.post(() -> updateNextEpisodeCountdown(remaining));
-                            else if ((!state.equals("near") || !canShowNextEpisodeCountdown()) && nextEpisodeOverlayShown)
+                            else if ((!state.equals("near") || !isNextEpisodeKnownAvailable()) && nextEpisodeOverlayShown)
                                 mainHandler.post(() -> hideNextEpisodeOverlay());
 
                             if (!autoNextTriggered)
@@ -3369,10 +3418,9 @@ private void adjustControlSizesForOrientation() {
                     webViewEndHandler.postDelayed(checker[0], getWebEndDetectorIntervalMs());
             }
         };
-        webViewEndHandler.postDelayed(checker[0], 1000);
+        webViewEndHandler.postDelayed(checker[0], 10000);
     }
 }
-
 
 
 
