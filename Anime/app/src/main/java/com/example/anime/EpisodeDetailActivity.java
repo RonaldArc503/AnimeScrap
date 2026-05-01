@@ -1818,6 +1818,7 @@ private void adjustControlSizesForOrientation() {
                 if (!isJKAnimeDirectUrl(url)) injectJavaScriptToKillMessages(view);
                 else injectJKAnimePopupBlockOnly(view);
                 injectAggressiveAdBlock(view, url);
+                injectMp4UploadLogoBlock(view, url);
                 injectByseEmbedMode(view);
                 view.evaluateJavascript(
                         "(function(){try{window.open=function(){return null;};document.addEventListener('click',function(e){var a=e.target&&e.target.closest?e.target.closest('a'):null;if(!a) return;var h=(a.getAttribute('href')||'').toLowerCase();if(!h) return;if(h.startsWith('javascript:')||h.includes('ad')||h.includes('popup')||h.includes('click')||h.includes('track')||h.includes('redirect')){e.preventDefault();e.stopPropagation();}},true);}catch(e){}})();", null);
@@ -1936,6 +1937,23 @@ private void adjustControlSizesForOrientation() {
 
         String js = "(function(){try{var bad=" + badKeywords + ";function isBad(u){if(!u)return false;u=(u+'').toLowerCase();for(var i=0;i<bad.length;i++){if(u.indexOf(bad[i])>=0)return true;}return false;}window.open=function(){return null;};try{Object.defineProperty(window,'open',{value:function(){return null;},writable:false});}catch(e){}document.querySelectorAll('a[target=\\\"_blank\\\"]').forEach(function(a){a.removeAttribute('target');});function stopEvt(e){var t=e.target;var a=t&&t.closest?t.closest('a,button,[onclick],[data-href],[data-url]'):null;var href='';var oc='';if(a){href=(a.getAttribute('href')||a.getAttribute('data-href')||a.getAttribute('data-url')||'');oc=(a.getAttribute('onclick')||'');}var cls=((a&&a.className)||'')+'';if(isBad(href)||isBad(oc)||isBad(cls)){e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();return false;}}document.addEventListener('click',stopEvt,true);document.addEventListener('touchstart',stopEvt,true);document.addEventListener('mousedown',stopEvt,true);var sel='iframe[src*=\\\"ad\\\"],iframe[src*=\\\"doubleclick\\\"],iframe[src*=\\\"googlesyndication\\\"],[class*=\\\"popup\\\"],[class*=\\\"overlay\\\"],[class*=\\\"banner\\\"],[class*=\\\"ads\\\"],[id*=\\\"popup\\\"],[id*=\\\"overlay\\\"],[id*=\\\"banner\\\"],[id*=\\\"ad\\\"]';function kill(){try{document.querySelectorAll(sel).forEach(function(el){if(el&&(!el.querySelector||(!el.querySelector('video')&&!el.querySelector('iframe[src*=\\\"f75s\\\"]')))){el.remove();}});}catch(e){}try{document.querySelectorAll('a').forEach(function(a){var h=(a.getAttribute('href')||'');if(isBad(h)){a.removeAttribute('href');a.style.pointerEvents='none';}});}catch(e){}}kill();if(!window.__adblkIv){var __adblkCnt=0;window.__adblkIv=setInterval(function(){kill();__adblkCnt++;if(__adblkCnt>=18){clearInterval(window.__adblkIv);window.__adblkIv=null;}},1200);}if(!window.__adblkObs){window.__adblkObs=new MutationObserver(function(){kill();});window.__adblkObs.observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style','id','onclick','href']});}}catch(e){}})();";
 
+        view.evaluateJavascript(js, null);
+    }
+
+    private void injectMp4UploadLogoBlock(WebView view, String pageUrl) {
+        if (view == null) return;
+        String lowerUrl = pageUrl == null ? "" : pageUrl.toLowerCase();
+        if (!lowerUrl.contains("mp4upload.com")) return;
+
+        String js = "(function(){try{" +
+                "var css='.vjs-logo,.vjs-logo-min,[class*=\\\"vjs-logo\\\"],.vjs-logo img{display:none!important;visibility:hidden!important;opacity:0!important;pointer-events:none!important;}';" +
+                "var st=document.getElementById('__mp4upload_logo_block');" +
+                "if(!st){st=document.createElement('style');st.id='__mp4upload_logo_block';document.head.appendChild(st);}st.textContent=css;" +
+                "function kill(){try{document.querySelectorAll('.vjs-logo,.vjs-logo-min,[class*=\\\"vjs-logo\\\"]').forEach(function(el){el.remove();});}catch(e){}}" +
+                "kill();" +
+                "if(!window.__mp4logoObs){window.__mp4logoObs=new MutationObserver(function(){kill();});window.__mp4logoObs.observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style']});}" +
+                "if(!window.__mp4logoIv){var c=0;window.__mp4logoIv=setInterval(function(){kill();c++;if(c>=40){clearInterval(window.__mp4logoIv);window.__mp4logoIv=null;}},500);}" +
+                "}catch(e){}})();";
         view.evaluateJavascript(js, null);
     }
 
@@ -2321,33 +2339,9 @@ private void adjustControlSizesForOrientation() {
             tvCurrentServer.setTextColor(getColor(R.color.error)); loadingOverlay.setVisibility(View.VISIBLE); progressPlayer.setVisibility(View.GONE); return;
         }
         if (position == 0) serverRetryCount = 0;
-
-        // Si es AnimeAV1 y la posiciÃƒÂ³n es 0 (auto-play), priorizar servidores DUB/Latino
-        if (isAnimeAV1Source() && position == 0 && serverList.size() > 0) {
-            // Primero buscar cualquier servidor DUB/Latino
-            int dubIndex = -1;
-            for (int i = 0; i < serverList.size(); i++) {
-                String serverName = serverList.get(i).getNombre() != null ? serverList.get(i).getNombre().toLowerCase() : "";
-                if (serverName.contains("dub") || serverName.contains("latino") || serverName.contains("espanol") || serverName.contains("doblado")) {
-                    dubIndex = i; break;
-                }
-            }
-            if (dubIndex != -1) {
-                position = dubIndex;
-                Log.d(TAG, "Auto-play: usando servidor DUB en posiciÃƒÂ³n " + dubIndex);
-            }
-
-            // Luego respetar la preferencia del usuario si aplica
-            int preferredIndex = -1;
-            for (int i = 0; i < serverList.size(); i++) {
-                String serverName = serverList.get(i).getNombre() != null ? serverList.get(i).getNombre().toLowerCase() : "";
-                if ("dub".equals(currentAudioPreference)) {
-                    if (serverName.contains("dub") || serverName.contains("latino")) { preferredIndex = i; break; }
-                } else {
-                    if (!serverName.contains("dub") && !serverName.contains("latino")) { preferredIndex = i; break; }
-                }
-            }
-            if (preferredIndex != -1) position = preferredIndex;
+        if (position == currentServerIndex && isPlaying && pageLoadedSuccessfully) {
+            Log.d(TAG, "playServer: duplicate request ignored for active index " + position);
+            return;
         }
 
         Server server = serverList.get(position);
@@ -3378,6 +3372,7 @@ private void adjustControlSizesForOrientation() {
         webViewEndHandler.postDelayed(checker[0], 10000);
     }
 }
+
 
 
 
