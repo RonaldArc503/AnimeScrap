@@ -153,6 +153,20 @@ public class FirebaseAuthService {
                     }
                 });
     }
+
+    /**
+     * Sends password reset email.
+     */
+    public void sendPasswordResetEmail(String email, OnDbOperationListener listener) {
+        firebaseAuth.sendPasswordResetEmail(email)
+                .addOnSuccessListener(unused -> {
+                    if (listener != null) listener.onSuccess(true);
+                })
+                .addOnFailureListener(e -> {
+                    Log.e(TAG, "Password reset error: " + e.getMessage());
+                    if (listener != null) listener.onSuccess(false);
+                });
+    }
     
     /**
      * Login with Google

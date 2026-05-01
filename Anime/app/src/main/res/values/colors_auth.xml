@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="auth_bg_dark">#050A18</color>
+    <color name="auth_card_bg">#0C1228</color>
+    <color name="auth_accent_blue">#2060EE</color>
+    <color name="auth_accent_blue_light">#60AAFF</color>
+    <color name="auth_white">#FFFFFF</color>
+    <color name="auth_text_primary">#D0DEFF</color>
+    <color name="auth_text_muted">#8CA8D4</color>
+    <color name="auth_hint_color">#3A5090</color>
+    <color name="auth_icon_color">#6490CC</color>
+    <color name="auth_tab_inactive">#3A5280</color>
+    <color name="auth_divider_color">#1A2E60</color>
+    <color name="auth_input_bg">#0A1438</color>
+    <color name="auth_input_border">#1E3570</color>
+    <color name="auth_seg_off">#1A2E60</color>
+</resources>
+
