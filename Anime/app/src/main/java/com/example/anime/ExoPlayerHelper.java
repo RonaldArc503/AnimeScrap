@@ -5,10 +5,15 @@ import android.util.Log;
 
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
+import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.LoadControl;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.exoplayer.source.MediaSource;
+
+import java.util.HashMap;
+import java.util.Map;
 
 /**
  * Helper de ExoPlayer optimizado para streaming HLS/DASH con buffering mejorado
@@ -121,16 +126,23 @@ public class ExoPlayerHelper {
      */
     public static void loadUrl(ExoPlayer player, String url, String referer) {
         Log.d(TAG, "Cargando URL: " + url);
-        
-        MediaItem mediaItem;
-        if (referer != null && !referer.isEmpty()) {
-            // Las cabeceras HTTP se manejan en la DataSource factory
-            mediaItem = MediaItem.fromUri(url);
-        } else {
-            mediaItem = MediaItem.fromUri(url);
+        if (player == null || url == null || url.trim().isEmpty()) {
+            return;
         }
-        
-        player.setMediaItem(mediaItem);
+
+        Map<String, String> headers = new HashMap<>();
+        if (referer != null && !referer.trim().isEmpty()) {
+            headers.put("Referer", referer.trim());
+        }
+
+        DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory();
+        if (!headers.isEmpty()) {
+            httpFactory.setDefaultRequestProperties(headers);
+        }
+
+        MediaItem mediaItem = new MediaItem.Builder().setUri(url).build();
+        MediaSource mediaSource = new DefaultMediaSourceFactory(httpFactory).createMediaSource(mediaItem);
+        player.setMediaSource(mediaSource);
         player.prepare();
         player.play();
     }

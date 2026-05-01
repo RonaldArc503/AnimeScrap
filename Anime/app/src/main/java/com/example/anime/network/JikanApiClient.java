@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
@@ -22,6 +23,12 @@ public final class JikanApiClient {
 
     private static final String TOP_ANIME_URL = "https://api.jikan.moe/v4/top/anime";
     private static final String SEASON_NOW_URL = "https://api.jikan.moe/v4/seasons/now";
+    private static final OkHttpClient JIKAN_CLIENT = new OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .build();
 
     private JikanApiClient() {
     }
@@ -74,8 +81,7 @@ public final class JikanApiClient {
                 .header("User-Agent", "AnimeApp/1.0")
                 .build();
 
-        OkHttpClient client = TrustAllOkHttpClient.build();
-        try (Response response = client.newCall(request).execute()) {
+        try (Response response = JIKAN_CLIENT.newCall(request).execute()) {
             if (!response.isSuccessful()) {
                 throw new IOException("Jikan HTTP " + response.code());
             }

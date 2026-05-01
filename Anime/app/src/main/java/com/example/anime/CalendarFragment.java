@@ -96,6 +96,12 @@ public class CalendarFragment extends Fragment implements AnimeAdapter.OnAnimeCl
     }
 
     @Override
+    public void onDestroy() {
+        super.onDestroy();
+        executor.shutdownNow();
+    }
+
+    @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
         cacheRepository = CacheRepository.getInstance(requireContext());

@@ -241,6 +241,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private ServerAdapter serverAdapter;
     private List<Server> serverList;
+    private final List<Server> allServers = new ArrayList<>();
     // Keep the original unfiltered episode data so dialogs and heuristics can inspect all servers
     private JKAnimeScraper.EpisodeData currentEpisodeData;
     private AnimeItem animeItem;
@@ -1112,7 +1113,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private void fallbackToWebView() {
         if (currentServerIndex >= 0 && currentServerIndex < serverList.size()) {
             String embedUrl = serverList.get(currentServerIndex).getEmbedUrl();
-            Toast.makeText(this, "Cambiando modo de reproducciÃƒÂ³n...", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Cambiando modo de reproduccion...", Toast.LENGTH_SHORT).show();
             stopExoStallMonitor();
             if (exoPlayer != null) {
                 if (exoPlayerView != null) exoPlayerView.setPlayer(null);
@@ -1289,41 +1290,83 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void reloadServersByLanguage() {
-        if (!isAnimeAV1Source() || serverList == null || serverList.isEmpty()) return;
+        if (!isAnimeAV1Source()) return;
+        updateServersForPreference(false);
+    }
+
+    private void updateServersForPreference(boolean autoPlay) {
+        if (serverList == null) return;
+
+        List<Server> base = !allServers.isEmpty() ? allServers
+                : (currentEpisodeData != null && currentEpisodeData.servers != null)
+                    ? currentEpisodeData.servers : serverList;
 
         List<Server> filteredServers = new ArrayList<>();
-        List<Server> dubServers = new ArrayList<>();
-        List<Server> subServers = new ArrayList<>();
+        if (!isAnimeAV1Source()) {
+            filteredServers.addAll(base);
+        } else {
+            List<Server> dubServers = new ArrayList<>();
+            List<Server> subServers = new ArrayList<>();
 
-        for (Server server : serverList) {
-            String serverName = server.getNombre() != null ? server.getNombre().toLowerCase() : "";
-            if ("dub".equals(currentAudioPreference)) {
-                if (serverName.contains("dub") || serverName.contains("latino") || serverName.contains("espanol") || serverName.contains("doblado")) {
-                    dubServers.add(server);
-                }
-            } else {
-                if (!serverName.contains("dub") && !serverName.contains("latino") && !serverName.contains("espanol") && !serverName.contains("doblado")) {
-                    subServers.add(server);
+            for (Server server : base) {
+                String serverName = server.getNombre() != null ? server.getNombre().toLowerCase() : "";
+                if ("dub".equals(currentAudioPreference)) {
+                    if (serverName.contains("dub") || serverName.contains("latino") || serverName.contains("espanol") || serverName.contains("doblado")) {
+                        dubServers.add(server);
+                    }
+                } else {
+                    if (!serverName.contains("dub") && !serverName.contains("latino") && !serverName.contains("espanol") && !serverName.contains("doblado")) {
+                        subServers.add(server);
+                    }
                 }
             }
-        }
 
-        // Primero agregar DUB, luego SUB (para mantener prioridad)
-        filteredServers.addAll(dubServers);
-        filteredServers.addAll(subServers);
+            // Primero agregar DUB, luego SUB (para mantener prioridad)
+            filteredServers.addAll(dubServers);
+            filteredServers.addAll(subServers);
 
-        if (filteredServers.isEmpty()) {
-            filteredServers = new ArrayList<>(serverList);
-            Toast.makeText(this,
-                "No hay servidores en " + ("dub".equals(currentAudioPreference) ? "Espanol Latino" : "Japones Subtitulado") +
-                ", usando disponibles", Toast.LENGTH_SHORT).show();
+            if (filteredServers.isEmpty()) {
+                filteredServers = new ArrayList<>(base);
+                Toast.makeText(this,
+                    "No hay servidores en " + ("dub".equals(currentAudioPreference) ? "Espanol Latino" : "Japones Subtitulado") +
+                    ", usando disponibles", Toast.LENGTH_SHORT).show();
+            }
         }
 
         serverList.clear();
         serverList.addAll(filteredServers);
         serverAdapter.notifyDataSetChanged();
+        tvServersLabel.setText(getString(R.string.servers_available) + " (" + serverList.size() + ")");
 
-        if (!serverList.isEmpty()) playServer(0);
+        if (!autoPlay) {
+            if (!serverList.isEmpty()) playServer(0);
+            return;
+        }
+
+        // Buscar servidor latino si hay y la preferencia es DUB
+        if (isAnimeAV1Source() && "dub".equals(currentAudioPreference)) {
+            int dubIndex = -1;
+            for (int i = 0; i < serverList.size(); i++) {
+                String name = serverList.get(i).getNombre() != null ? serverList.get(i).getNombre().toLowerCase() : "";
+                if (name.contains("dub") || name.contains("latino")) {
+                    dubIndex = i;
+                    break;
+                }
+            }
+            if (dubIndex != -1) {
+                currentServerIndex = dubIndex;
+                playServer(currentServerIndex);
+                return;
+            }
+        }
+
+        // Fallback normal
+        if (currentServerIndex < 0 || currentServerIndex >= serverList.size())
+            currentServerIndex = getSavedSuccessfulServerIndex();
+        if (currentServerIndex >= 0 && currentServerIndex < serverList.size())
+            playServer(currentServerIndex);
+        else
+            autoPlayBestServer();
     }
 
     private String buildEpisodeUrl(int episodeNumber) {
@@ -1359,6 +1402,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         webViewPlayer.setInitialScale(0);
     }
     serverList.clear();
+    allServers.clear();
     serverAdapter.notifyDataSetChanged();
 
     animeItem = newItem;
@@ -2079,6 +2123,7 @@ private void adjustControlSizesForOrientation() {
     }
 
     private void applyEpisodeData(JKAnimeScraper.EpisodeData data) {
+        currentEpisodeData = data;
         progressBar.setVisibility(View.GONE);
         if (tvSynopsis != null) { if (data.sinopsis != null && !data.sinopsis.isEmpty()) tvSynopsis.setText(data.sinopsis); else tvSynopsis.setText(R.string.no_synopsis); }
 
@@ -2095,57 +2140,11 @@ private void adjustControlSizesForOrientation() {
         // Ordenar servidores (para AnimeAV1, DUB primero)
         List<Server> sorted = sortServersByPriority(data.servers);
 
-        // Para AnimeAV1, filtrar segÃƒÂºn la preferencia de idioma del usuario
-        if (isAnimeAV1Source()) {
-            List<Server> filteredByLang = new ArrayList<>();
-            for (Server server : sorted) {
-                String serverName = server.getNombre() != null ? server.getNombre().toLowerCase() : "";
-                if ("dub".equals(currentAudioPreference)) {
-                    if (serverName.contains("dub") || serverName.contains("latino") || serverName.contains("espanol") || serverName.contains("doblado")) {
-                        filteredByLang.add(server);
-                    }
-                } else {
-                    if (!serverName.contains("dub") && !serverName.contains("latino") && !serverName.contains("espanol") && !serverName.contains("doblado")) {
-                        filteredByLang.add(server);
-                    }
-                }
-            }
-            if (!filteredByLang.isEmpty()) {
-                sorted = filteredByLang;
-                Log.d(TAG, "Filtered by language preference (" + currentAudioPreference + "): " + sorted.size() + " servers");
-            }
-        }
-
         attemptedAutoServerIndexes.clear();
-        serverList.clear(); 
-        serverList.addAll(sorted);
-        serverAdapter.notifyDataSetChanged();
-        tvServersLabel.setText(getString(R.string.servers_available) + " (" + serverList.size() + ")");
+        allServers.clear();
+        allServers.addAll(sorted);
 
-        // Buscar servidor latino si hay y la preferencia es DUB
-        if (isAnimeAV1Source() && "dub".equals(currentAudioPreference)) {
-            int dubIndex = -1;
-            for (int i = 0; i < serverList.size(); i++) {
-                String name = serverList.get(i).getNombre() != null ? serverList.get(i).getNombre().toLowerCase() : "";
-                if (name.contains("dub") || name.contains("latino")) {
-                    dubIndex = i;
-                    break;
-                }
-            }
-            if (dubIndex != -1) {
-                currentServerIndex = dubIndex;
-                playServer(currentServerIndex);
-                return;
-            }
-        }
-
-        // Fallback normal
-        if (currentServerIndex < 0 || currentServerIndex >= serverList.size()) 
-            currentServerIndex = getSavedSuccessfulServerIndex();
-        if (currentServerIndex >= 0 && currentServerIndex < serverList.size()) 
-            playServer(currentServerIndex);
-        else 
-            autoPlayBestServer();
+        updateServersForPreference(true);
         prefetchNextEpisode();
     }
 
@@ -3149,10 +3148,18 @@ private void adjustControlSizesForOrientation() {
         super.onResume();
         isActivityPaused = false;
         if (exoPlayer != null) {
-            if (exoPlayerPosition > 0) exoPlayer.seekTo(exoPlayerPosition);
-            exoPlayer.play();
+            if (exoPlayerPosition > 0) {
+                exoPlayer.seekTo(exoPlayerPosition);
+            }
+            if (wasExoPlayerPlaying) {
+                exoPlayer.play();
+                startExoStallMonitor();
+            } else {
+                exoPlayer.pause();
+                stopExoStallMonitor();
+            }
+            setPlayPauseIcon(wasExoPlayerPlaying);
             startTimeUpdater();
-            startExoStallMonitor();
         }
         if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
             webViewPlayer.onResume(); webViewPlayer.resumeTimers();

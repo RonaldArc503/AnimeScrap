@@ -1533,7 +1533,10 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         checkPendingEpisodesAvailability();
     }
 
-    @Override public void onDestroyView() { super.onDestroyView(); stopCarouselAutoScroll(); executor.shutdownNow(); }  // FIX: Cambiado a shutdownNow() para terminar threads activos inmediatamente
+    @Override public void onDestroyView() {
+        super.onDestroyView();
+        stopCarouselAutoScroll();
+    }
 
     @Override
     public void onDestroy() {
@@ -1541,6 +1544,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         if (!bgExecutor.isShutdown()) {
             bgExecutor.shutdown();
         }
+        if (!executor.isShutdown()) executor.shutdownNow();
     }
 }
 

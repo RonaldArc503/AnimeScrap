@@ -278,9 +278,9 @@ public class AnimeAV1Scraper implements AnimeSource {
                 String epNumber = epLink.text().trim();
                 Episode ep = new Episode();
                 ep.setDetailUrl(href);
-                ep.setEpisodeNumber(epNumber);
-                ep.setTitle("Episodio " + epNumber);
-                ep.setThumbnail(resolveEpisodeThumbnail(epLink, detail.getPoster()));
+            Pattern altPattern = Pattern.compile(
+                    "\\{\\s*server:\"([^\"]+)\"\\s*,\\s*url:\"([^\"]+)\"\\s*\\}",
+                    Pattern.CASE_INSENSITIVE);
                 try {
                     ep.setEpisodeNumberInt(Integer.parseInt(epNumber));
                 } catch (Exception e) {
@@ -369,21 +369,23 @@ public class AnimeAV1Scraper implements AnimeSource {
 
         List<Server> servers = new ArrayList<>();
 
-        Element iframe = doc.selectFirst("iframe[src*='player']");
-        if (iframe != null) {
-            String src = normalizeServerUrl(iframe.absUrl("src"));
-            if (src.isEmpty()) {
-                src = normalizeServerUrl(iframe.attr("src"));
-            }
-            if (!src.isEmpty()) {
-                servers.add(new Server("Reproductor", src));
-            }
-        }
-
         String html = doc.html();
         parseServersFromScript(html, servers);
         if (servers.size() <= 1) {
             parseServersFromHTML(html, servers);
+        }
+
+        if (servers.isEmpty()) {
+            Element iframe = doc.selectFirst("iframe[src*='player']");
+            if (iframe != null) {
+                String src = normalizeServerUrl(iframe.absUrl("src"));
+                if (src.isEmpty()) {
+                    src = normalizeServerUrl(iframe.attr("src"));
+                }
+                if (!src.isEmpty()) {
+                    servers.add(new Server("Reproductor", src));
+                }
+            }
         }
 
         data.servers = dedupeAndSortServers(servers);
@@ -454,19 +456,27 @@ public class AnimeAV1Scraper implements AnimeSource {
     }
 
     private static void parseServersFromScript(String html, List<Server> servers) {
-        Pattern strictPattern = Pattern.compile(
-                "embeds:\\{SUB:\\[(.*?)\\],DUB:\\[(.*?)\\]\\}",
+        Pattern blockPattern = Pattern.compile(
+                "embeds\\s*:\\s*\\{(.*?)\\}",
                 Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
-        Matcher m = strictPattern.matcher(html);
+        Matcher m = blockPattern.matcher(html);
 
         boolean parsed = false;
 
-        if (m.find()) {
-            String subEmbeds = m.group(1);
-            String dubEmbeds = m.group(2);
-            if (subEmbeds != null && !subEmbeds.isEmpty()) parseEmbedsFromString(subEmbeds, servers, "SUB");
-            if (dubEmbeds != null && !dubEmbeds.isEmpty()) parseEmbedsFromString(dubEmbeds, servers, "DUB");
-            parsed = true;
+        while (m.find()) {
+            String block = m.group(1);
+            Pattern langPattern = Pattern.compile(
+                    "(SUB|DUB)\\s*:\\s*\\[(.*?)\\]",
+                    Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
+            Matcher langMatcher = langPattern.matcher(block);
+            while (langMatcher.find()) {
+                String lang = langMatcher.group(1);
+                String embeds = langMatcher.group(2);
+                if (embeds != null && !embeds.isEmpty()) {
+                    parseEmbedsFromString(embeds, servers, lang.toUpperCase());
+                    parsed = true;
+                }
+            }
         }
 
         if (!parsed) {
@@ -491,7 +501,7 @@ public class AnimeAV1Scraper implements AnimeSource {
 
     private static void parseServersFromAlternativePattern(String html, List<Server> servers) {
         Pattern altPattern = Pattern.compile(
-                "\\{server:\"([^\"]+)\",url:\"([^\"]+)\"\\}",
+                "\\{\\s*server:\"([^\"]+)\"\\s*,\\s*url:\"([^\"]+)\"\\s*\\}",
                 Pattern.CASE_INSENSITIVE);
         Matcher m = altPattern.matcher(html);
         Set<String> seenUrls = new HashSet<>();
@@ -513,7 +523,7 @@ public class AnimeAV1Scraper implements AnimeSource {
 
     private static void parseEmbedsFromString(String embedStr, List<Server> servers, String lang) {
         Pattern embedPattern = Pattern.compile(
-                "server:\"([^\"]+)\",url:\"([^\"]+)\"",
+                    "server:\"([^\"]+)\",\\s*url:\"([^\"]+)\"",
                 Pattern.CASE_INSENSITIVE);
         Matcher m = embedPattern.matcher(embedStr);
 

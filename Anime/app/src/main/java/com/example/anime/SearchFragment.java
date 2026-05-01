@@ -293,6 +293,11 @@ public class SearchFragment extends Fragment implements AnimeAdapter.OnAnimeClic
         super.onDestroyView();
         activeSearchToken++;
         mainHandler.removeCallbacksAndMessages(null);
+    }
+
+    @Override
+    public void onDestroy() {
+        super.onDestroy();
         executor.shutdownNow();
     }
 }

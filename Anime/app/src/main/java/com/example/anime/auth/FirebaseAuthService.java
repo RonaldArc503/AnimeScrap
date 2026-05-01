@@ -25,6 +25,7 @@ import com.google.firebase.database.DataSnapshot;
 import com.google.firebase.database.DatabaseError;
 import com.google.firebase.database.DatabaseReference;
 import com.google.firebase.database.FirebaseDatabase;
+import com.google.firebase.database.ServerValue;
 import com.google.firebase.database.ValueEventListener;
 
 import org.json.JSONArray;
@@ -474,7 +475,7 @@ public class FirebaseAuthService {
         payload.put(APP_DATA_HISTORY, historyRaw != null ? historyRaw : "");
         payload.put(APP_DATA_WATCHED, new ArrayList<>(watchedUrls != null ? watchedUrls : new HashSet<>()));
         payload.put(APP_DATA_VIDEO_PROGRESS, videoProgressJson != null ? videoProgressJson : "{}");
-        payload.put(APP_DATA_UPDATED_AT, System.currentTimeMillis());
+        payload.put(APP_DATA_UPDATED_AT, ServerValue.TIMESTAMP);
 
         databaseRef.child("users").child(uid).child(APP_DATA_NODE)
                 .updateChildren(payload)
