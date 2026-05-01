@@ -155,13 +155,13 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private static final long WEB_JS_EVAL_STALE_MS = 2500L;
     private static final long WEB_PROGRESS_ACTIVE_INTERVAL_MS = 1000L;
     private static final long WEB_PROGRESS_IDLE_INTERVAL_MS = 3500L;
-    private static final long WEB_END_DETECTOR_INTERVAL_MS = 3000L;
+    private static final long WEB_END_DETECTOR_INTERVAL_MS = 1000L;
     private static final long WEB_PROBE_INTERVAL_MS = 1800L;
     private static final long WEB_BOOTSTRAP_VERIFY_INTERVAL_MS = 1500L;
     private static final long FULLSCREEN_REAPPLY_DEBOUNCE_MS = 1800L;
     private static final long WEB_PROGRESS_ACTIVE_INTERVAL_ULTRA_MS = 1000L;
     private static final long WEB_PROGRESS_IDLE_INTERVAL_ULTRA_MS = 5000L;
-    private static final long WEB_END_DETECTOR_INTERVAL_ULTRA_MS = 4000L;
+    private static final long WEB_END_DETECTOR_INTERVAL_ULTRA_MS = 1000L;
     private static final long WEB_PROBE_INTERVAL_ULTRA_MS = 2400L;
     private static final long WEB_BOOTSTRAP_VERIFY_INTERVAL_ULTRA_MS = 2000L;
     private static final long FULLSCREEN_REAPPLY_DEBOUNCE_ULTRA_MS = 2500L;
@@ -175,6 +175,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private static final long WEB_JS_MIN_INTERVAL_ULTRA_MS = 1200L;
     private static final long WEB_PROGRESS_SAVE_MIN_INTERVAL_MS = 5000L;
     private static final long MIN_PROGRESS_DELTA_MS = 2000L;
+    private static final int NEXT_EPISODE_TRIGGER_SECONDS = 105;
 
     private static final String USER_AGENT =
             "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
@@ -689,6 +690,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private boolean isNextEpisodeKnownAvailable() {
         return Boolean.TRUE.equals(nextEpisodeAvailable);
     }
+    // Show countdown while availability is unknown; hide only when explicitly unavailable.
+    private boolean canShowNextEpisodeCountdown() {
+        return !Boolean.FALSE.equals(nextEpisodeAvailable);
+    }
     private boolean isLandscapeNow() {
         return getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
     }
@@ -1127,7 +1132,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void startExoPlayerEndChecker() {
-        final long[] lastTickMs = {System.currentTimeMillis()};
         final Runnable[] checker = {null};
         checker[0] = () -> {
             if (exoPlayer == null || autoNextTriggered) return;
@@ -1146,14 +1150,14 @@ public class EpisodeDetailActivity extends AppCompatActivity
                     markCurrentEpisodeWatched();
                 }
 
-                if (remaining <= 100 && remaining > 0 && isNextEpisodeKnownAvailable() && !nextEpisodeOverlayShown)
+                if (remaining <= NEXT_EPISODE_TRIGGER_SECONDS && remaining > 0 && canShowNextEpisodeCountdown() && !nextEpisodeOverlayShown)
                     showNextEpisodeOverlay((int) remaining);
-                else if (remaining <= 100 && remaining > 0 && isNextEpisodeKnownAvailable() && nextEpisodeOverlayShown)
+                else if (remaining <= NEXT_EPISODE_TRIGGER_SECONDS && remaining > 0 && canShowNextEpisodeCountdown() && nextEpisodeOverlayShown)
                     updateNextEpisodeCountdown((int) remaining);
-                else if ((remaining > 100 || !isNextEpisodeKnownAvailable()) && nextEpisodeOverlayShown)
+                else if ((remaining > NEXT_EPISODE_TRIGGER_SECONDS || !canShowNextEpisodeCountdown()) && nextEpisodeOverlayShown)
                     hideNextEpisodeOverlay();
 
-                if (remaining <= 2 && !autoNextTriggered && isNextEpisodeKnownAvailable()) {
+                if (remaining <= 0 && !autoNextTriggered && isNextEpisodeKnownAvailable()) {
                     autoNextTriggered = true;
                     hideNextEpisodeOverlay();
                     checkAndNavigateNext(true);
@@ -1161,12 +1165,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 }
             }
 
-            // Re-postear compensando el tiempo transcurrido para mantener ~1s exacto
-            long now = System.currentTimeMillis();
-            long elapsed = now - lastTickMs[0];
-            lastTickMs[0] = now;
-            long delay = Math.max(0, 1000 - (elapsed - 1000));
-            nextEpisodeCountdownHandler.postDelayed(checker[0], delay);
+            // Tick cada segundo para countdown fluido
+            nextEpisodeCountdownHandler.postDelayed(checker[0], 1000);
         };
         nextEpisodeCountdownHandler.postDelayed(checker[0], 500);
     }
@@ -1688,7 +1688,7 @@ private void adjustControlSizesForOrientation() {
     private void startControlsTimer() { controlsHandler.removeCallbacks(hideControlsRunnable); controlsHandler.postDelayed(hideControlsRunnable, 3000); }
 
     private void showNextEpisodeOverlay(int secondsRemaining) {
-        if (nextEpisodeOverlayShown || !isNextEpisodeKnownAvailable() || currentEpisodeNumber <= 0 || animeBaseUrl.isEmpty()) return;
+        if (nextEpisodeOverlayShown || !canShowNextEpisodeCountdown() || currentEpisodeNumber <= 0 || animeBaseUrl.isEmpty()) return;
         nextEpisodeOverlayShown = true;
         runOnUiThread(() -> {
             if (layoutNextEpisodeOverlay != null) {
@@ -3330,8 +3330,8 @@ private void adjustControlSizesForOrientation() {
                         "if(v.ended)return 'ended,0';" +
                         "if(!v.duration||isNaN(v.duration))return 'playing,0';" +
                         "var r=v.duration-v.currentTime;" +
-                        "if(r<=2)return 'ending,'+Math.floor(r);" +
-                        "if(r<=100)return 'near,'+Math.floor(r);" +
+                        "if(r<=0)return 'ending,0';" +
+                        "if(r<=" + NEXT_EPISODE_TRIGGER_SECONDS + ")return 'near,'+Math.floor(r);" +
                         "return 'playing,'+Math.floor(r);})();",
                         result -> {
                             releaseWebJsSlot();
@@ -3353,11 +3353,11 @@ private void adjustControlSizesForOrientation() {
                                     hideNextEpisodeOverlay();
                                     checkAndNavigateNext(true);
                                 });
-                            } else if (state.equals("near") && isNextEpisodeKnownAvailable() && !nextEpisodeOverlayShown)
+                            } else if (state.equals("near") && canShowNextEpisodeCountdown() && !nextEpisodeOverlayShown)
                                 mainHandler.post(() -> showNextEpisodeOverlay(remaining));
-                            else if (state.equals("near") && isNextEpisodeKnownAvailable() && nextEpisodeOverlayShown)
+                            else if (state.equals("near") && canShowNextEpisodeCountdown() && nextEpisodeOverlayShown)
                                 mainHandler.post(() -> updateNextEpisodeCountdown(remaining));
-                            else if ((!state.equals("near") || !isNextEpisodeKnownAvailable()) && nextEpisodeOverlayShown)
+                            else if ((!state.equals("near") || !canShowNextEpisodeCountdown()) && nextEpisodeOverlayShown)
                                 mainHandler.post(() -> hideNextEpisodeOverlay());
 
                             if (!autoNextTriggered)
@@ -3369,7 +3369,7 @@ private void adjustControlSizesForOrientation() {
                     webViewEndHandler.postDelayed(checker[0], getWebEndDetectorIntervalMs());
             }
         };
-        webViewEndHandler.postDelayed(checker[0], 10000);
+        webViewEndHandler.postDelayed(checker[0], 1000);
     }
 }
 
