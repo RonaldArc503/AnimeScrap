@@ -37,6 +37,7 @@ import com.example.anime.auth.FirebaseAuthService;
 import com.example.anime.managers.AnimeSourceResolver;
 import com.example.anime.managers.RecommendationManager;
 import com.example.anime.models.AnimeItem;
+import com.example.anime.activities.EpisodeDetailActivity;
 import com.example.anime.network.JKAnimeScraper;
 import com.example.anime.network.AnimeV1Scraper;
 import com.example.anime.network.AnimeAV1Scraper;
@@ -74,6 +75,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     private static final long HOME_POPULAR_CACHE_TTL_MS = 2 * 60 * 60 * 1000L;
     private static final long HOME_JIKAN_SEASON_CACHE_TTL_MS = 2 * 60 * 60 * 1000L;
     private static final int HOME_MODULE_ITEMS = 16;
+    private static final int CONTINUE_PREWARM_MAX_ITEMS = 6;
     private static final String CACHE_KEY_HOME_RECOMMENDATIONS = "home:recommendations";
     private static final String CACHE_KEY_HOME_POPULAR = "home:popular";
     private static final String CACHE_KEY_HOME_SEASON_NOW = "home:season_now";
@@ -156,11 +158,13 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     private List<AnimeItem> listRecent            = new ArrayList<>();
     private List<AnimeItem> allRecentItems        = new ArrayList<>();
     private final Set<String> newEpisodeUrls      = new HashSet<>();
+    private final Set<String> prewarmQueuedUrls   = new HashSet<>();
     private boolean continueWatchingEntranceAnimated = false;
 
     private final ExecutorService executor    = Executors.newFixedThreadPool(6);
     // Executor para verificaciones en background (pendientes, etc.)
     private final ExecutorService bgExecutor  = Executors.newSingleThreadExecutor();
+    private final ExecutorService prewarmExecutor = Executors.newSingleThreadExecutor();
     private final Handler        mainHandler  = new Handler(Looper.getMainLooper());
 
     // Géneros de AnimeAV1 y AnimeV1
@@ -990,6 +994,22 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
             }
         }
 
+        int prewarmQueued = 0;
+        for (AnimeItem item : listContinue) {
+            if (prewarmQueued >= CONTINUE_PREWARM_MAX_ITEMS) break;
+            String fuente = item.getFuente() != null ? item.getFuente().toLowerCase() : "";
+            boolean isAV1 = "animeav1".equals(fuente)
+                    || (item.getDetailUrl() != null
+                    && item.getDetailUrl().contains("animeav1.com"));
+            if (isAV1) {
+                String key = WatchedManager.normalize(item.getDetailUrl());
+                if (key.isEmpty() || !prewarmQueuedUrls.add(key)) continue;
+                EpisodeDetailActivity.prewarmAV1EpisodeCache(
+                        requireContext(), item.getDetailUrl(), prewarmExecutor);
+                prewarmQueued++;
+            }
+        }
+
         if (!listContinue.isEmpty()) {
             sectionContinueWatching.setVisibility(View.VISIBLE);
             adapterContinue.notifyDataSetChanged();
@@ -1098,6 +1118,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         requireContext().getSharedPreferences(PREFS_HISTORY, Context.MODE_PRIVATE).edit().remove(KEY_HISTORY).apply();
         clearAllNewEpisodeFlags(requireContext());
         newEpisodeUrls.clear();
+        prewarmQueuedUrls.clear();
         syncCloudAppData(requireContext());
         listContinue.clear();
         adapterContinue.notifyDataSetChanged();
@@ -1541,6 +1562,9 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     @Override
     public void onDestroy() {
         super.onDestroy();
+        if (!prewarmExecutor.isShutdown()) {
+            prewarmExecutor.shutdown();
+        }
         if (!bgExecutor.isShutdown()) {
             bgExecutor.shutdown();
         }

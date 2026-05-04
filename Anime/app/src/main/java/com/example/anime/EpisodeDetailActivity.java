@@ -123,6 +123,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
     );
     private static final List<String> LATINO_SERVER_FALLBACK_ORDER = Arrays.asList("alpha", "moon", "your", "descargar", "tera");
     private static final long EPISODE_CACHE_TTL_MS = 6 * 60 * 1000L;
+    private static final String EPISODE_DISK_CACHE_PREFS  = "av1_episode_disk_cache";
+    private static final long   EPISODE_DISK_CACHE_TTL_MS = 4 * 60 * 60 * 1000L;
+    private static final Set<String> PREWARM_IN_FLIGHT = new HashSet<>();
     private static final int EPISODE_CACHE_MAX_ENTRIES = 40;
     private static final Map<String, CachedEpisodeData> EPISODE_DATA_CACHE = new LinkedHashMap<String, CachedEpisodeData>(
             EPISODE_CACHE_MAX_ENTRIES + 1, 0.75f, true) {
@@ -443,6 +446,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         Log.d(TAG, "Audio preference loaded: " + currentAudioPreference);
         ultraStableWebViewMode = prefs.getBoolean(PREF_ULTRA_STABLE_WEBVIEW, true);
         Log.d(TAG, "Ultra stable WebView mode: " + ultraStableWebViewMode);
+        evictExpiredDiskCache();
 
         if (animeItem == null) {
             animeItem = (AnimeItem) getIntent().getSerializableExtra("anime_item");
@@ -2113,17 +2117,204 @@ private void adjustControlSizesForOrientation() {
 
     private JKAnimeScraper.EpisodeData getCachedEpisodeData(String url) {
         if (url == null || url.isEmpty()) return null;
+        String cacheKey = normalizeEpisodeCacheKey(url);
+        if (cacheKey.isEmpty()) return null;
+        // (a) Memoria primero — siempre rápido
         synchronized (EPISODE_DATA_CACHE) {
-            CachedEpisodeData cached = EPISODE_DATA_CACHE.get(url);
-            if (cached == null) return null;
-            if (System.currentTimeMillis() - cached.savedAtMs > EPISODE_CACHE_TTL_MS) { EPISODE_DATA_CACHE.remove(url); return null; }
-            return cached.data;
+            CachedEpisodeData cached = EPISODE_DATA_CACHE.get(cacheKey);
+            if (cached != null) {
+                if (System.currentTimeMillis() - cached.savedAtMs <= EPISODE_CACHE_TTL_MS)
+                    return cached.data;
+                EPISODE_DATA_CACHE.remove(cacheKey);
+            }
         }
+
+        // (b) Disco — solo para fuentes AV1, evita petición de red al abrir la app
+        if (isAnimeAV1Source()) {
+            JKAnimeScraper.EpisodeData diskData = loadEpisodeDiskCache(cacheKey);
+            if (diskData != null) {
+                // Calentar memoria para accesos subsiguientes en la misma sesión
+                synchronized (EPISODE_DATA_CACHE) {
+                    EPISODE_DATA_CACHE.put(cacheKey, new CachedEpisodeData(diskData, System.currentTimeMillis()));
+                }
+                Log.d(TAG, "AV1 disk cache hit: " + cacheKey);
+                return diskData;
+            }
+        }
+        return null;
     }
 
     private void cacheEpisodeData(String url, JKAnimeScraper.EpisodeData data) {
         if (url == null || url.isEmpty() || data == null) return;
-        synchronized (EPISODE_DATA_CACHE) { EPISODE_DATA_CACHE.put(url, new CachedEpisodeData(data, System.currentTimeMillis())); }
+        String cacheKey = normalizeEpisodeCacheKey(url);
+        if (cacheKey.isEmpty()) return;
+        synchronized (EPISODE_DATA_CACHE) {
+            EPISODE_DATA_CACHE.put(cacheKey, new CachedEpisodeData(data, System.currentTimeMillis()));
+        }
+        // Persistir en disco solo para AV1 (las otras fuentes usan HTTP cache de Jsoup)
+        if (isAnimeAV1Source()) {
+            saveEpisodeDiskCache(cacheKey, data);
+        }
+    }
+
+    /**
+     * Guarda la lista de servidores AV1 de un episodio en SharedPreferences (JSON).
+     * Se llama desde el hilo de fondo del executor, no bloquea la UI.
+     */
+    private void saveEpisodeDiskCache(String url, JKAnimeScraper.EpisodeData data) {
+        try {
+            org.json.JSONArray serversJson = new org.json.JSONArray();
+            for (Server s : data.servers) {
+                org.json.JSONObject sj = new org.json.JSONObject();
+                sj.put("name", s.getNombre()   != null ? s.getNombre()   : "");
+                sj.put("url",  s.getEmbedUrl() != null ? s.getEmbedUrl() : "");
+                serversJson.put(sj);
+            }
+            org.json.JSONObject entry = new org.json.JSONObject();
+            entry.put("servers",   serversJson);
+            entry.put("isLatino",  data.isLatino);
+            entry.put("titulo",    data.titulo != null ? data.titulo : "");
+            entry.put("savedAt",   System.currentTimeMillis());
+
+            getSharedPreferences(EPISODE_DISK_CACHE_PREFS, MODE_PRIVATE)
+                    .edit()
+                    .putString(url, entry.toString())
+                    .apply();
+            Log.d(TAG, "AV1 disk cache saved: " + url + " (" + data.servers.size() + " servers)");
+        } catch (Exception e) {
+            Log.w(TAG, "saveEpisodeDiskCache failed: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Lee la caché de disco para un episodio AV1. Devuelve null si expiró o no existe.
+     */
+    private JKAnimeScraper.EpisodeData loadEpisodeDiskCache(String url) {
+        try {
+            String raw = getSharedPreferences(EPISODE_DISK_CACHE_PREFS, MODE_PRIVATE)
+                    .getString(url, null);
+            if (raw == null) return null;
+
+            org.json.JSONObject entry = new org.json.JSONObject(raw);
+            long savedAt = entry.optLong("savedAt", 0L);
+            if (System.currentTimeMillis() - savedAt > EPISODE_DISK_CACHE_TTL_MS) {
+                // Entrada caducada: borrar para no acumular basura
+                getSharedPreferences(EPISODE_DISK_CACHE_PREFS, MODE_PRIVATE)
+                        .edit().remove(url).apply();
+                return null;
+            }
+
+            JKAnimeScraper.EpisodeData data = new JKAnimeScraper.EpisodeData();
+            data.isLatino = entry.optBoolean("isLatino", false);
+            data.titulo   = entry.optString("titulo", "");
+            data.servers  = new ArrayList<>();
+
+            org.json.JSONArray serversJson = entry.getJSONArray("servers");
+            for (int i = 0; i < serversJson.length(); i++) {
+                org.json.JSONObject sj = serversJson.getJSONObject(i);
+                data.servers.add(new Server(sj.getString("name"), sj.getString("url")));
+            }
+            return data;
+        } catch (Exception e) {
+            Log.w(TAG, "loadEpisodeDiskCache failed: " + e.getMessage());
+            return null;
+        }
+    }
+
+    public static void prewarmAV1EpisodeCache(
+            android.content.Context context,
+            String episodeUrl,
+            ExecutorService backgroundExecutor) {
+
+        if (context == null || backgroundExecutor == null || episodeUrl == null || episodeUrl.isEmpty()) return;
+        String cacheKey = normalizeEpisodeCacheKey(episodeUrl);
+        if (cacheKey.isEmpty()) return;
+
+        // Verificar si ya hay caché en disco vigente — no refetch innecesario
+        try {
+            String raw = context.getSharedPreferences(EPISODE_DISK_CACHE_PREFS, android.content.Context.MODE_PRIVATE)
+                    .getString(cacheKey, null);
+            if (raw != null) {
+                org.json.JSONObject entry = new org.json.JSONObject(raw);
+                long savedAt = entry.optLong("savedAt", 0L);
+                if (System.currentTimeMillis() - savedAt < EPISODE_DISK_CACHE_TTL_MS) {
+                    Log.d("EpisodeDetailActivity", "Prewarm skip (disk cache fresh): " + cacheKey);
+                    return; // Ya está vigente, no hacer nada
+                }
+            }
+        } catch (Exception ignored) {}
+
+        synchronized (PREWARM_IN_FLIGHT) {
+            if (!PREWARM_IN_FLIGHT.add(cacheKey)) {
+                Log.d("EpisodeDetailActivity", "Prewarm skip (in-flight): " + cacheKey);
+                return;
+            }
+        }
+
+        // Caché expirada o inexistente → fetch en background silencioso
+        backgroundExecutor.execute(() -> {
+            try {
+                Log.d("EpisodeDetailActivity", "Prewarm AV1: " + cacheKey);
+                AnimeAV1Scraper.EpisodeData av1Data = AnimeAV1Scraper.getEpisodeData(episodeUrl);
+                if (av1Data == null || av1Data.servers == null || av1Data.servers.isEmpty()) return;
+
+                // Serializar a disco directamente (sin instancia de Activity)
+                org.json.JSONArray serversJson = new org.json.JSONArray();
+                for (Server s : av1Data.servers) {
+                    org.json.JSONObject sj = new org.json.JSONObject();
+                    sj.put("name", s.getNombre()   != null ? s.getNombre()   : "");
+                    sj.put("url",  s.getEmbedUrl() != null ? s.getEmbedUrl() : "");
+                    serversJson.put(sj);
+                }
+                org.json.JSONObject entry = new org.json.JSONObject();
+                entry.put("servers",  serversJson);
+                entry.put("isLatino", av1Data.isLatino);
+                entry.put("titulo",   av1Data.titulo != null ? av1Data.titulo : "");
+                entry.put("savedAt",  System.currentTimeMillis());
+
+                context.getSharedPreferences(EPISODE_DISK_CACHE_PREFS, android.content.Context.MODE_PRIVATE)
+                        .edit()
+                        .putString(cacheKey, entry.toString())
+                        .apply();
+
+                Log.d("EpisodeDetailActivity", "Prewarm AV1 OK: " + cacheKey
+                        + " (" + av1Data.servers.size() + " servers)");
+            } catch (Exception e) {
+                Log.w("EpisodeDetailActivity", "Prewarm AV1 failed: " + e.getMessage());
+            } finally {
+                synchronized (PREWARM_IN_FLIGHT) {
+                    PREWARM_IN_FLIGHT.remove(cacheKey);
+                }
+            }
+        });
+    }
+
+    private static String normalizeEpisodeCacheKey(String url) {
+        return WatchedManager.normalize(url);
+    }
+
+    private void evictExpiredDiskCache() {
+        executor.execute(() -> {
+            try {
+                android.content.SharedPreferences prefs =
+                        getSharedPreferences(EPISODE_DISK_CACHE_PREFS, MODE_PRIVATE);
+                android.content.SharedPreferences.Editor editor = prefs.edit();
+                long now = System.currentTimeMillis();
+                int removed = 0;
+                for (Map.Entry<String, ?> entry : prefs.getAll().entrySet()) {
+                    try {
+                        org.json.JSONObject obj = new org.json.JSONObject((String) entry.getValue());
+                        if (now - obj.optLong("savedAt", 0L) > EPISODE_DISK_CACHE_TTL_MS) {
+                            editor.remove(entry.getKey());
+                            removed++;
+                        }
+                    } catch (Exception ignored) {}
+                }
+                if (removed > 0) { editor.apply(); Log.d(TAG, "Disk cache evicted: " + removed + " entries"); }
+            } catch (Exception e) {
+                Log.w(TAG, "evictExpiredDiskCache failed: " + e.getMessage());
+            }
+        });
     }
 
     private void applyEpisodeData(JKAnimeScraper.EpisodeData data) {
@@ -2185,6 +2376,12 @@ private void adjustControlSizesForOrientation() {
                 playServer(currentServerIndex);
                 return;
             }
+        }
+
+        if (isAnimeAV1Source()) {
+            autoPlayBestServer();
+            prefetchNextEpisode();
+            return;
         }
 
         // Fallback normal
@@ -2282,6 +2479,8 @@ private void adjustControlSizesForOrientation() {
                     subs.add(s);
                 }
             }
+            dubs.sort((a, b) -> Integer.compare(getAv1ServerPriority(a), getAv1ServerPriority(b)));
+            subs.sort((a, b) -> Integer.compare(getAv1ServerPriority(a), getAv1ServerPriority(b)));
             sorted.addAll(dubs);
             sorted.addAll(subs);
             Log.d(TAG, "sortServersByPriority: Total=" + sorted.size() + ", DUB count=" + dubs.size());
@@ -2300,6 +2499,24 @@ private void adjustControlSizesForOrientation() {
         }
         sorted.addAll(remaining);
         return sorted;
+    }
+
+    private int getAv1ServerPriority(Server server) {
+        if (server == null) return Integer.MAX_VALUE;
+        String name = server.getNombre() == null ? "" : server.getNombre().toLowerCase();
+        String url = server.getEmbedUrl() == null ? "" : server.getEmbedUrl().toLowerCase();
+
+        if (name.contains("hls") || url.contains(".m3u8") || url.contains("zilla-networks") || url.contains("player.zilla")) return 0;
+        if (name.contains("mp4upload") || url.contains("mp4upload")) return 1;
+        if (name.contains("pixel") || name.contains("pdrain") || url.contains("pixeldrain")) return 2;
+        if (name.contains("upnshare") || url.contains("upnshare")) return 3;
+        if (name.contains("mega") || url.contains("mega.nz") || url.contains("mega.co") || url.contains("mega.io")) return 4;
+        return 10;
+    }
+
+    private boolean isFastStartPreferredServer(Server server) {
+        if (!isAnimeAV1Source() || server == null) return false;
+        return getAv1ServerPriority(server) <= 1;
     }
 
     private void autoPlayBestServer() {
@@ -2360,8 +2577,17 @@ private void adjustControlSizesForOrientation() {
     private int resolveNextServerIndex() {
         if (serverList.isEmpty()) return -1;
         if (isLatinoYTSource()) { int preferred = findPreferredLatinoServerIndex(attemptedAutoServerIndexes); if (preferred >= 0) return preferred; }
-        for (int i = 0; i < serverList.size(); i++) { if (!attemptedAutoServerIndexes.contains(i)) return i; }
-        return -1;
+        int bestIndex = -1;
+        int bestPriority = Integer.MAX_VALUE;
+        for (int i = 0; i < serverList.size(); i++) {
+            if (attemptedAutoServerIndexes.contains(i)) continue;
+            int priority = isAnimeAV1Source() ? getAv1ServerPriority(serverList.get(i)) : i;
+            if (priority < bestPriority) {
+                bestPriority = priority;
+                bestIndex = i;
+            }
+        }
+        return bestIndex;
     }
 
     private void playServer(int position) {
@@ -2400,6 +2626,7 @@ private void adjustControlSizesForOrientation() {
         }
 
         Server server = serverList.get(position);
+        final int requestedPosition = position;
         mainHandler.removeCallbacks(revealPlaybackRunnable);
         attemptedAutoServerIndexes.add(position);
         currentServerIndex = position; isPlaying = false; pageLoadedSuccessfully = false; autoNextTriggered = false; nextEpisodeOverlayShown = false;
@@ -2420,6 +2647,28 @@ private void adjustControlSizesForOrientation() {
         tvCurrentServer.setTextColor(getColor(R.color.warning)); tvCurrentServer.setVisibility(View.VISIBLE);
         exoPlayerView.setVisibility(View.GONE); webViewPlayer.setVisibility(View.GONE);
 
+        if (isFastStartPreferredServer(server)) {
+            Log.d(TAG, "[playServer] Fast start AV1 preferred server: " + server.getNombre());
+            mainHandler.post(() -> {
+                if (currentServerIndex != requestedPosition) return;
+                Log.d(TAG, "[playServer] WebView fast start: " + server.getEmbedUrl());
+                playWithWebView(server.getEmbedUrl());
+            });
+            executor.execute(() -> {
+                String directUrl = null;
+                try { directUrl = JKAnimeScraper.extractDirectVideoUrl(server.getEmbedUrl()); } catch (Exception ignored) {}
+                final String finalDirectUrl = directUrl;
+                mainHandler.post(() -> {
+                    if (currentServerIndex != requestedPosition || isPlaying) return;
+                    if (isDirectPlayableVideoUrl(finalDirectUrl)) {
+                        Log.d(TAG, "[playServer] Fast upgrade to ExoPlayer: " + finalDirectUrl);
+                        playWithExoPlayer(finalDirectUrl);
+                    }
+                });
+            });
+            return;
+        }
+
         executor.execute(() -> {
             String directUrl = null;
             String embed = server.getEmbedUrl() == null ? "" : server.getEmbedUrl().toLowerCase();
@@ -2431,6 +2680,7 @@ private void adjustControlSizesForOrientation() {
 
             final String finalUrl = directUrl;
             mainHandler.postDelayed(() -> {
+                if (currentServerIndex != requestedPosition) return;
                 String lowerName = server.getNombre() != null ? server.getNombre().toLowerCase() : "";
                 String lowerEmbed = server.getEmbedUrl() != null ? server.getEmbedUrl().toLowerCase() : "";
                 boolean isMoonServer = lowerName.contains("moon") || lowerName.contains("descargar") || lowerEmbed.contains("filemoon") || lowerEmbed.contains("moonplayer");
