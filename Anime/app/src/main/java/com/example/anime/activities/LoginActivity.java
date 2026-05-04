@@ -2,13 +2,19 @@ package com.example.anime.activities;
 
 import android.content.Intent;
 import android.os.Bundle;
+import android.text.Editable;
 import android.text.TextUtils;
+import android.text.TextWatcher;
+import android.text.method.HideReturnsTransformationMethod;
+import android.text.method.PasswordTransformationMethod;
 import android.util.Log;
 import android.util.Patterns;
 import android.view.View;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
-import android.widget.ProgressBar;
+import android.widget.ImageView;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
@@ -24,134 +30,193 @@ import com.google.android.gms.auth.api.signin.GoogleSignInOptions;
 import com.google.android.gms.common.api.ApiException;
 import com.google.android.gms.common.api.CommonStatusCodes;
 import com.google.android.gms.tasks.Task;
-import com.google.android.material.tabs.TabLayout;
 
-/**
- * Login and Registration Activity
- * Supports email/password auth and Google Sign-In
- */
 public class LoginActivity extends AppCompatActivity {
-    
+
     private static final String TAG = "LoginActivity";
     private static final int RC_SIGN_IN = 9001;
-    
-    private TabLayout tabLayout;
-    private View loginTabContent;
-    private View signupTabContent;
-    
-    // Login tab views
+
+    private View panelLogin;
+    private View panelRegister;
+    private TextView tabLogin;
+    private TextView tabRegister;
+
     private EditText etLoginEmail;
     private EditText etLoginPassword;
+    private EditText etRegUser;
+    private EditText etRegEmail;
+    private EditText etRegPassword;
+    private EditText etRegConfirm;
+
+    private ImageView ivEyeLogin;
+    private ImageView ivEyeReg;
+    private TextView tvForgot;
+
+    private View seg1;
+    private View seg2;
+    private View seg3;
+    private View seg4;
+
+    private CheckBox cbTerms;
     private Button btnLogin;
-    private ProgressBar progressLogin;
-    
-    // Signup tab views
-    private EditText etSignupName;
-    private EditText etSignupEmail;
-    private EditText etSignupPassword;
-    private EditText etSignupConfirmPassword;
-    private Button btnSignup;
-    private ProgressBar progressSignup;
-    
-    // Google Sign-In
-    private Button btnGoogleSignIn;
+    private Button btnRegister;
+    private Button btnGoogleLogin;
+    private Button btnGoogleRegister;
+
     private GoogleSignInClient googleSignInClient;
-    
     private FirebaseAuthService authService;
-    
+
+    private boolean loginPasswordVisible = false;
+    private boolean regPasswordVisible = false;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_login);
-        
+
         authService = FirebaseAuthService.getInstance(this);
-        
+
         initViews();
         setupGoogleSignIn();
-        setupTabLayout();
+        setupTabs();
         setupListeners();
+        showLoginPanel();
     }
-    
+
     private void initViews() {
-        tabLayout = findViewById(R.id.tabLayout);
-        loginTabContent = findViewById(R.id.loginTabContent);
-        signupTabContent = findViewById(R.id.signupTabContent);
-        
-        // Login views
+        panelLogin = findViewById(R.id.panelLogin);
+        panelRegister = findViewById(R.id.panelRegister);
+        tabLogin = findViewById(R.id.tabLogin);
+        tabRegister = findViewById(R.id.tabRegister);
+
         etLoginEmail = findViewById(R.id.etLoginEmail);
         etLoginPassword = findViewById(R.id.etLoginPassword);
+        etRegUser = findViewById(R.id.etRegUser);
+        etRegEmail = findViewById(R.id.etRegEmail);
+        etRegPassword = findViewById(R.id.etRegPassword);
+        etRegConfirm = findViewById(R.id.etRegConfirm);
+
+        ivEyeLogin = findViewById(R.id.ivEyeLogin);
+        ivEyeReg = findViewById(R.id.ivEyeReg);
+        tvForgot = findViewById(R.id.tvForgot);
+
+        seg1 = findViewById(R.id.seg1);
+        seg2 = findViewById(R.id.seg2);
+        seg3 = findViewById(R.id.seg3);
+        seg4 = findViewById(R.id.seg4);
+
+        cbTerms = findViewById(R.id.cbTerms);
+
         btnLogin = findViewById(R.id.btnLogin);
-        progressLogin = findViewById(R.id.progressLogin);
-        
-        // Signup views
-        etSignupName = findViewById(R.id.etSignupName);
-        etSignupEmail = findViewById(R.id.etSignupEmail);
-        etSignupPassword = findViewById(R.id.etSignupPassword);
-        etSignupConfirmPassword = findViewById(R.id.etSignupConfirmPassword);
-        btnSignup = findViewById(R.id.btnSignup);
-        progressSignup = findViewById(R.id.progressSignup);
-        
-        // Google Sign-In button
-        btnGoogleSignIn = findViewById(R.id.btnGoogleSignIn);
+        btnRegister = findViewById(R.id.btnRegister);
+        btnGoogleLogin = findViewById(R.id.btnGoogleLogin);
+        btnGoogleRegister = findViewById(R.id.btnGoogleRegister);
     }
-    
+
     private void setupGoogleSignIn() {
         String webClientId = getString(R.string.default_web_client_id);
         GoogleSignInOptions gso = new GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
-            .requestIdToken(webClientId)
+                .requestIdToken(webClientId)
                 .requestEmail()
                 .build();
-        
+
         googleSignInClient = GoogleSignIn.getClient(this, gso);
     }
-    
-    private void setupTabLayout() {
-        showAuthPanel(true);
 
-        tabLayout.addOnTabSelectedListener(new TabLayout.OnTabSelectedListener() {
-            @Override
-            public void onTabSelected(TabLayout.Tab tab) {
-                showAuthPanel(tab.getPosition() == 0);
-            }
-            
-            @Override
-            public void onTabUnselected(TabLayout.Tab tab) {}
-            
-            @Override
-            public void onTabReselected(TabLayout.Tab tab) {}
-        });
+    private void setupTabs() {
+        tabLogin.setOnClickListener(v -> showLoginPanel());
+        tabRegister.setOnClickListener(v -> showRegisterPanel());
     }
-    
+
     private void setupListeners() {
         btnLogin.setOnClickListener(v -> handleLogin());
-        btnSignup.setOnClickListener(v -> handleSignup());
-        btnGoogleSignIn.setOnClickListener(v -> handleGoogleSignIn());
+        btnRegister.setOnClickListener(v -> handleRegister());
+        btnGoogleLogin.setOnClickListener(v -> handleGoogleSignIn());
+        btnGoogleRegister.setOnClickListener(v -> handleGoogleSignIn());
+
+        tvForgot.setOnClickListener(v -> handleForgotPassword());
+
+        ivEyeLogin.setOnClickListener(v -> {
+            loginPasswordVisible = !loginPasswordVisible;
+            setPasswordVisibility(etLoginPassword, ivEyeLogin, loginPasswordVisible);
+        });
+
+        ivEyeReg.setOnClickListener(v -> {
+            regPasswordVisible = !regPasswordVisible;
+            setPasswordVisibility(etRegPassword, ivEyeReg, regPasswordVisible);
+        });
+
+        etRegPassword.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                updatePasswordStrengthSegments(s == null ? "" : s.toString());
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {}
+        });
     }
 
-    private void showAuthPanel(boolean showLogin) {
-        loginTabContent.setVisibility(showLogin ? View.VISIBLE : View.GONE);
-        signupTabContent.setVisibility(showLogin ? View.GONE : View.VISIBLE);
+    private void showLoginPanel() {
+        panelLogin.setVisibility(View.VISIBLE);
+        panelRegister.setVisibility(View.GONE);
+        tabLogin.setBackgroundResource(R.drawable.bg_tab_active);
+        tabLogin.setTextColor(getColor(R.color.auth_white));
+        tabRegister.setBackground(null);
+        tabRegister.setTextColor(getColor(R.color.auth_tab_inactive));
     }
-    
+
+    private void showRegisterPanel() {
+        panelLogin.setVisibility(View.GONE);
+        panelRegister.setVisibility(View.VISIBLE);
+        tabRegister.setBackgroundResource(R.drawable.bg_tab_active);
+        tabRegister.setTextColor(getColor(R.color.auth_white));
+        tabLogin.setBackground(null);
+        tabLogin.setTextColor(getColor(R.color.auth_tab_inactive));
+    }
+
+    private void setPasswordVisibility(EditText editText, ImageView eye, boolean visible) {
+        if (visible) {
+            editText.setTransformationMethod(HideReturnsTransformationMethod.getInstance());
+            eye.setAlpha(1f);
+        } else {
+            editText.setTransformationMethod(PasswordTransformationMethod.getInstance());
+            eye.setAlpha(0.4f);
+        }
+        editText.setSelection(editText.getText() != null ? editText.getText().length() : 0);
+    }
+
+    private void updatePasswordStrengthSegments(String password) {
+        int strength = 0;
+        if (password.length() >= 8) strength++;
+        if (password.matches(".*[A-Z].*")) strength++;
+        if (password.matches(".*[0-9].*")) strength++;
+        if (password.matches(".*[^A-Za-z0-9].*")) strength++;
+
+        seg1.setBackgroundResource(strength >= 1 ? R.drawable.bg_seg_on : R.drawable.bg_seg_off);
+        seg2.setBackgroundResource(strength >= 2 ? R.drawable.bg_seg_on : R.drawable.bg_seg_off);
+        seg3.setBackgroundResource(strength >= 3 ? R.drawable.bg_seg_on : R.drawable.bg_seg_off);
+        seg4.setBackgroundResource(strength >= 4 ? R.drawable.bg_seg_on : R.drawable.bg_seg_off);
+    }
+
     private void handleLogin() {
         String email = etLoginEmail.getText().toString().trim();
         String password = etLoginPassword.getText().toString().trim();
 
         clearAuthErrors();
-        
-        if (!validateLoginInput(email, password)) {
-            return;
-        }
-        
+        if (!validateLoginInput(email, password)) return;
+
         setLoginLoading(true);
-        
         authService.loginWithEmail(email, password, new FirebaseAuthService.OnAuthCompleteListener() {
             @Override
             public void onSuccess(User user) {
                 setLoginLoading(false);
                 completeLogin(user);
             }
-            
+
             @Override
             public void onError(String error) {
                 setLoginLoading(false);
@@ -160,84 +225,95 @@ public class LoginActivity extends AppCompatActivity {
             }
         });
     }
-    
-    private void handleSignup() {
-        String name = etSignupName.getText().toString().trim();
-        String email = etSignupEmail.getText().toString().trim();
-        String password = etSignupPassword.getText().toString().trim();
-        String confirmPassword = etSignupConfirmPassword.getText().toString().trim();
+
+    private void handleRegister() {
+        String name = etRegUser.getText().toString().trim();
+        String email = etRegEmail.getText().toString().trim();
+        String password = etRegPassword.getText().toString().trim();
+        String confirmPassword = etRegConfirm.getText().toString().trim();
 
         clearAuthErrors();
-        
-        if (!validateSignupInput(name, email, password, confirmPassword)) {
-            return;
-        }
-        
-        setSignupLoading(true);
-        
+        if (!validateRegisterInput(name, email, password, confirmPassword)) return;
+
+        setRegisterLoading(true);
         authService.registerWithEmail(email, password, name, new FirebaseAuthService.OnAuthCompleteListener() {
             @Override
             public void onSuccess(User user) {
-                setSignupLoading(false);
+                setRegisterLoading(false);
                 Toast.makeText(LoginActivity.this, "Cuenta creada exitosamente", Toast.LENGTH_SHORT).show();
-                clearSignupFields();
-                tabLayout.selectTab(tabLayout.getTabAt(0));
+                clearRegisterFields();
+                cbTerms.setChecked(false);
+                showLoginPanel();
             }
-            
+
             @Override
             public void onError(String error) {
-                setSignupLoading(false);
+                setRegisterLoading(false);
                 Toast.makeText(LoginActivity.this, "Error: " + error, Toast.LENGTH_SHORT).show();
                 Log.e(TAG, "Signup error: " + error);
             }
         });
     }
 
+    private void handleForgotPassword() {
+        String email = etLoginEmail.getText().toString().trim();
+        if (TextUtils.isEmpty(email) || !Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
+            etLoginEmail.setError("Ingresa tu correo para recuperar la contrasena");
+            return;
+        }
+
+        authService.sendPasswordResetEmail(email, success -> {
+            if (success) {
+                Toast.makeText(this, "Te enviamos un correo para recuperar tu contrasena", Toast.LENGTH_LONG).show();
+            } else {
+                Toast.makeText(this, "No se pudo enviar el correo de recuperacion", Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+
     private void setLoginLoading(boolean loading) {
-        progressLogin.setVisibility(loading ? View.VISIBLE : View.GONE);
         btnLogin.setEnabled(!loading);
+        btnGoogleLogin.setEnabled(!loading);
+        btnGoogleRegister.setEnabled(!loading);
         etLoginEmail.setEnabled(!loading);
         etLoginPassword.setEnabled(!loading);
+        ivEyeLogin.setEnabled(!loading);
+        btnLogin.setText(loading ? "Iniciando..." : "Iniciar Sesion");
     }
 
-    private void setSignupLoading(boolean loading) {
-        progressSignup.setVisibility(loading ? View.VISIBLE : View.GONE);
-        btnSignup.setEnabled(!loading);
-        etSignupName.setEnabled(!loading);
-        etSignupEmail.setEnabled(!loading);
-        etSignupPassword.setEnabled(!loading);
-        etSignupConfirmPassword.setEnabled(!loading);
+    private void setRegisterLoading(boolean loading) {
+        btnRegister.setEnabled(!loading);
+        btnGoogleLogin.setEnabled(!loading);
+        btnGoogleRegister.setEnabled(!loading);
+        etRegUser.setEnabled(!loading);
+        etRegEmail.setEnabled(!loading);
+        etRegPassword.setEnabled(!loading);
+        etRegConfirm.setEnabled(!loading);
+        ivEyeReg.setEnabled(!loading);
+        cbTerms.setEnabled(!loading);
+        btnRegister.setText(loading ? "Creando..." : "Crear Cuenta");
     }
 
-    private void clearAuthErrors() {
-        etLoginEmail.setError(null);
-        etLoginPassword.setError(null);
-        etSignupName.setError(null);
-        etSignupEmail.setError(null);
-        etSignupPassword.setError(null);
-        etSignupConfirmPassword.setError(null);
-    }
-    
     private void handleGoogleSignIn() {
         Intent signInIntent = googleSignInClient.getSignInIntent();
         startActivityForResult(signInIntent, RC_SIGN_IN);
     }
-    
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        
+
         if (requestCode == RC_SIGN_IN) {
             Task<GoogleSignInAccount> task = GoogleSignIn.getSignedInAccountFromIntent(data);
             try {
                 GoogleSignInAccount account = task.getResult(ApiException.class);
-                Toast.makeText(this, "Iniciando sesión con Google...", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "Iniciando sesion con Google...", Toast.LENGTH_SHORT).show();
                 authService.loginWithGoogle(account, new FirebaseAuthService.OnAuthCompleteListener() {
                     @Override
                     public void onSuccess(User user) {
                         completeLogin(user);
                     }
-                    
+
                     @Override
                     public void onError(String error) {
                         Toast.makeText(LoginActivity.this, "Error: " + error, Toast.LENGTH_SHORT).show();
@@ -251,12 +327,21 @@ public class LoginActivity extends AppCompatActivity {
                 if (statusCode == 10) {
                     Toast.makeText(this, "Google Sign-In no esta configurado (SHA-1/SHA-256).", Toast.LENGTH_LONG).show();
                 } else {
-                    Toast.makeText(this, "Error al iniciar sesión con Google", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, "Error al iniciar sesion con Google", Toast.LENGTH_SHORT).show();
                 }
             }
         }
     }
-    
+
+    private void clearAuthErrors() {
+        etLoginEmail.setError(null);
+        etLoginPassword.setError(null);
+        etRegUser.setError(null);
+        etRegEmail.setError(null);
+        etRegPassword.setError(null);
+        etRegConfirm.setError(null);
+    }
+
     private boolean validateLoginInput(String email, String password) {
         if (TextUtils.isEmpty(email)) {
             etLoginEmail.setError("Por favor ingresa tu email");
@@ -267,49 +352,54 @@ public class LoginActivity extends AppCompatActivity {
             return false;
         }
         if (TextUtils.isEmpty(password)) {
-            etLoginPassword.setError("Por favor ingresa tu contraseña");
+            etLoginPassword.setError("Por favor ingresa tu contrasena");
             return false;
         }
         if (password.length() < 6) {
-            etLoginPassword.setError("La contraseña debe tener al menos 6 caracteres");
+            etLoginPassword.setError("La contrasena debe tener al menos 6 caracteres");
             return false;
         }
         return true;
     }
-    
-    private boolean validateSignupInput(String name, String email, String password, String confirmPassword) {
+
+    private boolean validateRegisterInput(String name, String email, String password, String confirmPassword) {
         if (TextUtils.isEmpty(name)) {
-            etSignupName.setError("Por favor ingresa tu nombre");
+            etRegUser.setError("Por favor ingresa tu usuario");
             return false;
         }
         if (TextUtils.isEmpty(email)) {
-            etSignupEmail.setError("Por favor ingresa tu email");
+            etRegEmail.setError("Por favor ingresa tu email");
             return false;
         }
         if (!Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
-            etSignupEmail.setError("Ingresa un email valido");
+            etRegEmail.setError("Ingresa un email valido");
             return false;
         }
         if (TextUtils.isEmpty(password)) {
-            etSignupPassword.setError("Por favor ingresa tu contraseña");
+            etRegPassword.setError("Por favor ingresa tu contrasena");
             return false;
         }
-        if (password.length() < 6) {
-            etSignupPassword.setError("La contraseña debe tener al menos 6 caracteres");
+        if (password.length() < 8) {
+            etRegPassword.setError("La contrasena debe tener al menos 8 caracteres");
             return false;
         }
         if (!password.equals(confirmPassword)) {
-            etSignupConfirmPassword.setError("Las contraseñas no coinciden");
+            etRegConfirm.setError("Las contrasenas no coinciden");
+            return false;
+        }
+        if (!cbTerms.isChecked()) {
+            Toast.makeText(this, "Debes aceptar los terminos y privacidad", Toast.LENGTH_SHORT).show();
             return false;
         }
         return true;
     }
-    
-    private void clearSignupFields() {
-        etSignupName.setText("");
-        etSignupEmail.setText("");
-        etSignupPassword.setText("");
-        etSignupConfirmPassword.setText("");
+
+    private void clearRegisterFields() {
+        etRegUser.setText("");
+        etRegEmail.setText("");
+        etRegPassword.setText("");
+        etRegConfirm.setText("");
+        updatePasswordStrengthSegments("");
     }
 
     private void completeLogin(User user) {
@@ -330,9 +420,11 @@ public class LoginActivity extends AppCompatActivity {
             navigateToHome();
         });
     }
-    
+
     private void navigateToHome() {
         startActivity(new Intent(this, MainActivity.class));
         finish();
     }
 }
+
+

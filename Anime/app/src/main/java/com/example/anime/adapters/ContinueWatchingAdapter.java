@@ -23,6 +23,7 @@ import com.example.anime.AnimeDetailActivity;
 import com.example.anime.ContinueWatchingManager;
 import com.example.anime.HomeFragment;
 import com.example.anime.R;
+import com.example.anime.WatchedHistoryManager;
 import com.example.anime.WatchedManager;
 import com.example.anime.models.AnimeItem;
 
@@ -147,6 +148,11 @@ public class ContinueWatchingAdapter extends RecyclerView.Adapter<ContinueWatchi
             int id = menuItem.getItemId();
             if (id == 0) {
                 WatchedManager.markWatched(context, item.getDetailUrl());
+                WatchedHistoryManager.addWatchedEpisode(
+                        context,
+                        item,
+                        ContinueWatchingManager.getSavedProgressMs(context, item.getDetailUrl())
+                );
                 HomeFragment.removeFromHistory(context, item);
                 Toast.makeText(context, "✓ Marcado como visto", Toast.LENGTH_SHORT).show();
                 if (watchedListener != null) watchedListener.onWatched(item);

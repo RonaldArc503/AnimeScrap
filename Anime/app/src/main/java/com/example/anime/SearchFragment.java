@@ -22,9 +22,13 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.example.anime.adapters.AnimeAdapter;
 import com.example.anime.adapters.SearchListAdapter;
+import com.example.anime.database.entities.CachedSearchResult;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.network.AnimeAV1Scraper;
 import com.example.anime.network.JKAnimeScraper;
+import com.example.anime.repository.CacheRepository;
+import com.example.anime.utils.GsonInstance;
+import com.google.gson.reflect.TypeToken;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -42,11 +46,15 @@ public class SearchFragment extends Fragment implements AnimeAdapter.OnAnimeClic
     private ProgressBar progress;
     private TextView tvEmpty;
     private SearchListAdapter adapter;
+
     private final List<AnimeItem> items = new ArrayList<>();
-    private final ExecutorService executor = Executors.newFixedThreadPool(4);
+    private final ExecutorService executor = Executors.newFixedThreadPool(2);
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private Runnable debounceRunnable;
     private static final long DEBOUNCE_MS = 500;
+    private volatile int activeSearchToken = 0;
+
+    private CacheRepository cacheRepository;
 
     private final Map<String, List<AnimeItem>> queryCache =
             new LinkedHashMap<String, List<AnimeItem>>(16, 0.75f, true) {
@@ -66,6 +74,8 @@ public class SearchFragment extends Fragment implements AnimeAdapter.OnAnimeClic
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
+
+        cacheRepository = CacheRepository.getInstance(requireContext());
 
         etQuery = view.findViewById(R.id.etQuery);
         ibClear = view.findViewById(R.id.ibClear);
@@ -103,6 +113,8 @@ public class SearchFragment extends Fragment implements AnimeAdapter.OnAnimeClic
     }
 
     private void doSearch(String q) {
+        final int token = ++activeSearchToken;
+
         if (q.isEmpty()) {
             items.clear();
             adapter.notifyDataSetChanged();
@@ -110,10 +122,11 @@ public class SearchFragment extends Fragment implements AnimeAdapter.OnAnimeClic
             return;
         }
 
-        List<AnimeItem> cached = queryCache.get(q.toLowerCase(Locale.ROOT));
-        if (cached != null) {
+        String cacheKey = q.toLowerCase(Locale.ROOT);
+        List<AnimeItem> memoryCached = queryCache.get(cacheKey);
+        if (memoryCached != null) {
             items.clear();
-            items.addAll(cached);
+            items.addAll(memoryCached);
             adapter.notifyDataSetChanged();
             tvEmpty.setVisibility(items.isEmpty() ? View.VISIBLE : View.GONE);
             return;
@@ -127,58 +140,79 @@ public class SearchFragment extends Fragment implements AnimeAdapter.OnAnimeClic
         executor.execute(() -> {
             List<AnimeItem> resultsToShow = new ArrayList<>();
 
-            // 1) Prioridad: AnimeAV1
-            try {
-                List<AnimeItem> av1Results = AnimeAV1Scraper.searchAnime(q);
-                if (av1Results != null && !av1Results.isEmpty()) {
-                    for (AnimeItem item : av1Results) {
-                        item.setFuente("animeav1");
-                        item.setDublado(true);
-                    }
-                    resultsToShow = rankAndFilterByRelevance(q, av1Results);
-                    android.util.Log.d("Search", "AnimeAV1 prioridad: " + resultsToShow.size() + " resultados");
+            List<AnimeItem> av1Results = searchWithCache("animeav1", q);
+            if (av1Results != null && !av1Results.isEmpty()) {
+                for (AnimeItem item : av1Results) {
+                    item.setFuente("animeav1");
+                    item.setDublado(true);
                 }
-            } catch (Exception e) {
-                android.util.Log.w("Search", "AnimeAV1 search failed: " + e.getMessage());
+                resultsToShow = rankAndFilterByRelevance(q, av1Results);
             }
 
-            // 2) Fallback: solo si no hay resultados en AnimeAV1
             if (resultsToShow.isEmpty()) {
-                try {
-                    List<AnimeItem> jkResults = JKAnimeScraper.searchAnime(q);
-                    if (jkResults != null && !jkResults.isEmpty()) {
-                        for (AnimeItem item : jkResults) {
-                            item.setFuente("jkanime");
-                        }
-                        resultsToShow = rankAndFilterByRelevance(q, jkResults);
-                        android.util.Log.d("Search", "JKAnime fallback: " + resultsToShow.size() + " resultados");
+                List<AnimeItem> jkResults = searchWithCache("jkanime", q);
+                if (jkResults != null && !jkResults.isEmpty()) {
+                    for (AnimeItem item : jkResults) {
+                        item.setFuente("jkanime");
                     }
-                } catch (Exception e) {
-                    android.util.Log.w("Search", "JKAnime search failed: " + e.getMessage());
+                    resultsToShow = rankAndFilterByRelevance(q, jkResults);
                 }
             }
 
             final List<AnimeItem> finalResults = resultsToShow;
             mainHandler.post(() -> {
-                if (!isAdded()) return;
+                if (!isAdded() || token != activeSearchToken) return;
                 progress.setVisibility(View.GONE);
                 if (finalResults.isEmpty()) {
                     tvEmpty.setVisibility(View.VISIBLE);
                 } else {
-                    queryCache.put(q.toLowerCase(Locale.ROOT), new ArrayList<>(finalResults));
+                    queryCache.put(cacheKey, new ArrayList<>(finalResults));
                     items.clear();
                     items.addAll(finalResults);
                     adapter.notifyDataSetChanged();
-                    android.util.Log.d("Search", "Total results shown: " + finalResults.size());
                 }
             });
         });
     }
 
-    private List<AnimeItem> rankAndFilterByRelevance(String query, List<AnimeItem> sourceResults) {
-        if (sourceResults == null || sourceResults.isEmpty()) {
-            return new ArrayList<>();
+    private List<AnimeItem> searchWithCache(String source, String query) {
+        try {
+            CachedSearchResult cached = cacheRepository != null
+                    ? cacheRepository.getSearchResults(query, source)
+                    : null;
+
+            if (cached != null && cached.isValid()) {
+                return GsonInstance.getInstance().fromJson(
+                        cached.jsonResults,
+                        new TypeToken<List<AnimeItem>>() {}.getType()
+                );
+            }
+
+            List<AnimeItem> networkResults = null;
+            if ("animeav1".equals(source)) {
+                networkResults = AnimeAV1Scraper.searchAnime(query);
+            } else if ("jkanime".equals(source)) {
+                networkResults = JKAnimeScraper.searchAnime(query);
+            }
+
+            if (networkResults != null && !networkResults.isEmpty() && cacheRepository != null) {
+                cacheRepository.cacheSearchResultsAsync(
+                        query,
+                        source,
+                        GsonInstance.getInstance().toJson(networkResults),
+                        null
+                );
+            }
+
+            return networkResults;
+        } catch (Exception e) {
+            android.util.Log.w("Search", source + " search failed: " + e.getMessage());
+            return null;
         }
+    }
+
+    private List<AnimeItem> rankAndFilterByRelevance(String query, List<AnimeItem> sourceResults) {
+        if (sourceResults == null || sourceResults.isEmpty()) return new ArrayList<>();
 
         String normalizedQuery = normalizeSearchText(query);
         String[] queryTokens = normalizedQuery.split(" ");
@@ -257,6 +291,13 @@ public class SearchFragment extends Fragment implements AnimeAdapter.OnAnimeClic
     @Override
     public void onDestroyView() {
         super.onDestroyView();
+        activeSearchToken++;
+        mainHandler.removeCallbacksAndMessages(null);
+    }
+
+    @Override
+    public void onDestroy() {
+        super.onDestroy();
         executor.shutdownNow();
     }
 }

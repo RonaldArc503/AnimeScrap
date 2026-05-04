@@ -1,113 +1,121 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Card de anime para RecyclerView (grid 2 columnas) -->
+<!-- Card de anime para RecyclerView (grid 2 columnas) — rediseño moderno -->
 <com.google.android.material.card.MaterialCardView
     xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
-    android:layout_width="180dp"
-    android:layout_height="275dp"
-    android:layout_margin="4dp"
+    android:layout_width="168dp"
+    android:layout_height="260dp"
+    android:layout_margin="6dp"
     app:cardBackgroundColor="@color/card_dark"
-    app:cardCornerRadius="12dp"
-    app:cardElevation="4dp"
+    app:cardCornerRadius="16dp"
+    app:cardElevation="6dp"
     app:strokeWidth="0dp"
     android:clickable="true"
     android:focusable="true">
 
+    <!-- Root FrameLayout: imagen ocupa toda la card, info superpuesta abajo -->
     <FrameLayout
-        android:layout_width="180dp"
-        android:layout_height="wrap_content"
-        android:orientation="vertical">
+        android:layout_width="match_parent"
+        android:layout_height="match_parent">
 
+        <!-- Thumbnail: llena todo el card con centerCrop -->
+        <ImageView
+            android:id="@+id/ivThumbnail"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="centerCrop"
+            android:contentDescription="Thumbnail del anime"
+            android:background="@color/surface_dark"
+            tools:src="@drawable/ic_launcher_foreground" />
+
+        <!-- Gradient scrim: oscurece la parte inferior para que el texto sea legible -->
+        <!-- Requiere un drawable gradient en res/drawable/scrim_bottom_gradient.xml -->
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="130dp"
+            android:layout_gravity="bottom"
+            android:background="@drawable/scrim_bottom_gradient" />
+
+        <!-- Info superpuesta: título + episodio + botón menú -->
         <LinearLayout
-            android:layout_width="180dp"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical">
+            android:layout_gravity="bottom"
+            android:orientation="vertical"
+            android:paddingStart="10dp"
+            android:paddingEnd="4dp"
+            android:paddingBottom="10dp">
 
-            <!-- Thumbnail del anime/episodio -->
-            <ImageView
-                android:id="@+id/ivThumbnail"
-                android:layout_width="match_parent"
-                android:layout_height="200dp"
-                android:scaleType="fitCenter"
-                android:contentDescription="Thumbnail del anime"
-                android:background="@color/surface_dark"
-                tools:src="@drawable/ic_launcher_foreground" />
-
-            <!-- Información del episodio -->
+            <!-- Fila: título + botón menú -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:paddingTop="8dp"
-                android:paddingBottom="8dp"
-                android:paddingStart="10dp"
-                android:paddingEnd="4dp">
+                android:orientation="horizontal"
+                android:gravity="center_vertical">
 
-                <!-- Fila: título + botón menú -->
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical">
-
-                    <!-- Título del anime -->
-                    <TextView
-                        android:id="@+id/tvTitle"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:textColor="@color/text_primary"
-                        android:textSize="13sp"
-                        android:textStyle="bold"
-                        android:maxLines="2"
-                        android:ellipsize="end"
-                        android:lineSpacingMultiplier="1.1"
-                        tools:text="Naruto Shippuden" />
-
-                    <!-- Botón de menú (3 puntos) -->
-                    <ImageButton
-                        android:id="@+id/btnMore"
-                        android:layout_width="28dp"
-                        android:layout_height="28dp"
-                        android:background="?attr/selectableItemBackgroundBorderless"
-                        android:src="@drawable/ic_more_vert"
-                        android:scaleType="fitCenter"
-                        android:padding="2dp"
-                        android:contentDescription="Más opciones"/>
-
-                </LinearLayout>
-
-                <!-- Número de episodio (color rosa destacado) -->
+                <!-- Título del anime -->
                 <TextView
-                    android:id="@+id/tvEpisode"
-                    android:layout_width="match_parent"
+                    android:id="@+id/tvTitle"
+                    android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:textColor="@color/pink_accent"
-                    android:textSize="12sp"
+                    android:layout_weight="1"
+                    android:textColor="#FFFFFF"
+                    android:textSize="13sp"
                     android:textStyle="bold"
-                    android:layout_marginTop="3dp"
-                    android:maxLines="1"
-                    tools:text="Episodio 220" />
+                    android:maxLines="2"
+                    android:ellipsize="end"
+                    android:lineSpacingMultiplier="1.15"
+                    android:shadowColor="#99000000"
+                    android:shadowDx="0"
+                    android:shadowDy="1"
+                    android:shadowRadius="4"
+                    tools:text="Naruto Shippuden" />
+
+                <!-- Botón de menú (3 puntos) -->
+                <ImageButton
+                    android:id="@+id/btnMore"
+                    android:layout_width="32dp"
+                    android:layout_height="32dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:src="@drawable/ic_more_vert"
+                    android:scaleType="fitCenter"
+                    android:padding="4dp"
+                    android:contentDescription="Más opciones"
+                    android:alpha="0.9"/>
 
             </LinearLayout>
 
+            <!-- Número de episodio -->
+            <TextView
+                android:id="@+id/tvEpisode"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textColor="@color/pink_accent"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:letterSpacing="0.04"
+                android:layout_marginTop="2dp"
+                android:maxLines="1"
+                tools:text="Episodio 220" />
+
         </LinearLayout>
 
-        <!-- Badge LAT overlay (esquina superior derecha) -->
+        <!-- Badge LAT overlay (esquina superior izquierda — más natural visualmente) -->
         <TextView
             android:id="@+id/tvLatBadge"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_gravity="top|end"
-            android:layout_margin="6dp"
+            android:layout_gravity="top|start"
+            android:layout_margin="8dp"
             android:text="LAT"
             android:textColor="#FFFFFF"
-            android:textSize="10sp"
+            android:textSize="9sp"
             android:textStyle="bold"
+            android:letterSpacing="0.08"
             android:background="@drawable/badge_latino_bg"
-            android:paddingHorizontal="6dp"
-            android:paddingVertical="2dp"
+            android:paddingHorizontal="7dp"
+            android:paddingVertical="3dp"
             android:visibility="gone" />
 
     </FrameLayout>

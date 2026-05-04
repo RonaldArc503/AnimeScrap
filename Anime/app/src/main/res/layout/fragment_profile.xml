@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<androidx.core.widget.NestedScrollView
+    xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/profileScrollView"
     android:layout_width="match_parent"
@@ -12,10 +13,58 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:paddingHorizontal="16dp"
-        android:paddingTop="16dp"
         android:paddingBottom="88dp">
 
+        <!-- ═══════════════════════════════════════════
+             HEADER: Título + botón settings
+        ════════════════════════════════════════════ -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:paddingHorizontal="18dp"
+            android:paddingTop="18dp"
+            android:paddingBottom="12dp">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Perfil"
+                android:textColor="@color/text_primary"
+                android:textSize="20sp"
+                android:textStyle="bold"
+                android:letterSpacing="-0.02" />
+
+            <ImageButton
+                android:id="@+id/btnSettingsProfile"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:background="@drawable/settings_btn_bg"
+                android:src="@drawable/ic_settings"
+                android:tint="@color/text_secondary"
+                android:contentDescription="Configuración"
+                android:padding="9dp" />
+
+            <View
+                android:layout_width="8dp"
+                android:layout_height="0dp" />
+
+            <ImageButton
+                android:id="@+id/btnLogout"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:background="@drawable/settings_btn_bg"
+                android:src="@drawable/ic_logout"
+                android:tint="@color/badge_info_text"
+                android:contentDescription="Cerrar sesión"
+                android:padding="9dp" />
+        </LinearLayout>
+
+        <!-- ═══════════════════════════════════════════
+             SECCIÓN LOGIN (usuario no autenticado)
+        ════════════════════════════════════════════ -->
         <LinearLayout
             android:id="@+id/loginSection"
             android:layout_width="match_parent"
@@ -23,14 +72,16 @@
             android:orientation="vertical"
             android:gravity="center_horizontal"
             android:background="@drawable/glass_card_bg"
+            android:layout_marginHorizontal="16dp"
+            android:layout_marginBottom="14dp"
             android:paddingHorizontal="22dp"
             android:paddingTop="28dp"
             android:paddingBottom="24dp"
             android:visibility="gone">
 
             <ImageView
-                android:layout_width="76dp"
-                android:layout_height="76dp"
+                android:layout_width="72dp"
+                android:layout_height="72dp"
                 android:src="@drawable/ic_me"
                 android:alpha="0.85"
                 android:contentDescription="Perfil"
@@ -41,7 +92,7 @@
                 android:layout_height="wrap_content"
                 android:text="Tu perfil te espera"
                 android:textColor="@color/text_primary"
-                android:textSize="22sp"
+                android:textSize="20sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -51,18 +102,18 @@
                 android:layout_marginBottom="22dp"
                 android:gravity="center"
                 android:lineSpacingExtra="2dp"
-                android:text="Inicia sesion para sincronizar favoritos, historial y datos de tu cuenta."
+                android:text="Inicia sesión para sincronizar favoritos, historial y datos de tu cuenta."
                 android:textColor="@color/text_secondary"
-                android:textSize="14sp" />
+                android:textSize="13sp" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnLoginSignup"
                 android:layout_width="match_parent"
                 android:layout_height="46dp"
-                android:text="Iniciar sesion o registrarme"
+                android:text="Iniciar sesión o registrarme"
                 android:textAllCaps="false"
                 android:textColor="@android:color/white"
-                android:textSize="15sp"
+                android:textSize="14sp"
                 app:backgroundTint="@color/purple_primary"
                 app:cornerRadius="12dp"
                 app:icon="@drawable/ic_person"
@@ -71,179 +122,75 @@
                 app:iconGravity="textStart" />
         </LinearLayout>
 
+        <!-- ═══════════════════════════════════════════
+             TARJETA DE USUARIO (autenticado)
+        ════════════════════════════════════════════ -->
         <LinearLayout
             android:id="@+id/userProfileSection"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:orientation="vertical"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
             android:background="@drawable/glass_card_bg"
+            android:layout_marginHorizontal="16dp"
+            android:layout_marginBottom="14dp"
             android:padding="16dp"
             android:visibility="gone">
 
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:gravity="center_vertical">
+            <!-- Avatar con inicial -->
+            <FrameLayout
+                android:layout_width="52dp"
+                android:layout_height="52dp">
 
-                <FrameLayout
-                    android:layout_width="58dp"
-                    android:layout_height="58dp">
+                <View
+                    android:layout_width="52dp"
+                    android:layout_height="52dp"
+                    android:background="@drawable/avatar_bg" />
 
-                    <View
-                        android:layout_width="58dp"
-                        android:layout_height="58dp"
-                        android:background="@drawable/avatar_bg" />
-
-                    <TextView
-                        android:id="@+id/tvAvatarInitial"
-                        android:layout_width="match_parent"
-                        android:layout_height="match_parent"
-                        android:gravity="center"
-                        android:text="U"
-                        android:textColor="@android:color/white"
-                        android:textSize="23sp"
-                        android:textStyle="bold" />
-                </FrameLayout>
-
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:layout_marginStart="12dp"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:id="@+id/tvUserName"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Usuario"
-                        android:textColor="@color/text_primary"
-                        android:textSize="17sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/tvUserEmail"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="2dp"
-                        android:text="correo@ejemplo.com"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="12sp" />
-                </LinearLayout>
-            </LinearLayout>
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="14dp"
-                android:orientation="horizontal"
-                android:gravity="center"
-                android:spacing="10dp">
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnLogout"
-                    android:layout_width="0dp"
-                    android:layout_height="42dp"
-                    android:layout_weight="1"
-                    android:layout_marginEnd="5dp"
-                    android:text="Cerrar sesion"
-                    android:textAllCaps="false"
-                    android:textColor="@color/error"
-                    android:textSize="13sp"
-                    app:strokeColor="@color/error"
-                    app:strokeWidth="1dp"
-                    app:cornerRadius="10dp"
-                    app:backgroundTint="@android:color/transparent"
-                    app:icon="@drawable/ic_logout"
-                    app:iconTint="@color/error"
-                    app:iconGravity="textStart"
-                    app:iconPadding="8dp"
-                    style="@style/Widget.MaterialComponents.Button.OutlinedButton" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnSettingsProfile"
-                    android:layout_width="0dp"
-                    android:layout_height="42dp"
-                    android:layout_weight="1"
-                    android:layout_marginStart="5dp"
-                    android:text="Configuracion"
-                    android:textAllCaps="false"
+                <TextView
+                    android:id="@+id/tvAvatarInitial"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:text="U"
                     android:textColor="@android:color/white"
-                    android:textSize="13sp"
-                    app:backgroundTint="@color/purple_primary"
-                    app:cornerRadius="10dp"
-                    app:icon="@drawable/ic_settings"
-                    app:iconTint="@android:color/white"
-                    app:iconGravity="textStart"
-                    app:iconPadding="8dp" />
-            </LinearLayout>
+                    android:textSize="21sp"
+                    android:textStyle="bold" />
+            </FrameLayout>
 
+            <!-- Nombre y email -->
             <LinearLayout
-                android:layout_width="match_parent"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="14dp"
-                android:orientation="horizontal">
+                android:layout_weight="1"
+                android:layout_marginStart="13dp"
+                android:orientation="vertical">
 
-                <LinearLayout
-                    android:layout_width="0dp"
+                <TextView
+                    android:id="@+id/tvUserName"
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:layout_marginEnd="6dp"
-                    android:background="#1A6C63FF"
-                    android:gravity="center"
-                    android:orientation="vertical"
-                    android:paddingVertical="10dp">
+                    android:text="Usuario"
+                    android:textColor="@color/text_primary"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
 
-                    <TextView
-                        android:id="@+id/tvStatFavorites"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="0"
-                        android:textColor="@color/purple_primary"
-                        android:textSize="21sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="2dp"
-                        android:text="Favoritos"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="11sp" />
-                </LinearLayout>
-
-                <LinearLayout
-                    android:layout_width="0dp"
+                <TextView
+                    android:id="@+id/tvUserEmail"
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:layout_marginStart="6dp"
-                    android:background="#1AFF6584"
-                    android:gravity="center"
-                    android:orientation="vertical"
-                    android:paddingVertical="10dp">
-
-                    <TextView
-                        android:id="@+id/tvStatWatched"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="0"
-                        android:textColor="@color/pink_accent"
-                        android:textSize="21sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="2dp"
-                        android:text="Vistos"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="11sp" />
-                </LinearLayout>
+                    android:layout_marginTop="2dp"
+                    android:text="correo@ejemplo.com"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11sp"
+                    android:maxLines="1"
+                    android:ellipsize="end" />
             </LinearLayout>
         </LinearLayout>
 
+        <!-- ═══════════════════════════════════════════
+             STATS CARDS (clickeables → cambian sección)
+        ════════════════════════════════════════════ -->
         <LinearLayout
             android:id="@+id/profileContentSection"
             android:layout_width="match_parent"
@@ -254,52 +201,184 @@
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
+                android:orientation="horizontal"
+                android:layout_marginHorizontal="16dp"
+                android:layout_marginBottom="16dp">
+
+                <!-- Stat: Vistos -->
+                <LinearLayout
+                    android:id="@+id/statCardHistorial"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginEnd="4dp"
+                    android:background="@drawable/stat_card_bg"
+                    android:orientation="vertical"
+                    android:gravity="center"
+                    android:paddingVertical="14dp"
+                    android:clickable="true"
+                    android:focusable="true">
+
+                    <TextView
+                        android:id="@+id/tvStatWatched"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="0"
+                        android:textColor="@color/pink_accent"
+                        android:textSize="22sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
+                        android:text="Vistos"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="10sp" />
+                </LinearLayout>
+
+                <!-- Stat: Favoritos -->
+                <LinearLayout
+                    android:id="@+id/statCardFavoritos"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginHorizontal="4dp"
+                    android:background="@drawable/stat_card_bg"
+                    android:orientation="vertical"
+                    android:gravity="center"
+                    android:paddingVertical="14dp"
+                    android:clickable="true"
+                    android:focusable="true">
+
+                    <TextView
+                        android:id="@+id/tvStatFavorites"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="0"
+                        android:textColor="@color/purple_primary"
+                        android:textSize="22sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
+                        android:text="Favoritos"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="10sp" />
+                </LinearLayout>
+
+                <!-- Stat: Terminados -->
+                <LinearLayout
+                    android:id="@+id/statCardTerminados"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:layout_marginStart="4dp"
+                    android:background="@drawable/stat_card_bg"
+                    android:orientation="vertical"
+                    android:gravity="center"
+                    android:paddingVertical="14dp"
+                    android:clickable="true"
+                    android:focusable="true">
+
+                    <TextView
+                        android:id="@+id/tvStatFinished"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="0"
+                        android:textColor="@color/success"
+                        android:textSize="22sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
+                        android:text="Terminados"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="10sp" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- ═══════════════════════════════════════════
+                 SECCIÓN: HISTORIAL (Vistos)
+            ════════════════════════════════════════════ -->
+            <LinearLayout
+                android:id="@+id/sectionHistorial"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:background="@drawable/glass_card_bg"
-                android:paddingTop="10dp"
-                android:paddingBottom="14dp">
+                android:layout_marginHorizontal="16dp"
+                android:layout_marginBottom="14dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="horizontal"
                     android:gravity="center_vertical"
-                    android:paddingHorizontal="14dp"
-                    android:paddingBottom="8dp">
+                    android:layout_marginBottom="2dp">
 
-                    <ImageView
-                        android:layout_width="18dp"
-                        android:layout_height="18dp"
-                        android:src="@drawable/ic_favorite"
-                        android:tint="@color/pink_accent"
-                        android:contentDescription="Favoritos" />
-
-                    <TextView
+                    <View
                         android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:layout_marginStart="8dp"
-                        android:text="Mis favoritos"
-                        android:textColor="@color/text_primary"
-                        android:textSize="16sp"
-                        android:textStyle="bold" />
+                        android:layout_height="0dp"
+                        android:layout_weight="1" />
 
                     <TextView
-                        android:id="@+id/tvFavCount"
+                        android:id="@+id/tvClearHistory"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text=""
+                        android:text="Limpiar"
+                        android:textColor="@color/pink_accent"
+                        android:textSize="12sp"
+                        android:paddingVertical="4dp"
+                        android:clickable="true"
+                        android:focusable="true" />
+                </LinearLayout>
+
+                <androidx.recyclerview.widget.RecyclerView
+                    android:id="@+id/rvHistoryProfile"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:nestedScrollingEnabled="false"
+                    android:clipToPadding="false" />
+
+                <LinearLayout
+                    android:id="@+id/emptyHistory"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:gravity="center"
+                    android:paddingVertical="32dp"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="No has visto episodios todavía"
                         android:textColor="@color/text_secondary"
                         android:textSize="13sp" />
                 </LinearLayout>
+            </LinearLayout>
+
+            <!-- ═══════════════════════════════════════════
+                 SECCIÓN: FAVORITOS
+            ════════════════════════════════════════════ -->
+            <LinearLayout
+                android:id="@+id/sectionFavoritos"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:layout_marginHorizontal="16dp"
+                android:layout_marginBottom="14dp"
+                android:visibility="gone">
 
                 <androidx.recyclerview.widget.RecyclerView
                     android:id="@+id/rvFavorites"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:nestedScrollingEnabled="false"
-                    android:paddingHorizontal="8dp"
                     android:clipToPadding="false" />
 
                 <LinearLayout
@@ -312,86 +391,60 @@
                     android:visibility="gone">
 
                     <ImageView
-                        android:layout_width="48dp"
-                        android:layout_height="48dp"
+                        android:layout_width="44dp"
+                        android:layout_height="44dp"
                         android:src="@drawable/ic_favorite_border"
                         android:tint="@color/text_secondary"
-                        android:alpha="0.65"
+                        android:alpha="0.6"
                         android:contentDescription="Sin favoritos" />
 
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="10dp"
-                        android:text="Aun no tienes favoritos"
+                        android:text="Aún no tienes favoritos"
                         android:textColor="@color/text_secondary"
-                        android:textSize="14sp" />
+                        android:textSize="13sp" />
                 </LinearLayout>
             </LinearLayout>
 
+            <!-- ═══════════════════════════════════════════
+                 SECCIÓN: TERMINADOS
+            ════════════════════════════════════════════ -->
             <LinearLayout
+                android:id="@+id/sectionTerminados"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
                 android:orientation="vertical"
-                android:background="@drawable/glass_card_bg"
-                android:paddingTop="10dp"
-                android:paddingBottom="14dp">
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical"
-                    android:paddingHorizontal="14dp"
-                    android:paddingBottom="8dp">
-
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="Continuar viendo"
-                        android:textColor="@color/text_primary"
-                        android:textSize="16sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/tvClearHistory"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Limpiar"
-                        android:textColor="@color/pink_accent"
-                        android:textSize="13sp"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:paddingVertical="4dp" />
-                </LinearLayout>
+                android:layout_marginHorizontal="16dp"
+                android:layout_marginBottom="14dp"
+                android:visibility="gone">
 
                 <androidx.recyclerview.widget.RecyclerView
-                    android:id="@+id/rvHistoryProfile"
+                    android:id="@+id/rvFinished"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:nestedScrollingEnabled="false"
-                    android:paddingHorizontal="10dp"
                     android:clipToPadding="false" />
 
                 <LinearLayout
-                    android:id="@+id/emptyHistory"
+                    android:id="@+id/emptyFinished"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
                     android:gravity="center"
-                    android:paddingVertical="24dp"
+                    android:paddingVertical="32dp"
                     android:visibility="gone">
 
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="No has visto episodios todavia"
+                        android:text="Aún no has terminado ningún anime"
                         android:textColor="@color/text_secondary"
-                        android:textSize="14sp" />
+                        android:textSize="13sp" />
                 </LinearLayout>
             </LinearLayout>
+
         </LinearLayout>
     </LinearLayout>
 </androidx.core.widget.NestedScrollView>

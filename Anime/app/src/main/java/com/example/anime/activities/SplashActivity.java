@@ -224,6 +224,7 @@ public class SplashActivity extends AppCompatActivity {
         FirebaseAuthService authService = FirebaseAuthService.getInstance(this);
         boolean loggedIn = authService.isLoggedIn();
         if (loggedIn) {
+            authService.retryPendingAppDataSync();
             authService.synchronizeUserData((success, message) -> {});
         }
 

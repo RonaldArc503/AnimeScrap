@@ -4,8 +4,10 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.util.Log;
 
+import com.example.anime.WatchedManager;
 import com.example.anime.models.AnimeItem;
 
+import org.jsoup.Connection;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 
@@ -179,27 +181,91 @@ public class NextEpisodeValidator {
 
     /** Verifica en red si la URL de un episodio responde con contenido válido. */
     static boolean checkEpisodeExists(String url) {
+        String targetUrl = normalizeUrl(url);
+        if (targetUrl.isEmpty()) return false;
+
         try {
-            Document doc = Jsoup.connect(url)
+            Connection.Response response = Jsoup.connect(targetUrl)
                     .userAgent(USER_AGENT)
                     .timeout(VERIFY_TIMEOUT_MS)
                     .followRedirects(true)
-                    .get();
+                    .ignoreHttpErrors(true)
+                    .execute();
+
+            int statusCode = response.statusCode();
+            if (statusCode >= 400) {
+                Log.d(TAG, "Episode not available (HTTP " + statusCode + "): " + targetUrl);
+                return false;
+            }
+
+            String finalUrl = response.url() != null ? normalizeUrl(response.url().toString()) : targetUrl;
+            if (looksLikeUnexpectedRedirect(targetUrl, finalUrl)) {
+                Log.d(TAG, "Episode redirected away from expected URL: " + targetUrl + " -> " + finalUrl);
+                return false;
+            }
+
+            Document doc = response.parse();
             String html = doc.html();
-            // Heurística: el episodio existe si contiene un player embebido o scripts relevantes
-            boolean hasVideo  = html.contains("video[") || html.contains("<video");
-            boolean hasIframe = html.contains("iframe");
-            boolean hasScripts = doc.select("script").size() > 3;
-            boolean noError   = !html.contains("404") && !html.contains("not found")
-                    && !html.contains("no encontrado");
-            return (hasVideo || hasIframe || hasScripts) && noError;
+            if (html == null || html.isEmpty()) return false;
+
+            String lower = html.toLowerCase();
+            if (containsUnavailableMarkers(lower)) return false;
+
+            boolean hasVideo = lower.contains("<video")
+                    || lower.contains("videojs")
+                    || lower.contains("jwplayer")
+                    || lower.contains("hls.js");
+            boolean hasIframe = lower.contains("<iframe");
+            boolean hasEpisodeUi = lower.contains("siguiente")
+                    || lower.contains("anterior")
+                    || lower.contains("ver todos los episodios")
+                    || lower.contains("episodes-list")
+                    || lower.contains("reproductor");
+            boolean hasScripts = doc.select("script").size() > 0;
+
+            if (hasVideo || hasIframe || hasEpisodeUi) return true;
+
+            // Fallback conservador: página válida, sin marcadores de error y con contenido real.
+            return hasScripts && html.length() > 2000;
         } catch (IOException e) {
-            Log.w(TAG, "episodeExists IOException: " + url + " → " + e.getMessage());
+            Log.w(TAG, "episodeExists IOException: " + targetUrl + " -> " + e.getMessage());
             return false;
         } catch (Exception e) {
-            Log.w(TAG, "episodeExists error: " + url, e);
+            Log.w(TAG, "episodeExists error: " + targetUrl, e);
             return false;
         }
+    }
+
+    private static String normalizeUrl(String rawUrl) {
+        if (rawUrl == null) return "";
+        String clean = WatchedManager.cleanUrl(rawUrl);
+        int q = clean.indexOf('?');
+        if (q >= 0) clean = clean.substring(0, q);
+        int h = clean.indexOf('#');
+        if (h >= 0) clean = clean.substring(0, h);
+        while (clean.endsWith("/") && clean.length() > "https://a".length()) {
+            clean = clean.substring(0, clean.length() - 1);
+        }
+        return clean;
+    }
+
+    private static boolean looksLikeUnexpectedRedirect(String requestedUrl, String finalUrl) {
+        if (requestedUrl == null || requestedUrl.isEmpty()) return false;
+        if (finalUrl == null || finalUrl.isEmpty()) return true;
+        if (finalUrl.equals(requestedUrl)) return false;
+        return !finalUrl.startsWith(requestedUrl);
+    }
+
+    private static boolean containsUnavailableMarkers(String htmlLower) {
+        if (htmlLower == null || htmlLower.isEmpty()) return true;
+        return htmlLower.contains("404")
+                || htmlLower.contains("not found")
+                || htmlLower.contains("no encontrado")
+                || htmlLower.contains("página no encontrada")
+                || htmlLower.contains("pagina no encontrada")
+                || htmlLower.contains("error 404")
+                || htmlLower.contains("not available")
+                || htmlLower.contains("episodio no disponible");
     }
 
     private static AnimeItem buildNextItem(AnimeItem src, String nextUrl, int nextEpNum, boolean isNew) {

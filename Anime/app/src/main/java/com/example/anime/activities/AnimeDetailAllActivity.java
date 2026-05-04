@@ -15,7 +15,6 @@ import com.bumptech.glide.Glide;
 import com.example.anime.R;
 import com.example.anime.adapters.SeasonAdapter;
 import com.example.anime.models.AnimeDetail;
-import com.example.anime.models.Episode;
 import com.example.anime.network.JKAnimeScraper;
 
 import java.util.List;
@@ -78,11 +77,51 @@ public class AnimeDetailAllActivity extends AppCompatActivity {
         List<com.example.anime.models.Season> seasons = detail.getSeasons();
         SeasonAdapter adapter = new SeasonAdapter(this, seasons, episode -> {
             // On episode click: open EpisodeDetailActivity
+            com.example.anime.models.AnimeItem item = buildEpisodeItem(detail, episode);
+            if (item.getDetailUrl() == null || item.getDetailUrl().trim().isEmpty()) {
+                return;
+            }
             Intent it = new Intent(AnimeDetailAllActivity.this, com.example.anime.activities.EpisodeDetailActivity.class);
-            it.putExtra("episode_url", episode.getDetailUrl());
+            it.putExtra("anime_item", item);
             startActivity(it);
         });
         rvSeasons.setAdapter(adapter);
+    }
+
+    private com.example.anime.models.AnimeItem buildEpisodeItem(AnimeDetail detail,
+                                                               com.example.anime.models.Episode episode) {
+        String title = "";
+        if (detail != null && detail.getTitle() != null) {
+            title = detail.getTitle();
+        } else if (tvTitle != null) {
+            title = tvTitle.getText().toString();
+        }
+
+        String episodeLabel = "Episodio";
+        if (episode != null) {
+            if (episode.getEpisodeNumber() != null && !episode.getEpisodeNumber().trim().isEmpty()) {
+                episodeLabel = "Episodio " + episode.getEpisodeNumber().trim();
+            } else if (episode.getTitle() != null && !episode.getTitle().trim().isEmpty()) {
+                episodeLabel = episode.getTitle().trim();
+            }
+        }
+
+        String poster = (detail != null && detail.getPoster() != null) ? detail.getPoster() : "";
+        if ((poster == null || poster.isEmpty()) && episode != null && episode.getThumbnail() != null) {
+            poster = episode.getThumbnail();
+        }
+
+        String url = episode != null ? episode.getDetailUrl() : "";
+        com.example.anime.models.AnimeItem item = new com.example.anime.models.AnimeItem(
+                title,
+                episodeLabel,
+                poster,
+                url,
+                0
+        );
+        item.setFuente("jkanime");
+        item.setAnime(false);
+        return item;
     }
 
     @Override

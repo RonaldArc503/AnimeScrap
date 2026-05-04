@@ -5,59 +5,133 @@ import android.os.Bundle;
 import android.view.Menu;
 import android.view.MenuItem;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.fragment.app.Fragment;
+import androidx.fragment.app.FragmentTransaction;
 
-import com.example.anime.ProfileFragment;
-import com.example.anime.SearchFragment;
+import com.example.anime.auth.FirebaseAuthService;
 import com.example.anime.ui.settings.SettingsActivity;
-
 import com.google.android.material.bottomnavigation.BottomNavigationView;
 
 /**
- * MainActivity ahora actúa como contenedor de fragments con BottomNavigationView.
+ * Main container activity with bottom navigation.
+ * Keeps fragments alive with show/hide to avoid expensive reloads.
  */
 public class MainActivity extends AppCompatActivity {
+
+    private static final String KEY_SELECTED_TAB = "selected_tab";
+    private static final String TAG_HOME = "tab_home";
+    private static final String TAG_SEARCH = "tab_search";
+    private static final String TAG_CALENDAR = "tab_calendar";
+    private static final String TAG_PROFILE = "tab_profile";
+
+    private Fragment homeFragment;
+    private Fragment searchFragment;
+    private Fragment calendarFragment;
+    private Fragment profileFragment;
+    private Fragment activeFragment;
+    private BottomNavigationView bottomNav;
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
 
-        BottomNavigationView bottom = findViewById(R.id.bottom_navigation);
-
-        // Cargar HomeFragment por defecto
-        if (savedInstanceState == null) {
-            getSupportFragmentManager().beginTransaction()
-                    .replace(R.id.fragment_container, new HomeFragment())
-                    .commit();
-            bottom.setSelectedItemId(R.id.nav_home);
+        FirebaseAuthService authService = FirebaseAuthService.getInstance(this);
+        if (authService.isLoggedIn()) {
+            authService.retryPendingAppDataSync();
         }
 
-        bottom.setOnItemSelectedListener(item -> {
-            Fragment f = null;
-            int id = item.getItemId();
-            if (id == R.id.nav_search) {
-                f = new SearchFragment();
-            } else if (id == R.id.nav_calendar) {
-                f = new CalendarFragment();
-            } else if (id == R.id.nav_home) {
-                f = new HomeFragment();
-            } else if (id == R.id.nav_profile) {
-                f = new ProfileFragment();
+        bottomNav = findViewById(R.id.bottom_navigation);
+        restoreFragments();
+
+        if (savedInstanceState == null) {
+            homeFragment = new HomeFragment();
+            activeFragment = homeFragment;
+            getSupportFragmentManager().beginTransaction()
+                    .add(R.id.fragment_container, homeFragment, TAG_HOME)
+                    .commit();
+            bottomNav.setSelectedItemId(R.id.nav_home);
+        } else {
+            int selectedTab = savedInstanceState.getInt(KEY_SELECTED_TAB, R.id.nav_home);
+            Fragment selectedFragment = getOrCreateFragment(selectedTab);
+            if (selectedFragment != null) {
+                switchToFragment(selectedFragment);
             }
-            if (f != null) {
-                getSupportFragmentManager().beginTransaction()
-                        .setCustomAnimations(
-                                android.R.anim.fade_in,
-                                android.R.anim.fade_out)
-                        .replace(R.id.fragment_container, f)
-                        .commit();
-                return true;
-            }
-            return false;
+            bottomNav.setSelectedItemId(selectedTab);
+        }
+
+        bottomNav.setOnItemSelectedListener(item -> {
+            Fragment target = getOrCreateFragment(item.getItemId());
+            if (target == null) return false;
+            switchToFragment(target);
+            return true;
         });
+    }
+
+    private void restoreFragments() {
+        homeFragment = getSupportFragmentManager().findFragmentByTag(TAG_HOME);
+        searchFragment = getSupportFragmentManager().findFragmentByTag(TAG_SEARCH);
+        calendarFragment = getSupportFragmentManager().findFragmentByTag(TAG_CALENDAR);
+        profileFragment = getSupportFragmentManager().findFragmentByTag(TAG_PROFILE);
+
+        if (activeFragment == null) {
+            if (homeFragment != null && homeFragment.isVisible()) activeFragment = homeFragment;
+            else if (searchFragment != null && searchFragment.isVisible()) activeFragment = searchFragment;
+            else if (calendarFragment != null && calendarFragment.isVisible()) activeFragment = calendarFragment;
+            else if (profileFragment != null && profileFragment.isVisible()) activeFragment = profileFragment;
+        }
+    }
+
+    private Fragment getOrCreateFragment(int itemId) {
+        if (itemId == R.id.nav_home) {
+            if (homeFragment == null) homeFragment = new HomeFragment();
+            return homeFragment;
+        }
+        if (itemId == R.id.nav_search) {
+            if (searchFragment == null) searchFragment = new SearchFragment();
+            return searchFragment;
+        }
+        if (itemId == R.id.nav_calendar) {
+            if (calendarFragment == null) calendarFragment = new CalendarFragment();
+            return calendarFragment;
+        }
+        if (itemId == R.id.nav_profile) {
+            if (profileFragment == null) profileFragment = new ProfileFragment();
+            return profileFragment;
+        }
+        return null;
+    }
+
+    private String getFragmentTag(Fragment fragment) {
+        if (fragment == homeFragment) return TAG_HOME;
+        if (fragment == searchFragment) return TAG_SEARCH;
+        if (fragment == calendarFragment) return TAG_CALENDAR;
+        if (fragment == profileFragment) return TAG_PROFILE;
+        return null;
+    }
+
+    private void switchToFragment(Fragment target) {
+        if (target == null) return;
+
+        FragmentTransaction tx = getSupportFragmentManager().beginTransaction()
+                .setCustomAnimations(android.R.anim.fade_in, android.R.anim.fade_out);
+
+        if (activeFragment != null && activeFragment.isAdded() && activeFragment != target) {
+            tx.hide(activeFragment);
+        }
+
+        String tag = getFragmentTag(target);
+        if (target.isAdded()) {
+            tx.show(target);
+        } else {
+            tx.add(R.id.fragment_container, target, tag);
+        }
+
+        tx.commit();
+        activeFragment = target;
     }
 
     @Override
@@ -69,12 +143,17 @@ public class MainActivity extends AppCompatActivity {
     @Override
     public boolean onOptionsItemSelected(MenuItem item) {
         if (item.getItemId() == R.id.menu_settings) {
-            Intent intent = new Intent(this, SettingsActivity.class);
-            startActivity(intent);
+            startActivity(new Intent(this, SettingsActivity.class));
             return true;
         }
         return super.onOptionsItemSelected(item);
     }
 
-    // MainActivity sólo hospeda fragments; la lógica de lista/búsqueda está en los fragments.
+    @Override
+    protected void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (bottomNav != null) {
+            outState.putInt(KEY_SELECTED_TAB, bottomNav.getSelectedItemId());
+        }
+    }
 }

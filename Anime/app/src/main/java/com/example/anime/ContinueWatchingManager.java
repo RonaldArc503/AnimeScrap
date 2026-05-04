@@ -19,11 +19,72 @@ public final class ContinueWatchingManager {
     private static final String PREFS_HISTORY = "watch_history";
     private static final String KEY_HISTORY = "history_urls";
 
+    private static final String PREFS_NEW_EPISODES = "continue_watching_new_episodes";
+    private static final String KEY_NEW_EPISODE_URLS = "new_episode_urls";
+
     private static final String PREFS_PROGRESS = "video_progress";
     private static final String PREFIX_MS = "progress_ms_";
     private static final String PREFIX_SEC = "progress_sec_";
 
     private ContinueWatchingManager() {}
+
+    /** Devuelve la lista de items en "Continuar viendo" en orden reciente. */
+    public static List<AnimeItem> getContinueWatchingItems(Context context) {
+        List<AnimeItem> items = new java.util.ArrayList<>();
+        if (context == null) return items;
+
+        java.util.Set<String> newEpisodeUrls = readNewEpisodeUrls(context);
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_HISTORY, Context.MODE_PRIVATE);
+        String raw = prefs.getString(KEY_HISTORY, "");
+
+        if (raw != null && !raw.isEmpty()) {
+            String[] entries = raw.split("\\|\\|");
+            for (String entry : entries) {
+                if (entry == null || entry.trim().isEmpty()) continue;
+                String[] parts = entry.split("\\|", 4);
+                if (parts.length < 4) continue;
+
+                String titulo = parts[0];
+                String episodio = parts[1];
+                String imagen = parts[2];
+                String urlRaw = parts[3];
+
+                String url;
+                String fuente;
+                if (urlRaw.contains("@@")) {
+                    int sep = urlRaw.indexOf("@@");
+                    url = WatchedManager.cleanUrl(urlRaw.substring(0, sep));
+                    fuente = urlRaw.substring(sep + 2);
+                } else {
+                    url = WatchedManager.cleanUrl(urlRaw);
+                    fuente = "";
+                }
+
+                if (url.isEmpty()) continue;
+
+                AnimeItem item = new AnimeItem(titulo, episodio, imagen, url, 0);
+                if (!fuente.isEmpty()) item.setFuente(fuente);
+                item.setNewEpisode(newEpisodeUrls.contains(normalizeEpisodeUrlForFlag(url)));
+                items.add(0, item);
+            }
+        }
+
+        return items;
+    }
+
+    /** Limpia historial de continuar viendo y sus flags de episodios nuevos. */
+    public static void clearContinueWatching(Context context) {
+        if (context == null) return;
+        context.getSharedPreferences(PREFS_HISTORY, Context.MODE_PRIVATE)
+                .edit()
+                .remove(KEY_HISTORY)
+                .apply();
+
+        context.getSharedPreferences(PREFS_NEW_EPISODES, Context.MODE_PRIVATE)
+                .edit()
+                .remove(KEY_NEW_EPISODE_URLS)
+                .apply();
+    }
 
     public static final class ResumeTarget {
         private final AnimeItem episodeItem;
@@ -116,6 +177,7 @@ public final class ContinueWatchingManager {
 
     public static void openEpisode(Context context, AnimeItem item) {
         if (context == null || item == null || item.getDetailUrl() == null) return;
+        HomeFragment.clearNewEpisodeFlag(context, item.getDetailUrl());
         HomeFragment.saveToHistory(context, item);
         Intent intent = new Intent(context, EpisodeDetailActivity.class);
         intent.putExtra("anime_item", item);
@@ -273,6 +335,23 @@ public final class ContinueWatchingManager {
         if (hashIndex >= 0) clean = clean.substring(0, hashIndex);
         while (clean.endsWith("/")) clean = clean.substring(0, clean.length() - 1);
         return clean;
+    }
+
+    private static String normalizeEpisodeUrlForFlag(String detailUrl) {
+        return WatchedManager.cleanUrl(detailUrl);
+    }
+
+    private static java.util.Set<String> readNewEpisodeUrls(Context context) {
+        java.util.Set<String> result = new java.util.HashSet<>();
+        if (context == null) return result;
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NEW_EPISODES, Context.MODE_PRIVATE);
+        String raw = prefs.getString(KEY_NEW_EPISODE_URLS, "");
+        if (raw == null || raw.isEmpty()) return result;
+        for (String url : raw.split("\\|\\|")) {
+            String clean = normalizeEpisodeUrlForFlag(url);
+            if (!clean.isEmpty()) result.add(clean);
+        }
+        return result;
     }
 
     private static String getAnimeBaseUrl(String url) {

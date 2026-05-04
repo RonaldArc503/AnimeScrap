@@ -2,11 +2,15 @@ package com.example.anime.auth;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 
 import androidx.annotation.NonNull;
 
+import com.example.anime.CompletedManager;
 import com.example.anime.FavoritesManager;
+import com.example.anime.WatchedHistoryManager;
 import com.example.anime.WatchedManager;
 import com.example.anime.models.User;
 import com.example.anime.utils.LocalJsonCacheManager;
@@ -23,6 +27,7 @@ import com.google.firebase.database.DataSnapshot;
 import com.google.firebase.database.DatabaseError;
 import com.google.firebase.database.DatabaseReference;
 import com.google.firebase.database.FirebaseDatabase;
+import com.google.firebase.database.ServerValue;
 import com.google.firebase.database.ValueEventListener;
 
 import org.json.JSONArray;
@@ -62,10 +67,26 @@ public class FirebaseAuthService {
     private static final String APP_DATA_HISTORY = "historyRaw";
     private static final String APP_DATA_WATCHED = "watchedUrls";
     private static final String APP_DATA_VIDEO_PROGRESS = "videoProgressMsJson";
+    private static final String APP_DATA_COMPLETED = "completedJson";
+    private static final String APP_DATA_WATCHED_HISTORY = "watchedHistoryJson";
     private static final String APP_DATA_UPDATED_AT = "updatedAt";
+
+    private static final String PREFS_SYNC_STATE = "firebase_sync_state";
+    private static final String KEY_PENDING_APP_DATA_SYNC = "pending_app_data_sync";
+    private static final String KEY_LAST_SUCCESSFUL_SYNC_AT = "last_successful_sync_at";
 
     private static final int MAX_HISTORY = 30;
     public static final long USER_PROFILE_CACHE_TTL_MS = 15 * 60 * 1000L;
+    private static final long CLOUD_SYNC_DEBOUNCE_MS = 2500L;
+    private static final long CLOUD_SYNC_MIN_INTERVAL_MS = 12000L;
+    private static final long CLOUD_SYNC_RETRY_DELAY_MS = 15000L;
+
+    private final Handler syncHandler = new Handler(Looper.getMainLooper());
+    private final Object syncLock = new Object();
+    private volatile boolean syncInFlight = false;
+    private volatile boolean pendingSyncRequest = false;
+    private volatile long lastSyncAttemptAt = 0L;
+    private final Runnable syncRunnable = this::executePendingLocalSync;
     
     private FirebaseAuthService(Context context) {
         this.context = context.getApplicationContext();
@@ -134,6 +155,20 @@ public class FirebaseAuthService {
                         Log.e(TAG, "Login error: " + errorMsg);
                         listener.onError(errorMsg);
                     }
+                });
+    }
+
+    /**
+     * Sends password reset email.
+     */
+    public void sendPasswordResetEmail(String email, OnDbOperationListener listener) {
+        firebaseAuth.sendPasswordResetEmail(email)
+                .addOnSuccessListener(unused -> {
+                    if (listener != null) listener.onSuccess(true);
+                })
+                .addOnFailureListener(e -> {
+                    Log.e(TAG, "Password reset error: " + e.getMessage());
+                    if (listener != null) listener.onSuccess(false);
                 });
     }
     
@@ -326,15 +361,22 @@ public class FirebaseAuthService {
      * Used after local mutations (favorite/history/watched changes).
      */
     public void syncAppDataFromLocal() {
-        FirebaseUser currentUser = getCurrentUser();
-        if (currentUser == null) return;
+        scheduleLocalAppDataSync(false);
+    }
 
-        String favoritesJson = sanitizeFavoritesJson(FavoritesManager.getFavoritesJson(context));
-        String historyRaw = sanitizeHistoryRaw(getLocalHistoryRaw());
-        Set<String> watchedUrls = WatchedManager.getWatchedUrls(context);
-        String videoProgressJson = sanitizeVideoProgressJson(getLocalVideoProgressJson());
+    /**
+     * Triggers immediate app-data sync, bypassing debounce.
+     */
+    public void syncAppDataFromLocalImmediate() {
+        scheduleLocalAppDataSync(true);
+    }
 
-        pushAppData(currentUser.getUid(), favoritesJson, historyRaw, watchedUrls, videoProgressJson, null);
+    /**
+     * Retries cloud sync when a previous push failed.
+     */
+    public void retryPendingAppDataSync() {
+        if (!hasPendingAppDataSync()) return;
+        scheduleLocalAppDataSync(true);
     }
 
     /**
@@ -353,6 +395,10 @@ public class FirebaseAuthService {
         final String localHistory = sanitizeHistoryRaw(getLocalHistoryRaw());
         final Set<String> localWatched = WatchedManager.getWatchedUrls(context);
         final String localVideoProgress = sanitizeVideoProgressJson(getLocalVideoProgressJson());
+        final String localCompleted = sanitizeCompletedJson(CompletedManager.getCompletedJson(context));
+        final String localWatchedHistory = sanitizeWatchedHistoryJson(
+            WatchedHistoryManager.getWatchedHistoryJson(context)
+        );
 
         databaseRef.child("users").child(uid).child(APP_DATA_NODE)
                 .addListenerForSingleValueEvent(new ValueEventListener() {
@@ -361,6 +407,9 @@ public class FirebaseAuthService {
                         String remoteFavorites = snapshot.child(APP_DATA_FAVORITES).getValue(String.class);
                         String remoteHistory = snapshot.child(APP_DATA_HISTORY).getValue(String.class);
                         String remoteVideoProgress = snapshot.child(APP_DATA_VIDEO_PROGRESS).getValue(String.class);
+                        String remoteCompleted = snapshot.child(APP_DATA_COMPLETED).getValue(String.class);
+                        String remoteWatchedHistory = snapshot.child(APP_DATA_WATCHED_HISTORY)
+                            .getValue(String.class);
                         Set<String> remoteWatched = extractWatchedUrls(snapshot.child(APP_DATA_WATCHED));
 
                         String mergedFavorites = mergeFavoritesJson(remoteFavorites, localFavorites);
@@ -368,9 +417,22 @@ public class FirebaseAuthService {
                         Set<String> mergedWatched = new HashSet<>(remoteWatched);
                         mergedWatched.addAll(localWatched);
                         String mergedVideoProgress = mergeVideoProgressJson(remoteVideoProgress, localVideoProgress);
+                        String mergedCompleted = mergeCompletedJson(remoteCompleted, localCompleted);
+                        String mergedWatchedHistory = mergeWatchedHistoryJson(
+                            remoteWatchedHistory,
+                            localWatchedHistory
+                        );
 
-                        applyMergedLocalData(mergedFavorites, mergedHistory, mergedWatched, mergedVideoProgress);
-                        pushAppData(uid, mergedFavorites, mergedHistory, mergedWatched, mergedVideoProgress, listener);
+                        applyMergedLocalData(
+                            mergedFavorites,
+                            mergedHistory,
+                            mergedWatched,
+                            mergedVideoProgress,
+                            mergedCompleted,
+                            mergedWatchedHistory
+                        );
+                        pushAppData(uid, mergedFavorites, mergedHistory, mergedWatched, mergedVideoProgress,
+                            mergedCompleted, mergedWatchedHistory, listener);
                     }
 
                     @Override
@@ -381,27 +443,96 @@ public class FirebaseAuthService {
                 });
     }
 
+    private void scheduleLocalAppDataSync(boolean immediate) {
+        FirebaseUser currentUser = getCurrentUser();
+        if (currentUser == null) return;
+
+        saveSyncState(true, getLastSuccessfulSyncAt());
+
+        synchronized (syncLock) {
+            pendingSyncRequest = true;
+            syncHandler.removeCallbacks(syncRunnable);
+
+            long delayMs = immediate ? 0L : CLOUD_SYNC_DEBOUNCE_MS;
+            if (!immediate && lastSyncAttemptAt > 0L) {
+                long elapsed = System.currentTimeMillis() - lastSyncAttemptAt;
+                if (elapsed < CLOUD_SYNC_MIN_INTERVAL_MS) {
+                    delayMs = Math.max(delayMs, CLOUD_SYNC_MIN_INTERVAL_MS - elapsed);
+                }
+            }
+            syncHandler.postDelayed(syncRunnable, delayMs);
+        }
+    }
+
+    private void executePendingLocalSync() {
+        FirebaseUser currentUser = getCurrentUser();
+        if (currentUser == null) return;
+
+        synchronized (syncLock) {
+            if (syncInFlight) {
+                syncHandler.postDelayed(syncRunnable, CLOUD_SYNC_DEBOUNCE_MS);
+                return;
+            }
+            syncInFlight = true;
+            pendingSyncRequest = false;
+            lastSyncAttemptAt = System.currentTimeMillis();
+        }
+
+        String favoritesJson = sanitizeFavoritesJson(FavoritesManager.getFavoritesJson(context));
+        String historyRaw = sanitizeHistoryRaw(getLocalHistoryRaw());
+        Set<String> watchedUrls = WatchedManager.getWatchedUrls(context);
+        String videoProgressJson = sanitizeVideoProgressJson(getLocalVideoProgressJson());
+        String completedJson = sanitizeCompletedJson(CompletedManager.getCompletedJson(context));
+        String watchedHistoryJson = sanitizeWatchedHistoryJson(
+            WatchedHistoryManager.getWatchedHistoryJson(context)
+        );
+
+        pushAppData(currentUser.getUid(), favoritesJson, historyRaw, watchedUrls, videoProgressJson,
+            completedJson, watchedHistoryJson, (success, message) -> {
+                    boolean shouldRunAgain;
+                    synchronized (syncLock) {
+                        syncInFlight = false;
+                        shouldRunAgain = pendingSyncRequest;
+                    }
+
+                    if (shouldRunAgain) {
+                        scheduleLocalAppDataSync(false);
+                        return;
+                    }
+
+                    if (!success) {
+                        syncHandler.postDelayed(() -> scheduleLocalAppDataSync(true), CLOUD_SYNC_RETRY_DELAY_MS);
+                    }
+                });
+    }
+
     private void pushAppData(String uid,
                              String favoritesJson,
                              String historyRaw,
                              Set<String> watchedUrls,
                              String videoProgressJson,
+                             String completedJson,
+                             String watchedHistoryJson,
                              OnDataSyncListener listener) {
         Map<String, Object> payload = new HashMap<>();
         payload.put(APP_DATA_FAVORITES, favoritesJson != null ? favoritesJson : "[]");
         payload.put(APP_DATA_HISTORY, historyRaw != null ? historyRaw : "");
         payload.put(APP_DATA_WATCHED, new ArrayList<>(watchedUrls != null ? watchedUrls : new HashSet<>()));
         payload.put(APP_DATA_VIDEO_PROGRESS, videoProgressJson != null ? videoProgressJson : "{}");
-        payload.put(APP_DATA_UPDATED_AT, System.currentTimeMillis());
+        payload.put(APP_DATA_COMPLETED, completedJson != null ? completedJson : "[]");
+        payload.put(APP_DATA_WATCHED_HISTORY, watchedHistoryJson != null ? watchedHistoryJson : "[]");
+        payload.put(APP_DATA_UPDATED_AT, ServerValue.TIMESTAMP);
 
         databaseRef.child("users").child(uid).child(APP_DATA_NODE)
                 .updateChildren(payload)
                 .addOnSuccessListener(unused -> {
                     Log.d(TAG, "App data synced to cloud: " + uid);
+                    saveSyncState(false, System.currentTimeMillis());
                     if (listener != null) listener.onComplete(true, "");
                 })
                 .addOnFailureListener(e -> {
                     Log.w(TAG, "App data sync failed: " + e.getMessage());
+                    saveSyncState(true, getLastSuccessfulSyncAt());
                     if (listener != null) listener.onComplete(false, e.getMessage());
                 });
     }
@@ -409,7 +540,9 @@ public class FirebaseAuthService {
     private void applyMergedLocalData(String favoritesJson,
                                       String historyRaw,
                                       Set<String> watchedUrls,
-                                      String videoProgressJson) {
+                                      String videoProgressJson,
+                                      String completedJson,
+                                      String watchedHistoryJson) {
         FavoritesManager.replaceFavoritesFromJson(context, favoritesJson);
 
         context.getSharedPreferences(PREFS_HISTORY, Context.MODE_PRIVATE)
@@ -419,6 +552,28 @@ public class FirebaseAuthService {
 
         WatchedManager.replaceWatchedUrls(context, watchedUrls);
         applyVideoProgressJson(videoProgressJson);
+        CompletedManager.replaceCompletedFromJson(context, completedJson);
+        WatchedHistoryManager.replaceWatchedHistoryFromJson(context, watchedHistoryJson);
+    }
+
+    public boolean hasPendingAppDataSync() {
+        return context.getSharedPreferences(PREFS_SYNC_STATE, Context.MODE_PRIVATE)
+                .getBoolean(KEY_PENDING_APP_DATA_SYNC, false);
+    }
+
+    public long getLastSuccessfulSyncAt() {
+        return context.getSharedPreferences(PREFS_SYNC_STATE, Context.MODE_PRIVATE)
+                .getLong(KEY_LAST_SUCCESSFUL_SYNC_AT, 0L);
+    }
+
+    private void saveSyncState(boolean pending, long lastSuccessfulAt) {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_SYNC_STATE, Context.MODE_PRIVATE);
+        SharedPreferences.Editor editor = prefs.edit();
+        editor.putBoolean(KEY_PENDING_APP_DATA_SYNC, pending);
+        if (lastSuccessfulAt > 0L) {
+            editor.putLong(KEY_LAST_SUCCESSFUL_SYNC_AT, lastSuccessfulAt);
+        }
+        editor.apply();
     }
 
     private String getLocalHistoryRaw() {
@@ -672,6 +827,115 @@ public class FirebaseAuthService {
                     merged.remove(detailUrl);
                 }
                 merged.put(detailUrl, normalized);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private String sanitizeCompletedJson(String json) {
+        if (json == null || json.trim().isEmpty()) return "[]";
+        try {
+            JSONArray arr = new JSONArray(json);
+            return arr.toString();
+        } catch (Exception ignored) {
+            return "[]";
+        }
+    }
+
+    private String mergeCompletedJson(String remoteJson, String localJson) {
+        LinkedHashMap<String, JSONObject> merged = new LinkedHashMap<>();
+        appendCompleted(merged, sanitizeCompletedJson(remoteJson));
+        appendCompleted(merged, sanitizeCompletedJson(localJson));
+
+        JSONArray out = new JSONArray();
+        for (JSONObject obj : merged.values()) {
+            out.put(obj);
+        }
+        return out.toString();
+    }
+
+    private void appendCompleted(LinkedHashMap<String, JSONObject> merged, String json) {
+        try {
+            JSONArray arr = new JSONArray(json);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject src = arr.optJSONObject(i);
+                if (src == null) continue;
+
+                String detailUrl = src.optString("detailUrl", "").trim();
+                if (detailUrl.isEmpty()) continue;
+
+                String key = getHistoryKey(detailUrl);
+                if (key == null || key.isEmpty()) key = detailUrl;
+
+                JSONObject normalized = new JSONObject();
+                normalized.put("titulo", src.optString("titulo", ""));
+                normalized.put("imagenUrl", src.optString("imagenUrl", ""));
+                normalized.put("detailUrl", key);
+                normalized.put("episodio", src.optString("episodio", ""));
+
+                if (merged.containsKey(key)) {
+                    merged.remove(key);
+                }
+                merged.put(key, normalized);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private String sanitizeWatchedHistoryJson(String json) {
+        if (json == null || json.trim().isEmpty()) return "[]";
+        try {
+            JSONArray arr = new JSONArray(json);
+            return arr.toString();
+        } catch (Exception ignored) {
+            return "[]";
+        }
+    }
+
+    private String mergeWatchedHistoryJson(String remoteJson, String localJson) {
+        LinkedHashMap<String, JSONObject> merged = new LinkedHashMap<>();
+        appendWatchedHistory(merged, sanitizeWatchedHistoryJson(remoteJson));
+        appendWatchedHistory(merged, sanitizeWatchedHistoryJson(localJson));
+
+        JSONArray out = new JSONArray();
+        for (JSONObject obj : merged.values()) {
+            out.put(obj);
+        }
+        return out.toString();
+    }
+
+    private void appendWatchedHistory(LinkedHashMap<String, JSONObject> merged, String json) {
+        try {
+            JSONArray arr = new JSONArray(json);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject src = arr.optJSONObject(i);
+                if (src == null) continue;
+
+                String detailUrl = src.optString("detailUrl", "").trim();
+                if (detailUrl.isEmpty()) continue;
+
+                String key = WatchedManager.cleanUrl(detailUrl);
+                if (key.isEmpty()) key = detailUrl;
+
+                long watchedAt = src.optLong("watchedAt", 0L);
+
+                JSONObject existing = merged.get(key);
+                if (existing != null) {
+                    long existingAt = existing.optLong("watchedAt", 0L);
+                    if (watchedAt <= existingAt) {
+                        continue;
+                    }
+                    merged.remove(key);
+                }
+
+                JSONObject normalized = new JSONObject();
+                normalized.put("titulo", src.optString("titulo", ""));
+                normalized.put("episodio", src.optString("episodio", ""));
+                normalized.put("imagenUrl", src.optString("imagenUrl", ""));
+                normalized.put("detailUrl", key);
+                normalized.put("fuente", src.optString("fuente", ""));
+                normalized.put("progressMs", src.optLong("progressMs", 0L));
+                normalized.put("watchedAt", watchedAt);
+
+                merged.put(key, normalized);
             }
         } catch (Exception ignored) {}
     }

@@ -156,6 +156,35 @@
 
         </LinearLayout>
 
+        <!-- Feedback de doble toque para seek (sin mostrar controles) -->
+        <ImageView
+            android:id="@+id/ivSeekFeedbackLeft"
+            android:layout_width="64dp"
+            android:layout_height="64dp"
+            android:layout_gravity="center"
+            android:background="@drawable/btn_player_circle_ghost"
+            android:padding="14dp"
+            android:src="@drawable/ic_replay_10"
+            android:tint="@color/white"
+            android:visibility="gone"
+            android:elevation="12dp"
+            android:alpha="0"
+            android:translationX="-96dp" />
+
+        <ImageView
+            android:id="@+id/ivSeekFeedbackRight"
+            android:layout_width="64dp"
+            android:layout_height="64dp"
+            android:layout_gravity="center"
+            android:background="@drawable/btn_player_circle_ghost"
+            android:padding="14dp"
+            android:src="@drawable/ic_forward_10"
+            android:tint="@color/white"
+            android:visibility="gone"
+            android:elevation="12dp"
+            android:alpha="0"
+            android:translationX="96dp" />
+
     </FrameLayout>
 
     <!-- ===== CONTENIDO SCROLLEABLE DEBAJO DEL REPRODUCTOR ===== -->
