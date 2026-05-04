@@ -1,0 +1,181 @@
+package com.example.anime;
+
+import android.content.Context;
+
+import com.example.anime.auth.FirebaseAuthService;
+import com.example.anime.models.AnimeItem;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * Historial de episodios vistos con metadata y progreso.
+ */
+public class WatchedHistoryManager {
+
+    private static final String PREFS_NAME = "watched_history";
+    private static final String KEY_HISTORY = "watched_history_json";
+    private static final int MAX_HISTORY = 200;
+
+    private WatchedHistoryManager() {}
+
+    public static class WatchedEntry {
+        public final String title;
+        public final String episode;
+        public final String imageUrl;
+        public final String detailUrl;
+        public final String fuente;
+        public final long progressMs;
+        public final long watchedAt;
+
+        public WatchedEntry(String title,
+                            String episode,
+                            String imageUrl,
+                            String detailUrl,
+                            String fuente,
+                            long progressMs,
+                            long watchedAt) {
+            this.title = title;
+            this.episode = episode;
+            this.imageUrl = imageUrl;
+            this.detailUrl = detailUrl;
+            this.fuente = fuente;
+            this.progressMs = progressMs;
+            this.watchedAt = watchedAt;
+        }
+    }
+
+    public static void addWatchedEpisode(Context ctx, AnimeItem item, long progressMs) {
+        if (ctx == null || item == null) return;
+        String cleanUrl = WatchedManager.cleanUrl(item.getDetailUrl());
+        if (cleanUrl.isEmpty()) return;
+
+        long safeProgress = progressMs > 0 ? progressMs
+                : ContinueWatchingManager.getSavedProgressMs(ctx, cleanUrl);
+
+        WatchedEntry entry = new WatchedEntry(
+                safeText(item.getTitulo()),
+                safeText(item.getEpisodio()),
+                safeText(item.getImagenUrl()),
+                cleanUrl,
+                safeText(item.getFuente()),
+                safeProgress,
+                System.currentTimeMillis()
+        );
+
+        List<WatchedEntry> list = getWatchedHistory(ctx);
+        List<WatchedEntry> merged = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+
+        merged.add(entry);
+        seen.add(cleanUrl);
+
+        for (WatchedEntry e : list) {
+            if (e == null || e.detailUrl == null) continue;
+            if (seen.contains(e.detailUrl)) continue;
+            merged.add(e);
+            seen.add(e.detailUrl);
+        }
+
+        if (merged.size() > MAX_HISTORY) {
+            merged = merged.subList(0, MAX_HISTORY);
+        }
+
+        save(ctx, merged);
+    }
+
+    public static void clearHistory(Context ctx) {
+        if (ctx == null) return;
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .remove(KEY_HISTORY)
+                .apply();
+        try {
+            FirebaseAuthService.getInstance(ctx).syncAppDataFromLocal();
+        } catch (Exception ignored) {}
+    }
+
+    public static List<WatchedEntry> getWatchedHistory(Context ctx) {
+        String json = getWatchedHistoryJson(ctx);
+        List<WatchedEntry> list = new ArrayList<>();
+        try {
+            JSONArray arr = new JSONArray(json);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject obj = arr.optJSONObject(i);
+                if (obj == null) continue;
+                String detailUrl = obj.optString("detailUrl", "").trim();
+                if (detailUrl.isEmpty()) continue;
+
+                list.add(new WatchedEntry(
+                        obj.optString("titulo", ""),
+                        obj.optString("episodio", ""),
+                        obj.optString("imagenUrl", ""),
+                        detailUrl,
+                        obj.optString("fuente", ""),
+                        obj.optLong("progressMs", 0L),
+                        obj.optLong("watchedAt", 0L)
+                ));
+            }
+        } catch (Exception ignored) {}
+
+        Collections.sort(list, (a, b) -> Long.compare(b.watchedAt, a.watchedAt));
+        return list;
+    }
+
+    public static String getWatchedHistoryJson(Context ctx) {
+        if (ctx == null) return "[]";
+        return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_HISTORY, "[]");
+    }
+
+    public static void replaceWatchedHistoryFromJson(Context ctx, String json) {
+        if (ctx == null) return;
+        String safeJson = "[]";
+        if (json != null && !json.trim().isEmpty()) {
+            try {
+                JSONArray arr = new JSONArray(json);
+                safeJson = arr.toString();
+            } catch (Exception ignored) {
+                safeJson = "[]";
+            }
+        }
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_HISTORY, safeJson)
+                .apply();
+    }
+
+    private static void save(Context ctx, List<WatchedEntry> list) {
+        JSONArray arr = new JSONArray();
+        for (WatchedEntry entry : list) {
+            try {
+                JSONObject obj = new JSONObject();
+                obj.put("titulo", safeText(entry.title));
+                obj.put("episodio", safeText(entry.episode));
+                obj.put("imagenUrl", safeText(entry.imageUrl));
+                obj.put("detailUrl", safeText(entry.detailUrl));
+                obj.put("fuente", safeText(entry.fuente));
+                obj.put("progressMs", entry.progressMs);
+                obj.put("watchedAt", entry.watchedAt);
+                arr.put(obj);
+            } catch (Exception ignored) {}
+        }
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putString(KEY_HISTORY, arr.toString()).apply();
+
+        try {
+            FirebaseAuthService.getInstance(ctx).syncAppDataFromLocal();
+        } catch (Exception ignored) {}
+    }
+
+    private static String safeText(String value) {
+        return value == null ? "" : value;
+    }
+}

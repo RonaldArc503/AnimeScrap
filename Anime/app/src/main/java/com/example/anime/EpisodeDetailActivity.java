@@ -40,8 +40,10 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.bumptech.glide.Glide;
 import com.example.anime.AnimeDetailActivity;
+import com.example.anime.ContinueWatchingManager;
 import com.example.anime.HomeFragment;
 import com.example.anime.R;
+import com.example.anime.WatchedHistoryManager;
 import com.example.anime.WatchedManager;
 import com.example.anime.adapters.ServerAdapter;
 import com.example.anime.auth.FirebaseAuthService;
@@ -731,6 +733,11 @@ public class EpisodeDetailActivity extends AppCompatActivity
         // 1. Limpiar URL y marcar como visto
         String currentUrl = WatchedManager.cleanUrl(animeItem.getDetailUrl());
         WatchedManager.markWatched(this, currentUrl);
+        WatchedHistoryManager.addWatchedEpisode(
+            this,
+            animeItem,
+            ContinueWatchingManager.getSavedProgressMs(this, currentUrl)
+        );
         // Remover de inmediato para que no siga apareciendo en "Continuar viendo".
         // Si el siguiente episodio existe, se vuelve a guardar en el callback.
         HomeFragment.removeFromHistory(this, animeItem);

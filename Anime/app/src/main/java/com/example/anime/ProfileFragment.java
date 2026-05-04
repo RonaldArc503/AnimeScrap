@@ -21,8 +21,8 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.example.anime.activities.LoginActivity;
 import com.example.anime.adapters.AnimeAdapter;
-import com.example.anime.adapters.ContinueWatchingAdapter;
 import com.example.anime.adapters.FavoritesAdapter;
+import com.example.anime.adapters.WatchedHistoryAdapter;
 import com.example.anime.auth.FirebaseAuthService;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.models.User;
@@ -65,10 +65,10 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
 
     // ─── Datos ───
     private final List<AnimeItem> favoritesList = new ArrayList<>();
-    private final List<AnimeItem> continueWatchingList = new ArrayList<>();
+    private final List<WatchedHistoryManager.WatchedEntry> watchedHistoryList = new ArrayList<>();
     private final List<AnimeItem> finishedList  = new ArrayList<>();
     private FavoritesAdapter favoritesAdapter;
-    private ContinueWatchingAdapter continueWatchingAdapter;
+    private WatchedHistoryAdapter watchedHistoryAdapter;
     private AnimeAdapter finishedAdapter;
 
     @Nullable
@@ -141,14 +141,12 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         rvFavorites.setHasFixedSize(false);
         rvFavorites.setItemAnimator(null);
 
-        // ─── Continue Watching RecyclerView (horizontal) ───
-        continueWatchingAdapter = new ContinueWatchingAdapter(requireContext(), continueWatchingList,
-            item -> ContinueWatchingManager.openEpisode(requireContext(), item));
-        continueWatchingAdapter.setOnWatchedListener(item -> loadData());
+        // ─── Historial de vistos (lista vertical) ───
+        watchedHistoryAdapter = new WatchedHistoryAdapter(requireContext(), watchedHistoryList);
         rvHistoryProfile.setLayoutManager(
-            new LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false));
-        rvHistoryProfile.setAdapter(continueWatchingAdapter);
-        rvHistoryProfile.setHasFixedSize(true);
+            new LinearLayoutManager(requireContext(), LinearLayoutManager.VERTICAL, false));
+        rvHistoryProfile.setAdapter(watchedHistoryAdapter);
+        rvHistoryProfile.setHasFixedSize(false);
         rvHistoryProfile.setItemAnimator(null);
 
         // ─── Finished RecyclerView (grid 2 columnas) ───
@@ -287,11 +285,11 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         emptyFavorites.setVisibility(favCount == 0 ? View.VISIBLE : View.GONE);
         rvFavorites.setVisibility(favCount == 0 ? View.GONE : View.VISIBLE);
 
-        // ─── Continuar viendo (Vistos) ───
-        continueWatchingList.clear();
-        continueWatchingList.addAll(ContinueWatchingManager.getContinueWatchingItems(requireContext()));
-        continueWatchingAdapter.notifyDataSetChanged();
-        int histCount = continueWatchingList.size();
+        // ─── Historial de episodios vistos ───
+        watchedHistoryList.clear();
+        watchedHistoryList.addAll(WatchedHistoryManager.getWatchedHistory(requireContext()));
+        watchedHistoryAdapter.notifyDataSetChanged();
+        int histCount = watchedHistoryList.size();
         tvStatWatched.setText(String.valueOf(histCount));
         emptyHistory.setVisibility(histCount == 0 ? View.VISIBLE : View.GONE);
         rvHistoryProfile.setVisibility(histCount == 0 ? View.GONE : View.VISIBLE);
@@ -308,11 +306,11 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
 
     private void resetProfileDataViews() {
         favoritesList.clear();
-        continueWatchingList.clear();
+        watchedHistoryList.clear();
         finishedList.clear();
 
         if (favoritesAdapter != null) favoritesAdapter.notifyDataSetChanged();
-        if (continueWatchingAdapter != null) continueWatchingAdapter.notifyDataSetChanged();
+        if (watchedHistoryAdapter != null) watchedHistoryAdapter.notifyDataSetChanged();
         if (finishedAdapter != null) finishedAdapter.notifyDataSetChanged();
 
         tvStatFavorites.setText("0");
@@ -329,14 +327,14 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
 
     /** Limpia el historial de reproducción. */
     private void clearHistory() {
-        ContinueWatchingManager.clearContinueWatching(requireContext());
+        WatchedHistoryManager.clearHistory(requireContext());
 
         try {
             authService.syncAppDataFromLocal();
         } catch (Exception ignored) {}
 
-        continueWatchingList.clear();
-        if (continueWatchingAdapter != null) continueWatchingAdapter.notifyDataSetChanged();
+        watchedHistoryList.clear();
+        if (watchedHistoryAdapter != null) watchedHistoryAdapter.notifyDataSetChanged();
         tvStatWatched.setText("0");
         emptyHistory.setVisibility(View.VISIBLE);
         rvHistoryProfile.setVisibility(View.GONE);

@@ -12,6 +12,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import com.example.anime.AnimeDetailActivity;
+import com.example.anime.ContinueWatchingManager;
 
 import androidx.annotation.NonNull;
 import androidx.appcompat.widget.PopupMenu;
@@ -24,6 +25,7 @@ import com.bumptech.glide.load.resource.bitmap.RoundedCorners;
 import com.bumptech.glide.request.RequestOptions;
 import com.example.anime.FavoritesManager;
 import com.example.anime.R;
+import com.example.anime.WatchedHistoryManager;
 import com.example.anime.models.AnimeItem;
 
 import java.util.ArrayList;
@@ -146,6 +148,11 @@ public class AnimeAdapter extends RecyclerView.Adapter<AnimeAdapter.AnimeViewHol
                     java.lang.reflect.Method removeMethod = homeFragmentClass.getMethod("removeFromHistory", 
                             Context.class, com.example.anime.models.AnimeItem.class);
                     removeMethod.invoke(null, context, item);
+                    WatchedHistoryManager.addWatchedEpisode(
+                        context,
+                        item,
+                        ContinueWatchingManager.getSavedProgressMs(context, item.getDetailUrl())
+                    );
                     Toast.makeText(context, "Marcado como visto", Toast.LENGTH_SHORT).show();
                     // Notificar al listener si existe
                     if (watchedListener != null) {
