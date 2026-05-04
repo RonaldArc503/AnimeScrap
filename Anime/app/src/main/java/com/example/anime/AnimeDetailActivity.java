@@ -23,6 +23,7 @@ import com.bumptech.glide.load.resource.drawable.DrawableTransitionOptions;
 import com.google.android.material.appbar.CollapsingToolbarLayout;
 import com.google.android.material.floatingactionbutton.FloatingActionButton;
 import com.google.android.material.button.MaterialButton;
+import com.example.anime.CompletedManager;
 import com.example.anime.adapters.SeasonAdapter;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.models.AnimeDetail;
@@ -473,6 +474,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
         }
 
         refreshPrimaryAction(detail.getSeasons(), animeTitle, animePoster, animeFuente);
+        maybeMarkCompleted(detail.getSeasons(), animeTitle, animePoster, animeFuente);
 
         // ── FAB favorito ──────────────────────────────────────────
         final AnimeItem favItem = new AnimeItem(animeTitle, "", animePoster, detailUrl, 0);
@@ -634,6 +636,31 @@ public class AnimeDetailActivity extends AppCompatActivity {
         btnPrimaryAction.setOnClickListener(v -> ContinueWatchingManager.openEpisode(this, episodeItem));
     }
 
+    private void maybeMarkCompleted(List<Season> seasons, String animeTitle, String animePoster, String animeFuente) {
+        if (seasons == null || seasons.isEmpty()) return;
+
+        boolean hasEpisodes = false;
+        for (Season season : seasons) {
+            if (season == null || season.getEpisodes() == null) continue;
+            for (Episode episode : season.getEpisodes()) {
+                if (episode == null || episode.getDetailUrl() == null || episode.getDetailUrl().trim().isEmpty()) {
+                    continue;
+                }
+                hasEpisodes = true;
+                if (!WatchedManager.isWatched(this, episode.getDetailUrl())) {
+                    return;
+                }
+            }
+        }
+
+        if (!hasEpisodes) return;
+
+        AnimeItem completed = new AnimeItem(animeTitle, "Completado", animePoster, detailUrl, 0);
+        completed.setAnime(true);
+        completed.setFuente(animeFuente);
+        CompletedManager.addCompleted(this, completed);
+    }
+
     private void bindRelated(AnimeDetail detail, String fuente) {
         List<AnimeDetail.RelatedAnime> related = detail.getRelated();
         if (related == null || related.isEmpty()) {
@@ -738,6 +765,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
                             }
                             if (totalEps > 0) tvEpisodeCount.setText(String.valueOf(totalEps));
                             refreshPrimaryAction(mainDetail.getSeasons(), currentAnimeTitle, currentAnimePoster, currentAnimeFuente);
+                            maybeMarkCompleted(mainDetail.getSeasons(), currentAnimeTitle, currentAnimePoster, currentAnimeFuente);
                         });
                     }
                 } catch (Exception e) {
@@ -813,6 +841,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
                     currentAnimePoster,
                     currentAnimeFuente
             );
+            maybeMarkCompleted(currentDetail.getSeasons(), currentAnimeTitle, currentAnimePoster, currentAnimeFuente);
         }
         if (detailUrl != null && !detailUrl.isEmpty()
                 && (seasonAdapter == null || seasonAdapter.getItemCount() == 0)) {
