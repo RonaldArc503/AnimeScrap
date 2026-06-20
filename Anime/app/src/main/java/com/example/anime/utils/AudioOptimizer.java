@@ -69,6 +69,16 @@ public class AudioOptimizer {
                         .setAudioAttributes(audioAttributes)
                         .setAcceptsDelayedFocusGain(true)
                         .setWillPauseWhenDucked(false)
+                        .setOnAudioFocusChangeListener(focusChange -> {
+                            if (focusChange == AudioManager.AUDIOFOCUS_LOSS ||
+                                focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                                hasAudioFocus = false;
+                                Log.d(TAG, "Audio focus lost: " + focusChange);
+                            } else if (focusChange == AudioManager.AUDIOFOCUS_GAIN) {
+                                hasAudioFocus = true;
+                                Log.d(TAG, "Audio focus regained");
+                            }
+                        }, new android.os.Handler(android.os.Looper.getMainLooper()))
                         .build();
                 
                 int result = audioManager.requestAudioFocus(audioFocusRequest);

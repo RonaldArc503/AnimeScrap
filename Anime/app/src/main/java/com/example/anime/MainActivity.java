@@ -41,7 +41,7 @@ public class MainActivity extends AppCompatActivity {
 
         FirebaseAuthService authService = FirebaseAuthService.getInstance(this);
         if (authService.isLoggedIn()) {
-            authService.retryPendingAppDataSync();
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(authService::retryPendingAppDataSync, 500);
         }
 
         bottomNav = findViewById(R.id.bottom_navigation);
@@ -157,3 +157,4 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 }
+

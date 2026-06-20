@@ -90,7 +90,8 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
 
     private static final Map<String, List<AnimeItem>> HOME_GENRE_MEM_CACHE = new HashMap<>();
     private static final Map<String, Long> HOME_GENRE_MEM_CACHE_AT = new HashMap<>();
-    private static final Set<String> HOME_GENRE_DISK_KEYS = new HashSet<>();
+        private static final Set<String> HOME_GENRE_DISK_KEYS = new HashSet<>();
+    private static final Set<String> IN_FLIGHT_GENRE_FETCHES = new HashSet<>();
 
     private static final String[][] GENRES = {
             {"Acción", "accion"}, {"Romance", "romance"}, {"Aventura", "aventura"},
@@ -161,7 +162,9 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     private final Set<String> prewarmQueuedUrls   = new HashSet<>();
     private boolean continueWatchingEntranceAnimated = false;
 
-    private final ExecutorService executor    = Executors.newFixedThreadPool(6);
+        private final ExecutorService executor    = Executors.newFixedThreadPool(2);
+    // Sequential executor for genre sections to avoid GC pressure from parallel scrapes
+    private final ExecutorService genreExecutor = Executors.newSingleThreadExecutor();
     // Executor para verificaciones en background (pendientes, etc.)
     private final ExecutorService bgExecutor  = Executors.newSingleThreadExecutor();
     private final ExecutorService prewarmExecutor = Executors.newSingleThreadExecutor();
@@ -1571,4 +1574,5 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         if (!executor.isShutdown()) executor.shutdownNow();
     }
 }
+
 

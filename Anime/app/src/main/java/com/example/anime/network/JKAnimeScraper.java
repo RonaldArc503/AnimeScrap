@@ -105,7 +105,6 @@ public class JKAnimeScraper implements AnimeSource {
             int total = countScheduleItems(scheduleMap);
             Log.d(TAG, "Calendar items found: " + total);
         } catch (Exception e) {
-            e.printStackTrace();
             Log.e(TAG, "Error fetching schedule: " + e.getMessage());
         }
 
@@ -2402,3 +2401,5 @@ public class JKAnimeScraper implements AnimeSource {
         public List<Server> servers = new ArrayList<>();
     }
 }
+
+

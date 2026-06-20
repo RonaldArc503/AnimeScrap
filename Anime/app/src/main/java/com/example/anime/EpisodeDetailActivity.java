@@ -428,25 +428,29 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
         setContentView(R.layout.activity_episode_detail);
         initViews();
-        
-        // Initialize audio optimizer for smooth playback without stuttering
-        audioOptimizer = new AudioOptimizer(this);
-        audioOptimizer.optimizeSystemAudio();
-        BufferOptimizer.logBufferStrategy();
-        
+
+        // Defer non-critical initialization to reduce main thread blocking (fixes 1725ms onCreate)
+        mainHandler.post(() -> {
+            audioOptimizer = new AudioOptimizer(this);
+            audioOptimizer.optimizeSystemAudio();
+            BufferOptimizer.logBufferStrategy();
+
+            // Cargar preferencia de idioma guardada para AnimeAV1
+            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            currentAudioPreference = prefs.getString(PREF_LANGUAGE_VALUE, "dub");
+            Log.d(TAG, "Audio preference loaded: " + currentAudioPreference);
+            ultraStableWebViewMode = prefs.getBoolean(PREF_ULTRA_STABLE_WEBVIEW, true);
+            Log.d(TAG, "Ultra stable WebView mode: " + ultraStableWebViewMode);
+        });
+
+        // Disk cache eviction is already async via executor, call it directly
+        evictExpiredDiskCache();
+
         setupToolbar();
         setupServerRecyclerView();
         setupWebView();
         setupCustomControls();
         setupGestureDetector();
-
-        // Cargar preferencia de idioma guardada para AnimeAV1
-        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        currentAudioPreference = prefs.getString(PREF_LANGUAGE_VALUE, "dub"); // Cambiado de "sub" a "dub"
-        Log.d(TAG, "Audio preference loaded: " + currentAudioPreference);
-        ultraStableWebViewMode = prefs.getBoolean(PREF_ULTRA_STABLE_WEBVIEW, true);
-        Log.d(TAG, "Ultra stable WebView mode: " + ultraStableWebViewMode);
-        evictExpiredDiskCache();
 
         if (animeItem == null) {
             animeItem = (AnimeItem) getIntent().getSerializableExtra("anime_item");
@@ -1658,6 +1662,7 @@ private void adjustControlSizesForOrientation() {
             controlsVisible = false;
         } else {
             customControlsContainer.setVisibility(View.VISIBLE);
+            updateTimeDisplayForCurrentPlayer();
             if (btnPlayerBack != null) btnPlayerBack.setVisibility(isLandscape ? View.VISIBLE : View.GONE);
             if (btnPlayerPrevEpisode != null) btnPlayerPrevEpisode.setVisibility(isLandscape ? View.VISIBLE : View.GONE);
             if (btnPlayerNextEpisode != null) btnPlayerNextEpisode.setVisibility(shouldShowPlayerNextEpisodeButton() ? View.VISIBLE : View.GONE);
@@ -1672,6 +1677,7 @@ private void adjustControlSizesForOrientation() {
         boolean isLandscape = getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
         runOnUiThread(() -> {
             customControlsContainer.setVisibility(View.VISIBLE);
+            updateTimeDisplayForCurrentPlayer();
             if (btnPlayerBack != null) btnPlayerBack.setVisibility(isLandscape ? View.VISIBLE : View.GONE);
             if (btnPlayerPrevEpisode != null) btnPlayerPrevEpisode.setVisibility(isLandscape ? View.VISIBLE : View.GONE);
             if (btnPlayerNextEpisode != null) btnPlayerNextEpisode.setVisibility(shouldShowPlayerNextEpisodeButton() ? View.VISIBLE : View.GONE);
@@ -1749,6 +1755,45 @@ private void adjustControlSizesForOrientation() {
             if (total <= 0 || total == Long.MIN_VALUE) { tvCurrentTime.setText("00:00"); tvTotalTime.setText("--:--"); seekBar.setProgress(0); return; }
             tvCurrentTime.setText(formatTime(current)); tvTotalTime.setText(formatTime(total));
             seekBar.setProgress((int)(current * 1000 / total));
+        }
+    }
+
+
+    /** Polls WebView for current time to update the seekbar and time labels in real time */
+    private void refreshWebViewTimeDisplay() {
+        if (webViewPlayer == null || webViewPlayer.getVisibility() != View.VISIBLE) return;
+        if (!tryAcquireWebJsSlot()) return;
+        webViewPlayer.evaluateJavascript(
+                "(function(){var v=document.querySelector('video');if(!v)return '0,0';var d=(v.duration&&isFinite(v.duration))?v.duration:0;return v.currentTime+','+d;})();",
+                result -> {
+                    releaseWebJsSlot();
+                    if (result == null || result.equals("null")) return;
+                    try {
+                        String clean = result.replace("\"", "");
+                        String[] parts = clean.split(",");
+                        if (parts.length >= 2) {
+                            float current = Float.parseFloat(parts[0]);
+                            float duration = Float.parseFloat(parts[1]);
+                            if (duration > 0 && current >= 0) {
+                                long currentMs = (long)(current * 1000);
+                                long durationMs = (long)(duration * 1000);
+                                if (tvCurrentTime != null) tvCurrentTime.setText(formatTime(currentMs));
+                                if (tvTotalTime != null) tvTotalTime.setText(formatTime(durationMs));
+                                if (seekBar != null) seekBar.setProgress((int)(current * 1000 / duration));
+                                lastKnownWebCurrentTimeSec = current;
+                                lastWebPlaybackProgressAt = System.currentTimeMillis();
+                            }
+                        }
+                    } catch (Exception ignored) {}
+                });
+    }
+
+    /** Updates the time display: for ExoPlayer uses the built-in updater, for WebView triggers a fast polling cycle */
+    private void updateTimeDisplayForCurrentPlayer() {
+        if (exoPlayer != null && tvCurrentTime != null) {
+            updateTimeDisplay();
+        } else if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
+            refreshWebViewTimeDisplay();
         }
     }
 
@@ -2334,26 +2379,10 @@ private void adjustControlSizesForOrientation() {
         // Ordenar servidores (para AnimeAV1, DUB primero)
         List<Server> sorted = sortServersByPriority(data.servers);
 
-        // Para AnimeAV1, filtrar segÃƒÂºn la preferencia de idioma del usuario
-        if (isAnimeAV1Source()) {
-            List<Server> filteredByLang = new ArrayList<>();
-            for (Server server : sorted) {
-                String serverName = server.getNombre() != null ? server.getNombre().toLowerCase() : "";
-                if ("dub".equals(currentAudioPreference)) {
-                    if (serverName.contains("dub") || serverName.contains("latino") || serverName.contains("espanol") || serverName.contains("doblado")) {
-                        filteredByLang.add(server);
-                    }
-                } else {
-                    if (!serverName.contains("dub") && !serverName.contains("latino") && !serverName.contains("espanol") && !serverName.contains("doblado")) {
-                        filteredByLang.add(server);
-                    }
-                }
-            }
-            if (!filteredByLang.isEmpty()) {
-                sorted = filteredByLang;
-                Log.d(TAG, "Filtered by language preference (" + currentAudioPreference + "): " + sorted.size() + " servers");
-            }
-        }
+        // Mostrar TODOS los servidores en la fila (DUB + SUB)
+        // El orden es: DUB/Latino primero, luego SUB
+        // La reproducciÃ³n automÃ¡tica selecciona el primer servidor segÃºn preferencia de idioma
+        Log.d(TAG, "Showing all servers in row: " + sorted.size() + " total");
 
         attemptedAutoServerIndexes.clear();
         serverList.clear(); 
@@ -3678,6 +3707,8 @@ private void adjustControlSizesForOrientation() {
         webViewEndHandler.postDelayed(checker[0], 10000);
     }
 }
+
+
 
 
 
