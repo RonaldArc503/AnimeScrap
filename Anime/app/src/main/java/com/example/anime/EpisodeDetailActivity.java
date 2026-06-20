@@ -47,6 +47,13 @@ import com.example.anime.WatchedHistoryManager;
 import com.example.anime.WatchedManager;
 import com.example.anime.adapters.ServerAdapter;
 import com.example.anime.auth.FirebaseAuthService;
+import com.example.anime.data.local.LocalPersistenceManager;
+import com.example.anime.data.local.entity.ContinueWatchingEntity;
+import com.example.anime.data.local.entity.WatchedEpisodeEntity;
+import com.example.anime.data.local.entity.WatchHistoryEntity;
+import com.example.anime.data.sync.SyncManager;
+import com.google.firebase.auth.FirebaseAuth;
+import com.google.firebase.auth.FirebaseUser;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.models.Server;
 import com.example.anime.network.JKAnimeScraper;
@@ -152,7 +159,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private static final int EXO_STABILITY_MIN_BITRATE_BPS = 0;
     private static final int EXO_STABILITY_MAX_BITRATE_BPS = 1500000;
     private static final int EXO_STABILITY_STAGE2_MAX_BITRATE_BPS = 900000;
-    private static final int EXO_AUTO_MAX_BITRATE_KBPS = 2200;
+    // Increased from 2200 to 5000 for better quality on stable connections.
+    // Previously caused aggressive downscaling to <=720p on mobile data.
+    private static final int EXO_AUTO_MAX_BITRATE_KBPS = 5000;
     private static final long EXO_STALL_CHECK_INTERVAL_MS = 1200L;
     private static final long EXO_STALL_MIN_ELAPSED_MS = 3200L;
     private static final long EXO_STALL_MIN_POSITION_ADVANCE_MS = 120L;
@@ -306,6 +315,14 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private long lastCloudProgressSyncAt = 0L;
     private long currentServerStartedAtMs = 0L;
     private String currentPlaybackHost = "";
+
+    // Nuevos managers unificados
+    private LocalPersistenceManager localPersistenceManager;
+    private SyncManager syncManager;
+    private boolean managersInitialized = false;
+
+    // Se usa para forzar grabación en WatchHistory incluso si no se completó el episodio
+    private boolean forcePartialWatchRecord = false;
     private Handler webViewEndHandler = new Handler(Looper.getMainLooper());
     private Handler webViewProgressHandler = new Handler(Looper.getMainLooper());
     private Handler nextEpisodeCountdownHandler = new Handler(Looper.getMainLooper());
@@ -428,6 +445,12 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
         setContentView(R.layout.activity_episode_detail);
         initViews();
+
+        // Inicializar managers unificados AHORA (no en handler diferido) para
+        // que saveProgressToLocalPersistence funcione desde el primer momento.
+        localPersistenceManager = LocalPersistenceManager.getInstance(this);
+        syncManager = SyncManager.getInstance(this);
+        managersInitialized = true;
 
         // Defer non-critical initialization to reduce main thread blocking (fixes 1725ms onCreate)
         mainHandler.post(() -> {
@@ -2486,7 +2509,8 @@ private void adjustControlSizesForOrientation() {
                 JKAnimeScraper.EpisodeData nextData = fetchEpisodeDataBySource(nextUrl);
                 cacheEpisodeData(nextUrl, nextData);
             } catch (Exception e) {
-                Log.w(TAG, "Prefetch next episode failed: " + nextUrl, e);
+                // Graceful: 404 means series has no more episodes (normal end of season)
+                Log.d(TAG, "Prefetch no next ep (" + nextUrl + "): " + e.getMessage());
             }
         });
     }
@@ -3261,6 +3285,30 @@ private void adjustControlSizesForOrientation() {
             if (lastKnownWebCurrentTimeSec > 0f) saveProgressMsForUrl((long)(lastKnownWebCurrentTimeSec * 1000f), episodeUrl);
             saveWebViewProgress(episodeUrl);
         }
+        // Guardar también en LocalPersistenceManager unificado
+        saveProgressToLocalPersistence(episodeUrl);
+    }
+
+    private void saveProgressToLocalPersistence(String episodeUrl) {
+        if (!managersInitialized || animeItem == null || episodeUrl == null) return;
+        try {
+            long progressMs = getSavedProgressMs();
+            if (progressMs > 0) {
+                WatchHistoryEntity historyEntity = new WatchHistoryEntity(
+                        LocalPersistenceManager.normalizeUrlToId(animeItem.getDetailUrl()),
+                        animeItem.getTitulo(),
+                        animeItem.getImagenUrl(),
+                        animeItem.getDetailUrl(),
+                        animeItem.getFuente()
+                );
+                historyEntity.setProgressMs(progressMs);
+                historyEntity.setEpisodeNumber(currentEpisodeNumber);
+                historyEntity.setWatchedAt(System.currentTimeMillis());
+                localPersistenceManager.saveProgress(historyEntity);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Error saving progress to LocalPersistenceManager: " + e.getMessage());
+        }
     }
 
     private void startProgressAutoSave() { 
@@ -3439,18 +3487,18 @@ private void adjustControlSizesForOrientation() {
     }
 
     private void syncCloudPlaybackProgress(boolean force) {
+        // Non-force syncs are handled by SyncManager's internal debounce.
+        // We only force-sync on explicit triggers (pause/destroy/back).
+        if (!force) return;
         long now = System.currentTimeMillis();
-        if (!force && (now - lastCloudProgressSyncAt) < CLOUD_PROGRESS_SYNC_MIN_INTERVAL_MS) return;
-        if (!force && isPlaying) return;
+        if ((now - lastCloudProgressSyncAt) < CLOUD_PROGRESS_SYNC_MIN_INTERVAL_MS) return;
         lastCloudProgressSyncAt = now;
         if (!cloudSyncInFlight.compareAndSet(false, true)) return;
         cloudSyncExecutor.execute(() -> {
             try {
-                FirebaseAuthService authService = FirebaseAuthService.getInstance(getApplicationContext());
-                if (force) authService.syncAppDataFromLocalImmediate();
-                else authService.syncAppDataFromLocal();
+                SyncManager.getInstance(getApplicationContext()).forceSyncAll();
             } catch (Exception e) {
-                Log.w(TAG, "Cloud progress sync skipped: " + e.getMessage());
+                Log.d(TAG, "Cloud sync skipped: " + e.getMessage());
             } finally {
                 cloudSyncInFlight.set(false);
             }
@@ -3568,6 +3616,20 @@ private void adjustControlSizesForOrientation() {
         if (btnPlayerNextEpisode != null) btnPlayerNextEpisode.setVisibility(View.GONE);
     }
 }
+
+    @Override protected void onStop() {
+        super.onStop();
+        // Release ExoPlayer early to free MediaCodec/Surface buffers.
+        // Prevents "10 buffers were freed while being dequeued!" leaks.
+        if (exoPlayer != null) {
+            if (exoPlayerView != null) exoPlayerView.setPlayer(null);
+            exoPlayer.release();
+            exoPlayer = null;
+        }
+        if (audioOptimizer != null) {
+            audioOptimizer.releaseAudioFocus();
+        }
+    }
 
     @Override protected void onDestroy() {
         stopTimeUpdater(); progressSaveHandler.removeCallbacks(progressSaver);

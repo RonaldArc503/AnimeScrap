@@ -24,6 +24,7 @@ import com.example.anime.adapters.AnimeAdapter;
 import com.example.anime.adapters.FavoritesAdapter;
 import com.example.anime.adapters.WatchedHistoryAdapter;
 import com.example.anime.auth.FirebaseAuthService;
+import com.example.anime.data.sync.SyncManager;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.models.User;
 import com.example.anime.ui.settings.SettingsActivity;
@@ -330,7 +331,7 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         WatchedHistoryManager.clearHistory(requireContext());
 
         try {
-            authService.syncAppDataFromLocal();
+            SyncManager.getInstance(requireContext()).forceSyncAll();
         } catch (Exception ignored) {}
 
         watchedHistoryList.clear();

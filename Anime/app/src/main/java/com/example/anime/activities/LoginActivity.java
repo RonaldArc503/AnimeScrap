@@ -22,6 +22,7 @@ import androidx.appcompat.app.AppCompatActivity;
 import com.example.anime.MainActivity;
 import com.example.anime.R;
 import com.example.anime.auth.FirebaseAuthService;
+import com.example.anime.data.sync.SyncManager;
 import com.example.anime.models.User;
 import com.google.android.gms.auth.api.signin.GoogleSignIn;
 import com.google.android.gms.auth.api.signin.GoogleSignInAccount;
@@ -413,12 +414,7 @@ public class LoginActivity extends AppCompatActivity {
     }
 
     private void syncDataAndNavigateHome() {
-        authService.synchronizeUserData((success, message) -> {
-            if (!success && message != null && !message.isEmpty()) {
-                Log.w(TAG, "App data sync warning: " + message);
-            }
-            navigateToHome();
-        });
+        SyncManager.getInstance(this).syncOnLogin(() -> navigateToHome());
     }
 
     private void navigateToHome() {
@@ -426,5 +422,4 @@ public class LoginActivity extends AppCompatActivity {
         finish();
     }
 }
-
 

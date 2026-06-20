@@ -3,13 +3,22 @@ package com.example.anime;
 import android.app.Application;
 import android.util.Log;
 
+import androidx.work.Constraints;
+import androidx.work.ExistingPeriodicWorkPolicy;
+import androidx.work.NetworkType;
+import androidx.work.PeriodicWorkRequest;
+import androidx.work.WorkManager;
+
+import com.example.anime.data.sync.SyncWorker;
 import com.example.anime.repository.CacheRepository;
 import com.google.firebase.database.DatabaseException;
 import com.google.firebase.database.FirebaseDatabase;
+import com.google.firebase.firestore.FirebaseFirestore;
 
 import java.io.File;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 /**
  * App-level bootstrap:
@@ -30,7 +39,53 @@ public class AnimeApp extends Application {
         super.onCreate();
         installHttpCache();
         configureFirebasePersistence();
+        configureFirestore();
+        schedulePeriodicSync();
         clearExpiredPersistentCache();
+    }
+
+    /**
+     * Configura persistencia offline de Firestore (habilitada por defecto en Android).
+     */
+    private void configureFirestore() {
+        try {
+            FirebaseFirestore firestore = FirebaseFirestore.getInstance();
+            // Firestore ya tiene persistencia offline habilitada por defecto en Android
+            Log.i(TAG, "Firestore configured successfully");
+        } catch (Exception e) {
+            Log.w(TAG, "Firestore configuration error: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Programa el SyncWorker periódico para sincronización en background.
+     * Se ejecuta cada 15 minutos cuando hay conexión WiFi o datos móviles.
+     */
+    private void schedulePeriodicSync() {
+        try {
+            Constraints constraints = new Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .build();
+
+            PeriodicWorkRequest syncRequest = new PeriodicWorkRequest.Builder(
+                    SyncWorker.class,
+                    15, TimeUnit.MINUTES
+            )
+                    .setConstraints(constraints)
+                    .addTag("periodic_sync")
+                    .build();
+
+            WorkManager.getInstance(this)
+                    .enqueueUniquePeriodicWork(
+                            "periodic_sync",
+                            ExistingPeriodicWorkPolicy.KEEP,
+                            syncRequest
+                    );
+
+            Log.i(TAG, "Periodic sync scheduled every 15 minutes");
+        } catch (Exception e) {
+            Log.w(TAG, "Failed to schedule periodic sync: " + e.getMessage());
+        }
     }
 
     private void installHttpCache() {

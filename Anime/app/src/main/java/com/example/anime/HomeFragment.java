@@ -33,7 +33,7 @@ import com.facebook.shimmer.ShimmerFrameLayout;
 import com.example.anime.adapters.AnimeAdapter;
 import com.example.anime.adapters.CarouselBannerAdapter;
 import com.example.anime.adapters.ContinueWatchingAdapter;
-import com.example.anime.auth.FirebaseAuthService;
+import com.example.anime.data.sync.SyncManager;
 import com.example.anime.managers.AnimeSourceResolver;
 import com.example.anime.managers.RecommendationManager;
 import com.example.anime.models.AnimeItem;
@@ -1198,14 +1198,49 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         entries.add(newEntry);
         while (entries.size() > MAX_HISTORY) entries.remove(0);
         prefs.edit().putString(KEY_HISTORY, String.join("||", entries)).apply();
+
+        // BRIDGE: Guardar en Room como ContinueWatchingEntity
+        bridgeContinueWatchingToRoom(context, item, cleanDetailUrl, animeBaseUrl);
+
         syncCloudAppData(context);
+    }
+
+    /**
+     * Guarda/actualiza ContinueWatching en Room para que SyncManager pueda subirlo a Firestore.
+     */
+    private static void bridgeContinueWatchingToRoom(Context context, AnimeItem item, String cleanUrl, String animeBaseUrl) {
+        try {
+            // Importar los tipos necesarios
+            com.example.anime.data.local.LocalPersistenceManager lpm =
+                    com.example.anime.data.local.LocalPersistenceManager.getInstance(context);
+            String animeId = com.example.anime.data.local.LocalPersistenceManager.normalizeUrlToId(animeBaseUrl);
+
+            com.example.anime.data.local.entity.ContinueWatchingEntity entity = new com.example.anime.data.local.entity.ContinueWatchingEntity(
+                    animeId,
+                    item.getTitulo(),
+                    item.getImagenUrl(),
+                    cleanUrl,
+                    item.getFuente()
+            );
+            entity.setEpisodeUrl(cleanUrl);
+            int epNumber = WatchedManager.extractEpisodeNumber(cleanUrl);
+            if (epNumber > 0) entity.setEpisodeNumber(epNumber);
+            // Obtener progreso guardado si existe
+            long progressMs = ContinueWatchingManager.getSavedProgressMs(context, cleanUrl);
+            entity.setProgressMs(progressMs);
+            entity.setLastWatchedAt(System.currentTimeMillis());
+            lpm.saveContinueWatching(entity);
+            android.util.Log.d("HomeFragment", "Bridge ContinueWatching to Room: " + cleanUrl);
+        } catch (Exception e) {
+            android.util.Log.w("HomeFragment", "Bridge ContinueWatching to Room failed: " + e.getMessage());
+        }
     }
 
     private static void syncCloudAppData(Context context) {
         try {
-            FirebaseAuthService.getInstance(context).syncAppDataFromLocal();
+            SyncManager.getInstance(context).forceSyncAll();
         } catch (Exception e) {
-            Log.w("HomeFragment", "Cloud sync skipped: " + e.getMessage());
+            Log.d("HomeFragment", "Sync skipped (expected if offline): " + e.getMessage());
         }
     }
 

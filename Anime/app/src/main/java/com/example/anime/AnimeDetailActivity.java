@@ -25,6 +25,8 @@ import com.google.android.material.floatingactionbutton.FloatingActionButton;
 import com.google.android.material.button.MaterialButton;
 import com.example.anime.CompletedManager;
 import com.example.anime.adapters.SeasonAdapter;
+import com.example.anime.data.local.LocalPersistenceManager;
+import com.example.anime.data.sync.SyncManager;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.models.AnimeDetail;
 import com.example.anime.models.Episode;
@@ -79,6 +81,10 @@ public class AnimeDetailActivity extends AppCompatActivity {
     private ExecutorService executor = Executors.newSingleThreadExecutor();
     private Set<String> loadingSeasonUrls = new HashSet<>();
 
+    // Nuevos managers unificados
+    private LocalPersistenceManager localPersistenceManager;
+    private SyncManager syncManager;
+
     private boolean synopsisExpanded = false;
     private static final int SYNOPSIS_MAX_LINES = 4;
 
@@ -107,6 +113,10 @@ public class AnimeDetailActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_anime_detail);
         cacheRepository = CacheRepository.getInstance(this);
+
+        // Inicializar managers unificados
+        localPersistenceManager = LocalPersistenceManager.getInstance(this);
+        syncManager = SyncManager.getInstance(this);
 
         // ── Toolbar ──────────────────────────────────────────────
         androidx.appcompat.widget.Toolbar toolbar = findViewById(R.id.toolbar);
@@ -830,6 +840,12 @@ public class AnimeDetailActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+
+        // Sincronizar datos con la nube al volver a la actividad
+        if (syncManager != null) {
+            syncManager.forceSyncAll();
+        }
+
         // Refrescar badges de "Visto" al volver de un episodio
         if (seasonAdapter != null) {
             seasonAdapter.refreshEpisodeStatuses();

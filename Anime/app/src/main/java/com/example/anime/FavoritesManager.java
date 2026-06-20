@@ -3,7 +3,9 @@ package com.example.anime;
 import android.content.Context;
 import android.content.SharedPreferences;
 
-import com.example.anime.auth.FirebaseAuthService;
+import com.example.anime.data.local.LocalPersistenceManager;
+import com.example.anime.data.local.entity.FavoriteAnimeEntity;
+import com.example.anime.data.sync.SyncManager;
 import com.example.anime.models.AnimeItem;
 
 import org.json.JSONArray;
@@ -14,6 +16,7 @@ import java.util.List;
 
 /**
  * Gestiona la lista de animes favoritos usando SharedPreferences con JSON.
+ * Bridge: también guarda en Room para que SyncManager pueda sincronizar a Firestore.
  */
 public class FavoritesManager {
 
@@ -32,6 +35,22 @@ public class FavoritesManager {
         }
         list.add(item);
         save(ctx, list);
+
+        // BRIDGE: Guardar también en Room para que SyncManager pueda sincronizar
+        try {
+            String animeId = LocalPersistenceManager.normalizeUrlToId(url);
+            FavoriteAnimeEntity entity = new FavoriteAnimeEntity(
+                    animeId,
+                    item.getTitulo(),
+                    item.getImagenUrl(),
+                    url,
+                    item.getEpisodio(),
+                    item.getSinopsis()
+            );
+            LocalPersistenceManager.getInstance(ctx).addFavorite(entity);
+        } catch (Exception e) {
+            android.util.Log.w("FavoritesManager", "Bridge to Room failed: " + e.getMessage());
+        }
     }
 
     /** Quita un anime de favoritos por URL. */
@@ -41,6 +60,14 @@ public class FavoritesManager {
         List<AnimeItem> list = getFavorites(ctx);
         list.removeIf(f -> url.equals(f.getDetailUrl()));
         save(ctx, list);
+
+        // BRIDGE: Eliminar también de Room
+        try {
+            String animeId = LocalPersistenceManager.normalizeUrlToId(url);
+            LocalPersistenceManager.getInstance(ctx).removeFavorite(animeId);
+        } catch (Exception e) {
+            android.util.Log.w("FavoritesManager", "Bridge remove from Room failed: " + e.getMessage());
+        }
     }
 
     /** Devuelve true si el anime ya está en favoritos. */
@@ -120,7 +147,7 @@ public class FavoritesManager {
                 .edit().putString(KEY_FAVORITES, arr.toString()).apply();
 
         try {
-            FirebaseAuthService.getInstance(ctx).syncAppDataFromLocal();
+            SyncManager.getInstance(ctx).forceSyncAll();
         } catch (Exception ignored) {}
     }
 }

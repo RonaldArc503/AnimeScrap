@@ -18,6 +18,7 @@ import androidx.appcompat.app.AppCompatActivity;
 import com.example.anime.MainActivity;
 import com.example.anime.R;
 import com.example.anime.auth.FirebaseAuthService;
+import com.example.anime.data.sync.SyncManager;
 
 public class SplashActivity extends AppCompatActivity {
 
@@ -224,8 +225,7 @@ public class SplashActivity extends AppCompatActivity {
         FirebaseAuthService authService = FirebaseAuthService.getInstance(this);
         boolean loggedIn = authService.isLoggedIn();
         if (loggedIn) {
-            authService.retryPendingAppDataSync();
-            authService.synchronizeUserData((success, message) -> {});
+            SyncManager.getInstance(this).syncOnLogin(null);
         }
 
         for (View v : views) {
