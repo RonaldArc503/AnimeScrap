@@ -18,17 +18,39 @@ import java.util.List;
 
 public final class ContinueWatchingManager {
 
-    private static final String PREFS_HISTORY = "watch_history";
+    /**
+     * Nombre de la SharedPreferences para el historial de "Continuar viendo".
+     * Expuesto como público para que SyncManager pueda restaurar los datos en ella.
+     */
+    public static final String PREFS_HISTORY = "watch_history";
     private static final String KEY_HISTORY = "history_urls";
 
     private static final String PREFS_NEW_EPISODES = "continue_watching_new_episodes";
     private static final String KEY_NEW_EPISODE_URLS = "new_episode_urls";
 
-    private static final String PREFS_PROGRESS = "video_progress";
+    /**
+     * Nombre de la SharedPreferences para el progreso de reproducción.
+     * Expuesto como público para que SyncManager pueda restaurar los datos en ella.
+     */
+    public static final String PREFS_PROGRESS = "video_progress";
     private static final String PREFIX_MS = "progress_ms_";
     private static final String PREFIX_SEC = "progress_sec_";
 
     private ContinueWatchingManager() {}
+
+    /**
+     * Obtiene el nombre de la SharedPreferences de historial (para uso externo, ej. SyncManager).
+     */
+    public static String getPrefsHistory() {
+        return PREFS_HISTORY;
+    }
+
+    /**
+     * Obtiene el nombre de la SharedPreferences de progreso (para uso externo, ej. SyncManager).
+     */
+    public static String getPrefsProgress() {
+        return PREFS_PROGRESS;
+    }
 
     /** Devuelve la lista de items en "Continuar viendo" en orden reciente. */
     public static List<AnimeItem> getContinueWatchingItems(Context context) {

@@ -224,9 +224,6 @@ public class SplashActivity extends AppCompatActivity {
     private void checkAuthAndExit(View... views) {
         FirebaseAuthService authService = FirebaseAuthService.getInstance(this);
         boolean loggedIn = authService.isLoggedIn();
-        if (loggedIn) {
-            SyncManager.getInstance(this).syncOnLogin(null);
-        }
 
         for (View v : views) {
             if (v == null) continue;
@@ -234,17 +231,28 @@ public class SplashActivity extends AppCompatActivity {
             ObjectAnimator fadeOut  = ObjectAnimator.ofFloat(v, "alpha", v.getAlpha(), 0f);
             slideOut.setDuration(EXIT_DURATION);
             fadeOut.setDuration(EXIT_DURATION);
-            slideOut.setInterpolator(new AccelerateDecelerateInterpolator());
+            fadeOut.setInterpolator(new AccelerateDecelerateInterpolator());
             AnimatorSet exitSet = new AnimatorSet();
             exitSet.playTogether(slideOut, fadeOut);
             exitSet.start();
         }
 
-        handler.postDelayed(() -> {
-            if (isFinishing() || isDestroyed()) return;
-            if (loggedIn) navigateToHome();
-            else navigateToLogin();
-        }, EXIT_DURATION + 50);
+        if (loggedIn) {
+            // Si el usuario ya está logueado, sincronizar datos y luego navegar a Home
+            // syncOnLogin descargará datos de Firestore → Room → restaurará SharedPreferences
+            // y ejecutará el callback cuando todo esté completo
+            SyncManager.getInstance(this).syncOnLogin(() -> {
+                handler.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    navigateToHome();
+                });
+            });
+        } else {
+            handler.postDelayed(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                navigateToLogin();
+            }, EXIT_DURATION + 50);
+        }
     }
 
     private void navigateToHome() {

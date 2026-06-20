@@ -11,6 +11,10 @@ import android.util.Log;
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
 
+import com.example.anime.ContinueWatchingManager;
+import com.example.anime.FavoritesManager;
+import com.example.anime.WatchedHistoryManager;
+import com.example.anime.WatchedManager;
 import com.example.anime.data.local.entity.ContinueWatchingEntity;
 import com.example.anime.data.local.entity.FavoriteAnimeEntity;
 import com.example.anime.data.local.entity.WatchHistoryEntity;
@@ -21,10 +25,18 @@ import com.example.anime.data.models.FavoriteAnime;
 import com.example.anime.data.models.WatchedEpisode;
 import com.example.anime.data.models.WatchHistoryEntry;
 import com.example.anime.data.remote.FirestoreService;
+import com.google.android.gms.tasks.Task;
+import com.google.android.gms.tasks.Tasks;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Orquestador de sincronización entre Room (local) y Firestore (cloud).
@@ -36,6 +48,7 @@ import java.util.Map;
  * - Network-aware: sin conexión → solo local → flush al reconectar
  * - Operaciones simultáneas: batch writes de Firestore
  * - LiveData para que la UI observe el estado de sincronización
+ * - Restauración automática de SharedPreferences desde Room después del merge cloud
  */
 public class SyncManager {
 
@@ -213,6 +226,7 @@ public class SyncManager {
                         entity.getEpisodio(),
                         entity.getSinopsis()
                 );
+                fav.setAddedAt(entity.getAddedAt());
                 firestoreService.addFavorite(fav);
             }
             Log.d(TAG, "Favoritos sincronizados: " + localFavorites.size());
@@ -362,6 +376,9 @@ public class SyncManager {
      * Sincronización bidireccional completa.
      * Compara timestamps local vs cloud y resuelve conflictos.
      * Para cada tipo de dato, el más reciente (por timestamp) prevalece.
+     * 
+     * Después del merge, también restaura los datos en SharedPreferences
+     * para que los Managers antiguos (que la UI usa) puedan ver los datos restaurados.
      */
     public void syncOnLogin(Runnable onComplete) {
         Log.d(TAG, "Iniciando merge bidireccional post-login...");
@@ -374,19 +391,167 @@ public class SyncManager {
         flushWatchedEpisodes();
 
         // 2. Descargar datos cloud y hacer merge en Room
-        mergeFavoritesFromCloud();
-        mergeWatchHistoryFromCloud();
-        mergeContinueWatchingFromCloud();
-        mergeWatchedEpisodesFromCloud();
+        // Recolectar todas las Tasks de merge para esperar a que todas terminen
+        Task<List<FavoriteAnime>> taskFavorites = mergeFavoritesFromCloud();
+        Task<List<WatchHistoryEntry>> taskHistory = mergeWatchHistoryFromCloud();
+        Task<List<ContinueWatchingEntry>> taskContinue = mergeContinueWatchingFromCloud();
+        Task<List<WatchedEpisode>> taskWatched = mergeWatchedEpisodesFromCloud();
 
-        if (onComplete != null) {
-            debounceHandler.postDelayed(onComplete, 3000); // Dar tiempo a que terminen las operaciones
+        Tasks.whenAllComplete(taskFavorites, taskHistory, taskContinue, taskWatched)
+            .addOnCompleteListener(allTasks -> {
+                Log.d(TAG, "Todos los merges completados. Restaurando SharedPreferences...");
+
+                // 3. Restaurar SharedPreferences desde Room para que la UI vea los datos
+                restoreAllSharedPreferencesFromRoom();
+
+                Log.d(TAG, "Restauración de SharedPreferences completada.");
+                syncStatusLiveData.postValue(SyncStatus.SUCCESS);
+
+                if (onComplete != null) {
+                    onComplete.run();
+                }
+            });
+    }
+
+    /**
+     * Restaura todos los datos de SharedPreferences desde Room.
+     * Esto asegura que los Managers antiguos (FavoritesManager, WatchedManager, etc.)
+     * vean los datos que se descargaron de Firestore a Room.
+     */
+    private void restoreAllSharedPreferencesFromRoom() {
+        try {
+            restoreFavoritesToSharedPrefs();
+            restoreWatchedEpisodesToSharedPrefs();
+            restoreContinueWatchingToSharedPrefs();
+            restoreWatchHistoryToSharedPrefs();
+            Log.d(TAG, "SharedPreferences restauradas desde Room exitosamente");
+        } catch (Exception e) {
+            Log.e(TAG, "Error restaurando SharedPreferences: " + e.getMessage());
         }
     }
 
-    private void mergeFavoritesFromCloud() {
-        firestoreService.loadFavorites().addOnSuccessListener(cloudFavorites -> {
-            if (cloudFavorites == null || cloudFavorites.isEmpty()) return;
+    /**
+     * Restaura Favoritos en SharedPreferences desde Room.
+     */
+    private void restoreFavoritesToSharedPrefs() {
+        List<FavoriteAnimeEntity> favorites = localPersistenceManager.getFavorites();
+        JSONArray jsonArray = new JSONArray();
+        for (FavoriteAnimeEntity entity : favorites) {
+            try {
+                JSONObject obj = new JSONObject();
+                obj.put("titulo", entity.getTitulo() != null ? entity.getTitulo() : "");
+                obj.put("imagenUrl", entity.getImagenUrl() != null ? entity.getImagenUrl() : "");
+                obj.put("detailUrl", entity.getDetailUrl() != null ? entity.getDetailUrl() : "");
+                obj.put("episodio", entity.getEpisodio() != null ? entity.getEpisodio() : "");
+                obj.put("sinopsis", entity.getSinopsis() != null ? entity.getSinopsis() : "");
+                jsonArray.put(obj);
+            } catch (Exception ignored) {}
+        }
+        FavoritesManager.replaceFavoritesFromJson(context, jsonArray.toString());
+        Log.d(TAG, "Favoritos restaurados en SharedPreferences: " + favorites.size());
+    }
+
+    /**
+     * Restaura Episodios Vistos en SharedPreferences desde Room.
+     */
+    private void restoreWatchedEpisodesToSharedPrefs() {
+        List<WatchedEpisodeEntity> watchedEpisodes = localPersistenceManager.getWatchedEpisodes();
+        Set<String> watchedUrls = new HashSet<>();
+        for (WatchedEpisodeEntity entity : watchedEpisodes) {
+            watchedUrls.add(entity.getEpisodeUrl());
+            // También guardar variantes normalizadas para compatibilidad
+            String normalized = WatchedManager.normalize(entity.getEpisodeUrl());
+            if (!normalized.isEmpty()) {
+                watchedUrls.add(normalized);
+            }
+        }
+        WatchedManager.replaceWatchedUrls(context, watchedUrls);
+        Log.d(TAG, "Episodios vistos restaurados en SharedPreferences: " + watchedUrls.size());
+    }
+
+    /**
+     * Restaura Continue Watching y progreso en SharedPreferences desde Room.
+     */
+    private void restoreContinueWatchingToSharedPrefs() {
+        List<ContinueWatchingEntity> continueWatching = localPersistenceManager.getContinueWatching();
+
+        // Restaurar historial de continue_watching en SharedPreferences
+        SharedPreferences historyPrefs = context.getSharedPreferences(
+                ContinueWatchingManager.getPrefsHistory(), Context.MODE_PRIVATE);
+        SharedPreferences.Editor historyEditor = historyPrefs.edit();
+
+        // Restaurar progreso en SharedPreferences "video_progress"
+        SharedPreferences progressPrefs = context.getSharedPreferences(
+                ContinueWatchingManager.getPrefsProgress(), Context.MODE_PRIVATE);
+        SharedPreferences.Editor progressEditor = progressPrefs.edit();
+        progressEditor.clear(); // Limpiar para evitar duplicados obsoletos
+
+        StringBuilder historyBuilder = new StringBuilder();
+        for (ContinueWatchingEntity entity : continueWatching) {
+            // Construir entrada de historial: titulo|episodio|imagen|url@@fuente
+            String titulo = entity.getTitulo() != null ? entity.getTitulo() : "";
+            String imagenUrl = entity.getImagenUrl() != null ? entity.getImagenUrl() : "";
+            String detailUrl = entity.getDetailUrl() != null ? entity.getDetailUrl() : "";
+            String fuente = entity.getFuente() != null ? entity.getFuente() : "";
+            String episodeUrl = entity.getEpisodeUrl() != null ? entity.getEpisodeUrl() : "";
+            int episodeNumber = entity.getEpisodeNumber();
+
+            String episodeLabel = episodeNumber > 0 ? String.valueOf(episodeNumber) : "";
+
+            String entry = titulo + "|" + episodeLabel + "|" + imagenUrl + "|"
+                    + episodeUrl + "@@" + fuente;
+            if (historyBuilder.length() > 0) {
+                historyBuilder.append("||");
+            }
+            historyBuilder.append(entry);
+
+            // Restaurar progreso exacto en ms
+            if (!episodeUrl.isEmpty()) {
+                String cleanUrl = WatchedManager.cleanUrl(episodeUrl);
+                String normalized = WatchedManager.normalize(cleanUrl);
+                progressEditor.putLong("progress_ms_" + normalized, entity.getProgressMs());
+                // También guardar con la URL limpia para compatibilidad
+                progressEditor.putLong("progress_ms_" + cleanUrl, entity.getProgressMs());
+            }
+        }
+
+        historyEditor.putString("history_urls", historyBuilder.toString());
+        historyEditor.apply();
+        progressEditor.apply();
+
+        Log.d(TAG, "Continue Watching restaurado en SharedPreferences: " + continueWatching.size());
+    }
+
+    /**
+     * Restaura Watch History en SharedPreferences desde Room.
+     */
+    private void restoreWatchHistoryToSharedPrefs() {
+        List<WatchHistoryEntity> watchHistory = localPersistenceManager.getWatchHistory();
+        JSONArray jsonArray = new JSONArray();
+        for (WatchHistoryEntity entity : watchHistory) {
+            try {
+                JSONObject obj = new JSONObject();
+                obj.put("titulo", entity.getTitulo() != null ? entity.getTitulo() : "");
+                obj.put("episodio", entity.getEpisodeNumber() > 0 ?
+                        String.valueOf(entity.getEpisodeNumber()) : "");
+                obj.put("imagenUrl", entity.getImagenUrl() != null ? entity.getImagenUrl() : "");
+                obj.put("detailUrl", entity.getDetailUrl() != null ? entity.getDetailUrl() : "");
+                obj.put("fuente", entity.getFuente() != null ? entity.getFuente() : "");
+                obj.put("progressMs", entity.getProgressMs());
+                obj.put("watchedAt", entity.getWatchedAt());
+                jsonArray.put(obj);
+            } catch (Exception ignored) {}
+        }
+        WatchedHistoryManager.replaceWatchedHistoryFromJson(context, jsonArray.toString());
+        Log.d(TAG, "Watch History restaurado en SharedPreferences: " + watchHistory.size());
+    }
+
+    private Task<List<FavoriteAnime>> mergeFavoritesFromCloud() {
+        return firestoreService.loadFavorites().continueWithTask(task -> {
+            List<FavoriteAnime> cloudFavorites = task.getResult();
+            if (cloudFavorites == null || cloudFavorites.isEmpty()) {
+                return Tasks.forResult(new ArrayList<>());
+            }
 
             for (FavoriteAnime cloudFav : cloudFavorites) {
                 FavoriteAnimeEntity localFav = localPersistenceManager.getDatabase()
@@ -401,17 +566,25 @@ public class SyncManager {
                             cloudFav.getEpisodio(),
                             cloudFav.getSinopsis()
                     );
+                    // Preservar el addedAt original desde Firestore
+                    if (cloudFav.getAddedAt() > 0) {
+                        entity.setAddedAt(cloudFav.getAddedAt());
+                    }
                     localPersistenceManager.getDatabase().favoriteAnimeDao().insert(entity);
                 }
                 // Si existe en ambos, el local prevalece (ya lo subimos en flush)
             }
             Log.d(TAG, "Merge de favoritos completado: " + cloudFavorites.size() + " cloud items");
+            return Tasks.forResult(cloudFavorites);
         });
     }
 
-    private void mergeWatchHistoryFromCloud() {
-        firestoreService.loadWatchHistory().addOnSuccessListener(cloudHistory -> {
-            if (cloudHistory == null || cloudHistory.isEmpty()) return;
+    private Task<List<WatchHistoryEntry>> mergeWatchHistoryFromCloud() {
+        return firestoreService.loadWatchHistory().continueWithTask(task -> {
+            List<WatchHistoryEntry> cloudHistory = task.getResult();
+            if (cloudHistory == null || cloudHistory.isEmpty()) {
+                return Tasks.forResult(new ArrayList<>());
+            }
 
             for (WatchHistoryEntry cloudEntry : cloudHistory) {
                 WatchHistoryEntity localEntry = localPersistenceManager.getDatabase()
@@ -444,12 +617,16 @@ public class SyncManager {
                 }
             }
             Log.d(TAG, "Merge de historial completado: " + cloudHistory.size() + " cloud items");
+            return Tasks.forResult(cloudHistory);
         });
     }
 
-    private void mergeContinueWatchingFromCloud() {
-        firestoreService.loadContinueWatching().addOnSuccessListener(cloudCW -> {
-            if (cloudCW == null || cloudCW.isEmpty()) return;
+    private Task<List<ContinueWatchingEntry>> mergeContinueWatchingFromCloud() {
+        return firestoreService.loadContinueWatching().continueWithTask(task -> {
+            List<ContinueWatchingEntry> cloudCW = task.getResult();
+            if (cloudCW == null || cloudCW.isEmpty()) {
+                return Tasks.forResult(new ArrayList<>());
+            }
 
             for (ContinueWatchingEntry cloudEntry : cloudCW) {
                 ContinueWatchingEntity localEntry = localPersistenceManager.getDatabase()
@@ -478,12 +655,16 @@ public class SyncManager {
                 }
             }
             Log.d(TAG, "Merge de continue watching completado: " + cloudCW.size() + " cloud items");
+            return Tasks.forResult(cloudCW);
         });
     }
 
-    private void mergeWatchedEpisodesFromCloud() {
-        firestoreService.loadWatchedEpisodes().addOnSuccessListener(cloudWatched -> {
-            if (cloudWatched == null || cloudWatched.isEmpty()) return;
+    private Task<List<WatchedEpisode>> mergeWatchedEpisodesFromCloud() {
+        return firestoreService.loadWatchedEpisodes().continueWithTask(task -> {
+            List<WatchedEpisode> cloudWatched = task.getResult();
+            if (cloudWatched == null || cloudWatched.isEmpty()) {
+                return Tasks.forResult(new ArrayList<>());
+            }
 
             for (WatchedEpisode cloudEp : cloudWatched) {
                 WatchedEpisodeEntity localEp = localPersistenceManager.getDatabase()
@@ -504,10 +685,19 @@ public class SyncManager {
                     entity.setWatchedAt(cloudEp.getWatchedAt());
                     entity.setSynced(true);
                     localPersistenceManager.getDatabase().watchedEpisodeDao().insert(entity);
+                } else if (cloudEp.getWatchedAt() > localEp.getWatchedAt()) {
+                    // Cloud más reciente: actualizar local
+                    localEp.setProgressMs(cloudEp.getProgressMs());
+                    localEp.setDurationMs(cloudEp.getDurationMs());
+                    localEp.setCompleted(cloudEp.isCompleted());
+                    localEp.setWatchedAt(cloudEp.getWatchedAt());
+                    localEp.setAnimeTitle(cloudEp.getAnimeTitle());
+                    localEp.setImageUrl(cloudEp.getImageUrl());
+                    localPersistenceManager.getDatabase().watchedEpisodeDao().insert(localEp);
                 }
-                // Si existe en ambos, el local prevalece (se subió antes)
             }
             Log.d(TAG, "Merge de episodios vistos completado: " + cloudWatched.size() + " cloud items");
+            return Tasks.forResult(cloudWatched);
         });
     }
 
