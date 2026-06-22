@@ -4,7 +4,10 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.util.Log;
 
-import com.example.anime.auth.FirebaseAuthService;
+import com.example.anime.data.local.LocalPersistenceManager;
+import com.example.anime.data.local.entity.WatchedEpisodeEntity;
+import com.example.anime.data.sync.SyncManager;
+import com.google.firebase.auth.FirebaseAuth;
 
 import java.util.HashSet;
 import java.util.Locale;
@@ -34,6 +37,39 @@ public class WatchedManager {
             prefs.edit().putStringSet(KEY, watched).apply();
             syncToCloud(ctx);
             Log.d(TAG, "Marked watched: " + norm);
+        }
+
+        // BRIDGE: Guardar también en Room como WatchedEpisodeEntity
+        bridgeWatchedToRoom(ctx, clean);
+    }
+
+    /**
+     * Guarda/actualiza el episodio visto en Room para que SyncManager pueda subirlo a Firestore.
+     */
+    private static void bridgeWatchedToRoom(Context ctx, String cleanUrl) {
+        try {
+            int epNumber = extractEpisodeNumber(cleanUrl);
+            String userId = FirebaseAuth.getInstance().getCurrentUser() != null
+                    ? FirebaseAuth.getInstance().getCurrentUser().getUid() : "";
+            // Obtener progreso guardado
+            long progressMs = ContinueWatchingManager.getSavedProgressMs(ctx, cleanUrl);
+
+            WatchedEpisodeEntity entity = new WatchedEpisodeEntity(
+                    cleanUrl,
+                    "",  // animeDetailUrl - no disponible aquí
+                    epNumber,
+                    userId,
+                    "",  // animeTitle - no disponible aquí
+                    "",  // imageUrl - no disponible aquí
+                    progressMs,
+                    0L,  // durationMs
+                    progressMs > 0 && epNumber > 0 // completed guess
+            );
+            entity.setWatchedAt(System.currentTimeMillis());
+            LocalPersistenceManager.getInstance(ctx).markEpisodeWatched(entity);
+            android.util.Log.d("WatchedManager", "Bridge to Room: " + cleanUrl);
+        } catch (Exception e) {
+            android.util.Log.w("WatchedManager", "Bridge to Room failed: " + e.getMessage());
         }
     }
 
@@ -204,9 +240,9 @@ public class WatchedManager {
 
     private static void syncToCloud(Context ctx) {
         try {
-            FirebaseAuthService.getInstance(ctx.getApplicationContext()).syncAppDataFromLocal();
+            SyncManager.getInstance(ctx.getApplicationContext()).forceSyncAll();
         } catch (Exception e) {
-            Log.w(TAG, "Cloud sync failed: " + e.getMessage());
+            Log.d(TAG, "Sync skipped (expected if offline): " + e.getMessage());
         }
     }
 }

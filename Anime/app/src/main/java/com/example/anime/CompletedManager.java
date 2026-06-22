@@ -2,7 +2,8 @@ package com.example.anime;
 
 import android.content.Context;
 
-import com.example.anime.auth.FirebaseAuthService;
+import com.example.anime.data.local.LocalPersistenceManager;
+import com.example.anime.data.sync.SyncManager;
 import com.example.anime.models.AnimeItem;
 
 import org.json.JSONArray;
@@ -13,6 +14,7 @@ import java.util.List;
 
 /**
  * Gestiona la lista de animes terminados usando SharedPreferences con JSON.
+ * Bridge: también actualiza WatchHistoryEntity en Room para que SyncManager lo sincronice a Firestore.
  */
 public class CompletedManager {
 
@@ -40,6 +42,22 @@ public class CompletedManager {
         completed.setAnime(true);
         list.add(completed);
         save(ctx, list);
+
+        // BRIDGE: Marcar como completado en Room para que SyncManager lo suba a Firestore
+        bridgeToRoom(ctx, baseUrl);
+    }
+
+    /**
+     * Marca el anime como completado en Room (WatchHistoryEntity.completed = true).
+     */
+    private static void bridgeToRoom(Context ctx, String baseUrl) {
+        try {
+            String animeId = LocalPersistenceManager.normalizeUrlToId(baseUrl);
+            LocalPersistenceManager.getInstance(ctx).markAnimeCompleted(animeId);
+            android.util.Log.d("CompletedManager", "Bridge completed to Room: " + baseUrl);
+        } catch (Exception e) {
+            android.util.Log.w("CompletedManager", "Bridge to Room failed: " + e.getMessage());
+        }
     }
 
     /** Quita un anime de terminados por URL base. */
@@ -113,7 +131,7 @@ public class CompletedManager {
                 .edit().putString(KEY_COMPLETED, arr.toString()).apply();
 
         try {
-            FirebaseAuthService.getInstance(ctx).syncAppDataFromLocal();
+            SyncManager.getInstance(ctx).forceSyncAll();
         } catch (Exception ignored) {}
     }
 

@@ -33,7 +33,7 @@ import com.facebook.shimmer.ShimmerFrameLayout;
 import com.example.anime.adapters.AnimeAdapter;
 import com.example.anime.adapters.CarouselBannerAdapter;
 import com.example.anime.adapters.ContinueWatchingAdapter;
-import com.example.anime.auth.FirebaseAuthService;
+import com.example.anime.data.sync.SyncManager;
 import com.example.anime.managers.AnimeSourceResolver;
 import com.example.anime.managers.RecommendationManager;
 import com.example.anime.models.AnimeItem;
@@ -90,7 +90,8 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
 
     private static final Map<String, List<AnimeItem>> HOME_GENRE_MEM_CACHE = new HashMap<>();
     private static final Map<String, Long> HOME_GENRE_MEM_CACHE_AT = new HashMap<>();
-    private static final Set<String> HOME_GENRE_DISK_KEYS = new HashSet<>();
+        private static final Set<String> HOME_GENRE_DISK_KEYS = new HashSet<>();
+    private static final Set<String> IN_FLIGHT_GENRE_FETCHES = new HashSet<>();
 
     private static final String[][] GENRES = {
             {"Acción", "accion"}, {"Romance", "romance"}, {"Aventura", "aventura"},
@@ -161,7 +162,9 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     private final Set<String> prewarmQueuedUrls   = new HashSet<>();
     private boolean continueWatchingEntranceAnimated = false;
 
-    private final ExecutorService executor    = Executors.newFixedThreadPool(6);
+        private final ExecutorService executor    = Executors.newFixedThreadPool(2);
+    // Sequential executor for genre sections to avoid GC pressure from parallel scrapes
+    private final ExecutorService genreExecutor = Executors.newSingleThreadExecutor();
     // Executor para verificaciones en background (pendientes, etc.)
     private final ExecutorService bgExecutor  = Executors.newSingleThreadExecutor();
     private final ExecutorService prewarmExecutor = Executors.newSingleThreadExecutor();
@@ -1195,14 +1198,49 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         entries.add(newEntry);
         while (entries.size() > MAX_HISTORY) entries.remove(0);
         prefs.edit().putString(KEY_HISTORY, String.join("||", entries)).apply();
+
+        // BRIDGE: Guardar en Room como ContinueWatchingEntity
+        bridgeContinueWatchingToRoom(context, item, cleanDetailUrl, animeBaseUrl);
+
         syncCloudAppData(context);
+    }
+
+    /**
+     * Guarda/actualiza ContinueWatching en Room para que SyncManager pueda subirlo a Firestore.
+     */
+    private static void bridgeContinueWatchingToRoom(Context context, AnimeItem item, String cleanUrl, String animeBaseUrl) {
+        try {
+            // Importar los tipos necesarios
+            com.example.anime.data.local.LocalPersistenceManager lpm =
+                    com.example.anime.data.local.LocalPersistenceManager.getInstance(context);
+            String animeId = com.example.anime.data.local.LocalPersistenceManager.normalizeUrlToId(animeBaseUrl);
+
+            com.example.anime.data.local.entity.ContinueWatchingEntity entity = new com.example.anime.data.local.entity.ContinueWatchingEntity(
+                    animeId,
+                    item.getTitulo(),
+                    item.getImagenUrl(),
+                    cleanUrl,
+                    item.getFuente()
+            );
+            entity.setEpisodeUrl(cleanUrl);
+            int epNumber = WatchedManager.extractEpisodeNumber(cleanUrl);
+            if (epNumber > 0) entity.setEpisodeNumber(epNumber);
+            // Obtener progreso guardado si existe
+            long progressMs = ContinueWatchingManager.getSavedProgressMs(context, cleanUrl);
+            entity.setProgressMs(progressMs);
+            entity.setLastWatchedAt(System.currentTimeMillis());
+            lpm.saveContinueWatching(entity);
+            android.util.Log.d("HomeFragment", "Bridge ContinueWatching to Room: " + cleanUrl);
+        } catch (Exception e) {
+            android.util.Log.w("HomeFragment", "Bridge ContinueWatching to Room failed: " + e.getMessage());
+        }
     }
 
     private static void syncCloudAppData(Context context) {
         try {
-            FirebaseAuthService.getInstance(context).syncAppDataFromLocal();
+            SyncManager.getInstance(context).forceSyncAll();
         } catch (Exception e) {
-            Log.w("HomeFragment", "Cloud sync skipped: " + e.getMessage());
+            Log.d("HomeFragment", "Sync skipped (expected if offline): " + e.getMessage());
         }
     }
 
@@ -1571,4 +1609,5 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         if (!executor.isShutdown()) executor.shutdownNow();
     }
 }
+
 

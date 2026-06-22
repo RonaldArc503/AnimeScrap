@@ -47,6 +47,13 @@ import com.example.anime.WatchedHistoryManager;
 import com.example.anime.WatchedManager;
 import com.example.anime.adapters.ServerAdapter;
 import com.example.anime.auth.FirebaseAuthService;
+import com.example.anime.data.local.LocalPersistenceManager;
+import com.example.anime.data.local.entity.ContinueWatchingEntity;
+import com.example.anime.data.local.entity.WatchedEpisodeEntity;
+import com.example.anime.data.local.entity.WatchHistoryEntity;
+import com.example.anime.data.sync.SyncManager;
+import com.google.firebase.auth.FirebaseAuth;
+import com.google.firebase.auth.FirebaseUser;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.models.Server;
 import com.example.anime.network.JKAnimeScraper;
@@ -152,10 +159,12 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private static final int EXO_STABILITY_MIN_BITRATE_BPS = 0;
     private static final int EXO_STABILITY_MAX_BITRATE_BPS = 1500000;
     private static final int EXO_STABILITY_STAGE2_MAX_BITRATE_BPS = 900000;
-    private static final int EXO_AUTO_MAX_BITRATE_KBPS = 2200;
-    private static final long EXO_STALL_CHECK_INTERVAL_MS = 1200L;
-    private static final long EXO_STALL_MIN_ELAPSED_MS = 3200L;
-    private static final long EXO_STALL_MIN_POSITION_ADVANCE_MS = 120L;
+    // Increased from 2200 to 5000 for better quality on stable connections.
+    // Previously caused aggressive downscaling to <=720p on mobile data.
+    private static final int EXO_AUTO_MAX_BITRATE_KBPS = 3000;
+    private static final long EXO_STALL_CHECK_INTERVAL_MS = 2000L;
+    private static final long EXO_STALL_MIN_ELAPSED_MS = 5000L;
+    private static final long EXO_STALL_MIN_POSITION_ADVANCE_MS = 80L;
     private static final long EXO_STALL_RESET_WINDOW_MS = 60000L;
     private static final long EXO_LONG_BUFFERING_MS = 8000L;
     private static final long EXO_LONG_BUFFERING_MIN_INTERVAL_MS = 20000L;
@@ -238,7 +247,15 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private Handler timeHandler = new Handler();
     private Runnable timeUpdater = new Runnable() {
-        @Override public void run() { updateTimeDisplay(); timeHandler.postDelayed(this, 500); }
+        @Override public void run() {
+            if (exoPlayer != null) {
+                updateTimeDisplay();
+            } else if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
+                updateWebViewTimeFromCache();
+                refreshWebViewTimeDisplay();
+            }
+            timeHandler.postDelayed(this, 250);
+        }
     };
 
     private Handler progressSaveHandler = new Handler();
@@ -303,9 +320,18 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private long lastAutoplayKickAtMs = 0L;
     private long lastWebPlaybackProgressAt = 0L;
     private float lastKnownWebCurrentTimeSec = 0f;
+    private float lastKnownWebDurationSec = 0f;
     private long lastCloudProgressSyncAt = 0L;
     private long currentServerStartedAtMs = 0L;
     private String currentPlaybackHost = "";
+
+    // Nuevos managers unificados
+    private LocalPersistenceManager localPersistenceManager;
+    private SyncManager syncManager;
+    private boolean managersInitialized = false;
+
+    // Se usa para forzar grabación en WatchHistory incluso si no se completó el episodio
+    private boolean forcePartialWatchRecord = false;
     private Handler webViewEndHandler = new Handler(Looper.getMainLooper());
     private Handler webViewProgressHandler = new Handler(Looper.getMainLooper());
     private Handler nextEpisodeCountdownHandler = new Handler(Looper.getMainLooper());
@@ -428,25 +454,35 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
         setContentView(R.layout.activity_episode_detail);
         initViews();
-        
-        // Initialize audio optimizer for smooth playback without stuttering
-        audioOptimizer = new AudioOptimizer(this);
-        audioOptimizer.optimizeSystemAudio();
-        BufferOptimizer.logBufferStrategy();
-        
+
+        // Inicializar managers unificados AHORA (no en handler diferido) para
+        // que saveProgressToLocalPersistence funcione desde el primer momento.
+        localPersistenceManager = LocalPersistenceManager.getInstance(this);
+        syncManager = SyncManager.getInstance(this);
+        managersInitialized = true;
+
+        // Defer non-critical initialization to reduce main thread blocking (fixes 1725ms onCreate)
+        mainHandler.post(() -> {
+            audioOptimizer = new AudioOptimizer(this);
+            audioOptimizer.optimizeSystemAudio();
+            BufferOptimizer.logBufferStrategy();
+
+            // Cargar preferencia de idioma guardada para AnimeAV1
+            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            currentAudioPreference = prefs.getString(PREF_LANGUAGE_VALUE, "dub");
+            Log.d(TAG, "Audio preference loaded: " + currentAudioPreference);
+            ultraStableWebViewMode = prefs.getBoolean(PREF_ULTRA_STABLE_WEBVIEW, true);
+            Log.d(TAG, "Ultra stable WebView mode: " + ultraStableWebViewMode);
+        });
+
+        // Disk cache eviction is already async via executor, call it directly
+        evictExpiredDiskCache();
+
         setupToolbar();
         setupServerRecyclerView();
         setupWebView();
         setupCustomControls();
         setupGestureDetector();
-
-        // Cargar preferencia de idioma guardada para AnimeAV1
-        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        currentAudioPreference = prefs.getString(PREF_LANGUAGE_VALUE, "dub"); // Cambiado de "sub" a "dub"
-        Log.d(TAG, "Audio preference loaded: " + currentAudioPreference);
-        ultraStableWebViewMode = prefs.getBoolean(PREF_ULTRA_STABLE_WEBVIEW, true);
-        Log.d(TAG, "Ultra stable WebView mode: " + ultraStableWebViewMode);
-        evictExpiredDiskCache();
 
         if (animeItem == null) {
             animeItem = (AnimeItem) getIntent().getSerializableExtra("anime_item");
@@ -902,14 +938,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
                                         boolean paused = parts.length >= 3 && "1".equals(parts[2]);
                                         runOnUiThread(() -> setPlayPauseIcon(!paused));
                                         if (duration > 0 && current >= 0) {
-                                            if (current > lastKnownWebCurrentTimeSec + 0.1f) { lastKnownWebCurrentTimeSec = current; lastWebPlaybackProgressAt = System.currentTimeMillis(); }
-                                            long currentMs = (long)(current * 1000);
-                                            long durationMs = (long)(duration * 1000);
-                                            runOnUiThread(() -> {
-                                                if (tvCurrentTime != null) tvCurrentTime.setText(formatTime(currentMs));
-                                                if (tvTotalTime != null) tvTotalTime.setText(formatTime(durationMs));
-                                                if (seekBar != null) seekBar.setProgress((int)(current * 1000 / duration));
-                                            });
+                                            lastKnownWebCurrentTimeSec = current;
+                                            lastKnownWebDurationSec = duration;
+                                            if (current > lastKnownWebCurrentTimeSec + 0.1f) { lastWebPlaybackProgressAt = System.currentTimeMillis(); }
+                                            runOnUiThread(this::updateWebViewTimeFromCache);
                                         }
                                     }
                                 } catch (Exception ignored) {}
@@ -1077,12 +1109,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
         try {
             long currentPosition = exoPlayer.getCurrentPosition();
             long duration = exoPlayer.getDuration();
-            if (duration > 0 && duration != Long.MIN_VALUE && currentPosition < duration - 80) {
-                exoPlayer.seekTo(currentPosition + 80);
-            } else {
+            if (duration > 0 && duration != Long.MIN_VALUE && currentPosition < duration - 500) {
                 exoPlayer.seekTo(currentPosition);
             }
-            exoPlayer.play();
+            exoPlayer.setPlayWhenReady(true);
         } catch (Exception e) {
             Log.w(TAG, "Stall recovery failed: " + e.getMessage());
         }
@@ -1658,10 +1688,11 @@ private void adjustControlSizesForOrientation() {
             controlsVisible = false;
         } else {
             customControlsContainer.setVisibility(View.VISIBLE);
+            updateTimeDisplayForCurrentPlayer();
             if (btnPlayerBack != null) btnPlayerBack.setVisibility(isLandscape ? View.VISIBLE : View.GONE);
             if (btnPlayerPrevEpisode != null) btnPlayerPrevEpisode.setVisibility(isLandscape ? View.VISIBLE : View.GONE);
             if (btnPlayerNextEpisode != null) btnPlayerNextEpisode.setVisibility(shouldShowPlayerNextEpisodeButton() ? View.VISIBLE : View.GONE);
-            controlsVisible = true; updateTimeDisplay();
+            controlsVisible = true;
             controlsHandler.removeCallbacks(hideControlsRunnable);
             controlsHandler.postDelayed(hideControlsRunnable, 3000);
         }
@@ -1672,10 +1703,11 @@ private void adjustControlSizesForOrientation() {
         boolean isLandscape = getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
         runOnUiThread(() -> {
             customControlsContainer.setVisibility(View.VISIBLE);
+            updateTimeDisplayForCurrentPlayer();
             if (btnPlayerBack != null) btnPlayerBack.setVisibility(isLandscape ? View.VISIBLE : View.GONE);
             if (btnPlayerPrevEpisode != null) btnPlayerPrevEpisode.setVisibility(isLandscape ? View.VISIBLE : View.GONE);
             if (btnPlayerNextEpisode != null) btnPlayerNextEpisode.setVisibility(shouldShowPlayerNextEpisodeButton() ? View.VISIBLE : View.GONE);
-            controlsVisible = true; updateTimeDisplay();
+            controlsVisible = true;
             controlsHandler.removeCallbacks(hideControlsRunnable);
             controlsHandler.postDelayed(hideControlsRunnable, 3000);
         });
@@ -1752,7 +1784,53 @@ private void adjustControlSizesForOrientation() {
         }
     }
 
-    private void startTimeUpdater() { timeHandler.removeCallbacks(timeUpdater); updateTimeDisplay(); timeHandler.postDelayed(timeUpdater, 500); }
+
+    private void updateWebViewTimeFromCache() {
+        if (lastKnownWebDurationSec > 0 && tvCurrentTime != null && tvTotalTime != null && seekBar != null) {
+            long currentMs = (long)(lastKnownWebCurrentTimeSec * 1000);
+            long durationMs = (long)(lastKnownWebDurationSec * 1000);
+            tvCurrentTime.setText(formatTime(currentMs));
+            tvTotalTime.setText(formatTime(durationMs));
+            seekBar.setProgress((int)(lastKnownWebCurrentTimeSec * 1000 / lastKnownWebDurationSec));
+        }
+    }
+
+    /** Polls WebView for current time to update the seekbar and time labels in real time */
+    private void refreshWebViewTimeDisplay() {
+        if (webViewPlayer == null || webViewPlayer.getVisibility() != View.VISIBLE) return;
+        if (!tryAcquireWebJsSlot()) return;
+        webViewPlayer.evaluateJavascript(
+                "(function(){var v=document.querySelector('video');if(!v)return '0,0';var d=(v.duration&&isFinite(v.duration))?v.duration:0;return v.currentTime+','+d;})();",
+                result -> {
+                    releaseWebJsSlot();
+                    if (result == null || result.equals("null")) return;
+                    try {
+                        String clean = result.replace("\"", "");
+                        String[] parts = clean.split(",");
+                        if (parts.length >= 2) {
+                            float current = Float.parseFloat(parts[0]);
+                            float duration = Float.parseFloat(parts[1]);
+                            if (duration > 0 && current >= 0) {
+                                lastKnownWebCurrentTimeSec = current;
+                                lastKnownWebDurationSec = duration;
+                                lastWebPlaybackProgressAt = System.currentTimeMillis();
+                                updateWebViewTimeFromCache();
+                            }
+                        }
+                    } catch (Exception ignored) {}
+                });
+    }
+
+    private void updateTimeDisplayForCurrentPlayer() {
+        if (exoPlayer != null && tvCurrentTime != null) {
+            updateTimeDisplay();
+        } else if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
+            updateWebViewTimeFromCache();
+            refreshWebViewTimeDisplay();
+        }
+    }
+
+    private void startTimeUpdater() { timeHandler.removeCallbacks(timeUpdater); updateTimeDisplayForCurrentPlayer(); timeHandler.postDelayed(timeUpdater, 250); }
     private void stopTimeUpdater() { timeHandler.removeCallbacks(timeUpdater); }
     private String formatTime(long ms) { long s=ms/1000,m=s/60,h=m/60; s%=60;m%=60; return h>0?String.format("%d:%02d:%02d",h,m,s):String.format("%02d:%02d",m,s); }
 
@@ -2334,26 +2412,10 @@ private void adjustControlSizesForOrientation() {
         // Ordenar servidores (para AnimeAV1, DUB primero)
         List<Server> sorted = sortServersByPriority(data.servers);
 
-        // Para AnimeAV1, filtrar segÃƒÂºn la preferencia de idioma del usuario
-        if (isAnimeAV1Source()) {
-            List<Server> filteredByLang = new ArrayList<>();
-            for (Server server : sorted) {
-                String serverName = server.getNombre() != null ? server.getNombre().toLowerCase() : "";
-                if ("dub".equals(currentAudioPreference)) {
-                    if (serverName.contains("dub") || serverName.contains("latino") || serverName.contains("espanol") || serverName.contains("doblado")) {
-                        filteredByLang.add(server);
-                    }
-                } else {
-                    if (!serverName.contains("dub") && !serverName.contains("latino") && !serverName.contains("espanol") && !serverName.contains("doblado")) {
-                        filteredByLang.add(server);
-                    }
-                }
-            }
-            if (!filteredByLang.isEmpty()) {
-                sorted = filteredByLang;
-                Log.d(TAG, "Filtered by language preference (" + currentAudioPreference + "): " + sorted.size() + " servers");
-            }
-        }
+        // Mostrar TODOS los servidores en la fila (DUB + SUB)
+        // El orden es: DUB/Latino primero, luego SUB
+        // La reproducciÃ³n automÃ¡tica selecciona el primer servidor segÃºn preferencia de idioma
+        Log.d(TAG, "Showing all servers in row: " + sorted.size() + " total");
 
         attemptedAutoServerIndexes.clear();
         serverList.clear(); 
@@ -2457,7 +2519,8 @@ private void adjustControlSizesForOrientation() {
                 JKAnimeScraper.EpisodeData nextData = fetchEpisodeDataBySource(nextUrl);
                 cacheEpisodeData(nextUrl, nextData);
             } catch (Exception e) {
-                Log.w(TAG, "Prefetch next episode failed: " + nextUrl, e);
+                // Graceful: 404 means series has no more episodes (normal end of season)
+                Log.d(TAG, "Prefetch no next ep (" + nextUrl + "): " + e.getMessage());
             }
         });
     }
@@ -3232,6 +3295,30 @@ private void adjustControlSizesForOrientation() {
             if (lastKnownWebCurrentTimeSec > 0f) saveProgressMsForUrl((long)(lastKnownWebCurrentTimeSec * 1000f), episodeUrl);
             saveWebViewProgress(episodeUrl);
         }
+        // Guardar también en LocalPersistenceManager unificado
+        saveProgressToLocalPersistence(episodeUrl);
+    }
+
+    private void saveProgressToLocalPersistence(String episodeUrl) {
+        if (!managersInitialized || animeItem == null || episodeUrl == null) return;
+        try {
+            long progressMs = getSavedProgressMs();
+            if (progressMs > 0) {
+                WatchHistoryEntity historyEntity = new WatchHistoryEntity(
+                        LocalPersistenceManager.normalizeUrlToId(animeItem.getDetailUrl()),
+                        animeItem.getTitulo(),
+                        animeItem.getImagenUrl(),
+                        animeItem.getDetailUrl(),
+                        animeItem.getFuente()
+                );
+                historyEntity.setProgressMs(progressMs);
+                historyEntity.setEpisodeNumber(currentEpisodeNumber);
+                historyEntity.setWatchedAt(System.currentTimeMillis());
+                localPersistenceManager.saveProgress(historyEntity);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Error saving progress to LocalPersistenceManager: " + e.getMessage());
+        }
     }
 
     private void startProgressAutoSave() { 
@@ -3410,18 +3497,18 @@ private void adjustControlSizesForOrientation() {
     }
 
     private void syncCloudPlaybackProgress(boolean force) {
+        // Non-force syncs are handled by SyncManager's internal debounce.
+        // We only force-sync on explicit triggers (pause/destroy/back).
+        if (!force) return;
         long now = System.currentTimeMillis();
-        if (!force && (now - lastCloudProgressSyncAt) < CLOUD_PROGRESS_SYNC_MIN_INTERVAL_MS) return;
-        if (!force && isPlaying) return;
+        if ((now - lastCloudProgressSyncAt) < CLOUD_PROGRESS_SYNC_MIN_INTERVAL_MS) return;
         lastCloudProgressSyncAt = now;
         if (!cloudSyncInFlight.compareAndSet(false, true)) return;
         cloudSyncExecutor.execute(() -> {
             try {
-                FirebaseAuthService authService = FirebaseAuthService.getInstance(getApplicationContext());
-                if (force) authService.syncAppDataFromLocalImmediate();
-                else authService.syncAppDataFromLocal();
+                SyncManager.getInstance(getApplicationContext()).forceSyncAll();
             } catch (Exception e) {
-                Log.w(TAG, "Cloud progress sync skipped: " + e.getMessage());
+                Log.d(TAG, "Cloud sync skipped: " + e.getMessage());
             } finally {
                 cloudSyncInFlight.set(false);
             }
@@ -3540,6 +3627,51 @@ private void adjustControlSizesForOrientation() {
     }
 }
 
+    @Override protected void onStop() {
+        super.onStop();
+        if (exoPlayer != null) {
+            exoPlayerPosition = exoPlayer.getCurrentPosition();
+            wasExoPlayerPlaying = exoPlayer.isPlaying();
+            exoPlayer.pause();
+        }
+        if (audioOptimizer != null) {
+            audioOptimizer.releaseAudioFocus();
+        }
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        if (exoPlayer == null && wasExoPlayerPlaying && currentServerIndex >= 0 && currentServerIndex < serverList.size()) {
+            String videoUrl = getCurrentServerDirectUrl();
+            if (videoUrl != null) {
+                playWithExoPlayer(videoUrl);
+            }
+        } else if (exoPlayer != null && wasExoPlayerPlaying) {
+            exoPlayer.play();
+            startExoStallMonitor();
+            startTimeUpdater();
+        }
+        if (audioOptimizer != null) {
+            audioOptimizer.requestAudioFocus();
+        }
+    }
+
+    private String getCurrentServerDirectUrl() {
+        if (currentServerIndex < 0 || currentServerIndex >= serverList.size()) return null;
+        Server server = serverList.get(currentServerIndex);
+        String embedUrl = server.getEmbedUrl();
+        if (embedUrl == null || embedUrl.isEmpty()) return null;
+        try {
+            boolean latinoSource = isLatinoYTSource();
+            String lower = embedUrl.toLowerCase();
+            if (lower.contains(".m3u8") || lower.contains(".mp4") || lower.contains(".webm")) return embedUrl;
+            if (!latinoSource && (lower.contains("jkanime") || lower.contains("jkplayers") || lower.contains("playmudos") || lower.contains("jkdesu"))) return embedUrl;
+            return embedUrl;
+        } catch (Exception e) {
+            return embedUrl;
+        }
+    }
+
     @Override protected void onDestroy() {
         stopTimeUpdater(); progressSaveHandler.removeCallbacks(progressSaver);
         stopExoStallMonitor();
@@ -3604,6 +3736,7 @@ private void adjustControlSizesForOrientation() {
         if (btnPlayPause != null) btnPlayPause.setImageResource(android.R.drawable.ic_media_pause);
         if (isFullscreenMode && webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) { applyWebViewFullscreenStyles(true); triggerWebVideoFullscreenIfPossible(); }
         hidePlayerControlsImmediate();
+        startTimeUpdater();
         maybeAutoEnterFullscreen();
         if (isFullscreenMode) scheduleFullscreenReapply();
         syncPlayPauseIconFromCurrentPlayer();
@@ -3678,6 +3811,8 @@ private void adjustControlSizesForOrientation() {
         webViewEndHandler.postDelayed(checker[0], 10000);
     }
 }
+
+
 
 
 

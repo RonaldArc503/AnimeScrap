@@ -8,6 +8,8 @@ import android.app.Activity;
 import androidx.annotation.Nullable;
 
 import com.example.anime.activities.EpisodeDetailActivity;
+import com.example.anime.data.local.LocalPersistenceManager;
+import com.example.anime.data.local.entity.ContinueWatchingEntity;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.models.Episode;
 import com.example.anime.models.Season;
@@ -16,17 +18,39 @@ import java.util.List;
 
 public final class ContinueWatchingManager {
 
-    private static final String PREFS_HISTORY = "watch_history";
+    /**
+     * Nombre de la SharedPreferences para el historial de "Continuar viendo".
+     * Expuesto como público para que SyncManager pueda restaurar los datos en ella.
+     */
+    public static final String PREFS_HISTORY = "watch_history";
     private static final String KEY_HISTORY = "history_urls";
 
     private static final String PREFS_NEW_EPISODES = "continue_watching_new_episodes";
     private static final String KEY_NEW_EPISODE_URLS = "new_episode_urls";
 
-    private static final String PREFS_PROGRESS = "video_progress";
+    /**
+     * Nombre de la SharedPreferences para el progreso de reproducción.
+     * Expuesto como público para que SyncManager pueda restaurar los datos en ella.
+     */
+    public static final String PREFS_PROGRESS = "video_progress";
     private static final String PREFIX_MS = "progress_ms_";
     private static final String PREFIX_SEC = "progress_sec_";
 
     private ContinueWatchingManager() {}
+
+    /**
+     * Obtiene el nombre de la SharedPreferences de historial (para uso externo, ej. SyncManager).
+     */
+    public static String getPrefsHistory() {
+        return PREFS_HISTORY;
+    }
+
+    /**
+     * Obtiene el nombre de la SharedPreferences de progreso (para uso externo, ej. SyncManager).
+     */
+    public static String getPrefsProgress() {
+        return PREFS_PROGRESS;
+    }
 
     /** Devuelve la lista de items en "Continuar viendo" en orden reciente. */
     public static List<AnimeItem> getContinueWatchingItems(Context context) {
@@ -179,6 +203,19 @@ public final class ContinueWatchingManager {
         if (context == null || item == null || item.getDetailUrl() == null) return;
         HomeFragment.clearNewEpisodeFlag(context, item.getDetailUrl());
         HomeFragment.saveToHistory(context, item);
+
+        // BRIDGE: Registrar automáticamente en WatchHistory (historial parcial)
+        // para que cualquier anime que el usuario empezó a ver esté en su historial,
+        // incluso si solo vio parte del episodio y no lo completó.
+        try {
+            String cleanUrl = WatchedManager.cleanUrl(item.getDetailUrl());
+            long progressMs = getSavedProgressMs(context, cleanUrl);
+            WatchedHistoryManager.addWatchedEpisode(context, item, progressMs);
+            android.util.Log.d("ContinueWatchingManager", "Partial watch recorded in History: " + cleanUrl);
+        } catch (Exception e) {
+            android.util.Log.w("ContinueWatchingManager", "Failed to record partial history: " + e.getMessage());
+        }
+
         Intent intent = new Intent(context, EpisodeDetailActivity.class);
         intent.putExtra("anime_item", item);
         if (!(context instanceof Activity)) {

@@ -2,25 +2,32 @@ package com.example.anime;
 
 import android.content.Intent;
 import android.os.Bundle;
+import android.util.Log;
 import android.view.Menu;
 import android.view.MenuItem;
+import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentTransaction;
+import androidx.lifecycle.Observer;
 
 import com.example.anime.auth.FirebaseAuthService;
+import com.example.anime.data.sync.SyncManager;
+import com.example.anime.ui.notifications.SyncNotificationHelper;
 import com.example.anime.ui.settings.SettingsActivity;
 import com.google.android.material.bottomnavigation.BottomNavigationView;
 
 /**
  * Main container activity with bottom navigation.
  * Keeps fragments alive with show/hide to avoid expensive reloads.
+ * Integra SyncManager para sincronización automática y notificaciones.
  */
 public class MainActivity extends AppCompatActivity {
 
+    private static final String TAG = "MainActivity";
     private static final String KEY_SELECTED_TAB = "selected_tab";
     private static final String TAG_HOME = "tab_home";
     private static final String TAG_SEARCH = "tab_search";
@@ -34,14 +41,61 @@ public class MainActivity extends AppCompatActivity {
     private Fragment activeFragment;
     private BottomNavigationView bottomNav;
 
+    // Managers unificados
+    private SyncManager syncManager;
+    private SyncNotificationHelper notificationHelper;
+    private boolean isSyncing = false;
+
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
 
+        // Inicializar managers
+        syncManager = SyncManager.getInstance(this);
+        notificationHelper = SyncNotificationHelper.getInstance(this);
+
+        // Observar estado de sincronización
+        syncManager.getSyncStatus().observe(this, syncStatus -> {
+            if (syncStatus == null) return;
+            switch (syncStatus) {
+                case SYNCING:
+                    isSyncing = true;
+                    notificationHelper.notifySyncProgress("Sincronizando datos...", 0, 1);
+                    break;
+                case SUCCESS:
+                    isSyncing = false;
+                    notificationHelper.notifySyncSuccess("Datos sincronizados correctamente");
+                    notificationHelper.dismissProgressNotification();
+                    break;
+                case ERROR:
+                    isSyncing = false;
+                    notificationHelper.notifySyncError("Error al sincronizar algunos datos");
+                    notificationHelper.dismissProgressNotification();
+                    break;
+                case OFFLINE:
+                    isSyncing = false;
+                    notificationHelper.dismissProgressNotification();
+                    // No mostrar error si el usuario está offline (es esperado)
+                    break;
+                case IDLE:
+                    isSyncing = false;
+                    break;
+            }
+        });
+
         FirebaseAuthService authService = FirebaseAuthService.getInstance(this);
         if (authService.isLoggedIn()) {
-            authService.retryPendingAppDataSync();
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+                authService.retryPendingAppDataSync();
+                // Sincronización bidireccional post-login
+                syncManager.syncOnLogin(() -> {
+                    Log.d(TAG, "Sync post-login completado");
+                    runOnUiThread(() -> {
+                        Toast.makeText(this, "Datos sincronizados desde la nube", Toast.LENGTH_SHORT).show();
+                    });
+                });
+            }, 500);
         }
 
         bottomNav = findViewById(R.id.bottom_navigation);
@@ -69,6 +123,33 @@ public class MainActivity extends AppCompatActivity {
             switchToFragment(target);
             return true;
         });
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // Forzar sync al reanudar la actividad
+        if (syncManager != null && !isSyncing) {
+            syncManager.forceSyncAll();
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        // Si hay sync pendiente, intentar flush antes de pausar
+        if (syncManager != null && syncManager.hasPendingSync()) {
+            syncManager.forceSyncAll();
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        // Limpiar notificaciones al salir
+        if (notificationHelper != null) {
+            notificationHelper.dismissAll();
+        }
     }
 
     private void restoreFragments() {

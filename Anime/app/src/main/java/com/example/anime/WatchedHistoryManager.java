@@ -2,7 +2,9 @@ package com.example.anime;
 
 import android.content.Context;
 
-import com.example.anime.auth.FirebaseAuthService;
+import com.example.anime.data.local.LocalPersistenceManager;
+import com.example.anime.data.local.entity.WatchHistoryEntity;
+import com.example.anime.data.sync.SyncManager;
 import com.example.anime.models.AnimeItem;
 
 import org.json.JSONArray;
@@ -17,6 +19,7 @@ import java.util.Set;
 
 /**
  * Historial de episodios vistos con metadata y progreso.
+ * Bridge: también guarda en Room para que SyncManager pueda sincronizar a Firestore.
  */
 public class WatchedHistoryManager {
 
@@ -89,6 +92,35 @@ public class WatchedHistoryManager {
         }
 
         save(ctx, merged);
+
+        // BRIDGE: Guardar también en Room para que SyncManager sincronice a Firestore
+        bridgeToRoom(ctx, item, safeProgress, cleanUrl);
+    }
+
+    /**
+     * Guarda el episodio visto en Room (LocalPersistenceManager) como WatchHistoryEntity.
+     */
+    private static void bridgeToRoom(Context ctx, AnimeItem item, long progressMs, String cleanUrl) {
+        try {
+            WatchHistoryEntity historyEntity = new WatchHistoryEntity(
+                    LocalPersistenceManager.normalizeUrlToId(item.getDetailUrl()),
+                    item.getTitulo(),
+                    item.getImagenUrl(),
+                    item.getDetailUrl(),
+                    item.getFuente()
+            );
+            historyEntity.setProgressMs(progressMs);
+            historyEntity.setWatchedAt(System.currentTimeMillis());
+            // Extraer número de episodio
+            int epNumber = WatchedManager.extractEpisodeNumber(cleanUrl);
+            if (epNumber > 0) {
+                historyEntity.setEpisodeNumber(epNumber);
+            }
+            LocalPersistenceManager.getInstance(ctx).saveProgress(historyEntity);
+            android.util.Log.d("WatchedHistoryManager", "Bridge to Room: " + cleanUrl);
+        } catch (Exception e) {
+            android.util.Log.w("WatchedHistoryManager", "Bridge to Room failed: " + e.getMessage());
+        }
     }
 
     public static void clearHistory(Context ctx) {
@@ -98,7 +130,7 @@ public class WatchedHistoryManager {
                 .remove(KEY_HISTORY)
                 .apply();
         try {
-            FirebaseAuthService.getInstance(ctx).syncAppDataFromLocal();
+            SyncManager.getInstance(ctx).forceSyncAll();
         } catch (Exception ignored) {}
     }
 
@@ -171,7 +203,7 @@ public class WatchedHistoryManager {
                 .edit().putString(KEY_HISTORY, arr.toString()).apply();
 
         try {
-            FirebaseAuthService.getInstance(ctx).syncAppDataFromLocal();
+            SyncManager.getInstance(ctx).forceSyncAll();
         } catch (Exception ignored) {}
     }
 
