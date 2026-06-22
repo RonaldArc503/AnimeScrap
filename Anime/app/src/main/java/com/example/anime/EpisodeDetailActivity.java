@@ -161,10 +161,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private static final int EXO_STABILITY_STAGE2_MAX_BITRATE_BPS = 900000;
     // Increased from 2200 to 5000 for better quality on stable connections.
     // Previously caused aggressive downscaling to <=720p on mobile data.
-    private static final int EXO_AUTO_MAX_BITRATE_KBPS = 5000;
-    private static final long EXO_STALL_CHECK_INTERVAL_MS = 1200L;
-    private static final long EXO_STALL_MIN_ELAPSED_MS = 3200L;
-    private static final long EXO_STALL_MIN_POSITION_ADVANCE_MS = 120L;
+    private static final int EXO_AUTO_MAX_BITRATE_KBPS = 3000;
+    private static final long EXO_STALL_CHECK_INTERVAL_MS = 2000L;
+    private static final long EXO_STALL_MIN_ELAPSED_MS = 5000L;
+    private static final long EXO_STALL_MIN_POSITION_ADVANCE_MS = 80L;
     private static final long EXO_STALL_RESET_WINDOW_MS = 60000L;
     private static final long EXO_LONG_BUFFERING_MS = 8000L;
     private static final long EXO_LONG_BUFFERING_MIN_INTERVAL_MS = 20000L;
@@ -247,7 +247,15 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private Handler timeHandler = new Handler();
     private Runnable timeUpdater = new Runnable() {
-        @Override public void run() { updateTimeDisplay(); timeHandler.postDelayed(this, 500); }
+        @Override public void run() {
+            if (exoPlayer != null) {
+                updateTimeDisplay();
+            } else if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
+                updateWebViewTimeFromCache();
+                refreshWebViewTimeDisplay();
+            }
+            timeHandler.postDelayed(this, 250);
+        }
     };
 
     private Handler progressSaveHandler = new Handler();
@@ -312,6 +320,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private long lastAutoplayKickAtMs = 0L;
     private long lastWebPlaybackProgressAt = 0L;
     private float lastKnownWebCurrentTimeSec = 0f;
+    private float lastKnownWebDurationSec = 0f;
     private long lastCloudProgressSyncAt = 0L;
     private long currentServerStartedAtMs = 0L;
     private String currentPlaybackHost = "";
@@ -929,14 +938,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
                                         boolean paused = parts.length >= 3 && "1".equals(parts[2]);
                                         runOnUiThread(() -> setPlayPauseIcon(!paused));
                                         if (duration > 0 && current >= 0) {
-                                            if (current > lastKnownWebCurrentTimeSec + 0.1f) { lastKnownWebCurrentTimeSec = current; lastWebPlaybackProgressAt = System.currentTimeMillis(); }
-                                            long currentMs = (long)(current * 1000);
-                                            long durationMs = (long)(duration * 1000);
-                                            runOnUiThread(() -> {
-                                                if (tvCurrentTime != null) tvCurrentTime.setText(formatTime(currentMs));
-                                                if (tvTotalTime != null) tvTotalTime.setText(formatTime(durationMs));
-                                                if (seekBar != null) seekBar.setProgress((int)(current * 1000 / duration));
-                                            });
+                                            lastKnownWebCurrentTimeSec = current;
+                                            lastKnownWebDurationSec = duration;
+                                            if (current > lastKnownWebCurrentTimeSec + 0.1f) { lastWebPlaybackProgressAt = System.currentTimeMillis(); }
+                                            runOnUiThread(this::updateWebViewTimeFromCache);
                                         }
                                     }
                                 } catch (Exception ignored) {}
@@ -1104,12 +1109,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
         try {
             long currentPosition = exoPlayer.getCurrentPosition();
             long duration = exoPlayer.getDuration();
-            if (duration > 0 && duration != Long.MIN_VALUE && currentPosition < duration - 80) {
-                exoPlayer.seekTo(currentPosition + 80);
-            } else {
+            if (duration > 0 && duration != Long.MIN_VALUE && currentPosition < duration - 500) {
                 exoPlayer.seekTo(currentPosition);
             }
-            exoPlayer.play();
+            exoPlayer.setPlayWhenReady(true);
         } catch (Exception e) {
             Log.w(TAG, "Stall recovery failed: " + e.getMessage());
         }
@@ -1689,7 +1692,7 @@ private void adjustControlSizesForOrientation() {
             if (btnPlayerBack != null) btnPlayerBack.setVisibility(isLandscape ? View.VISIBLE : View.GONE);
             if (btnPlayerPrevEpisode != null) btnPlayerPrevEpisode.setVisibility(isLandscape ? View.VISIBLE : View.GONE);
             if (btnPlayerNextEpisode != null) btnPlayerNextEpisode.setVisibility(shouldShowPlayerNextEpisodeButton() ? View.VISIBLE : View.GONE);
-            controlsVisible = true; updateTimeDisplay();
+            controlsVisible = true;
             controlsHandler.removeCallbacks(hideControlsRunnable);
             controlsHandler.postDelayed(hideControlsRunnable, 3000);
         }
@@ -1704,7 +1707,7 @@ private void adjustControlSizesForOrientation() {
             if (btnPlayerBack != null) btnPlayerBack.setVisibility(isLandscape ? View.VISIBLE : View.GONE);
             if (btnPlayerPrevEpisode != null) btnPlayerPrevEpisode.setVisibility(isLandscape ? View.VISIBLE : View.GONE);
             if (btnPlayerNextEpisode != null) btnPlayerNextEpisode.setVisibility(shouldShowPlayerNextEpisodeButton() ? View.VISIBLE : View.GONE);
-            controlsVisible = true; updateTimeDisplay();
+            controlsVisible = true;
             controlsHandler.removeCallbacks(hideControlsRunnable);
             controlsHandler.postDelayed(hideControlsRunnable, 3000);
         });
@@ -1782,6 +1785,16 @@ private void adjustControlSizesForOrientation() {
     }
 
 
+    private void updateWebViewTimeFromCache() {
+        if (lastKnownWebDurationSec > 0 && tvCurrentTime != null && tvTotalTime != null && seekBar != null) {
+            long currentMs = (long)(lastKnownWebCurrentTimeSec * 1000);
+            long durationMs = (long)(lastKnownWebDurationSec * 1000);
+            tvCurrentTime.setText(formatTime(currentMs));
+            tvTotalTime.setText(formatTime(durationMs));
+            seekBar.setProgress((int)(lastKnownWebCurrentTimeSec * 1000 / lastKnownWebDurationSec));
+        }
+    }
+
     /** Polls WebView for current time to update the seekbar and time labels in real time */
     private void refreshWebViewTimeDisplay() {
         if (webViewPlayer == null || webViewPlayer.getVisibility() != View.VISIBLE) return;
@@ -1798,29 +1811,26 @@ private void adjustControlSizesForOrientation() {
                             float current = Float.parseFloat(parts[0]);
                             float duration = Float.parseFloat(parts[1]);
                             if (duration > 0 && current >= 0) {
-                                long currentMs = (long)(current * 1000);
-                                long durationMs = (long)(duration * 1000);
-                                if (tvCurrentTime != null) tvCurrentTime.setText(formatTime(currentMs));
-                                if (tvTotalTime != null) tvTotalTime.setText(formatTime(durationMs));
-                                if (seekBar != null) seekBar.setProgress((int)(current * 1000 / duration));
                                 lastKnownWebCurrentTimeSec = current;
+                                lastKnownWebDurationSec = duration;
                                 lastWebPlaybackProgressAt = System.currentTimeMillis();
+                                updateWebViewTimeFromCache();
                             }
                         }
                     } catch (Exception ignored) {}
                 });
     }
 
-    /** Updates the time display: for ExoPlayer uses the built-in updater, for WebView triggers a fast polling cycle */
     private void updateTimeDisplayForCurrentPlayer() {
         if (exoPlayer != null && tvCurrentTime != null) {
             updateTimeDisplay();
         } else if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
+            updateWebViewTimeFromCache();
             refreshWebViewTimeDisplay();
         }
     }
 
-    private void startTimeUpdater() { timeHandler.removeCallbacks(timeUpdater); updateTimeDisplay(); timeHandler.postDelayed(timeUpdater, 500); }
+    private void startTimeUpdater() { timeHandler.removeCallbacks(timeUpdater); updateTimeDisplayForCurrentPlayer(); timeHandler.postDelayed(timeUpdater, 250); }
     private void stopTimeUpdater() { timeHandler.removeCallbacks(timeUpdater); }
     private String formatTime(long ms) { long s=ms/1000,m=s/60,h=m/60; s%=60;m%=60; return h>0?String.format("%d:%02d:%02d",h,m,s):String.format("%02d:%02d",m,s); }
 
@@ -3619,15 +3629,46 @@ private void adjustControlSizesForOrientation() {
 
     @Override protected void onStop() {
         super.onStop();
-        // Release ExoPlayer early to free MediaCodec/Surface buffers.
-        // Prevents "10 buffers were freed while being dequeued!" leaks.
         if (exoPlayer != null) {
-            if (exoPlayerView != null) exoPlayerView.setPlayer(null);
-            exoPlayer.release();
-            exoPlayer = null;
+            exoPlayerPosition = exoPlayer.getCurrentPosition();
+            wasExoPlayerPlaying = exoPlayer.isPlaying();
+            exoPlayer.pause();
         }
         if (audioOptimizer != null) {
             audioOptimizer.releaseAudioFocus();
+        }
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        if (exoPlayer == null && wasExoPlayerPlaying && currentServerIndex >= 0 && currentServerIndex < serverList.size()) {
+            String videoUrl = getCurrentServerDirectUrl();
+            if (videoUrl != null) {
+                playWithExoPlayer(videoUrl);
+            }
+        } else if (exoPlayer != null && wasExoPlayerPlaying) {
+            exoPlayer.play();
+            startExoStallMonitor();
+            startTimeUpdater();
+        }
+        if (audioOptimizer != null) {
+            audioOptimizer.requestAudioFocus();
+        }
+    }
+
+    private String getCurrentServerDirectUrl() {
+        if (currentServerIndex < 0 || currentServerIndex >= serverList.size()) return null;
+        Server server = serverList.get(currentServerIndex);
+        String embedUrl = server.getEmbedUrl();
+        if (embedUrl == null || embedUrl.isEmpty()) return null;
+        try {
+            boolean latinoSource = isLatinoYTSource();
+            String lower = embedUrl.toLowerCase();
+            if (lower.contains(".m3u8") || lower.contains(".mp4") || lower.contains(".webm")) return embedUrl;
+            if (!latinoSource && (lower.contains("jkanime") || lower.contains("jkplayers") || lower.contains("playmudos") || lower.contains("jkdesu"))) return embedUrl;
+            return embedUrl;
+        } catch (Exception e) {
+            return embedUrl;
         }
     }
 
@@ -3695,6 +3736,7 @@ private void adjustControlSizesForOrientation() {
         if (btnPlayPause != null) btnPlayPause.setImageResource(android.R.drawable.ic_media_pause);
         if (isFullscreenMode && webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) { applyWebViewFullscreenStyles(true); triggerWebVideoFullscreenIfPossible(); }
         hidePlayerControlsImmediate();
+        startTimeUpdater();
         maybeAutoEnterFullscreen();
         if (isFullscreenMode) scheduleFullscreenReapply();
         syncPlayPauseIconFromCurrentPlayer();
