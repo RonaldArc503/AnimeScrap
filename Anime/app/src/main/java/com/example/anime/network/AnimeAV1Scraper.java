@@ -4,6 +4,7 @@ import android.util.Log;
 
 import com.example.anime.models.AnimeItem;
 import com.example.anime.models.AnimeDetail;
+import com.example.anime.models.AudioLanguage;
 import com.example.anime.models.Episode;
 import com.example.anime.models.Season;
 import com.example.anime.models.Server;
@@ -43,7 +44,7 @@ public class AnimeAV1Scraper implements AnimeSource {
     public static class EpisodeData {
         public String titulo;
         public List<Server> servers;
-        public boolean isLatino;
+        public List<AudioLanguage> availableLanguages = new ArrayList<>();
         public int dubServerCount = 0;
         public int subServerCount = 0;
     }
@@ -65,7 +66,7 @@ public class AnimeAV1Scraper implements AnimeSource {
         if (data != null) {
             mapped.titulo = data.titulo;
             mapped.servers = data.servers != null ? data.servers : mapped.servers;
-            mapped.isLatino = data.isLatino;
+            mapped.availableLanguages = data.availableLanguages != null ? data.availableLanguages : mapped.availableLanguages;
         }
         return mapped;
     }
@@ -365,12 +366,12 @@ public class AnimeAV1Scraper implements AnimeSource {
         }
 
         data.servers = dedupeAndSortServers(servers);
-        data.isLatino = hasSpanishAudioFromHTML(html);
+        data.availableLanguages = detectLanguages(html, data.servers);
 
         int dubCount = 0, subCount = 0;
         for (Server s : data.servers) {
             String n = s.getNombre() != null ? s.getNombre().toLowerCase() : "";
-            if (n.contains("latino") || n.contains("doblado") || n.contains("espanol")) dubCount++;
+            if (n.contains("latino") || n.contains("doblado") || n.contains("espanol") || n.contains("dub")) dubCount++;
             else subCount++;
         }
         data.dubServerCount = dubCount;
@@ -629,6 +630,53 @@ public class AnimeAV1Scraper implements AnimeSource {
         return lower.contains("ic-dub") || lower.contains("dub") ||
                 lower.contains("espanol latino") || lower.contains("espanol latino") ||
                 lower.contains("doblaje");
+    }
+
+    private static List<AudioLanguage> detectLanguages(String html, List<Server> servers) {
+        List<AudioLanguage> languages = new ArrayList<>();
+        boolean hasSub = false;
+        boolean hasDub = false;
+
+        String lower = html != null ? html.toLowerCase() : "";
+        if (lower.contains("ic-sub") || lower.contains("sub espanol") || lower.contains("subtitulado")) {
+            hasSub = true;
+        }
+
+        if (hasSpanishAudioFromHTML(html)) {
+            hasDub = true;
+        }
+
+        for (Server s : servers) {
+            String n = s.getNombre() != null ? s.getNombre().toLowerCase() : "";
+            String u = s.getEmbedUrl() != null ? s.getEmbedUrl().toLowerCase() : "";
+            if (n.contains("latino") || n.contains("doblado") || n.contains("espanol") || n.contains("dub") || u.contains("dub") || u.contains("latino")) {
+                hasDub = true;
+            }
+            if (n.contains("sub") && !n.contains("latino") && !n.contains("doblado") && !n.contains("espanol") && !n.contains("dub")) {
+                hasSub = true;
+            }
+        }
+
+        if (!hasSub && !hasDub) {
+            hasSub = true;
+        }
+
+        if (hasSub) {
+            languages.add(new AudioLanguage(
+                    "ja", "\u65E5\u672C\u8A9E", "Japon\u00E9s (Subtitulado)",
+                    com.example.anime.R.drawable.ic_flag_jp,
+                    AudioLanguage.Type.SUBBED
+            ));
+        }
+        if (hasDub) {
+            languages.add(new AudioLanguage(
+                    "es", "Espa\u00F1ol", "Espa\u00F1ol Latino (Doblado)",
+                    com.example.anime.R.drawable.ic_flag_mx,
+                    AudioLanguage.Type.LATINO
+            ));
+        }
+
+        return languages;
     }
 
     private static AnimeItem parseCatalogItem(Element article) {

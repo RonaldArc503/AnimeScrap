@@ -4,6 +4,7 @@ import android.util.Log;
 
 import com.example.anime.models.AnimeItem;
 import com.example.anime.models.AnimeDetail;
+import com.example.anime.models.AudioLanguage;
 import com.example.anime.models.Episode;
 import com.example.anime.models.Season;
 import com.example.anime.models.Server;
@@ -581,7 +582,11 @@ public class AnimeV1Scraper {
 
         Element titleEl = doc.selectFirst("h1, h2");
         if (titleEl != null) data.titulo = titleEl.text().trim();
-        data.isLatino = false;
+        data.availableLanguages.add(new AudioLanguage(
+                "ja", "\u65E5\u672C\u8A9E", "Japon\u00E9s (Subtitulado)",
+                com.example.anime.R.drawable.ic_flag_jp,
+                AudioLanguage.Type.SUBBED
+        ));
 
         List<Server> servers = new ArrayList<>();
         String html = doc.html();

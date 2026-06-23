@@ -42,6 +42,7 @@ import com.bumptech.glide.Glide;
 import com.example.anime.AnimeDetailActivity;
 import com.example.anime.ContinueWatchingManager;
 import com.example.anime.HomeFragment;
+import com.example.anime.MainActivity;
 import com.example.anime.R;
 import com.example.anime.WatchedHistoryManager;
 import com.example.anime.WatchedManager;
@@ -66,6 +67,10 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource;
 import androidx.media3.exoplayer.hls.HlsMediaSource;
 import androidx.media3.exoplayer.source.ProgressiveMediaSource;
 import com.example.anime.network.TrustAllOkHttpClient;
+import com.example.anime.models.AudioLanguage;
+import com.example.anime.player.AudioTrackHelper;
+import com.example.anime.player.LanguageSelectorDialog;
+import com.example.anime.player.PlayerLanguageManager;
 import com.example.anime.utils.AudioOptimizer;
 import com.example.anime.utils.BufferOptimizer;
 import com.example.anime.utils.NextEpisodeValidator;
@@ -227,12 +232,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private ImageButton btnPlayerBack;
     private ImageButton btnPlayerPrevEpisode;
     private ImageButton btnPlayerNextEpisode;
-    // Preferencia de idioma para AnimeAV1
-    private static final String PREF_AUDIO_LANGUAGE = "pref_audio_language";
-    private static final String PREF_LANGUAGE_VALUE = "language_preference"; // "dub" o "sub"
-    // Cambiar de "sub" a "dub" como preferencia por defecto
-    private String currentAudioPreference = "dub"; // Default: dub (espanol latino)
-    private boolean isShowingLanguageDialog = false;
+    // Gestor de idioma de audio
+    private PlayerLanguageManager languageManager;
+    private AudioTrackHelper audioTrackHelper;
     private ImageButton btnPlayPause;
     private ImageButton btnSkipOpening;
     private ImageButton btnRewind;
@@ -309,6 +311,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private boolean autoEnterFullscreenPending = true;
 
     private boolean autoNextTriggered = false;
+    private boolean finalEpisodeReturnTriggered = false;
     private boolean episodeMarkedWatched = false;
     private boolean nextEpisodeOverlayShown = false;
     @Nullable
@@ -467,10 +470,18 @@ public class EpisodeDetailActivity extends AppCompatActivity
             audioOptimizer.optimizeSystemAudio();
             BufferOptimizer.logBufferStrategy();
 
-            // Cargar preferencia de idioma guardada para AnimeAV1
+            // Inicializar gestor de idioma de audio
             SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-            currentAudioPreference = prefs.getString(PREF_LANGUAGE_VALUE, "dub");
-            Log.d(TAG, "Audio preference loaded: " + currentAudioPreference);
+            languageManager = new PlayerLanguageManager(EpisodeDetailActivity.this);
+            languageManager.setOnLanguageChangeListener((newLangCode, needsServerReload) -> {
+                if (needsServerReload && isAnimeAV1Source()) {
+                    reloadServersByLanguage(newLangCode);
+                } else if (!needsServerReload && exoPlayer != null && audioTrackHelper != null) {
+                    audioTrackHelper.selectBestAudioTrack(newLangCode);
+                }
+                updateLanguageBadge();
+            });
+            Log.d(TAG, "Audio preference loaded: " + languageManager.getCurrentLanguage());
             ultraStableWebViewMode = prefs.getBoolean(PREF_ULTRA_STABLE_WEBVIEW, true);
             Log.d(TAG, "Ultra stable WebView mode: " + ultraStableWebViewMode);
         });
@@ -654,7 +665,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
         String nextUrl = buildEpisodeUrl(nextEp);
         if (Boolean.FALSE.equals(nextEpisodeAvailable) && nextUrl.equals(nextEpisodeAvailabilityUrl)) {
             hideNextEpisodeOverlay();
-            if (!isAutomatic) {
+            if (isAutomatic) {
+                returnToOriginAfterFinalEpisode();
+            } else {
                 Toast.makeText(this, "No hay episodio siguiente disponible", Toast.LENGTH_SHORT).show();
             }
             return;
@@ -664,17 +677,27 @@ public class EpisodeDetailActivity extends AppCompatActivity
             return;
         }
         executor.execute(() -> {
-            boolean exists = episodeExists(nextUrl);
+            boolean exists = false;
+            for (int retry = 0; retry < (isAutomatic ? 3 : 1); retry++) {
+                exists = episodeExists(nextUrl);
+                if (exists) break;
+                if (retry < 2) {
+                    try { Thread.sleep(2000); } catch (InterruptedException ignored) {}
+                }
+            }
+            final boolean finalExists = exists;
             mainHandler.post(() -> {
                 nextEpisodeAvailabilityCheckInFlight = false;
                 nextEpisodeAvailabilityUrl = nextUrl;
-                nextEpisodeAvailable = exists;
+                nextEpisodeAvailable = finalExists;
                 syncNextEpisodeUi();
-                if (exists) {
+                if (finalExists) {
                     navigateToEpisode(nextEp);
                 } else {
                     hideNextEpisodeOverlay();
-                    if (!isAutomatic) {
+                    if (isAutomatic) {
+                        returnToOriginAfterFinalEpisode();
+                    } else {
                         Toast.makeText(this, "No hay episodio siguiente disponible", Toast.LENGTH_SHORT).show();
                     }
                 }
@@ -1012,10 +1035,17 @@ public class EpisodeDetailActivity extends AppCompatActivity
                         }
                     }, 4000);
                 }
-                if (state == androidx.media3.common.Player.STATE_ENDED && !autoNextTriggered) {
+                if (state == androidx.media3.common.Player.STATE_ENDED) {
                     stopExoStallMonitor();
                     cancelExoLongBufferingCheck();
-                    autoNextTriggered = true; hideNextEpisodeOverlay(); checkAndNavigateNext(true);
+                    if (!autoNextTriggered) {
+                        autoNextTriggered = true;
+                        hideNextEpisodeOverlay();
+                        checkAndNavigateNext(true);
+                    } else if (isNextEpisodeKnownAvailable()) {
+                        hideNextEpisodeOverlay();
+                        checkAndNavigateNext(true);
+                    }
                 }
             }
             @Override public void onPlayerError(androidx.media3.common.PlaybackException error) {
@@ -1208,48 +1238,44 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void startExoPlayerEndChecker() {
-        final long[] lastTickMs = {System.currentTimeMillis()};
         final Runnable[] checker = {null};
         checker[0] = () -> {
-            if (exoPlayer == null || autoNextTriggered) return;
+            if (exoPlayer == null) return;
 
             long current = exoPlayer.getCurrentPosition();
             long duration = exoPlayer.getDuration();
 
-            // Actualizar UI de tiempo en tiempo real
             updateTimeDisplay();
 
             if (duration > 0 && duration != Long.MIN_VALUE) {
                 long remaining = (duration - current) / 1000;
 
-                // Marcar visto cuando quedan Ã¢â€°Â¤100 s
                 if (remaining <= 100 && !episodeMarkedWatched) {
                     markCurrentEpisodeWatched();
                 }
 
-                if (remaining <= 100 && remaining > 0 && isNextEpisodeKnownAvailable() && !nextEpisodeOverlayShown)
+                boolean nextAvailable = isNextEpisodeKnownAvailable();
+                boolean nextDefinitelyUnavailable = Boolean.FALSE.equals(nextEpisodeAvailable);
+
+                if (remaining <= 100 && remaining > 0 && !nextDefinitelyUnavailable && !nextEpisodeOverlayShown)
                     showNextEpisodeOverlay((int) remaining);
-                else if (remaining <= 100 && remaining > 0 && isNextEpisodeKnownAvailable() && nextEpisodeOverlayShown)
+                else if (remaining <= 100 && remaining > 0 && !nextDefinitelyUnavailable && nextEpisodeOverlayShown)
                     updateNextEpisodeCountdown((int) remaining);
-                else if ((remaining > 100 || !isNextEpisodeKnownAvailable()) && nextEpisodeOverlayShown)
+                else if ((remaining > 100 || nextDefinitelyUnavailable) && nextEpisodeOverlayShown)
                     hideNextEpisodeOverlay();
 
-                if (remaining <= 2 && !autoNextTriggered && isNextEpisodeKnownAvailable()) {
+                if (remaining <= 2 && !autoNextTriggered && nextAvailable) {
                     autoNextTriggered = true;
                     hideNextEpisodeOverlay();
                     checkAndNavigateNext(true);
-                    return;
                 }
             }
 
-            // Re-postear compensando el tiempo transcurrido para mantener ~1s exacto
-            long now = System.currentTimeMillis();
-            long elapsed = now - lastTickMs[0];
-            lastTickMs[0] = now;
-            long delay = Math.max(0, 1000 - (elapsed - 1000));
-            nextEpisodeCountdownHandler.postDelayed(checker[0], delay);
+            if (!autoNextTriggered) {
+                nextEpisodeCountdownHandler.postDelayed(checker[0], 1000);
+            }
         };
-        nextEpisodeCountdownHandler.postDelayed(checker[0], 500);
+        nextEpisodeCountdownHandler.postDelayed(checker[0], 1000);
     }
 
     private void parseEpisodeUrl() {
@@ -1309,100 +1335,114 @@ public class EpisodeDetailActivity extends AppCompatActivity
         }
     }
 
-    private void showLanguageSelectorDialog() {
-        if (isShowingLanguageDialog) return;
-        isShowingLanguageDialog = true;
+    private void showLanguageSheet() {
+        if (languageManager == null) return;
 
-        // Hacer final la variable
-        final boolean hasDub;
-        // Prefer inspecting the original episode data servers (unfiltered) to detect DUB availability
-        if (isAnimeAV1Source() && currentEpisodeData != null && currentEpisodeData.servers != null) {
-            boolean found = false;
-            for (Server server : currentEpisodeData.servers) {
-                String n = server.getNombre() == null ? "" : server.getNombre().toLowerCase();
-                if (n.contains("dub") || n.contains("latino") || n.contains("espa") || n.contains("doblad")) { found = true; break; }
+        List<AudioLanguage> languages = new ArrayList<>();
+
+        // 1. Trust episode metadata first. Latino sources often expose one stream
+        // whose actual Exo track is unlabeled or mislabeled.
+        if (currentEpisodeData != null && currentEpisodeData.availableLanguages != null) {
+            for (AudioLanguage language : currentEpisodeData.availableLanguages) {
+                addLanguageOption(languages, language);
             }
-            hasDub = found;
-        } else {
-            hasDub = false;
         }
 
-        String[] options;
-        int selectedIndex = 0;
-        if (hasDub) {
-            options = new String[]{"Japones (Subtitulado)", "Espanol Latino (Doblado)"};
-            selectedIndex = "dub".equals(currentAudioPreference) ? 1 : 0;
-        } else {
-            options = new String[]{"Japones (Subtitulado)"};
-            selectedIndex = 0;
+        // 2. Detect from server language metadata/names as a fallback for cached
+        // or mixed-source episodes that did not carry availableLanguages.
+        if (currentEpisodeData != null && currentEpisodeData.servers != null) {
+            for (Server server : currentEpisodeData.servers) {
+                if (server.getLanguage() != null) {
+                    addLanguageOption(languages, server.getLanguage());
+                }
+
+                String name = server.getNombre() != null ? server.getNombre().toLowerCase() : "";
+                String url = server.getEmbedUrl() != null ? server.getEmbedUrl().toLowerCase() : "";
+                boolean looksSpanish = name.contains("dub") || name.contains("latino")
+                        || name.contains("espa") || name.contains("doblado")
+                        || url.contains("dub") || url.contains("latino");
+                if (looksSpanish) {
+                    addLanguageOption(languages, PlayerLanguageManager.createSpanish());
+                } else if (name.contains("sub")) {
+                    addLanguageOption(languages, PlayerLanguageManager.createJapanese());
+                }
+            }
         }
 
-        new androidx.appcompat.app.AlertDialog.Builder(this)
-                .setTitle("Seleccionar idioma de audio")
-                .setSingleChoiceItems(options, selectedIndex, (dialog, which) -> {
-                    String newPreference;
-                    if (hasDub && which == 1) {
-                        newPreference = "dub";
-                    } else {
-                        newPreference = "sub";
-                    }
-                    if (!newPreference.equals(currentAudioPreference)) {
-                        currentAudioPreference = newPreference;
-                        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-                                .edit()
-                                .putString(PREF_LANGUAGE_VALUE, currentAudioPreference)
-                                .apply();
-                        Toast.makeText(this,
-                                currentAudioPreference.equals("dub") ?
-                                        "Cambiando a Espanol Latino..." :
-                                        "Cambiando a Japones Subtitulado...",
-                                Toast.LENGTH_SHORT).show();
-                        reloadServersByLanguage();
-                    }
-                    dialog.dismiss();
-                    isShowingLanguageDialog = false;
-                })
-                .setNegativeButton("Cancelar", (dialog, which) -> {
-                    dialog.dismiss();
-                    isShowingLanguageDialog = false;
-                })
-                .setOnDismissListener(dialog -> isShowingLanguageDialog = false)
-                .show();
+        // 3. Add actual Exo tracks when they are available, without letting a
+        // mislabeled active track hide the episode-level Latino option.
+        if (exoPlayer != null && audioTrackHelper != null) {
+            List<AudioLanguage> exoTracks = audioTrackHelper.getAvailableAudioTracks();
+            if (exoTracks != null) {
+                for (AudioLanguage language : exoTracks) {
+                    addLanguageOption(languages, language);
+                }
+            }
+        }
+
+        // 4. Ultimate fallback: at least show Japanese
+        if (languages.isEmpty()) {
+            languages.add(PlayerLanguageManager.createJapanese());
+        }
+
+        LanguageSelectorDialog dialog = new LanguageSelectorDialog(
+                languages, languageManager.getCurrentLanguage()
+        );
+        dialog.setOnLanguageSelectedListener(langCode -> {
+            if (langCode.equals(languageManager.getCurrentLanguage())) return;
+
+            boolean switched = false;
+            if (exoPlayer != null && audioTrackHelper != null) {
+                switched = audioTrackHelper.trySwitchLanguage(langCode);
+            }
+            if (!switched) {
+                languageManager.setLanguage(langCode, true);
+            } else {
+                languageManager.setLanguage(langCode, false);
+            }
+
+            String msg = PlayerLanguageManager.LANG_SPANISH.equals(langCode)
+                    ? "Cambiando a Espa\u00F1ol Latino..."
+                    : "Cambiando a Japon\u00E9s Subtitulado...";
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+        });
+        dialog.show(getSupportFragmentManager(), "LanguageSelector");
     }
 
-    private void reloadServersByLanguage() {
+    private static boolean containsCode(List<AudioLanguage> languages, String code) {
+        for (AudioLanguage l : languages) {
+            if (l.getCode().equals(code)) return true;
+        }
+        return false;
+    }
+
+    private static void addLanguageOption(List<AudioLanguage> languages, AudioLanguage language) {
+        if (language == null || language.getCode() == null) return;
+        if (!containsCode(languages, language.getCode())) {
+            languages.add(language);
+        }
+    }
+
+    private void updateLanguageBadge() {
+        ImageButton btnLanguage = findViewById(R.id.btnLanguage);
+        if (btnLanguage != null && languageManager != null) {
+            btnLanguage.setContentDescription(
+                    "Idioma actual: " + languageManager.getLanguageDisplayName()
+            );
+        }
+    }
+
+    private void reloadServersByLanguage(String langCode) {
         if (!isAnimeAV1Source() || serverList == null || serverList.isEmpty()) return;
 
-        List<Server> filteredServers = new ArrayList<>();
-        List<Server> dubServers = new ArrayList<>();
-        List<Server> subServers = new ArrayList<>();
+        List<Server> filtered = languageManager.filterServers(serverList);
 
-        for (Server server : serverList) {
-            String serverName = server.getNombre() != null ? server.getNombre().toLowerCase() : "";
-            if ("dub".equals(currentAudioPreference)) {
-                if (serverName.contains("dub") || serverName.contains("latino") || serverName.contains("espanol") || serverName.contains("doblado")) {
-                    dubServers.add(server);
-                }
-            } else {
-                if (!serverName.contains("dub") && !serverName.contains("latino") && !serverName.contains("espanol") && !serverName.contains("doblado")) {
-                    subServers.add(server);
-                }
-            }
-        }
-
-        // Primero agregar DUB, luego SUB (para mantener prioridad)
-        filteredServers.addAll(dubServers);
-        filteredServers.addAll(subServers);
-
-        if (filteredServers.isEmpty()) {
-            filteredServers = new ArrayList<>(serverList);
-            Toast.makeText(this,
-                "No hay servidores en " + ("dub".equals(currentAudioPreference) ? "Espanol Latino" : "Japones Subtitulado") +
-                ", usando disponibles", Toast.LENGTH_SHORT).show();
+        if (filtered.equals(serverList) && filtered.size() == serverList.size()) {
+            return;
         }
 
         serverList.clear();
-        serverList.addAll(filteredServers);
+        serverList.addAll(filtered);
         serverAdapter.notifyDataSetChanged();
 
         if (!serverList.isEmpty()) playServer(0);
@@ -1410,6 +1450,27 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private String buildEpisodeUrl(int episodeNumber) {
         return animeBaseUrl + episodeNumber + animeEpisodeUrlSuffix;
+    }
+
+    private void returnToOriginAfterFinalEpisode() {
+        if (finalEpisodeReturnTriggered || isFinishing() || isDestroyed()) return;
+        finalEpisodeReturnTriggered = true;
+        autoNextTriggered = true;
+        hideNextEpisodeOverlay();
+        markCurrentEpisodeWatched();
+        saveCurrentProgressSnapshot();
+        Toast.makeText(this, "No hay mas episodios disponibles", Toast.LENGTH_SHORT).show();
+
+        if (isTaskRoot()) {
+            syncCloudPlaybackProgress(true);
+            Intent intent = new Intent(this, MainActivity.class);
+            intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            startActivity(intent);
+            finish();
+            return;
+        }
+
+        persistProgressAndFinish();
     }
 
     private void navigateToEpisode(int episodeNumber) {
@@ -1428,6 +1489,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     exoPlayerPosition = 0; wasExoPlayerPlaying = false;
     currentServerIndex = -1; isPlaying = false;
     pageLoadedSuccessfully = false; autoNextTriggered = false;
+    finalEpisodeReturnTriggered = false;
     nextEpisodeOverlayShown = false;
     autoEnterFullscreenPending = true;
     episodeMarkedWatched = false;
@@ -1493,7 +1555,14 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
         // BotÃƒÂ³n de ajustes/idioma
         ImageButton btnSettings = findViewById(R.id.btnSettings);
-        if (btnSettings != null) btnSettings.setOnClickListener(v -> showLanguageSelectorDialog());
+        if (btnSettings != null) btnSettings.setOnClickListener(v -> showLanguageSheet());
+
+        // BotÃƒÂ³n de cambio rÃƒÂ¡pido de idioma
+        ImageButton btnLanguage = findViewById(R.id.btnLanguage);
+        if (btnLanguage != null) {
+            btnLanguage.setOnClickListener(v -> showLanguageSheet());
+            btnLanguage.setContentDescription("Cambiar idioma de audio");
+        }
 
         btnPlayPause.setOnClickListener(v -> togglePlayPause());
         if (btnSkipOpening != null) btnSkipOpening.setOnClickListener(v -> { seekBy(87000); Toast.makeText(this, "Opening saltado OP", Toast.LENGTH_SHORT).show(); });
@@ -1728,7 +1797,8 @@ private void adjustControlSizesForOrientation() {
     private void startControlsTimer() { controlsHandler.removeCallbacks(hideControlsRunnable); controlsHandler.postDelayed(hideControlsRunnable, 3000); }
 
     private void showNextEpisodeOverlay(int secondsRemaining) {
-        if (nextEpisodeOverlayShown || !isNextEpisodeKnownAvailable() || currentEpisodeNumber <= 0 || animeBaseUrl.isEmpty()) return;
+        if (nextEpisodeOverlayShown || currentEpisodeNumber <= 0 || animeBaseUrl.isEmpty()) return;
+        if (Boolean.FALSE.equals(nextEpisodeAvailable)) return;
         nextEpisodeOverlayShown = true;
         runOnUiThread(() -> {
             if (layoutNextEpisodeOverlay != null) {
@@ -2250,7 +2320,13 @@ private void adjustControlSizesForOrientation() {
             }
             org.json.JSONObject entry = new org.json.JSONObject();
             entry.put("servers",   serversJson);
-            entry.put("isLatino",  data.isLatino);
+            if (data.availableLanguages != null) {
+                org.json.JSONArray langCodes = new org.json.JSONArray();
+                for (AudioLanguage al : data.availableLanguages) {
+                    langCodes.put(al.getCode());
+                }
+                entry.put("languages", langCodes);
+            }
             entry.put("titulo",    data.titulo != null ? data.titulo : "");
             entry.put("savedAt",   System.currentTimeMillis());
 
@@ -2283,9 +2359,22 @@ private void adjustControlSizesForOrientation() {
             }
 
             JKAnimeScraper.EpisodeData data = new JKAnimeScraper.EpisodeData();
-            data.isLatino = entry.optBoolean("isLatino", false);
             data.titulo   = entry.optString("titulo", "");
             data.servers  = new ArrayList<>();
+            data.availableLanguages = new ArrayList<>();
+
+            if (entry.has("languages")) {
+                org.json.JSONArray langCodes = entry.getJSONArray("languages");
+                for (int i = 0; i < langCodes.length(); i++) {
+                    String code = langCodes.getString(i);
+                    if ("es".equals(code)) data.availableLanguages.add(PlayerLanguageManager.createSpanish());
+                    else if ("ja".equals(code)) data.availableLanguages.add(PlayerLanguageManager.createJapanese());
+                }
+            } else if (entry.optBoolean("isLatino", false)) {
+                data.availableLanguages.add(PlayerLanguageManager.createSpanish());
+            } else {
+                data.availableLanguages.add(PlayerLanguageManager.createJapanese());
+            }
 
             org.json.JSONArray serversJson = entry.getJSONArray("servers");
             for (int i = 0; i < serversJson.length(); i++) {
@@ -2346,7 +2435,13 @@ private void adjustControlSizesForOrientation() {
                 }
                 org.json.JSONObject entry = new org.json.JSONObject();
                 entry.put("servers",  serversJson);
-                entry.put("isLatino", av1Data.isLatino);
+                if (av1Data.availableLanguages != null) {
+                    org.json.JSONArray langCodes = new org.json.JSONArray();
+                    for (AudioLanguage al : av1Data.availableLanguages) {
+                        langCodes.put(al.getCode());
+                    }
+                    entry.put("languages", langCodes);
+                }
                 entry.put("titulo",   av1Data.titulo != null ? av1Data.titulo : "");
                 entry.put("savedAt",  System.currentTimeMillis());
 
@@ -2399,8 +2494,14 @@ private void adjustControlSizesForOrientation() {
         progressBar.setVisibility(View.GONE);
         if (tvSynopsis != null) { if (data.sinopsis != null && !data.sinopsis.isEmpty()) tvSynopsis.setText(data.sinopsis); else tvSynopsis.setText(R.string.no_synopsis); }
 
-        if (data.isLatino && tvLatinoBadgeEpisode != null) { tvLatinoBadgeEpisode.setVisibility(View.VISIBLE); tvSubtitle.setText("Espanol Latino"); }
-        else if (tvLatinoBadgeEpisode != null) tvLatinoBadgeEpisode.setVisibility(View.GONE);
+        if (data.availableLanguages != null && !data.availableLanguages.isEmpty()) {
+            boolean hasLatino = false;
+            for (AudioLanguage al : data.availableLanguages) {
+                if ("es".equals(al.getCode())) { hasLatino = true; break; }
+            }
+            if (hasLatino && tvLatinoBadgeEpisode != null) { tvLatinoBadgeEpisode.setVisibility(View.VISIBLE); tvSubtitle.setText("Espanol Latino"); }
+            else if (tvLatinoBadgeEpisode != null) tvLatinoBadgeEpisode.setVisibility(View.GONE);
+        } else if (tvLatinoBadgeEpisode != null) tvLatinoBadgeEpisode.setVisibility(View.GONE);
 
         if (data.servers.isEmpty()) {
             tvServersLabel.setText(R.string.no_servers);
@@ -2423,18 +2524,18 @@ private void adjustControlSizesForOrientation() {
         serverAdapter.notifyDataSetChanged();
         tvServersLabel.setText(getString(R.string.servers_available) + " (" + serverList.size() + ")");
 
-        // Buscar servidor latino si hay y la preferencia es DUB
-        if (isAnimeAV1Source() && "dub".equals(currentAudioPreference)) {
-            int dubIndex = -1;
-            for (int i = 0; i < serverList.size(); i++) {
-                String name = serverList.get(i).getNombre() != null ? serverList.get(i).getNombre().toLowerCase() : "";
-                if (name.contains("dub") || name.contains("latino")) {
-                    dubIndex = i;
-                    break;
-                }
+        // Buscar servidor segÃƒÂºn preferencia de idioma
+        if (isAnimeAV1Source() && languageManager != null) {
+            int preferredIndex = languageManager.findBestServerIndex(serverList);
+            if (preferredIndex > 0) {
+                currentServerIndex = preferredIndex;
+                playServer(currentServerIndex);
+                return;
             }
-            if (dubIndex != -1) {
-                currentServerIndex = dubIndex;
+            if (preferredIndex == 0 && languageManager.isSpanish()
+                    && serverList.get(0).getLanguage() != null
+                    && "es".equals(serverList.get(0).getLanguage().getCode())) {
+                currentServerIndex = 0;
                 playServer(currentServerIndex);
                 return;
             }
@@ -2463,7 +2564,13 @@ private void adjustControlSizesForOrientation() {
 
         final String episodeUrl = animeItem != null ? animeItem.getDetailUrl() : null;
         JKAnimeScraper.EpisodeData cached = getCachedEpisodeData(episodeUrl);
-        if (cached != null) { mainHandler.post(() -> applyEpisodeData(cached)); return; }
+        if (cached != null) {
+            mainHandler.post(() -> {
+                currentEpisodeData = cached;
+                applyEpisodeData(cached);
+            });
+            return;
+        }
 
         executor.execute(() -> {
             try {
@@ -2500,13 +2607,13 @@ private void adjustControlSizesForOrientation() {
         JKAnimeScraper.EpisodeData mapped = new JKAnimeScraper.EpisodeData();
         if (source == null) {
             mapped.servers = new ArrayList<>();
-            mapped.isLatino = false;
+            mapped.availableLanguages = new ArrayList<>();
             return mapped;
         }
 
         mapped.titulo = source.titulo;
         mapped.servers = source.servers != null ? source.servers : new ArrayList<>();
-        mapped.isLatino = source.isLatino;
+        mapped.availableLanguages = source.availableLanguages != null ? source.availableLanguages : new ArrayList<>();
         return mapped;
     }
 
@@ -2529,24 +2636,24 @@ private void adjustControlSizesForOrientation() {
         List<Server> sorted = new ArrayList<>();
         List<Server> remaining = new ArrayList<>(servers);
 
-        // Para AnimeAV1: primero servidores DUB/Latino, luego SUB
+        // Para AnimeAV1: ordenar segÃƒÂºn preferencia de idioma
         if (isAnimeAV1Source()) {
-            List<Server> dubs = new ArrayList<>();
-            List<Server> subs = new ArrayList<>();
+            List<Server> preferred = new ArrayList<>();
+            List<Server> other = new ArrayList<>();
+            String langCode = languageManager != null ? languageManager.getCurrentLanguage() : "es";
             for (Server s : servers) {
-                String name = s.getNombre() != null ? s.getNombre().toLowerCase() : "";
-                if (name.contains("dub") || name.contains("latino") || name.contains("espa") || name.contains("doblad")) {
-                    dubs.add(s);
-                    Log.d(TAG, "sortServersByPriority found DUB: " + name);
+                if (PlayerLanguageManager.serverMatchesLanguage(s, langCode)) {
+                    preferred.add(s);
+                    Log.d(TAG, "sortServersByPriority found preferred: " + s.getNombre());
                 } else {
-                    subs.add(s);
+                    other.add(s);
                 }
             }
-            dubs.sort((a, b) -> Integer.compare(getAv1ServerPriority(a), getAv1ServerPriority(b)));
-            subs.sort((a, b) -> Integer.compare(getAv1ServerPriority(a), getAv1ServerPriority(b)));
-            sorted.addAll(dubs);
-            sorted.addAll(subs);
-            Log.d(TAG, "sortServersByPriority: Total=" + sorted.size() + ", DUB count=" + dubs.size());
+            preferred.sort((a, b) -> Integer.compare(getAv1ServerPriority(a), getAv1ServerPriority(b)));
+            other.sort((a, b) -> Integer.compare(getAv1ServerPriority(a), getAv1ServerPriority(b)));
+            sorted.addAll(preferred);
+            sorted.addAll(other);
+            Log.d(TAG, "sortServersByPriority: Total=" + sorted.size() + ", preferred count=" + preferred.size());
             return sorted;
         }
 
@@ -2585,30 +2692,16 @@ private void adjustControlSizesForOrientation() {
     private void autoPlayBestServer() {
         if (serverList.isEmpty()) return;
 
-        // Para AnimeAV1: buscar servidor DUB/Latino primero
-        if (isAnimeAV1Source()) {
-            // Respect user preference: if user prefers DUB try to find DUB first, otherwise prefer SUB
-            if ("dub".equals(currentAudioPreference)) {
-                for (int i = 0; i < serverList.size(); i++) {
-                    String name = serverList.get(i).getNombre() != null ? serverList.get(i).getNombre().toLowerCase() : "";
-                    if (name.contains("dub") || name.contains("latino") || name.contains("espa") || name.contains("doblad")) {
-                        Log.d(TAG, "autoPlayBestServer: selecting DUB server at index " + i + " -> " + serverList.get(i).getNombre());
-                        playServer(i);
-                        return;
-                    }
-                }
-            } else {
-                // Prefer a non-DUB server when user prefers SUB
-                for (int i = 0; i < serverList.size(); i++) {
-                    String name = serverList.get(i).getNombre() != null ? serverList.get(i).getNombre().toLowerCase() : "";
-                    if (!name.contains("dub") && !name.contains("latino") && !name.contains("espa") && !name.contains("doblad")) {
-                        Log.d(TAG, "autoPlayBestServer: selecting SUB server at index " + i + " -> " + serverList.get(i).getNombre());
-                        playServer(i);
-                        return;
-                    }
+        // Para AnimeAV1: buscar servidor segÃƒÂºn preferencia de idioma
+        if (isAnimeAV1Source() && languageManager != null) {
+            String langCode = languageManager.getCurrentLanguage();
+            for (int i = 0; i < serverList.size(); i++) {
+                if (PlayerLanguageManager.serverMatchesLanguage(serverList.get(i), langCode)) {
+                    Log.d(TAG, "autoPlayBestServer: selecting preferred server at index " + i + " -> " + serverList.get(i).getNombre());
+                    playServer(i);
+                    return;
                 }
             }
-            // Fallback: pick first available
             Log.d(TAG, "autoPlayBestServer: no preferred-language server found, using index 0");
             playServer(0);
             return;
@@ -2660,32 +2753,13 @@ private void adjustControlSizesForOrientation() {
         }
         if (position == 0) serverRetryCount = 0;
 
-        // Si es AnimeAV1 y la posiciÃƒÂ³n es 0 (auto-play), priorizar servidores DUB/Latino
-        if (isAnimeAV1Source() && position == 0 && serverList.size() > 0) {
-            // Primero buscar cualquier servidor DUB/Latino
-            int dubIndex = -1;
-            for (int i = 0; i < serverList.size(); i++) {
-                String serverName = serverList.get(i).getNombre() != null ? serverList.get(i).getNombre().toLowerCase() : "";
-                if (serverName.contains("dub") || serverName.contains("latino") || serverName.contains("espanol") || serverName.contains("doblado")) {
-                    dubIndex = i; break;
-                }
+        // Si es AnimeAV1 y la posiciÃƒÂ³n es 0 (auto-play), priorizar segÃƒÂºn idioma
+        if (isAnimeAV1Source() && position == 0 && serverList.size() > 0 && languageManager != null) {
+            int preferredIndex = languageManager.findBestServerIndex(serverList);
+            if (preferredIndex != -1) {
+                position = preferredIndex;
+                Log.d(TAG, "Auto-play: usando servidor preferido en posiciÃƒÂ³n " + preferredIndex);
             }
-            if (dubIndex != -1) {
-                position = dubIndex;
-                Log.d(TAG, "Auto-play: usando servidor DUB en posiciÃƒÂ³n " + dubIndex);
-            }
-
-            // Luego respetar la preferencia del usuario si aplica
-            int preferredIndex = -1;
-            for (int i = 0; i < serverList.size(); i++) {
-                String serverName = serverList.get(i).getNombre() != null ? serverList.get(i).getNombre().toLowerCase() : "";
-                if ("dub".equals(currentAudioPreference)) {
-                    if (serverName.contains("dub") || serverName.contains("latino")) { preferredIndex = i; break; }
-                } else {
-                    if (!serverName.contains("dub") && !serverName.contains("latino")) { preferredIndex = i; break; }
-                }
-            }
-            if (preferredIndex != -1) position = preferredIndex;
         }
 
         Server server = serverList.get(position);
@@ -3002,9 +3076,10 @@ private void adjustControlSizesForOrientation() {
         androidx.media3.exoplayer.LoadControl loadControl = BufferOptimizer.createOptimalLoadControl();
         // Optimized track selection for better audio/video sync
         exoTrackSelector = new androidx.media3.exoplayer.trackselection.DefaultTrackSelector(this);
+        String preferredLang = languageManager != null ? languageManager.getCurrentLanguage() : "es";
+        String preferredCode = PlayerLanguageManager.LANG_SPANISH.equals(preferredLang) ? "es" : "ja";
         exoTrackSelector.setParameters(exoTrackSelector.buildUponParameters()
-                .setPreferredAudioLanguage("spa")
-                .setPreferredAudioLanguage("es")
+                .setPreferredAudioLanguage(preferredCode)
                 .setPreferredAudioMimeTypes("audio/aac", "audio/mp4")
                 .setForceHighestSupportedBitrate(false)  // Adaptive bitrate for stability
                 .setForceLowestBitrate(false)
@@ -3015,9 +3090,29 @@ private void adjustControlSizesForOrientation() {
         exoPlayer = new androidx.media3.exoplayer.ExoPlayer.Builder(this)
                 .setLoadControl(loadControl)
             .setTrackSelector(exoTrackSelector)
-                .setSeekBackIncrementMs(10000)  // 10 sec rewind
-                .setSeekForwardIncrementMs(10000)  // 10 sec forward
+                .setSeekBackIncrementMs(10000)
+                .setSeekForwardIncrementMs(10000)
                 .build();
+
+        audioTrackHelper = new AudioTrackHelper(exoPlayer, exoTrackSelector, languageManager);
+        audioTrackHelper.configurePreferredLanguage(preferredLang);
+        audioTrackHelper.setTrackChangeListener(tracks -> {
+            if (tracks != null && !tracks.isEmpty()) {
+                Log.d(TAG, "Available audio tracks: " + tracks.size());
+            }
+        });
+
+        exoPlayer.addListener(new androidx.media3.common.Player.Listener() {
+            @Override
+            public void onTracksChanged(androidx.media3.common.Tracks tracks) {
+                if (audioTrackHelper != null && languageManager != null) {
+                    List<AudioLanguage> available = audioTrackHelper.getAvailableAudioTracks();
+                    if (!available.isEmpty()) {
+                        audioTrackHelper.selectBestAudioTrack(languageManager.getCurrentLanguage());
+                    }
+                }
+            }
+        });
 
         OkHttpClient httpClient = TrustAllOkHttpClient.build();
         Map<String, String> exoHeaders = buildExoPlayerHeaders(videoUrl);
@@ -3287,6 +3382,27 @@ private void adjustControlSizesForOrientation() {
         return clean;
     }
 
+    private String getAnimeBaseUrl(String url) {
+        if (url == null) return "";
+        try {
+            String clean = WatchedManager.cleanUrl(url);
+            int qIndex = clean.indexOf('?'); if (qIndex >= 0) clean = clean.substring(0, qIndex);
+            int hIndex = clean.indexOf('#'); if (hIndex >= 0) clean = clean.substring(0, hIndex);
+            String trimmed = clean.endsWith("/") ? clean.substring(0, clean.length() - 1) : clean;
+            String withoutEpisode = trimmed.replaceFirst("(?i)-(?:cap(?:i|\\u00ed)?tulo|episodio|ep)-\\d+$", "");
+            if (!withoutEpisode.equals(trimmed)) {
+                return withoutEpisode.endsWith("/") ? withoutEpisode : withoutEpisode + "/";
+            }
+            int lastSlash = trimmed.lastIndexOf('/');
+            if (lastSlash > 0 && trimmed.substring(lastSlash + 1).matches("\\d+")) {
+                return trimmed.substring(0, lastSlash + 1);
+            }
+            return clean.endsWith("/") ? clean : clean + "/";
+        } catch (Exception ignored) {
+            return url;
+        }
+    }
+
     private void saveCurrentProgressSnapshot() {
         if (animeItem == null) return;
         final String episodeUrl = animeItem.getDetailUrl();
@@ -3304,15 +3420,19 @@ private void adjustControlSizesForOrientation() {
         try {
             long progressMs = getSavedProgressMs();
             if (progressMs > 0) {
+                String cleanEpisodeUrl = WatchedManager.cleanUrl(episodeUrl);
+                String animeBaseUrl = getAnimeBaseUrl(cleanEpisodeUrl);
                 WatchHistoryEntity historyEntity = new WatchHistoryEntity(
-                        LocalPersistenceManager.normalizeUrlToId(animeItem.getDetailUrl()),
+                        LocalPersistenceManager.normalizeUrlToId(animeBaseUrl),
                         animeItem.getTitulo(),
                         animeItem.getImagenUrl(),
-                        animeItem.getDetailUrl(),
+                        animeBaseUrl,
                         animeItem.getFuente()
                 );
                 historyEntity.setProgressMs(progressMs);
                 historyEntity.setEpisodeNumber(currentEpisodeNumber);
+                historyEntity.setLastEpisodeUrl(cleanEpisodeUrl);
+                historyEntity.setLastEpisodeNumber(currentEpisodeNumber);
                 historyEntity.setWatchedAt(System.currentTimeMillis());
                 localPersistenceManager.saveProgress(historyEntity);
             }
@@ -3756,16 +3876,21 @@ private void adjustControlSizesForOrientation() {
         checker[0] = () -> {
             if (isActivityPaused || webViewPlayer == null
                     || webViewPlayer.getVisibility() != View.VISIBLE
-                    || autoNextTriggered || !isPlaying) return;
+                    || autoNextTriggered || !isPlaying) {
+                if (!autoNextTriggered && !isActivityPaused)
+                    webViewEndHandler.postDelayed(checker[0], 2000);
+                return;
+            }
             if (!tryAcquireWebJsSlot()) {
-                if (!autoNextTriggered)
-                    webViewEndHandler.postDelayed(checker[0], getWebEndDetectorIntervalMs());
+                webViewEndHandler.postDelayed(checker[0], 2000);
                 return;
             }
             try {
                 webViewPlayer.evaluateJavascript(
                         "(function(){var v=document.querySelector('video');" +
-                        "if(!v)return 'none,0';" +
+                        "if(!v){var tries=window.__webviewVideoTries||0;window.__webviewVideoTries=tries+1;" +
+                        "if(tries>10)return 'none,0';return 'retry,0';}" +
+                        "window.__webviewVideoTries=0;" +
                         "if(v.ended)return 'ended,0';" +
                         "if(!v.duration||isNaN(v.duration))return 'playing,0';" +
                         "var r=v.duration-v.currentTime;" +
@@ -3780,23 +3905,37 @@ private void adjustControlSizesForOrientation() {
                             String state = parts[0];
                             int remaining = parts.length > 1 ? Integer.parseInt(parts[1]) : 0;
 
-                            // Ã¢â€â‚¬Ã¢â€â‚¬ Marcar visto cuando quedan Ã¢â€°Â¤100 s Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
+                            if (state.equals("retry") || state.equals("none")) {
+                                webViewEndHandler.postDelayed(checker[0], 2000);
+                                return;
+                            }
+
                             if ((state.equals("near") || state.equals("ending") || state.equals("ended"))
                                     && !episodeMarkedWatched) {
                                 mainHandler.post(this::markCurrentEpisodeWatched);
                             }
 
-                            if ((state.equals("ended") || state.equals("ending")) && !autoNextTriggered && isNextEpisodeKnownAvailable()) {
+                            boolean nextAvailable = isNextEpisodeKnownAvailable();
+                            boolean nextDefinitelyUnavailable = Boolean.FALSE.equals(nextEpisodeAvailable);
+
+                            if ((state.equals("ended") || state.equals("ending")) && !autoNextTriggered && nextAvailable) {
                                 autoNextTriggered = true;
                                 mainHandler.post(() -> {
                                     hideNextEpisodeOverlay();
                                     checkAndNavigateNext(true);
                                 });
-                            } else if (state.equals("near") && isNextEpisodeKnownAvailable() && !nextEpisodeOverlayShown)
+                            } else if ((state.equals("ended") || state.equals("ending")) && autoNextTriggered && nextAvailable) {
+                                mainHandler.post(() -> {
+                                    hideNextEpisodeOverlay();
+                                    checkAndNavigateNext(true);
+                                });
+                            } else if ((state.equals("ended") || state.equals("ending")) && !autoNextTriggered && nextDefinitelyUnavailable) {
+                                mainHandler.post(this::returnToOriginAfterFinalEpisode);
+                            } else if (state.equals("near") && !nextDefinitelyUnavailable && !nextEpisodeOverlayShown)
                                 mainHandler.post(() -> showNextEpisodeOverlay(remaining));
-                            else if (state.equals("near") && isNextEpisodeKnownAvailable() && nextEpisodeOverlayShown)
+                            else if (state.equals("near") && !nextDefinitelyUnavailable && nextEpisodeOverlayShown)
                                 mainHandler.post(() -> updateNextEpisodeCountdown(remaining));
-                            else if ((!state.equals("near") || !isNextEpisodeKnownAvailable()) && nextEpisodeOverlayShown)
+                            else if ((!state.equals("near") || nextDefinitelyUnavailable) && nextEpisodeOverlayShown)
                                 mainHandler.post(() -> hideNextEpisodeOverlay());
 
                             if (!autoNextTriggered)
@@ -3805,10 +3944,10 @@ private void adjustControlSizesForOrientation() {
             } catch (Throwable t) {
                 releaseWebJsSlot();
                 if (!autoNextTriggered)
-                    webViewEndHandler.postDelayed(checker[0], getWebEndDetectorIntervalMs());
+                    webViewEndHandler.postDelayed(checker[0], 2000);
             }
         };
-        webViewEndHandler.postDelayed(checker[0], 10000);
+        webViewEndHandler.postDelayed(checker[0], 3000);
     }
 }
 

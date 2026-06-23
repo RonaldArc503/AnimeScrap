@@ -5,7 +5,6 @@ import android.content.SharedPreferences;
 
 import com.example.anime.data.local.LocalPersistenceManager;
 import com.example.anime.data.local.entity.FavoriteAnimeEntity;
-import com.example.anime.data.sync.SyncManager;
 import com.example.anime.models.AnimeItem;
 
 import org.json.JSONArray;
@@ -145,9 +144,5 @@ public class FavoritesManager {
         }
         ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit().putString(KEY_FAVORITES, arr.toString()).apply();
-
-        try {
-            SyncManager.getInstance(ctx).forceSyncAll();
-        } catch (Exception ignored) {}
     }
 }

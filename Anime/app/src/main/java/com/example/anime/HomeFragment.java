@@ -33,7 +33,6 @@ import com.facebook.shimmer.ShimmerFrameLayout;
 import com.example.anime.adapters.AnimeAdapter;
 import com.example.anime.adapters.CarouselBannerAdapter;
 import com.example.anime.adapters.ContinueWatchingAdapter;
-import com.example.anime.data.sync.SyncManager;
 import com.example.anime.managers.AnimeSourceResolver;
 import com.example.anime.managers.RecommendationManager;
 import com.example.anime.models.AnimeItem;
@@ -1122,7 +1121,6 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         clearAllNewEpisodeFlags(requireContext());
         newEpisodeUrls.clear();
         prewarmQueuedUrls.clear();
-        syncCloudAppData(requireContext());
         listContinue.clear();
         adapterContinue.notifyDataSetChanged();
         sectionContinueWatching.setVisibility(View.GONE);
@@ -1155,7 +1153,15 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
             }
         }
         prefs.edit().putString(KEY_HISTORY, String.join("||", entries)).apply();
-        syncCloudAppData(context);
+
+        try {
+            String animeId = com.example.anime.data.local.LocalPersistenceManager.normalizeUrlToId(itemBase);
+            com.example.anime.data.local.LocalPersistenceManager
+                    .getInstance(context)
+                    .removeContinueWatching(animeId);
+        } catch (Exception e) {
+            Log.w("HomeFragment", "Failed to remove ContinueWatching from Room: " + e.getMessage());
+        }
     }
 
     public static void saveToHistory(Context context, AnimeItem item) {
@@ -1202,7 +1208,6 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         // BRIDGE: Guardar en Room como ContinueWatchingEntity
         bridgeContinueWatchingToRoom(context, item, cleanDetailUrl, animeBaseUrl);
 
-        syncCloudAppData(context);
     }
 
     /**
@@ -1233,14 +1238,6 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
             android.util.Log.d("HomeFragment", "Bridge ContinueWatching to Room: " + cleanUrl);
         } catch (Exception e) {
             android.util.Log.w("HomeFragment", "Bridge ContinueWatching to Room failed: " + e.getMessage());
-        }
-    }
-
-    private static void syncCloudAppData(Context context) {
-        try {
-            SyncManager.getInstance(context).forceSyncAll();
-        } catch (Exception e) {
-            Log.d("HomeFragment", "Sync skipped (expected if offline): " + e.getMessage());
         }
     }
 

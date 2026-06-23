@@ -3,7 +3,7 @@ package com.example.anime;
 import android.content.Context;
 
 import com.example.anime.data.local.LocalPersistenceManager;
-import com.example.anime.data.sync.SyncManager;
+import com.example.anime.data.local.entity.WatchHistoryEntity;
 import com.example.anime.models.AnimeItem;
 
 import org.json.JSONArray;
@@ -44,16 +44,30 @@ public class CompletedManager {
         save(ctx, list);
 
         // BRIDGE: Marcar como completado en Room para que SyncManager lo suba a Firestore
-        bridgeToRoom(ctx, baseUrl);
+        bridgeToRoom(ctx, item, baseUrl);
     }
 
     /**
      * Marca el anime como completado en Room (WatchHistoryEntity.completed = true).
      */
-    private static void bridgeToRoom(Context ctx, String baseUrl) {
+    private static void bridgeToRoom(Context ctx, AnimeItem item, String baseUrl) {
         try {
             String animeId = LocalPersistenceManager.normalizeUrlToId(baseUrl);
-            LocalPersistenceManager.getInstance(ctx).markAnimeCompleted(animeId);
+            WatchHistoryEntity entity = new WatchHistoryEntity(
+                    animeId,
+                    item.getTitulo(),
+                    item.getImagenUrl(),
+                    baseUrl,
+                    item.getFuente()
+            );
+            int episodeNumber = WatchedManager.extractEpisodeNumber(item.getDetailUrl());
+            if (episodeNumber > 0) {
+                entity.setEpisodeNumber(episodeNumber);
+                entity.setLastEpisodeNumber(episodeNumber);
+            }
+            entity.setLastEpisodeUrl(WatchedManager.cleanUrl(item.getDetailUrl()));
+            entity.setWatchedAt(System.currentTimeMillis());
+            LocalPersistenceManager.getInstance(ctx).markAnimeCompleted(entity);
             android.util.Log.d("CompletedManager", "Bridge completed to Room: " + baseUrl);
         } catch (Exception e) {
             android.util.Log.w("CompletedManager", "Bridge to Room failed: " + e.getMessage());
@@ -129,10 +143,6 @@ public class CompletedManager {
         }
         ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit().putString(KEY_COMPLETED, arr.toString()).apply();
-
-        try {
-            SyncManager.getInstance(ctx).forceSyncAll();
-        } catch (Exception ignored) {}
     }
 
     private static String getAnimeBaseUrl(String url) {

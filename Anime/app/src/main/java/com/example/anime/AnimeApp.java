@@ -9,6 +9,7 @@ import androidx.work.NetworkType;
 import androidx.work.PeriodicWorkRequest;
 import androidx.work.WorkManager;
 
+import com.example.anime.data.sync.SyncEngine;
 import com.example.anime.data.sync.SyncWorker;
 import com.example.anime.repository.CacheRepository;
 import com.google.firebase.database.DatabaseException;
@@ -40,6 +41,7 @@ public class AnimeApp extends Application {
         installHttpCache();
         configureFirebasePersistence();
         configureFirestore();
+        SyncEngine.getInstance(this).init();
         schedulePeriodicSync();
         clearExpiredPersistentCache();
     }

@@ -26,6 +26,9 @@ public class ContinueWatchingEntity {
     private long durationMs;
     private long lastWatchedAt;
     private boolean hasNewEpisode;
+    private long updatedAt;
+    private int version;
+    private int progressPercent;
 
     public ContinueWatchingEntity() {}
 
@@ -39,6 +42,9 @@ public class ContinueWatchingEntity {
         this.fuente = fuente;
         this.lastWatchedAt = System.currentTimeMillis();
         this.hasNewEpisode = false;
+        this.updatedAt = System.currentTimeMillis();
+        this.version = 1;
+        this.progressPercent = 0;
     }
 
     public String getAnimeId() { return animeId; }
@@ -73,6 +79,15 @@ public class ContinueWatchingEntity {
 
     public boolean isHasNewEpisode() { return hasNewEpisode; }
     public void setHasNewEpisode(boolean hasNewEpisode) { this.hasNewEpisode = hasNewEpisode; }
+
+    public long getUpdatedAt() { return updatedAt; }
+    public void setUpdatedAt(long updatedAt) { this.updatedAt = updatedAt; }
+
+    public int getVersion() { return version; }
+    public void setVersion(int version) { this.version = version; }
+
+    public int getProgressPercent() { return progressPercent; }
+    public void setProgressPercent(int progressPercent) { this.progressPercent = progressPercent; }
 
     public String getFormattedProgress() {
         if (durationMs <= 0) return "";

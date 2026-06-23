@@ -4,7 +4,6 @@ import android.content.Context;
 
 import com.example.anime.data.local.LocalPersistenceManager;
 import com.example.anime.data.local.entity.WatchHistoryEntity;
-import com.example.anime.data.sync.SyncManager;
 import com.example.anime.models.AnimeItem;
 
 import org.json.JSONArray;
@@ -102,11 +101,12 @@ public class WatchedHistoryManager {
      */
     private static void bridgeToRoom(Context ctx, AnimeItem item, long progressMs, String cleanUrl) {
         try {
+            String animeBaseUrl = getAnimeBaseUrl(cleanUrl);
             WatchHistoryEntity historyEntity = new WatchHistoryEntity(
-                    LocalPersistenceManager.normalizeUrlToId(item.getDetailUrl()),
+                    LocalPersistenceManager.normalizeUrlToId(animeBaseUrl),
                     item.getTitulo(),
                     item.getImagenUrl(),
-                    item.getDetailUrl(),
+                    animeBaseUrl,
                     item.getFuente()
             );
             historyEntity.setProgressMs(progressMs);
@@ -115,7 +115,9 @@ public class WatchedHistoryManager {
             int epNumber = WatchedManager.extractEpisodeNumber(cleanUrl);
             if (epNumber > 0) {
                 historyEntity.setEpisodeNumber(epNumber);
+                historyEntity.setLastEpisodeNumber(epNumber);
             }
+            historyEntity.setLastEpisodeUrl(cleanUrl);
             LocalPersistenceManager.getInstance(ctx).saveProgress(historyEntity);
             android.util.Log.d("WatchedHistoryManager", "Bridge to Room: " + cleanUrl);
         } catch (Exception e) {
@@ -129,9 +131,6 @@ public class WatchedHistoryManager {
                 .edit()
                 .remove(KEY_HISTORY)
                 .apply();
-        try {
-            SyncManager.getInstance(ctx).forceSyncAll();
-        } catch (Exception ignored) {}
     }
 
     public static List<WatchedEntry> getWatchedHistory(Context ctx) {
@@ -201,13 +200,30 @@ public class WatchedHistoryManager {
         }
         ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit().putString(KEY_HISTORY, arr.toString()).apply();
-
-        try {
-            SyncManager.getInstance(ctx).forceSyncAll();
-        } catch (Exception ignored) {}
     }
 
     private static String safeText(String value) {
         return value == null ? "" : value;
+    }
+
+    private static String getAnimeBaseUrl(String url) {
+        if (url == null) return "";
+        try {
+            String clean = WatchedManager.cleanUrl(url);
+            int qIndex = clean.indexOf('?'); if (qIndex >= 0) clean = clean.substring(0, qIndex);
+            int hIndex = clean.indexOf('#'); if (hIndex >= 0) clean = clean.substring(0, hIndex);
+            String trimmed = clean.endsWith("/") ? clean.substring(0, clean.length() - 1) : clean;
+            String withoutEpisode = trimmed.replaceFirst("(?i)-(?:cap(?:i|\\u00ed)?tulo|episodio|ep)-\\d+$", "");
+            if (!withoutEpisode.equals(trimmed)) {
+                return withoutEpisode.endsWith("/") ? withoutEpisode : withoutEpisode + "/";
+            }
+            int lastSlash = trimmed.lastIndexOf('/');
+            if (lastSlash > 0 && trimmed.substring(lastSlash + 1).matches("\\d+")) {
+                return trimmed.substring(0, lastSlash + 1);
+            }
+            return clean.endsWith("/") ? clean : clean + "/";
+        } catch (Exception ignored) {
+            return url;
+        }
     }
 }

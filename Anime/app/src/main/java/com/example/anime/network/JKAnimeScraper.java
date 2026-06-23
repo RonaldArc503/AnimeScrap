@@ -5,6 +5,7 @@ import android.util.Log;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.models.AnimeSchedule;
 import com.example.anime.models.AnimeDetail;
+import com.example.anime.models.AudioLanguage;
 import com.example.anime.models.Episode;
 import com.example.anime.models.Season;
 import com.example.anime.models.Server;
@@ -76,7 +77,7 @@ public class JKAnimeScraper implements AnimeSource {
         if (data != null) {
             mapped.titulo = data.titulo;
             mapped.servers = data.servers != null ? data.servers : mapped.servers;
-            mapped.isLatino = data.isLatino;
+            mapped.availableLanguages = data.availableLanguages != null ? data.availableLanguages : new ArrayList<>();
         }
         return mapped;
     }
@@ -498,7 +499,11 @@ public class JKAnimeScraper implements AnimeSource {
         if (sinopsisEl != null) data.sinopsis = sinopsisEl.text().trim();
 
         // JKAnime siempre es subtitulado (solo latinoyt.com tiene doblaje)
-        data.isLatino = false;
+        data.availableLanguages.add(new AudioLanguage(
+                "ja", "\u65E5\u672C\u8A9E", "Japon\u00E9s (Subtitulado)",
+                com.example.anime.R.drawable.ic_flag_jp,
+                AudioLanguage.Type.SUBBED
+        ));
 
         List<Server> servers = new ArrayList<>();
 
@@ -1203,7 +1208,11 @@ public class JKAnimeScraper implements AnimeSource {
         Element sinopsisEl = doc.selectFirst("div.video_i p, div.video-info p, div.description");
         if (sinopsisEl != null) data.sinopsis = sinopsisEl.text().trim();
 
-        data.isLatino = true;
+        data.availableLanguages.add(new AudioLanguage(
+                "es", "Espa\u00F1ol", "Espa\u00F1ol Latino (Doblado)",
+                com.example.anime.R.drawable.ic_flag_mx,
+                AudioLanguage.Type.LATINO
+        ));
 
         List<Server> servers = new ArrayList<>();
 
@@ -2397,7 +2406,7 @@ public class JKAnimeScraper implements AnimeSource {
     public static class EpisodeData {
         public String titulo = "";
         public String sinopsis = "";
-        public boolean isLatino = false;
+        public List<AudioLanguage> availableLanguages = new ArrayList<>();
         public List<Server> servers = new ArrayList<>();
     }
 }

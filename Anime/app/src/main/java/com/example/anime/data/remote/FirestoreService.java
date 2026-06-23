@@ -396,10 +396,10 @@ public class FirestoreService {
         return userRef(uid)
                 .document(WatchedEpisode.SUBCOLLECTION)
                 .collection("items")
-                .document(episode.getEpisodeUrl())
+                .document(normalizeUrlToId(episode.getEpisodeUrl()))
                 .set(episode, SetOptions.merge())
                 .addOnSuccessListener(unused ->
-                        Log.d(TAG, "Watched episode saved: " + episode.getEpisodeUrl()))
+                        Log.d(TAG, "Watched episode saved: " + normalizeUrlToId(episode.getEpisodeUrl())))
                 .addOnFailureListener(e ->
                         Log.e(TAG, "Failed to save watched episode: " + e.getMessage()));
     }
@@ -411,10 +411,10 @@ public class FirestoreService {
         return userRef(uid)
                 .document(WatchedEpisode.SUBCOLLECTION)
                 .collection("items")
-                .document(episodeUrl)
+                .document(normalizeUrlToId(episodeUrl))
                 .delete()
                 .addOnSuccessListener(unused ->
-                        Log.d(TAG, "Watched episode removed: " + episodeUrl))
+                        Log.d(TAG, "Watched episode removed: " + normalizeUrlToId(episodeUrl)))
                 .addOnFailureListener(e ->
                         Log.e(TAG, "Failed to remove watched episode: " + e.getMessage()));
     }
@@ -505,10 +505,6 @@ public class FirestoreService {
     // Escucha en tiempo real (para sincronización multi-dispositivo)
     // ============================================================
 
-    /**
-     * Registra un listener para cambios en una subcolección.
-     * Útil para mantener la UI actualizada cuando otro dispositivo hace cambios.
-     */
     public com.google.firebase.firestore.ListenerRegistration listenToCollection(
             String subcollection,
             com.google.firebase.firestore.EventListener<QuerySnapshot> listener) {
@@ -519,6 +515,37 @@ public class FirestoreService {
                 .document(subcollection)
                 .collection("items")
                 .addSnapshotListener(listener);
+    }
+
+    public com.google.firebase.firestore.ListenerRegistration listenToFavorites(
+            com.google.firebase.firestore.EventListener<QuerySnapshot> listener) {
+        return listenToCollection(FavoriteAnime.SUBCOLLECTION, listener);
+    }
+
+    public com.google.firebase.firestore.ListenerRegistration listenToWatchHistory(
+            com.google.firebase.firestore.EventListener<QuerySnapshot> listener) {
+        return listenToCollection(WatchHistoryEntry.SUBCOLLECTION, listener);
+    }
+
+    public com.google.firebase.firestore.ListenerRegistration listenToContinueWatching(
+            com.google.firebase.firestore.EventListener<QuerySnapshot> listener) {
+        return listenToCollection(ContinueWatchingEntry.SUBCOLLECTION, listener);
+    }
+
+    public com.google.firebase.firestore.ListenerRegistration listenToWatchedEpisodes(
+            com.google.firebase.firestore.EventListener<QuerySnapshot> listener) {
+        return listenToCollection(WatchedEpisode.SUBCOLLECTION, listener);
+    }
+
+    public Task<Void> verifyWrite(String subcollection, String docId) {
+        String uid = getCurrentUid();
+        if (uid == null) return Tasks.forException(new Exception("No authenticated user"));
+        return userRef(uid)
+                .document(subcollection)
+                .collection("items")
+                .document(docId)
+                .get()
+                .continueWith(task -> null);
     }
 
     // ============================================================

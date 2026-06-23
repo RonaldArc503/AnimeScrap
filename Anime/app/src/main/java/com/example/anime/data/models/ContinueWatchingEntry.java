@@ -1,9 +1,9 @@
 package com.example.anime.data.models;
 
-/**
- * "Continuar viendo" almacenado en Firestore (users/{uid}/continueWatching/{animeId}).
- * Representa el punto exacto donde el usuario dejó un anime para retomarlo después.
- */
+import com.example.anime.data.local.entity.ContinueWatchingEntity;
+import com.google.firebase.firestore.IgnoreExtraProperties;
+
+@IgnoreExtraProperties
 public class ContinueWatchingEntry {
 
     public static final String SUBCOLLECTION = "continueWatching";
@@ -11,15 +11,18 @@ public class ContinueWatchingEntry {
     private String animeId;
     private String titulo;
     private String imagenUrl;
-    private String detailUrl;       // URL base del anime
+    private String detailUrl;
     private String fuente;
 
-    private String episodeUrl;      // URL exacta del episodio donde quedó
+    private String episodeUrl;
     private int episodeNumber;
-    private long progressMs;        // Milisegundos exactos
-    private long durationMs;        // Duración total del episodio
-    private long lastWatchedAt;     // Último timestamp
-    private boolean hasNewEpisode;  // Si hay episodio nuevo disponible
+    private long progressMs;
+    private long durationMs;
+    private long lastWatchedAt;
+    private boolean hasNewEpisode;
+    private long updatedAt;
+    private int version;
+    private int progressPercent;
 
     public ContinueWatchingEntry() {}
 
@@ -32,9 +35,10 @@ public class ContinueWatchingEntry {
         this.fuente = fuente;
         this.lastWatchedAt = System.currentTimeMillis();
         this.hasNewEpisode = false;
+        this.updatedAt = System.currentTimeMillis();
+        this.version = 1;
+        this.progressPercent = 0;
     }
-
-    // --- Getters y Setters ---
 
     public String getAnimeId() { return animeId; }
     public void setAnimeId(String animeId) { this.animeId = animeId; }
@@ -69,7 +73,30 @@ public class ContinueWatchingEntry {
     public boolean isHasNewEpisode() { return hasNewEpisode; }
     public void setHasNewEpisode(boolean hasNewEpisode) { this.hasNewEpisode = hasNewEpisode; }
 
-    /** Formatea el progreso para mostrar en UI */
+    public long getUpdatedAt() { return updatedAt; }
+    public void setUpdatedAt(long updatedAt) { this.updatedAt = updatedAt; }
+
+    public int getVersion() { return version; }
+    public void setVersion(int version) { this.version = version; }
+
+    public int getProgressPercent() { return progressPercent; }
+    public void setProgressPercent(int progressPercent) { this.progressPercent = progressPercent; }
+
+    public ContinueWatchingEntity toEntity() {
+        ContinueWatchingEntity entity = new ContinueWatchingEntity(
+                animeId, titulo, imagenUrl, detailUrl, fuente);
+        entity.setEpisodeUrl(episodeUrl);
+        entity.setEpisodeNumber(episodeNumber);
+        entity.setProgressMs(progressMs);
+        entity.setDurationMs(durationMs);
+        entity.setLastWatchedAt(lastWatchedAt);
+        entity.setHasNewEpisode(hasNewEpisode);
+        entity.setUpdatedAt(updatedAt);
+        entity.setVersion(version);
+        entity.setProgressPercent(progressPercent);
+        return entity;
+    }
+
     public String getFormattedProgress() {
         if (durationMs <= 0) return "";
         long seconds = progressMs / 1000L;

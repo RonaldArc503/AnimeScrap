@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "301971981249",
+    "project_id": "guerrerobarbershopsv",
+    "storage_bucket": "guerrerobarbershopsv.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:301971981249:android:ca0d24ac0b8c712e60e540",
+        "android_client_info": {
+          "package_name": "com.ronaldcolocho.guerrerobarbershop"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "301971981249-8vk1pnkmj8458303qn328bq760hirr58.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.ronaldcolocho.guerrerobarbershop",
+            "certificate_hash": "ac713044063a30bd998f9bb461cb27c79789b4a7"
+          }
+        },
+        {
+          "client_id": "301971981249-3act65o44q2vig5959b48rmfsbhmb8ta.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBhMxqKRQJoNKIqNclY2ERhWLTpOHyFbw4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "301971981249-3act65o44q2vig5959b48rmfsbhmb8ta.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

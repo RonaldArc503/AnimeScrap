@@ -1,0 +1,262 @@
+package com.example.anime.data.sync;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.util.Log;
+
+import com.example.anime.WatchedManager;
+import com.example.anime.data.local.LocalPersistenceManager;
+import com.example.anime.data.local.entity.ContinueWatchingEntity;
+import com.example.anime.data.local.entity.FavoriteAnimeEntity;
+import com.example.anime.data.local.entity.WatchHistoryEntity;
+import com.example.anime.data.local.entity.WatchedEpisodeEntity;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+final class SyncPreferencesRestorer {
+
+    private static final String TAG = "SyncPrefsRestorer";
+
+    private static final String PREFS_FAVORITES = "anime_favorites";
+    private static final String KEY_FAVORITES = "favorites_list";
+
+    private static final String PREFS_WATCHED_HISTORY = "watched_history";
+    private static final String KEY_WATCHED_HISTORY = "watched_history_json";
+
+    private static final String PREFS_COMPLETED = "anime_completed";
+    private static final String KEY_COMPLETED = "completed_list";
+
+    private static final String PREFS_WATCHED_EPISODES = "watched_episodes";
+    private static final String KEY_WATCHED_URLS = "watched_urls";
+
+    private static final String PREFS_CONTINUE = "watch_history";
+    private static final String KEY_CONTINUE = "history_urls";
+    private static final int MAX_CONTINUE_ITEMS = 30;
+
+    private static final String PREFS_PROGRESS = "video_progress";
+    private static final String PREFIX_PROGRESS_MS = "progress_ms_";
+
+    private SyncPreferencesRestorer() {}
+
+    static void restoreFromRoom(Context context, LocalPersistenceManager localPersistenceManager) {
+        if (context == null || localPersistenceManager == null) return;
+        try {
+            restoreFavorites(context, localPersistenceManager.getFavorites());
+            restoreWatchHistory(context, localPersistenceManager.getWatchHistory());
+            restoreCompleted(context, localPersistenceManager.getCompletedHistory());
+            restoreContinueWatching(context,
+                    localPersistenceManager.getContinueWatching(),
+                    localPersistenceManager.getWatchHistory());
+            restoreWatchedEpisodes(context, localPersistenceManager.getWatchedEpisodes());
+            restoreProgress(context,
+                    localPersistenceManager.getWatchHistory(),
+                    localPersistenceManager.getContinueWatching(),
+                    localPersistenceManager.getWatchedEpisodes());
+            Log.d(TAG, "SharedPreferences restored from Room after cloud sync");
+        } catch (Exception e) {
+            Log.e(TAG, "Failed to restore SharedPreferences from Room", e);
+        }
+    }
+
+    private static void restoreFavorites(Context context, List<FavoriteAnimeEntity> favorites) {
+        JSONArray arr = new JSONArray();
+        if (favorites != null) {
+            for (FavoriteAnimeEntity item : favorites) {
+                if (item == null || isEmpty(item.getDetailUrl())) continue;
+                JSONObject obj = new JSONObject();
+                put(obj, "titulo", item.getTitulo());
+                put(obj, "imagenUrl", item.getImagenUrl());
+                put(obj, "detailUrl", item.getDetailUrl());
+                put(obj, "episodio", item.getEpisodio());
+                put(obj, "sinopsis", item.getSinopsis());
+                arr.put(obj);
+            }
+        }
+        context.getSharedPreferences(PREFS_FAVORITES, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_FAVORITES, arr.toString())
+                .apply();
+    }
+
+    private static void restoreWatchHistory(Context context, List<WatchHistoryEntity> history) {
+        JSONArray arr = new JSONArray();
+        if (history != null) {
+            for (WatchHistoryEntity item : history) {
+                if (item == null || isEmpty(item.getDetailUrl())) continue;
+                JSONObject obj = new JSONObject();
+                put(obj, "titulo", item.getTitulo());
+                put(obj, "episodio", episodeLabel(item.getEpisodeNumber()));
+                put(obj, "imagenUrl", item.getImagenUrl());
+                put(obj, "detailUrl", item.getDetailUrl());
+                put(obj, "fuente", item.getFuente());
+                put(obj, "progressMs", item.getProgressMs());
+                put(obj, "watchedAt", item.getWatchedAt());
+                arr.put(obj);
+            }
+        }
+        context.getSharedPreferences(PREFS_WATCHED_HISTORY, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_WATCHED_HISTORY, arr.toString())
+                .apply();
+    }
+
+    private static void restoreCompleted(Context context, List<WatchHistoryEntity> completed) {
+        JSONArray arr = new JSONArray();
+        if (completed != null) {
+            for (WatchHistoryEntity item : completed) {
+                if (item == null || isEmpty(item.getDetailUrl())) continue;
+                JSONObject obj = new JSONObject();
+                put(obj, "titulo", item.getTitulo());
+                put(obj, "imagenUrl", item.getImagenUrl());
+                put(obj, "detailUrl", item.getDetailUrl());
+                put(obj, "episodio", "Completado");
+                arr.put(obj);
+            }
+        }
+        context.getSharedPreferences(PREFS_COMPLETED, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_COMPLETED, arr.toString())
+                .apply();
+    }
+
+    private static void restoreContinueWatching(Context context,
+                                                List<ContinueWatchingEntity> entries,
+                                                List<WatchHistoryEntity> history) {
+        Set<String> completedAnimeIds = new HashSet<>();
+        if (history != null) {
+            for (WatchHistoryEntity item : history) {
+                if (item != null && item.isCompleted() && !isEmpty(item.getAnimeId())) {
+                    completedAnimeIds.add(item.getAnimeId());
+                }
+            }
+        }
+
+        StringBuilder raw = new StringBuilder();
+        if (entries != null && !entries.isEmpty()) {
+            int start = Math.max(0, entries.size() - MAX_CONTINUE_ITEMS);
+            for (int i = entries.size() - 1; i >= start; i--) {
+                ContinueWatchingEntity item = entries.get(i);
+                if (item == null || isEmpty(item.getEpisodeUrl())) continue;
+                if (completedAnimeIds.contains(item.getAnimeId())) continue;
+                if (raw.length() > 0) raw.append("||");
+                String url = item.getEpisodeUrl();
+                if (!isEmpty(item.getFuente())) {
+                    url = url + "@@" + item.getFuente();
+                }
+                raw.append(safe(item.getTitulo())).append("|")
+                        .append(episodeLabel(item.getEpisodeNumber())).append("|")
+                        .append(safe(item.getImagenUrl())).append("|")
+                        .append(url);
+            }
+        }
+        context.getSharedPreferences(PREFS_CONTINUE, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_CONTINUE, raw.toString())
+                .apply();
+    }
+
+    private static void restoreWatchedEpisodes(Context context, List<WatchedEpisodeEntity> episodes) {
+        Set<String> urls = new HashSet<>();
+        if (episodes != null) {
+            for (WatchedEpisodeEntity episode : episodes) {
+                if (episode == null || isEmpty(episode.getEpisodeUrl())) continue;
+                String clean = WatchedManager.cleanUrl(episode.getEpisodeUrl());
+                if (clean.isEmpty()) continue;
+                urls.add(clean);
+                urls.add(WatchedManager.normalize(clean));
+            }
+        }
+        context.getSharedPreferences(PREFS_WATCHED_EPISODES, Context.MODE_PRIVATE)
+                .edit()
+                .putStringSet(KEY_WATCHED_URLS, urls)
+                .apply();
+    }
+
+    private static void restoreProgress(Context context,
+        List<WatchHistoryEntity> history,
+                                        List<ContinueWatchingEntity> continueWatching,
+                                        List<WatchedEpisodeEntity> episodes) {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_PROGRESS, Context.MODE_PRIVATE);
+        SharedPreferences.Editor editor = prefs.edit();
+        if (history != null) {
+            for (WatchHistoryEntity item : history) {
+                putProgress(prefs, editor, item != null ? item.getDetailUrl() : null, item != null ? item.getProgressMs() : 0L);
+                putProgress(prefs, editor, item != null ? item.getLastEpisodeUrl() : null, item != null ? item.getProgressMs() : 0L);
+            }
+        }
+        if (continueWatching != null) {
+            for (ContinueWatchingEntity item : continueWatching) {
+                putProgress(prefs, editor, item != null ? item.getEpisodeUrl() : null, item != null ? item.getProgressMs() : 0L);
+                putProgress(prefs, editor, item != null ? item.getDetailUrl() : null, item != null ? item.getProgressMs() : 0L);
+            }
+        }
+        if (episodes != null) {
+            for (WatchedEpisodeEntity item : episodes) {
+                putProgress(prefs, editor, item != null ? item.getEpisodeUrl() : null, item != null ? item.getProgressMs() : 0L);
+            }
+        }
+        editor.apply();
+    }
+
+    private static void putProgress(SharedPreferences prefs,
+                                    SharedPreferences.Editor editor,
+                                    String url,
+                                    long progressMs) {
+        if (editor == null || isEmpty(url) || progressMs <= 0L) return;
+        String clean = WatchedManager.cleanUrl(url);
+        if (clean.isEmpty()) return;
+        long safeProgressMs = Math.max(progressMs, readExistingProgress(prefs, clean));
+        editor.putLong(PREFIX_PROGRESS_MS + clean, safeProgressMs);
+        String identity = normalizeEpisodeIdentity(clean);
+        if (!identity.isEmpty()) {
+            long safeIdentityProgressMs = Math.max(safeProgressMs, readExistingProgress(prefs, identity));
+            editor.putLong(PREFIX_PROGRESS_MS + identity, safeIdentityProgressMs);
+        }
+    }
+
+    private static long readExistingProgress(SharedPreferences prefs, String cleanUrl) {
+        if (prefs == null || isEmpty(cleanUrl)) return 0L;
+        return prefs.getLong(PREFIX_PROGRESS_MS + cleanUrl, 0L);
+    }
+
+
+    private static String normalizeEpisodeIdentity(String url) {
+        if (url == null) return "";
+        String clean = url.trim();
+        int queryIndex = clean.indexOf('?');
+        if (queryIndex >= 0) clean = clean.substring(0, queryIndex);
+        int hashIndex = clean.indexOf('#');
+        if (hashIndex >= 0) clean = clean.substring(0, hashIndex);
+        while (clean.endsWith("/")) clean = clean.substring(0, clean.length() - 1);
+        return clean;
+    }
+
+    private static String episodeLabel(int episodeNumber) {
+        return episodeNumber > 0 ? "Episodio " + episodeNumber : "";
+    }
+
+    private static void put(JSONObject obj, String key, String value) {
+        try {
+            obj.put(key, safe(value));
+        } catch (Exception ignored) {}
+    }
+
+    private static void put(JSONObject obj, String key, long value) {
+        try {
+            obj.put(key, value);
+        } catch (Exception ignored) {}
+    }
+
+    private static boolean isEmpty(String value) {
+        return value == null || value.trim().isEmpty();
+    }
+
+    private static String safe(String value) {
+        return value == null ? "" : value;
+    }
+}

@@ -55,4 +55,19 @@
     <string name="detail_resume_exact_point">Retomaras exactamente en %1$s</string>
     <string name="detail_resume_pending_episode">Abrira tu episodio pendiente para seguir viendo</string>
     <string name="detail_start_first_episode">Empieza desde el primer episodio</string>
+
+    <!-- Language Selector -->
+    <string name="language_selector_title">Seleccionar idioma de audio</string>
+    <string name="language_selector_subtitle">Elige el idioma de audio disponible</string>
+    <string name="language_japanese">Japonés (Subtitulado)</string>
+    <string name="language_spanish">Español Latino (Doblado)</string>
+    <string name="language_badge_original">Original</string>
+    <string name="language_badge_dubbed">Doblado</string>
+    <string name="language_badge_latino">Latino</string>
+    <string name="language_badge_subbed">Subtitulado</string>
+    <string name="changing_to_spanish">Cambiando a Español Latino...</string>
+    <string name="changing_to_japanese">Cambiando a Japonés Subtitulado...</string>
+    <string name="no_servers_for_language">No hay servidores disponibles en este idioma</string>
+    <string name="btn_close">Cerrar</string>
+    <string name="btn_apply">Aplicar</string>
 </resources>

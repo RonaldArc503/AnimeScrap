@@ -14,7 +14,6 @@ import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentTransaction;
 import androidx.lifecycle.Observer;
 
-import com.example.anime.auth.FirebaseAuthService;
 import com.example.anime.data.sync.SyncManager;
 import com.example.anime.ui.notifications.SyncNotificationHelper;
 import com.example.anime.ui.settings.SettingsActivity;
@@ -84,19 +83,7 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
-        FirebaseAuthService authService = FirebaseAuthService.getInstance(this);
-        if (authService.isLoggedIn()) {
-            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
-                authService.retryPendingAppDataSync();
-                // Sincronización bidireccional post-login
-                syncManager.syncOnLogin(() -> {
-                    Log.d(TAG, "Sync post-login completado");
-                    runOnUiThread(() -> {
-                        Toast.makeText(this, "Datos sincronizados desde la nube", Toast.LENGTH_SHORT).show();
-                    });
-                });
-            }, 500);
-        }
+        // syncOnLogin is handled by SplashActivity
 
         bottomNav = findViewById(R.id.bottom_navigation);
         restoreFragments();
@@ -128,19 +115,11 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        // Forzar sync al reanudar la actividad
-        if (syncManager != null && !isSyncing) {
-            syncManager.forceSyncAll();
-        }
     }
 
     @Override
     protected void onPause() {
         super.onPause();
-        // Si hay sync pendiente, intentar flush antes de pausar
-        if (syncManager != null && syncManager.hasPendingSync()) {
-            syncManager.forceSyncAll();
-        }
     }
 
     @Override

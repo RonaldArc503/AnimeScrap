@@ -1,38 +1,33 @@
 package com.example.anime.data.models;
 
-/**
- * Historial de episodios vistos con progreso exacto.
- * Almacenado en Firestore (users/{uid}/watchHistory/{animeId}).
- * Este modelo UNIFICA WatchHistoryManager, ProgressManager, PositionRestorer
- * y ContinueWatchingManager en un solo registro.
- */
+import com.example.anime.data.local.entity.WatchHistoryEntity;
+import com.google.firebase.firestore.IgnoreExtraProperties;
+
+@IgnoreExtraProperties
 public class WatchHistoryEntry {
 
     public static final String SUBCOLLECTION = "watchHistory";
 
-    // Identificador del anime (animeId = detailUrl base normalizado)
     private String animeId;
 
-    // Metadatos del anime
     private String titulo;
     private String imagenUrl;
-    private String detailUrl;    // URL base del anime
+    private String detailUrl;
     private String fuente;
 
-    // Último episodio visto
     private String lastEpisodeUrl;
     private int lastEpisodeNumber;
     private int episodeNumber;
 
-    // Progreso exacto
-    private long progressMs;       // Milisegundos exactos donde quedó
-    private long durationMs;       // Duración total del episodio
-    private int progressPercent;   // 0-100
+    private long progressMs;
+    private long durationMs;
+    private int progressPercent;
 
-    // Timestamps
-    private long watchedAt;        // Última vez que se vio
-    private long completedAt;      // Cuándo se completó (0 si en progreso)
-    private boolean completed;     // true si el anime está completado
+    private long watchedAt;
+    private long completedAt;
+    private boolean completed;
+    private long updatedAt;
+    private int version;
 
     public WatchHistoryEntry() {}
 
@@ -45,9 +40,9 @@ public class WatchHistoryEntry {
         this.fuente = fuente;
         this.watchedAt = System.currentTimeMillis();
         this.completed = false;
+        this.updatedAt = System.currentTimeMillis();
+        this.version = 1;
     }
-
-    // --- Getters y Setters ---
 
     public String getAnimeId() { return animeId; }
     public void setAnimeId(String animeId) { this.animeId = animeId; }
@@ -91,12 +86,16 @@ public class WatchHistoryEntry {
     public boolean isCompleted() { return completed; }
     public void setCompleted(boolean completed) { this.completed = completed; }
 
-    /** Calcula si el episodio está casi terminado (>= 90%) */
+    public long getUpdatedAt() { return updatedAt; }
+    public void setUpdatedAt(long updatedAt) { this.updatedAt = updatedAt; }
+
+    public int getVersion() { return version; }
+    public void setVersion(int version) { this.version = version; }
+
     public boolean isNearCompletion() {
         return durationMs > 0 && progressPercent >= 90;
     }
 
-    /** Actualiza el progreso en milisegundos y recalcula el porcentaje */
     public void updateProgress(long currentMs, long totalDurationMs) {
         this.progressMs = currentMs;
         this.durationMs = totalDurationMs;
@@ -107,10 +106,27 @@ public class WatchHistoryEntry {
         this.watchedAt = System.currentTimeMillis();
     }
 
-    /** Marca como completado */
     public void markCompleted() {
         this.completed = true;
         this.completedAt = System.currentTimeMillis();
         this.progressPercent = 100;
+        this.updatedAt = System.currentTimeMillis();
+    }
+
+    public WatchHistoryEntity toEntity() {
+        WatchHistoryEntity entity = new WatchHistoryEntity(
+                animeId, titulo, imagenUrl, detailUrl, fuente);
+        entity.setLastEpisodeUrl(lastEpisodeUrl);
+        entity.setLastEpisodeNumber(lastEpisodeNumber);
+        entity.setEpisodeNumber(episodeNumber);
+        entity.setProgressMs(progressMs);
+        entity.setDurationMs(durationMs);
+        entity.setProgressPercent(progressPercent);
+        entity.setCompleted(completed);
+        entity.setWatchedAt(watchedAt);
+        entity.setCompletedAt(completedAt);
+        entity.setUpdatedAt(updatedAt);
+        entity.setVersion(version);
+        return entity;
     }
 }

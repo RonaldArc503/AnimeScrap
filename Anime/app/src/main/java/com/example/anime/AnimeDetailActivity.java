@@ -841,11 +841,6 @@ public class AnimeDetailActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
 
-        // Sincronizar datos con la nube al volver a la actividad
-        if (syncManager != null) {
-            syncManager.forceSyncAll();
-        }
-
         // Refrescar badges de "Visto" al volver de un episodio
         if (seasonAdapter != null) {
             seasonAdapter.refreshEpisodeStatuses();

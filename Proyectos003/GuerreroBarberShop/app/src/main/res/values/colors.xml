@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="background">#0A0A0A</color>
+    <color name="background_header">#111111</color>
+    <color name="card">#181818</color>
+    <color name="surface">#111111</color>
+    <color name="surface_2">#2A2A2A</color>
+
+    <color name="gold">#D4AF37</color>
+    <color name="gold_light">#E6C65C</color>
+    <color name="gold_dark">#B8860B</color>
+    <color name="gold_alpha_08">#14D4AF37</color>
+    <color name="gold_alpha_10">#1AD4AF37</color>
+    <color name="gold_alpha_15">#26D4AF37</color>
+    <color name="gold_alpha_20">#33D4AF37</color>
+    <color name="gold_alpha_40">#66D4AF37</color>
+    <color name="gold_border">#D4AF37</color>
+
+    <color name="sidebar_active">#26D4AF37</color>
+    <color name="sidebar_hover">#14D4AF37</color>
+    <color name="sidebar_indicator">#D4AF37</color>
+
+    <color name="text_primary">#FFFFFF</color>
+    <color name="text_secondary">#E5E5E5</color>
+    <color name="text_muted">#BDBDBD</color>
+    <color name="text_on_gold">#0A0A0A</color>
+
+    <color name="white">#FFFFFFFF</color>
+    <color name="black">#FF000000</color>
+    <color name="transparent">#00000000</color>
+    <color name="destructive">#C0392B</color>
+    <color name="nav_indicator">#D4AF37</color>
+    <color name="status_bar">#0A0A0A</color>
+</resources>

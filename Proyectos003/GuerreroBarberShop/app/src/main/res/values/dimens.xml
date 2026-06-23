@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="spacing_xs">4dp</dimen>
+    <dimen name="spacing_sm">8dp</dimen>
+    <dimen name="spacing_md">12dp</dimen>
+    <dimen name="spacing_lg">16dp</dimen>
+    <dimen name="spacing_xl">20dp</dimen>
+    <dimen name="spacing_xxl">28dp</dimen>
+    <dimen name="screen_padding_horizontal">20dp</dimen>
+    <dimen name="status_bar_padding">56dp</dimen>
+    <dimen name="card_radius">12dp</dimen>
+    <dimen name="card_radius_lg">16dp</dimen>
+    <dimen name="card_stroke">1dp</dimen>
+    <dimen name="service_card_width">160dp</dimen>
+    <dimen name="service_card_image_height">110dp</dimen>
+    <dimen name="hero_height">180dp</dimen>
+    <dimen name="barber_avatar_size">64dp</dimen>
+    <dimen name="barber_avatar_border">1.5dp</dimen>
+    <dimen name="quick_card_padding">16dp</dimen>
+    <dimen name="bottom_nav_height">64dp</dimen>
+    <dimen name="text_app_title">26sp</dimen>
+    <dimen name="text_section_title">18sp</dimen>
+    <dimen name="text_card_title">13sp</dimen>
+    <dimen name="text_price">15sp</dimen>
+    <dimen name="text_label">10sp</dimen>
+    <dimen name="text_body">12sp</dimen>
+</resources>

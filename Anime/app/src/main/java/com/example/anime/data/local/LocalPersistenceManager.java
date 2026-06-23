@@ -7,7 +7,9 @@ import com.example.anime.data.local.entity.FavoriteAnimeEntity;
 import com.example.anime.data.local.entity.WatchHistoryEntity;
 import com.example.anime.data.local.entity.WatchedEpisodeEntity;
 import com.example.anime.data.remote.FirestoreService;
+import com.example.anime.data.sync.SyncEngine;
 import com.example.anime.data.sync.SyncManager;
+import com.example.anime.data.sync.SyncOperation;
 
 import java.util.List;
 
@@ -27,10 +29,22 @@ public class LocalPersistenceManager {
 
     private final AppDatabase database;
     private final Context context;
+    private SyncEngine syncEngine;
 
     private LocalPersistenceManager(Context context) {
         this.context = context.getApplicationContext();
         this.database = AppDatabase.getInstance(context);
+    }
+
+    private SyncEngine getSyncEngine() {
+        if (syncEngine == null) {
+            synchronized (this) {
+                if (syncEngine == null) {
+                    syncEngine = SyncEngine.getInstance(context);
+                }
+            }
+        }
+        return syncEngine;
     }
 
     public static LocalPersistenceManager getInstance(Context context) {
@@ -53,15 +67,19 @@ public class LocalPersistenceManager {
     // ============================================================
 
     public void addFavorite(FavoriteAnimeEntity entity) {
+        entity.setUpdatedAt(System.currentTimeMillis());
+        entity.setVersion(entity.getVersion() + 1);
         database.favoriteAnimeDao().insert(entity);
-        SyncManager.getInstance(context).enqueueFavoriteSync(
-                FirestoreService.BatchType.SET, entity);
+        getSyncEngine().enqueueOperation(new SyncOperation(
+                SyncOperation.TYPE_FAVORITE, SyncOperation.ACTION_SET,
+                entity.getAnimeId(), null, 0));
     }
 
     public void removeFavorite(String animeId) {
         database.favoriteAnimeDao().deleteById(animeId);
-        SyncManager.getInstance(context).enqueueFavoriteSync(
-                FirestoreService.BatchType.DELETE, animeId);
+        getSyncEngine().enqueueOperation(new SyncOperation(
+                SyncOperation.TYPE_FAVORITE, SyncOperation.ACTION_DELETE,
+                animeId, null, 0));
     }
 
     public boolean isFavorite(String animeId) {
@@ -89,13 +107,34 @@ public class LocalPersistenceManager {
      * WatchedHistoryManager.addWatchedEpisode()
      */
     public void saveProgress(WatchHistoryEntity entity) {
+        entity.setUpdatedAt(System.currentTimeMillis());
         WatchHistoryEntity existing = database.watchHistoryDao().getById(entity.getAnimeId());
         if (existing != null) {
+            if (existing.isCompleted() && !entity.isCompleted()) {
+                entity.setCompleted(true);
+                entity.setCompletedAt(existing.getCompletedAt());
+                entity.setProgressPercent(Math.max(existing.getProgressPercent(), entity.getProgressPercent()));
+            }
+            if (existing.getEpisodeNumber() > entity.getEpisodeNumber()) {
+                entity.setEpisodeNumber(existing.getEpisodeNumber());
+                entity.setProgressMs(existing.getProgressMs());
+                entity.setDurationMs(existing.getDurationMs());
+                entity.setProgressPercent(existing.getProgressPercent());
+            } else if (existing.getEpisodeNumber() == entity.getEpisodeNumber()
+                    && existing.getProgressMs() > entity.getProgressMs()) {
+                entity.setProgressMs(existing.getProgressMs());
+                entity.setDurationMs(Math.max(existing.getDurationMs(), entity.getDurationMs()));
+                entity.setProgressPercent(Math.max(existing.getProgressPercent(), entity.getProgressPercent()));
+            }
+            entity.setVersion(existing.getVersion() + 1);
             database.watchHistoryDao().update(entity);
         } else {
+            entity.setVersion(1);
             database.watchHistoryDao().insert(entity);
         }
-        SyncManager.getInstance(context).enqueueWatchHistorySync(entity);
+        getSyncEngine().enqueueOperation(new SyncOperation(
+                SyncOperation.TYPE_HISTORY, SyncOperation.ACTION_SET,
+                entity.getAnimeId(), null, 0));
     }
 
     /**
@@ -127,8 +166,6 @@ public class LocalPersistenceManager {
 
     public void clearWatchHistory() {
         database.watchHistoryDao().deleteAll();
-        SyncManager.getInstance(context).enqueueClearCollection(
-                WatchHistoryEntity.class.getSimpleName());
     }
 
     // ============================================================
@@ -136,18 +173,45 @@ public class LocalPersistenceManager {
     // ============================================================
 
     public void saveContinueWatching(ContinueWatchingEntity entity) {
+        entity.setUpdatedAt(System.currentTimeMillis());
         ContinueWatchingEntity existing = database.continueWatchingDao().getById(entity.getAnimeId());
+        WatchHistoryEntity history = database.watchHistoryDao().getById(entity.getAnimeId());
+        if (history != null && history.isCompleted()) {
+            database.continueWatchingDao().deleteById(entity.getAnimeId());
+            getSyncEngine().enqueueOperation(new SyncOperation(
+                    SyncOperation.TYPE_CONTINUE, SyncOperation.ACTION_DELETE,
+                    entity.getAnimeId(), null, 0));
+            return;
+        }
         if (existing != null) {
+            if (existing.getEpisodeNumber() > entity.getEpisodeNumber()) {
+                entity.setEpisodeNumber(existing.getEpisodeNumber());
+                entity.setEpisodeUrl(existing.getEpisodeUrl());
+                entity.setProgressMs(existing.getProgressMs());
+                entity.setDurationMs(existing.getDurationMs());
+                entity.setProgressPercent(existing.getProgressPercent());
+            } else if (existing.getEpisodeNumber() == entity.getEpisodeNumber()
+                    && existing.getProgressMs() > entity.getProgressMs()) {
+                entity.setProgressMs(existing.getProgressMs());
+                entity.setDurationMs(Math.max(existing.getDurationMs(), entity.getDurationMs()));
+                entity.setProgressPercent(Math.max(existing.getProgressPercent(), entity.getProgressPercent()));
+            }
+            entity.setVersion(existing.getVersion() + 1);
             database.continueWatchingDao().update(entity);
         } else {
+            entity.setVersion(1);
             database.continueWatchingDao().insert(entity);
         }
-        SyncManager.getInstance(context).enqueueContinueWatchingSync(entity);
+        getSyncEngine().enqueueOperation(new SyncOperation(
+                SyncOperation.TYPE_CONTINUE, SyncOperation.ACTION_SET,
+                entity.getAnimeId(), null, 0));
     }
 
     public void removeContinueWatching(String animeId) {
         database.continueWatchingDao().deleteById(animeId);
-        SyncManager.getInstance(context).enqueueContinueWatchingDelete(animeId);
+        getSyncEngine().enqueueOperation(new SyncOperation(
+                SyncOperation.TYPE_CONTINUE, SyncOperation.ACTION_DELETE,
+                animeId, null, 0));
     }
 
     public List<ContinueWatchingEntity> getContinueWatching() {
@@ -168,9 +232,12 @@ public class LocalPersistenceManager {
 
     public void markEpisodeWatched(WatchedEpisodeEntity entity) {
         if (!database.watchedEpisodeDao().isWatched(entity.getEpisodeUrl())) {
+            entity.setUpdatedAt(System.currentTimeMillis());
+            entity.setVersion(1);
             database.watchedEpisodeDao().insert(entity);
-            SyncManager.getInstance(context).enqueueWatchedEpisodeSync(
-                    FirestoreService.BatchType.SET, entity);
+            getSyncEngine().enqueueOperation(new SyncOperation(
+                    SyncOperation.TYPE_WATCHED, SyncOperation.ACTION_SET,
+                    entity.getEpisodeUrl(), null, 0));
         }
     }
 
@@ -180,8 +247,9 @@ public class LocalPersistenceManager {
 
     public void unmarkEpisodeWatched(String episodeUrl) {
         database.watchedEpisodeDao().deleteByUrl(episodeUrl);
-        SyncManager.getInstance(context).enqueueWatchedEpisodeSync(
-                FirestoreService.BatchType.DELETE, episodeUrl);
+        getSyncEngine().enqueueOperation(new SyncOperation(
+                SyncOperation.TYPE_WATCHED, SyncOperation.ACTION_DELETE,
+                episodeUrl, null, 0));
     }
 
     public List<WatchedEpisodeEntity> getWatchedEpisodes() {
@@ -237,7 +305,32 @@ public class LocalPersistenceManager {
         }
         // Quitar de "Continuar viendo"
         database.continueWatchingDao().deleteById(animeId);
-        SyncManager.getInstance(context).enqueueMarkCompleted(animeId);
+        getSyncEngine().enqueueOperation(new SyncOperation(
+                SyncOperation.TYPE_HISTORY, SyncOperation.ACTION_SET,
+                animeId, null, 0));
+    }
+
+    public void markAnimeCompleted(WatchHistoryEntity completedEntry) {
+        if (completedEntry == null || completedEntry.getAnimeId() == null) return;
+        WatchHistoryEntity existing = database.watchHistoryDao().getById(completedEntry.getAnimeId());
+        if (existing != null) {
+            completedEntry.setVersion(existing.getVersion() + 1);
+            completedEntry.setProgressMs(Math.max(existing.getProgressMs(), completedEntry.getProgressMs()));
+            completedEntry.setDurationMs(Math.max(existing.getDurationMs(), completedEntry.getDurationMs()));
+            completedEntry.setEpisodeNumber(Math.max(existing.getEpisodeNumber(), completedEntry.getEpisodeNumber()));
+        } else {
+            completedEntry.setVersion(1);
+        }
+        completedEntry.markCompleted();
+        completedEntry.setUpdatedAt(System.currentTimeMillis());
+        database.watchHistoryDao().insert(completedEntry);
+        database.continueWatchingDao().deleteById(completedEntry.getAnimeId());
+        getSyncEngine().enqueueOperation(new SyncOperation(
+                SyncOperation.TYPE_HISTORY, SyncOperation.ACTION_SET,
+                completedEntry.getAnimeId(), null, 0));
+        getSyncEngine().enqueueOperation(new SyncOperation(
+                SyncOperation.TYPE_CONTINUE, SyncOperation.ACTION_DELETE,
+                completedEntry.getAnimeId(), null, 0));
     }
 
     public boolean isAnimeCompleted(String animeId) {

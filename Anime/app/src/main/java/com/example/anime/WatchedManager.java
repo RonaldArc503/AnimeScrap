@@ -6,7 +6,6 @@ import android.util.Log;
 
 import com.example.anime.data.local.LocalPersistenceManager;
 import com.example.anime.data.local.entity.WatchedEpisodeEntity;
-import com.example.anime.data.sync.SyncManager;
 import com.google.firebase.auth.FirebaseAuth;
 
 import java.util.HashSet;
@@ -239,10 +238,5 @@ public class WatchedManager {
     }
 
     private static void syncToCloud(Context ctx) {
-        try {
-            SyncManager.getInstance(ctx.getApplicationContext()).forceSyncAll();
-        } catch (Exception e) {
-            Log.d(TAG, "Sync skipped (expected if offline): " + e.getMessage());
-        }
     }
 }

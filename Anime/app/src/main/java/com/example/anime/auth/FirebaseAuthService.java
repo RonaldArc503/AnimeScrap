@@ -13,6 +13,8 @@ import com.example.anime.WatchedManager;
 import com.example.anime.data.models.FavoriteAnime;
 import com.example.anime.data.models.UserProfile;
 import com.example.anime.data.remote.FirestoreService;
+import com.example.anime.data.sync.SyncEngine;
+import com.example.anime.data.sync.SyncMigrationHelper;
 import com.example.anime.models.User;
 import com.example.anime.utils.LocalJsonCacheManager;
 import com.google.android.gms.auth.api.signin.GoogleSignInAccount;
@@ -313,14 +315,12 @@ public class FirebaseAuthService {
 
     @Deprecated
     public long getLastSuccessfulSyncAt() {
-        return com.example.anime.data.sync.SyncManager
-                .getInstance(context).getLastSyncAt();
+        return SyncEngine.getInstance(context).getQueueSize();
     }
 
     @Deprecated
     public void retryPendingAppDataSync() {
-        com.example.anime.data.sync.SyncManager
-                .getInstance(context).forceSyncAll();
+        SyncEngine.getInstance(context).forceSyncAll();
     }
 
     // ============================================================
