@@ -57,6 +57,7 @@ import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseUser;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.models.Server;
+import com.example.anime.managers.AnimeSourceResolver;
 import com.example.anime.network.JKAnimeScraper;
 import com.example.anime.network.AnimeV1Scraper;
 import com.example.anime.network.AnimeAV1Scraper;
@@ -150,9 +151,11 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private static class CachedEpisodeData {
         final JKAnimeScraper.EpisodeData data;
         final long savedAtMs;
-        CachedEpisodeData(JKAnimeScraper.EpisodeData data, long savedAtMs) {
+        final boolean fromAv1;
+        CachedEpisodeData(JKAnimeScraper.EpisodeData data, long savedAtMs, boolean fromAv1) {
             this.data = data;
             this.savedAtMs = savedAtMs;
+            this.fromAv1 = fromAv1;
         }
     }
 
@@ -332,6 +335,11 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private LocalPersistenceManager localPersistenceManager;
     private SyncManager syncManager;
     private boolean managersInitialized = false;
+    private final AnimeSourceResolver av1SourceResolver = new AnimeSourceResolver();
+    @Nullable
+    private String resolvedAv1BaseUrlForCurrentJkAnime;
+    private boolean av1ResolutionAttemptedForCurrentJkAnime = false;
+    private boolean currentEpisodeUsesAv1Data = false;
 
     // Se usa para forzar grabación en WatchHistory incluso si no se completó el episodio
     private boolean forcePartialWatchRecord = false;
@@ -2263,7 +2271,7 @@ private void adjustControlSizesForOrientation() {
     setupEpisodeNavButtons();
 }
 
-    private JKAnimeScraper.EpisodeData getCachedEpisodeData(String url) {
+    private CachedEpisodeData getCachedEpisodeData(String url) {
         if (url == null || url.isEmpty()) return null;
         String cacheKey = normalizeEpisodeCacheKey(url);
         if (cacheKey.isEmpty()) return null;
@@ -2272,35 +2280,36 @@ private void adjustControlSizesForOrientation() {
             CachedEpisodeData cached = EPISODE_DATA_CACHE.get(cacheKey);
             if (cached != null) {
                 if (System.currentTimeMillis() - cached.savedAtMs <= EPISODE_CACHE_TTL_MS)
-                    return cached.data;
+                    return cached;
                 EPISODE_DATA_CACHE.remove(cacheKey);
             }
         }
 
-        // (b) Disco — solo para fuentes AV1, evita petición de red al abrir la app
-        if (isAnimeAV1Source()) {
+        // (b) Disco — para AV1 directo o flujo JK->AV1, evita petición de red al abrir la app
+        if (isAnimeAV1Source() || shouldTryAnimeAv1BeforeJk(url)) {
             JKAnimeScraper.EpisodeData diskData = loadEpisodeDiskCache(cacheKey);
             if (diskData != null) {
                 // Calentar memoria para accesos subsiguientes en la misma sesión
+                CachedEpisodeData cached = new CachedEpisodeData(diskData, System.currentTimeMillis(), true);
                 synchronized (EPISODE_DATA_CACHE) {
-                    EPISODE_DATA_CACHE.put(cacheKey, new CachedEpisodeData(diskData, System.currentTimeMillis()));
+                    EPISODE_DATA_CACHE.put(cacheKey, cached);
                 }
                 Log.d(TAG, "AV1 disk cache hit: " + cacheKey);
-                return diskData;
+                return cached;
             }
         }
         return null;
     }
 
-    private void cacheEpisodeData(String url, JKAnimeScraper.EpisodeData data) {
+    private void cacheEpisodeData(String url, JKAnimeScraper.EpisodeData data, boolean fromAv1) {
         if (url == null || url.isEmpty() || data == null) return;
         String cacheKey = normalizeEpisodeCacheKey(url);
         if (cacheKey.isEmpty()) return;
         synchronized (EPISODE_DATA_CACHE) {
-            EPISODE_DATA_CACHE.put(cacheKey, new CachedEpisodeData(data, System.currentTimeMillis()));
+            EPISODE_DATA_CACHE.put(cacheKey, new CachedEpisodeData(data, System.currentTimeMillis(), fromAv1));
         }
         // Persistir en disco solo para AV1 (las otras fuentes usan HTTP cache de Jsoup)
-        if (isAnimeAV1Source()) {
+        if (fromAv1) {
             saveEpisodeDiskCache(cacheKey, data);
         }
     }
@@ -2524,8 +2533,20 @@ private void adjustControlSizesForOrientation() {
         serverAdapter.notifyDataSetChanged();
         tvServersLabel.setText(getString(R.string.servers_available) + " (" + serverList.size() + ")");
 
+        // Regla principal AV1: iniciar siempre por HLS (mas estable),
+        // priorizando coincidencia de idioma cuando exista.
+        if (isCurrentEpisodeAv1Playback()) {
+            int hlsIndex = findPreferredAv1HlsIndex(serverList);
+            if (hlsIndex >= 0) {
+                currentServerIndex = hlsIndex;
+                playServer(currentServerIndex);
+                prefetchNextEpisode();
+                return;
+            }
+        }
+
         // Buscar servidor segÃƒÂºn preferencia de idioma
-        if (isAnimeAV1Source() && languageManager != null) {
+        if (isCurrentEpisodeAv1Playback() && languageManager != null) {
             int preferredIndex = languageManager.findBestServerIndex(serverList);
             if (preferredIndex > 0) {
                 currentServerIndex = preferredIndex;
@@ -2541,7 +2562,7 @@ private void adjustControlSizesForOrientation() {
             }
         }
 
-        if (isAnimeAV1Source()) {
+        if (isCurrentEpisodeAv1Playback()) {
             autoPlayBestServer();
             prefetchNextEpisode();
             return;
@@ -2563,21 +2584,27 @@ private void adjustControlSizesForOrientation() {
         tvLoadingStatus.setText(R.string.loading_servers);
 
         final String episodeUrl = animeItem != null ? animeItem.getDetailUrl() : null;
-        JKAnimeScraper.EpisodeData cached = getCachedEpisodeData(episodeUrl);
+        CachedEpisodeData cached = getCachedEpisodeData(episodeUrl);
         if (cached != null) {
             mainHandler.post(() -> {
-                currentEpisodeData = cached;
-                applyEpisodeData(cached);
+                currentEpisodeUsesAv1Data = cached.fromAv1;
+                currentEpisodeData = cached.data;
+                applyEpisodeData(cached.data);
             });
             return;
         }
 
         executor.execute(() -> {
             try {
-                JKAnimeScraper.EpisodeData data = fetchEpisodeDataBySource(episodeUrl);
-                cacheEpisodeData(episodeUrl, data);
+                EpisodeFetchResult fetchResult = fetchEpisodeDataBySource(episodeUrl);
+                JKAnimeScraper.EpisodeData data = fetchResult.data;
+                cacheEpisodeData(episodeUrl, data, fetchResult.usedAnimeAv1);
                 // store original data for dialogs/heuristics and then apply
-                mainHandler.post(() -> { currentEpisodeData = data; applyEpisodeData(data); });
+                mainHandler.post(() -> {
+                    currentEpisodeUsesAv1Data = fetchResult.usedAnimeAv1;
+                    currentEpisodeData = data;
+                    applyEpisodeData(data);
+                });
             } catch (Exception e) {
                 Log.e(TAG, "Error loading episode data", e);
                 mainHandler.post(() -> {
@@ -2590,17 +2617,109 @@ private void adjustControlSizesForOrientation() {
         });
     }
 
-    private JKAnimeScraper.EpisodeData fetchEpisodeDataBySource(String episodeUrl) throws Exception {
-        if (isAnimeV1Source() || (episodeUrl != null && episodeUrl.contains("animev1.com"))) {
+    private static final class EpisodeFetchResult {
+        final JKAnimeScraper.EpisodeData data;
+        final boolean usedAnimeAv1;
+
+        EpisodeFetchResult(JKAnimeScraper.EpisodeData data, boolean usedAnimeAv1) {
+            this.data = data;
+            this.usedAnimeAv1 = usedAnimeAv1;
+        }
+    }
+
+    private EpisodeFetchResult fetchEpisodeDataBySource(String episodeUrl) throws Exception {
+        if (episodeUrl == null || episodeUrl.trim().isEmpty()) {
+            throw new IllegalArgumentException("Episode URL vacia");
+        }
+
+        String lowerUrl = episodeUrl.toLowerCase();
+
+        if (isAnimeV1Source() || lowerUrl.contains("animev1.com")) {
             Log.d(TAG, "fetchEpisodeDataBySource Ã¢â€ â€™ AnimeV1Scraper: " + episodeUrl);
-            return AnimeV1Scraper.getEpisodeData(episodeUrl);
+            return new EpisodeFetchResult(AnimeV1Scraper.getEpisodeData(episodeUrl), false);
         }
-        if (isAnimeAV1Source() || (episodeUrl != null && episodeUrl.contains("animeav1.com"))) {
+
+        if (lowerUrl.contains("animeav1.com")) {
             Log.d(TAG, "fetchEpisodeDataBySource Ã¢â€ â€™ AnimeAV1Scraper: " + episodeUrl);
-            return mapAnimeAV1EpisodeData(AnimeAV1Scraper.getEpisodeData(episodeUrl));
+            return new EpisodeFetchResult(mapAnimeAV1EpisodeData(AnimeAV1Scraper.getEpisodeData(episodeUrl)), true);
         }
+
+        if (shouldTryAnimeAv1BeforeJk(episodeUrl)) {
+            String av1EpisodeUrl = resolveAnimeAv1EpisodeUrlForJkEpisode(episodeUrl);
+            if (av1EpisodeUrl != null && !av1EpisodeUrl.isEmpty()) {
+                try {
+                    AnimeAV1Scraper.EpisodeData av1Data = AnimeAV1Scraper.getEpisodeData(av1EpisodeUrl);
+                    if (av1Data != null && av1Data.servers != null && !av1Data.servers.isEmpty()) {
+                        Log.d(TAG, "fetchEpisodeDataBySource Ã¢â€ â€™ AnimeAV1Scraper (prioridad sobre JK): " + av1EpisodeUrl);
+                        return new EpisodeFetchResult(mapAnimeAV1EpisodeData(av1Data), true);
+                    }
+                    Log.w(TAG, "AV1 sin servidores, fallback a JKAnime: " + episodeUrl);
+                } catch (Exception av1Error) {
+                    Log.w(TAG, "AV1 no disponible para este episodio, fallback a JKAnime: " + av1Error.getMessage());
+                }
+            }
+        }
+
         Log.d(TAG, "fetchEpisodeDataBySource Ã¢â€ â€™ JKAnimeScraper: " + episodeUrl);
-        return JKAnimeScraper.getEpisodeData(episodeUrl);
+        return new EpisodeFetchResult(JKAnimeScraper.getEpisodeData(episodeUrl), false);
+    }
+
+    private boolean isCurrentEpisodeAv1Playback() {
+        return isAnimeAV1Source() || currentEpisodeUsesAv1Data;
+    }
+
+    private boolean shouldTryAnimeAv1BeforeJk(String episodeUrl) {
+        if (episodeUrl == null || episodeUrl.trim().isEmpty()) return false;
+        String lowerUrl = episodeUrl.toLowerCase();
+
+        boolean isJkEpisode = lowerUrl.contains("jkanime.net")
+                || lowerUrl.contains("jkdesu.com")
+                || lowerUrl.contains("jkdesa.com")
+                || lowerUrl.contains("jkplayers.com")
+                || lowerUrl.contains("playmudos.com");
+
+        if (!isJkEpisode) return false;
+
+        if (animeItem == null) return true;
+        String fuente = animeItem.getFuente() != null ? animeItem.getFuente().toLowerCase().trim() : "";
+        return fuente.isEmpty() || "jkanime".equals(fuente);
+    }
+
+    @Nullable
+    private String resolveAnimeAv1EpisodeUrlForJkEpisode(String jkEpisodeUrl) {
+        int episodeNumber = WatchedManager.extractEpisodeNumber(jkEpisodeUrl);
+        if (episodeNumber <= 0 && animeItem != null) {
+            episodeNumber = WatchedManager.extractEpisodeNumber(animeItem.getDetailUrl());
+        }
+        if (episodeNumber <= 0) return null;
+
+        if (resolvedAv1BaseUrlForCurrentJkAnime != null && !resolvedAv1BaseUrlForCurrentJkAnime.isEmpty()) {
+            return resolvedAv1BaseUrlForCurrentJkAnime + "/" + episodeNumber;
+        }
+
+        if (av1ResolutionAttemptedForCurrentJkAnime) {
+            return null;
+        }
+        av1ResolutionAttemptedForCurrentJkAnime = true;
+
+        String animeTitle = animeItem != null ? animeItem.getTitulo() : null;
+        if (animeTitle == null || animeTitle.trim().isEmpty()) return null;
+
+        AnimeItem resolved = av1SourceResolver.resolvePreferAnimeAV1(animeTitle);
+        if (resolved == null || resolved.getDetailUrl() == null || resolved.getDetailUrl().trim().isEmpty()) {
+            return null;
+        }
+
+        String resolvedUrl = resolved.getDetailUrl().trim();
+        String resolvedSource = resolved.getFuente() != null ? resolved.getFuente().toLowerCase().trim() : "";
+        boolean looksAv1 = "animeav1".equals(resolvedSource) || resolvedUrl.contains("animeav1.com/media/");
+        if (!looksAv1) return null;
+
+        if (resolvedUrl.endsWith("/")) {
+            resolvedUrl = resolvedUrl.substring(0, resolvedUrl.length() - 1);
+        }
+        resolvedAv1BaseUrlForCurrentJkAnime = resolvedUrl;
+        return resolvedAv1BaseUrlForCurrentJkAnime + "/" + episodeNumber;
     }
 
     private JKAnimeScraper.EpisodeData mapAnimeAV1EpisodeData(AnimeAV1Scraper.EpisodeData source) {
@@ -2623,8 +2742,8 @@ private void adjustControlSizesForOrientation() {
         if (getCachedEpisodeData(nextUrl) != null) return;
         executor.execute(() -> {
             try {
-                JKAnimeScraper.EpisodeData nextData = fetchEpisodeDataBySource(nextUrl);
-                cacheEpisodeData(nextUrl, nextData);
+                EpisodeFetchResult nextFetch = fetchEpisodeDataBySource(nextUrl);
+                cacheEpisodeData(nextUrl, nextFetch.data, nextFetch.usedAnimeAv1);
             } catch (Exception e) {
                 // Graceful: 404 means series has no more episodes (normal end of season)
                 Log.d(TAG, "Prefetch no next ep (" + nextUrl + "): " + e.getMessage());
@@ -2637,7 +2756,7 @@ private void adjustControlSizesForOrientation() {
         List<Server> remaining = new ArrayList<>(servers);
 
         // Para AnimeAV1: ordenar segÃƒÂºn preferencia de idioma
-        if (isAnimeAV1Source()) {
+        if (isCurrentEpisodeAv1Playback()) {
             List<Server> preferred = new ArrayList<>();
             List<Server> other = new ArrayList<>();
             String langCode = languageManager != null ? languageManager.getCurrentLanguage() : "es";
@@ -2685,15 +2804,57 @@ private void adjustControlSizesForOrientation() {
     }
 
     private boolean isFastStartPreferredServer(Server server) {
-        if (!isAnimeAV1Source() || server == null) return false;
-        return getAv1ServerPriority(server) <= 1;
+        if (!isCurrentEpisodeAv1Playback() || server == null) return false;
+        return isAv1HlsServer(server);
+    }
+
+    private int findPreferredAv1HlsIndex(List<Server> servers) {
+        if (servers == null || servers.isEmpty()) return -1;
+
+        if (languageManager != null) {
+            String langCode = languageManager.getCurrentLanguage();
+            for (int i = 0; i < servers.size(); i++) {
+                Server server = servers.get(i);
+                if (isAv1HlsServer(server) && PlayerLanguageManager.serverMatchesLanguage(server, langCode)) {
+                    return i;
+                }
+            }
+        }
+
+        for (int i = 0; i < servers.size(); i++) {
+            if (isAv1HlsServer(servers.get(i))) return i;
+        }
+        return -1;
+    }
+
+    private boolean isAv1HlsServer(@Nullable Server server) {
+        if (server == null) return false;
+        String name = server.getNombre() == null ? "" : server.getNombre().toLowerCase();
+        String url = server.getEmbedUrl() == null ? "" : server.getEmbedUrl().toLowerCase();
+        return name.contains("hls")
+                || url.contains(".m3u8")
+                || url.contains("master.m3u8")
+                || url.contains("index.m3u8")
+                || url.contains("/hls/")
+                || url.contains("zilla-networks")
+                || url.contains("player.zilla");
     }
 
     private void autoPlayBestServer() {
         if (serverList.isEmpty()) return;
 
+        // AV1: HLS siempre es el arranque principal.
+        if (isCurrentEpisodeAv1Playback()) {
+            int hlsIndex = findPreferredAv1HlsIndex(serverList);
+            if (hlsIndex >= 0) {
+                Log.d(TAG, "autoPlayBestServer: selecting AV1 HLS at index " + hlsIndex + " -> " + serverList.get(hlsIndex).getNombre());
+                playServer(hlsIndex);
+                return;
+            }
+        }
+
         // Para AnimeAV1: buscar servidor segÃƒÂºn preferencia de idioma
-        if (isAnimeAV1Source() && languageManager != null) {
+        if (isCurrentEpisodeAv1Playback() && languageManager != null) {
             String langCode = languageManager.getCurrentLanguage();
             for (int i = 0; i < serverList.size(); i++) {
                 if (PlayerLanguageManager.serverMatchesLanguage(serverList.get(i), langCode)) {
@@ -2737,7 +2898,7 @@ private void adjustControlSizesForOrientation() {
         int bestPriority = Integer.MAX_VALUE;
         for (int i = 0; i < serverList.size(); i++) {
             if (attemptedAutoServerIndexes.contains(i)) continue;
-            int priority = isAnimeAV1Source() ? getAv1ServerPriority(serverList.get(i)) : i;
+            int priority = isCurrentEpisodeAv1Playback() ? getAv1ServerPriority(serverList.get(i)) : i;
             if (priority < bestPriority) {
                 bestPriority = priority;
                 bestIndex = i;
@@ -2753,12 +2914,18 @@ private void adjustControlSizesForOrientation() {
         }
         if (position == 0) serverRetryCount = 0;
 
-        // Si es AnimeAV1 y la posiciÃƒÂ³n es 0 (auto-play), priorizar segÃƒÂºn idioma
-        if (isAnimeAV1Source() && position == 0 && serverList.size() > 0 && languageManager != null) {
-            int preferredIndex = languageManager.findBestServerIndex(serverList);
-            if (preferredIndex != -1) {
-                position = preferredIndex;
-                Log.d(TAG, "Auto-play: usando servidor preferido en posiciÃƒÂ³n " + preferredIndex);
+        // Si es AnimeAV1 y la posiciÃƒÂ³n es 0 (auto-play), priorizar HLS por encima de idioma.
+        if (isCurrentEpisodeAv1Playback() && position == 0 && serverList.size() > 0 && languageManager != null) {
+            int hlsIndex = findPreferredAv1HlsIndex(serverList);
+            if (hlsIndex >= 0) {
+                position = hlsIndex;
+                Log.d(TAG, "Auto-play: usando servidor HLS en posiciÃƒÂ³n " + hlsIndex);
+            } else {
+                int preferredIndex = languageManager.findBestServerIndex(serverList);
+                if (preferredIndex != -1) {
+                    position = preferredIndex;
+                    Log.d(TAG, "Auto-play: sin HLS, usando servidor preferido en posiciÃƒÂ³n " + preferredIndex);
+                }
             }
         }
 

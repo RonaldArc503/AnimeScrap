@@ -305,6 +305,10 @@ public class LoginActivity extends AppCompatActivity {
         super.onActivityResult(requestCode, resultCode, data);
 
         if (requestCode == RC_SIGN_IN) {
+            if (resultCode == RESULT_CANCELED) {
+                Log.w(TAG, "Google sign-in cancelled by user");
+                return;
+            }
             Task<GoogleSignInAccount> task = GoogleSignIn.getSignedInAccountFromIntent(data);
             try {
                 GoogleSignInAccount account = task.getResult(ApiException.class);
@@ -327,9 +331,18 @@ public class LoginActivity extends AppCompatActivity {
 
                 if (statusCode == 10) {
                     Toast.makeText(this, "Google Sign-In no esta configurado (SHA-1/SHA-256).", Toast.LENGTH_LONG).show();
+                } else if (statusCode == 4 || statusCode == 8 || statusCode == 12501) {
+                    Log.e(TAG, "Google Sign-In: Internal GMS error likely due to package verification. Check SHA-1 in Firebase Console.");
+                    Toast.makeText(this, "Error de Google Play Services. Revisa la configuracion SHA-1 en Firebase.", Toast.LENGTH_LONG).show();
                 } else {
-                    Toast.makeText(this, "Error al iniciar sesion con Google", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, "Error al iniciar sesion con Google (" + statusCode + ")", Toast.LENGTH_SHORT).show();
                 }
+            } catch (SecurityException e) {
+                Log.e(TAG, "Google sign-in SecurityException: " + e.getMessage());
+                Toast.makeText(this, "Error de seguridad en Google Sign-In. Verifica SHA-1 en Firebase Console.", Toast.LENGTH_LONG).show();
+            } catch (Exception e) {
+                Log.e(TAG, "Google sign-in unexpected error: " + e.getMessage(), e);
+                Toast.makeText(this, "Error inesperado al iniciar sesion con Google", Toast.LENGTH_SHORT).show();
             }
         }
     }

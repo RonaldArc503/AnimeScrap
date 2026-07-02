@@ -270,6 +270,14 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
                     showLoggedOutState();
                     resetProfileDataViews();
                     Toast.makeText(requireContext(), "Sesion cerrada", Toast.LENGTH_SHORT).show();
+
+                    Intent intent = new Intent(requireContext(), LoginActivity.class);
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                    startActivity(intent);
+
+                    if (getActivity() != null) {
+                        getActivity().finish();
+                    }
                 })
                 .show();
     }

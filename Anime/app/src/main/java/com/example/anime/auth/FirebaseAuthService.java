@@ -127,7 +127,13 @@ public class FirebaseAuthService {
             return;
         }
 
-        AuthCredential credential = GoogleAuthProvider.getCredential(account.getIdToken(), null);
+        String idToken = account.getIdToken();
+        if (idToken == null || idToken.trim().isEmpty()) {
+            listener.onError("Google ID token nulo. Verifica SHA-1/SHA-256 y cliente OAuth Web en Firebase.");
+            return;
+        }
+
+        AuthCredential credential = GoogleAuthProvider.getCredential(idToken, null);
         firebaseAuth.signInWithCredential(credential)
                 .addOnCompleteListener(task -> {
                     if (task.isSuccessful()) {

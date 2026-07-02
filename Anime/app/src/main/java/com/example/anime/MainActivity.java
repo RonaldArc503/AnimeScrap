@@ -15,6 +15,8 @@ import androidx.fragment.app.FragmentTransaction;
 import androidx.lifecycle.Observer;
 
 import com.example.anime.data.sync.SyncManager;
+import com.example.anime.activities.LoginActivity;
+import com.example.anime.auth.FirebaseAuthService;
 import com.example.anime.ui.notifications.SyncNotificationHelper;
 import com.example.anime.ui.settings.SettingsActivity;
 import com.google.android.material.bottomnavigation.BottomNavigationView;
@@ -43,11 +45,19 @@ public class MainActivity extends AppCompatActivity {
     // Managers unificados
     private SyncManager syncManager;
     private SyncNotificationHelper notificationHelper;
+    private FirebaseAuthService authService;
     private boolean isSyncing = false;
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        authService = FirebaseAuthService.getInstance(this);
+        if (!authService.isLoggedIn()) {
+            redirectToLoginAndClearStack();
+            return;
+        }
+
         setContentView(R.layout.activity_main);
 
         // Inicializar managers
@@ -115,6 +125,17 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        if (authService == null) {
+            authService = FirebaseAuthService.getInstance(this);
+        }
+        if (!authService.isLoggedIn()) {
+            redirectToLoginAndClearStack();
+        }
     }
 
     @Override
@@ -192,6 +213,15 @@ public class MainActivity extends AppCompatActivity {
 
         tx.commit();
         activeFragment = target;
+    }
+
+    private void redirectToLoginAndClearStack() {
+        if (isFinishing() || isDestroyed()) return;
+
+        Intent intent = new Intent(this, LoginActivity.class);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        startActivity(intent);
+        finish();
     }
 
     @Override

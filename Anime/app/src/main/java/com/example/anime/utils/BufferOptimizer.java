@@ -14,14 +14,13 @@ public class BufferOptimizer {
     
     private static final String TAG = "BufferOptimizer";
 
-    // HLS segments are commonly ~6s. Balanced for fast startup + server resilience.
-    // Increased backBuffer from 5000 to 30000 to survive transient server delays
-    // on unstable origins like nika.playmudos.com.
-    private static final int MIN_BUFFER_MS = 10000;
-    private static final int MAX_BUFFER_MS = 60000;
-    private static final int BUFFER_FOR_PLAYBACK_MS = 3000;
-    private static final int BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 5000;
-    private static final int BACK_BUFFER_MS = 30000;
+    // Balanced for fast startup + server resilience without holding codecs too long.
+    // Reduced from 60s max to free codec resources sooner (fixes OMX_ErrorInsufficientResources).
+    private static final int MIN_BUFFER_MS = 5000;
+    private static final int MAX_BUFFER_MS = 30000;
+    private static final int BUFFER_FOR_PLAYBACK_MS = 2500;
+    private static final int BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 4000;
+    private static final int BACK_BUFFER_MS = 15000;
     
     /**
      * Create optimized LoadControl for video playback

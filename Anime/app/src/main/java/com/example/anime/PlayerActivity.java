@@ -284,6 +284,10 @@ public class PlayerActivity extends AppCompatActivity {
             return;
         }
 
+        // Si venimos de un stream ExoPlayer, liberar antes de cambiar servidor.
+        // Evita mantener codecs/surfaces previas al alternar entre URLs.
+        releaseExoPlayer();
+
         Log.d(TAG, "=== Cargando URL: [" + embedUrl + "]");
         
         // FIX: Detectar HLS/DASH y usar ExoPlayer para mejor buffering
@@ -1144,6 +1148,9 @@ public class PlayerActivity extends AppCompatActivity {
      */
     private void setupExoPlayer(String hlsUrl) {
         Log.d(TAG, "Inicializando ExoPlayer para: " + hlsUrl);
+
+        // Seguridad: limpiar cualquier instancia previa al reintentar con otro servidor.
+        releaseExoPlayer();
         
         // Crear PlayerView si no existe
         if (playerView == null) {
