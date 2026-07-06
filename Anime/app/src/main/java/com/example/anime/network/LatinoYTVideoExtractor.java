@@ -41,11 +41,7 @@ public class LatinoYTVideoExtractor {
         try {
             Log.d(TAG, "Extracting available servers from: " + episodeUrl);
 
-            Document doc = Jsoup.connect(episodeUrl)
-                    .userAgent(USER_AGENT)
-                    .timeout(TIMEOUT_MS)
-                    .followRedirects(true)
-                    .get();
+                Document doc = Jsoup.connect(episodeUrl).get();
 
             // Log de diagnóstico para detectar problemas futuros
             Log.d(TAG, "Page title: " + doc.title());
@@ -90,11 +86,7 @@ public class LatinoYTVideoExtractor {
         try {
             Log.d(TAG, "Extracting all video URLs from: " + episodeUrl);
 
-            Document doc = Jsoup.connect(episodeUrl)
-                    .userAgent(USER_AGENT)
-                    .timeout(TIMEOUT_MS)
-                    .followRedirects(true)
-                    .get();
+            Document doc = Jsoup.connect(episodeUrl).get();
 
             List<String> base64Urls = extractFromServerSelect(doc, episodeUrl);
             allUrls.addAll(base64Urls);

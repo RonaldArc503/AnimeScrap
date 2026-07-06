@@ -9,6 +9,7 @@ import com.example.anime.AnimeDetailActivity;
 import com.example.anime.HomeFragment;
 import com.example.anime.R;
 import com.example.anime.models.AnimeItem;
+import com.example.anime.network.HumanRequestExecutor;
 import com.example.anime.network.JKAnimeScraper;
 
 import androidx.media3.exoplayer.ExoPlayer;
@@ -128,11 +129,7 @@ public class EpisodeNavigator {
      */
     public boolean episodeExists(String url) {
         try {
-            org.jsoup.nodes.Document doc = org.jsoup.Jsoup.connect(url)
-                    .userAgent(USER_AGENT)
-                    .timeout(8000)
-                    .followRedirects(true)
-                    .get();
+            org.jsoup.nodes.Document doc = HumanRequestExecutor.getDocument(url, USER_AGENT, 8000, null);
             String html = doc.html();
             return html.contains("video[") || html.contains("iframe") || doc.select("script").size() > 3;
         } catch (Exception e) {

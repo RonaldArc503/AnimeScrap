@@ -92,10 +92,7 @@ public class AnimeAV1Scraper implements AnimeSource {
 
         Log.d(TAG, "fetchByGenre: " + url);
 
-        Document doc = Jsoup.connect(url)
-                .userAgent(USER_AGENT)
-                .timeout(TIMEOUT_MS)
-                .get();
+        Document doc = connect(url).get();
 
         Elements articles = doc.select("article.group\\/item");
 
@@ -132,10 +129,7 @@ public class AnimeAV1Scraper implements AnimeSource {
     public static List<AnimeItem> fetchLatinoAnimes(int maxItems) throws IOException {
         List<AnimeItem> latinoItems = new ArrayList<>();
 
-        Document doc = Jsoup.connect(CATALOGO_URL)
-                .userAgent(USER_AGENT)
-                .timeout(TIMEOUT_MS)
-                .get();
+        Document doc = connect(CATALOGO_URL).get();
 
         Elements articles = doc.select("article.group\\/item");
         List<AnimeItem> uncertainItems = new ArrayList<>();
@@ -176,10 +170,7 @@ public class AnimeAV1Scraper implements AnimeSource {
     public static AnimeDetail getAnimeDetail(String animeUrl) throws IOException {
         Log.d(TAG, "getAnimeDetail: " + animeUrl);
 
-        Document doc = Jsoup.connect(animeUrl)
-                .userAgent(USER_AGENT)
-                .timeout(TIMEOUT_MS)
-                .get();
+        Document doc = connect(animeUrl).get();
 
         AnimeDetail detail = new AnimeDetail();
 
@@ -334,10 +325,7 @@ public class AnimeAV1Scraper implements AnimeSource {
     public static EpisodeData getEpisodeData(String episodeUrl) throws IOException {
         Log.d(TAG, "getEpisodeData: " + episodeUrl);
 
-        Document doc = Jsoup.connect(episodeUrl)
-                .userAgent(USER_AGENT)
-                .timeout(TIMEOUT_MS)
-                .get();
+        Document doc = connect(episodeUrl).get();
 
         EpisodeData data = new EpisodeData();
 
@@ -515,10 +503,7 @@ public class AnimeAV1Scraper implements AnimeSource {
         String encoded = URLEncoder.encode(query.trim(), "UTF-8");
         String searchUrl = CATALOGO_URL + "?search=" + encoded;
 
-        Document doc = Jsoup.connect(searchUrl)
-                .userAgent(USER_AGENT)
-                .timeout(TIMEOUT_MS)
-                .get();
+        Document doc = connect(searchUrl).get();
 
         Elements articles = doc.select("article.group\\/item");
 
@@ -618,10 +603,7 @@ public class AnimeAV1Scraper implements AnimeSource {
     }
 
     private static boolean hasSpanishAudio(String detailUrl) throws IOException {
-        Document doc = Jsoup.connect(detailUrl)
-                .userAgent(USER_AGENT)
-                .timeout(TIMEOUT_MS)
-                .get();
+        Document doc = connect(detailUrl).get();
         return hasSpanishAudioFromHTML(doc.html());
     }
 
@@ -733,7 +715,8 @@ public class AnimeAV1Scraper implements AnimeSource {
 
     private static String normalizeServerUrl(String url) {
         if (url == null) return "";
-        String normalized = url.trim().replace("\\/", "/");
+        String normalized = url.trim().replace("\\/", "/")
+                .replace("player.zilla-networks.com/play/", "player.zilla-networks.com/m3u8/");
         if (normalized.isEmpty()) return "";
         if (normalized.startsWith("//")) {
             normalized = "https:" + normalized;
@@ -793,7 +776,7 @@ public class AnimeAV1Scraper implements AnimeSource {
         String url = CATALOGO_URL;
         if (genreSlug != null && !genreSlug.isEmpty()) url += "?genre=" + genreSlug;
 
-        Document doc = Jsoup.connect(url).userAgent(USER_AGENT).timeout(TIMEOUT_MS).get();
+        Document doc = connect(url).get();
 
         int maxPage = 1;
         Elements pageLinks = doc.select("a[href*='page=']");
@@ -809,5 +792,9 @@ public class AnimeAV1Scraper implements AnimeSource {
             }
         }
         return maxPage;
+    }
+
+    private static org.jsoup.Connection connect(String url) {
+        return HumanRequestExecutor.buildConnection(url, USER_AGENT, TIMEOUT_MS, BASE_URL);
     }
 }

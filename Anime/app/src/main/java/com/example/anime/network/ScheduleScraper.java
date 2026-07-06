@@ -31,13 +31,9 @@ public class ScheduleScraper {
         Log.d(TAG, "Starting fetchSchedule -> " + URL);
 
         // Conexión con manejo de códigos HTTP
-        Connection.Response resp = Jsoup.connect(URL)
-                .userAgent(USER_AGENT)
-                .referrer(REFERRER)
-                .timeout(TIMEOUT_MS)
-                .followRedirects(true)
-                .ignoreHttpErrors(true)
-                .execute();
+        Connection.Response resp = HumanRequestExecutor.executeJsoup(URL, () ->
+            HumanRequestExecutor.buildConnection(URL, USER_AGENT, TIMEOUT_MS, REFERRER)
+                .ignoreHttpErrors(true));
 
         int status = resp.statusCode();
         if (status == 403) {

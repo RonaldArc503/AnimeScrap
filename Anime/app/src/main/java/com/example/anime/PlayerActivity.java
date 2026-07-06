@@ -26,6 +26,7 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.ui.PlayerView;
 
+import com.example.anime.network.Mp4UploadVideoExtractor;
 import com.google.android.material.appbar.MaterialToolbar;
 
 import java.io.ByteArrayInputStream;
@@ -184,6 +185,10 @@ public class PlayerActivity extends AppCompatActivity {
             // NOTA: bit.ly y tinyurl.com eliminados — pueden usarse en URLs legítimas
             // de video en algunos servidores
 
+            // Mp4upload specific ads
+            "slavirappels.com", "visageagar.com", "milkdelirious.com",
+            "milkdelirious.com/aa",
+
             // Anti-adblock y anti-bot
             "fingerprint.cloudflare.com",
             // FIX BUG 3: "challenges.cloudflare.com" se maneja en shouldInterceptRequest
@@ -297,6 +302,20 @@ public class PlayerActivity extends AppCompatActivity {
             return;
         }
 
+        // Mp4upload: extraer URL directa para evitar anuncios y marca de agua
+        if (embedUrl.toLowerCase().contains("mp4upload")) {
+            try {
+                String directUrl = Mp4UploadVideoExtractor.extractVideoUrl(embedUrl);
+                if (directUrl != null && !directUrl.isEmpty()) {
+                    Log.d(TAG, "Mp4Upload URL directa extraída, usando ExoPlayer: " + directUrl);
+                    setupExoPlayer(directUrl);
+                    return;
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "No se pudo extraer URL directa de mp4upload, usando WebView: " + e.getMessage());
+            }
+        }
+
         webView.setVisibility(View.VISIBLE);
         progressBar.setVisibility(View.VISIBLE);
         if (webviewControls != null) {
@@ -375,7 +394,7 @@ public class PlayerActivity extends AppCompatActivity {
                                 "  window.noAds=true;window.isAdBlockEnabled=false;" +
                                 "  try{localStorage.setItem('plmsg',JSON.stringify({value:true,expiry:Date.now()+864e5}));}catch(e){}" +
                                 "  navigator.serviceWorker={controller:null,ready:Promise.resolve({active:null,controller:null}),register:function(){return Promise.reject()},getRegistrations:function(){return Promise.resolve([])}}" +
-                                "  var blockedDomains=['trymattresspro.com','jnbhi.com','aire25.es','globalshopperu.com','haciendavillasara.com','sommerimquartier.de','costaaraucania.cl','ldmusical.com.mx','tonatiuh.es','wordle.cl','s8ey.com','srvqck27.com','xml-eu-v4.srvqck27.com','datadome.co','perimeterx.com'];" +
+                                "  var blockedDomains=['trymattresspro.com','jnbhi.com','aire25.es','globalshopperu.com','haciendavillasara.com','sommerimquartier.de','costaaraucania.cl','ldmusical.com.mx','tonatiuh.es','wordle.cl','s8ey.com','srvqck27.com','xml-eu-v4.srvqck27.com','datadome.co','perimeterx.com','slavirappels.com','visageagar.com','milkdelirious.com'];" +
                                 "  var origFetch=window.fetch;" +
                                 "  window.fetch=function(url){" +
                                 "    if(typeof url==='string'){" +
@@ -823,7 +842,36 @@ public class PlayerActivity extends AppCompatActivity {
                                 "      }"+
                                 "      return origXHRSend.apply(this,arguments);"+
                                 "    };"+
-                                "  }catch(e){}"+
+                                 "  }catch(e){}"+
+                                "})();", null);
+
+                // MP4UPLOAD-SPECIFIC: Eliminar overlay ads y logo watermark del DOM
+                view.evaluateJavascript(
+                        "(function(){" +
+                                "  function killMp4(){" +
+                                "    var el=document.getElementById('overlayads');" +
+                                "    if(el){el.parentNode.removeChild(el);}" +
+                                "    var aa=document.getElementById('aa1fa');" +
+                                "    if(aa){aa.parentNode.removeChild(aa);}" +
+                                "    var imgs=document.querySelectorAll('img[src*=\"mp4upload.com/images\"],img[src*=\"fhd.png\"],.vjs-logo,.nuevo-logo,[class*=\"logo\"],[id*=\"logo\"],[class*=\"watermark\"]');" +
+                                "    imgs.forEach(function(i){i.parentNode.removeChild(i);});" +
+                                "    var ovs=document.querySelectorAll('div[id*=\"overlay\"],div[class*=\"overlay\"],div[id*=\"popup\"]');" +
+                                "    ovs.forEach(function(o){if(!o.contains(document.querySelector('video'))){o.parentNode.removeChild(o);}});" +
+                                "  }" +
+                                "  killMp4();" +
+                                "  if(typeof player!=='undefined'&&player.off){player.off('ready');player.off('play');player.off('pause');}" +
+                                "  if(!window.__mp4Obs){" +
+                                "    window.__mp4Obs=new MutationObserver(function(muts){" +
+                                "      for(var i=0;i<muts.length;i++){" +
+                                "        var m=muts[i];" +
+                                "        if(m.addedNodes.length>0||(m.type==='attributes'&&m.attributeName==='style')){killMp4();}" +
+                                "      }" +
+                                "    });" +
+                                "    window.__mp4Obs.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['style','class','id']});" +
+                                "  }" +
+                                "  var count=0;" +
+                                "  var iv=setInterval(function(){killMp4();count++;if(count>600){clearInterval(iv);}} ,100);" +
+                                "  setTimeout(function(){clearInterval(iv);if(window.__mp4Obs){window.__mp4Obs.disconnect();window.__mp4Obs=null;}},60000);" +
                                 "})();", null);
             }
 
@@ -894,7 +942,10 @@ public class PlayerActivity extends AppCompatActivity {
                         lowerUrl.contains("/js/ad") || lowerUrl.contains("/js/pop") ||
                         lowerUrl.contains("analytics") && !isDomainAllowed(host) ||
                         lowerUrl.contains("pixel") && lowerUrl.contains("track") ||
-                        lowerUrl.contains("popup") || lowerUrl.contains("banner.js")) {
+                        lowerUrl.contains("popup") || lowerUrl.contains("banner.js") ||
+                        // Mp4upload specific ad scripts
+                        lowerUrl.contains("slavirappels") || lowerUrl.contains("visageagar") ||
+                        lowerUrl.contains("milkdelirious")) {
                     Log.d(TAG, "BLOQUEADO script: " + url);
                     return new WebResourceResponse("application/javascript", "UTF-8",
                             new ByteArrayInputStream("console.log('blocked');".getBytes()));

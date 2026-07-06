@@ -95,7 +95,7 @@ public class JKAnimeScraper implements AnimeSource {
         for (String day : days) scheduleMap.put(day, new ArrayList<>());
 
         try {
-            Document doc = Jsoup.connect(CALENDARIO_URL).userAgent(USER_AGENT).timeout(TIMEOUT_MS).get();
+            Document doc = HumanRequestExecutor.getDocument(CALENDARIO_URL, USER_AGENT, TIMEOUT_MS, BASE_URL);
             Log.d(TAG, "Calendar HTML length: " + doc.html().length());
 
             boolean found = tryHorarioStrategy(doc, scheduleMap);
@@ -481,13 +481,9 @@ public class JKAnimeScraper implements AnimeSource {
             }
         }
 
-        Document doc = Jsoup.connect(episodeUrl)
-                .userAgent(USER_AGENT)
+        Document doc = configureConnection(episodeUrl)
                 .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-                .header("Accept-Language", "es-419,es;q=0.9,en;q=0.8")
                 .header("Referer", BASE_URL)
-                .timeout(TIMEOUT_MS)
-                .followRedirects(true)
                 .get();
 
         EpisodeData data = new EpisodeData();
@@ -570,6 +566,22 @@ public class JKAnimeScraper implements AnimeSource {
                     }
                 } catch (Exception e) {
                     Log.w(TAG, "Error extracting FileMoon direct URL: " + e.getMessage());
+                }
+            }
+        }
+
+        // Procesar URLs mp4upload embed para extraer video directo
+        for (int i = 0; i < servers.size(); i++) {
+            Server s = servers.get(i);
+            if (s.getEmbedUrl() != null && s.getEmbedUrl().contains("mp4upload")) {
+                try {
+                    String directUrl = Mp4UploadVideoExtractor.extractVideoUrl(s.getEmbedUrl());
+                    if (directUrl != null && !directUrl.isEmpty()) {
+                        s.setEmbedUrl(directUrl);
+                        Log.d(TAG, "Mp4Upload → Direct URL: " + directUrl);
+                    }
+                } catch (Exception e) {
+                    Log.w(TAG, "Error extracting Mp4Upload direct URL: " + e.getMessage());
                 }
             }
         }
@@ -911,14 +923,13 @@ public class JKAnimeScraper implements AnimeSource {
             Log.d(TAG, "Strategy AJAX: found episode ID = " + episodeId);
 
             String ajaxUrl = BASE_URL + "ajax/servers/" + episodeId + "/";
-            String ajaxResponse = Jsoup.connect(ajaxUrl)
-                    .userAgent(USER_AGENT)
-                    .header("X-Requested-With", "XMLHttpRequest")
-                    .header("Referer", episodeUrl)
-                    .header("Accept", "application/json, text/javascript, */*; q=0.01")
-                    .timeout(10000)
-                    .ignoreContentType(true)
-                    .execute()
+                String ajaxResponse = HumanRequestExecutor.executeJsoup(ajaxUrl, () ->
+                        configureConnection(ajaxUrl)
+                            .header("X-Requested-With", "XMLHttpRequest")
+                            .header("Referer", episodeUrl)
+                            .header("Accept", "application/json, text/javascript, */*; q=0.01")
+                            .timeout(10000)
+                            .ignoreContentType(true))
                     .body();
 
             if (ajaxResponse == null || ajaxResponse.isEmpty()) return;
@@ -959,14 +970,13 @@ public class JKAnimeScraper implements AnimeSource {
 
             for (String endpoint : ajaxEndpoints) {
                 try {
-                    String response = Jsoup.connect(endpoint)
-                            .userAgent(USER_AGENT)
-                            .header("X-Requested-With", "XMLHttpRequest")
-                            .header("Referer", episodeUrl)
-                            .timeout(8000)
-                            .ignoreContentType(true)
-                            .ignoreHttpErrors(true)
-                            .execute()
+                        String response = HumanRequestExecutor.executeJsoup(endpoint, () ->
+                                configureConnection(endpoint)
+                                    .header("X-Requested-With", "XMLHttpRequest")
+                                    .header("Referer", episodeUrl)
+                                    .timeout(8000)
+                                    .ignoreContentType(true)
+                                    .ignoreHttpErrors(true))
                             .body();
 
                     if (response == null || response.isEmpty() || response.startsWith("<")) continue;
@@ -1002,20 +1012,33 @@ public class JKAnimeScraper implements AnimeSource {
                         Log.w(TAG, "FileMoon dedicated extraction failed: " + fmEx.getMessage());
                     }
                 }
+
+                if (lower.contains("mp4upload")) {
+                    try {
+                        String directUrl = Mp4UploadVideoExtractor.extractVideoUrl(embedUrl);
+                        if (directUrl != null && !directUrl.isEmpty()) {
+                            String normalized = toPlayableVideoUrl(directUrl);
+                            if (normalized != null) {
+                                Log.d(TAG, "✓ Direct URL from Mp4UploadVideoExtractor: " + normalized);
+                                return normalized;
+                            }
+                        }
+                    } catch (Exception mpEx) {
+                        Log.w(TAG, "Mp4Upload dedicated extraction failed: " + mpEx.getMessage());
+                    }
+                }
             }
 
             Log.d(TAG, "Extrayendo video directo de: " + embedUrl);
 
-            Document doc = Jsoup.connect(embedUrl)
-                    .userAgent(USER_AGENT)
-                    .referrer(BASE_URL)
-                    .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-                    .header("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
-                    .header("Origin", "https://jkanime.net")
-                    .timeout(15000)
-                    .ignoreContentType(true)
-                    .followRedirects(true)
-                    .get();
+                Document doc = HumanRequestExecutor.executeJsoup(embedUrl, () ->
+                        configureConnection(embedUrl)
+                            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                            .header("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
+                            .header("Origin", "https://jkanime.net")
+                            .timeout(15000)
+                            .ignoreContentType(true))
+                    .parse();
 
             String html = doc.html();
 
@@ -1195,12 +1218,7 @@ public class JKAnimeScraper implements AnimeSource {
     private static EpisodeData getLatinoYTEpisodeData(String episodeUrl) throws Exception {
         EpisodeData data = new EpisodeData();
 
-        Document doc = Jsoup.connect(episodeUrl)
-                .userAgent(USER_AGENT)
-                .header("Accept-Language", "es-419,es;q=0.9,en;q=0.8")
-                .timeout(TIMEOUT_MS)
-                .followRedirects(true)
-                .get();
+        Document doc = HumanRequestExecutor.getDocument(episodeUrl, USER_AGENT, TIMEOUT_MS, BASE_URL);
 
         Element titleEl = doc.selectFirst("h1.mb-2, h1, h2");
         if (titleEl != null) data.titulo = titleEl.text().trim();
@@ -1620,9 +1638,8 @@ public class JKAnimeScraper implements AnimeSource {
                 }
             } catch (Exception ignored) {}
 
-            String csrfToken = "";
             Element csrfMeta = doc.selectFirst("meta[name=csrf-token]");
-            if (csrfMeta != null) csrfToken = csrfMeta.attr("content").trim();
+            final String csrfToken = csrfMeta != null ? csrfMeta.attr("content").trim() : "";
 
             Set<String> seenNumbers = new HashSet<>();
             for (Episode ep : episodes) {
@@ -1633,23 +1650,23 @@ public class JKAnimeScraper implements AnimeSource {
             for (int page = 1; page <= 80; page++) {
                 String ajaxUrl = BASE_URL + "ajax/episodes/" + animeId + "/" + page;
 
-                org.jsoup.Connection baseRequest = Jsoup.connect(ajaxUrl)
-                        .userAgent(USER_AGENT)
-                        .header("Accept", "application/json, text/javascript, */*; q=0.01")
-                        .header("X-Requested-With", "XMLHttpRequest")
-                        .header("Referer", detailUrl)
-                        .header("Origin", "https://jkanime.net")
-                        .timeout(TIMEOUT_MS)
-                        .ignoreHttpErrors(true)
-                        .ignoreContentType(true)
-                        .followRedirects(true)
-                        .cookies(cookies);
-
-                if (!csrfToken.isEmpty()) {
-                    baseRequest.header("X-CSRF-TOKEN", csrfToken);
-                }
-
-                org.jsoup.Connection.Response response = baseRequest.method(org.jsoup.Connection.Method.GET).execute();
+                org.jsoup.Connection.Response response = HumanRequestExecutor.executeJsoup(ajaxUrl, () -> {
+                    org.jsoup.Connection baseRequest = configureConnection(ajaxUrl)
+                            .header("Accept", "application/json, text/javascript, */*; q=0.01")
+                            .header("X-Requested-With", "XMLHttpRequest")
+                            .header("Referer", detailUrl)
+                            .header("Origin", "https://jkanime.net")
+                            .timeout(TIMEOUT_MS)
+                            .ignoreHttpErrors(true)
+                            .ignoreContentType(true)
+                            .followRedirects(true)
+                            .cookies(cookies)
+                            .method(org.jsoup.Connection.Method.GET);
+                    if (!csrfToken.isEmpty()) {
+                        baseRequest.header("X-CSRF-TOKEN", csrfToken);
+                    }
+                    return baseRequest;
+                });
                 String responseBody = response.body() != null ? response.body() : "";
 
                 String responseLower = responseBody.toLowerCase();
@@ -1661,8 +1678,8 @@ public class JKAnimeScraper implements AnimeSource {
                     || responseLower.contains("get method is not supported");
 
                 if (needsPost) {
-                    org.jsoup.Connection postRequest = Jsoup.connect(ajaxUrl)
-                            .userAgent(USER_AGENT)
+                        response = HumanRequestExecutor.executeJsoup(ajaxUrl, () -> {
+                        org.jsoup.Connection postRequest = configureConnection(ajaxUrl)
                             .header("Accept", "application/json, text/javascript, */*; q=0.01")
                             .header("X-Requested-With", "XMLHttpRequest")
                             .header("Referer", detailUrl)
@@ -1673,12 +1690,12 @@ public class JKAnimeScraper implements AnimeSource {
                             .followRedirects(true)
                             .cookies(cookies)
                             .method(org.jsoup.Connection.Method.POST);
-
-                    if (!csrfToken.isEmpty()) {
-                        postRequest.header("X-CSRF-TOKEN", csrfToken)
+                        if (!csrfToken.isEmpty()) {
+                            postRequest.header("X-CSRF-TOKEN", csrfToken)
                                 .data("_token", csrfToken);
-                    }
-                    response = postRequest.execute();
+                        }
+                        return postRequest;
+                        });
                     responseBody = response.body() != null ? response.body() : "";
                 }
 
@@ -2130,11 +2147,7 @@ public class JKAnimeScraper implements AnimeSource {
     }
 
     private static org.jsoup.Connection configureConnection(String url) {
-        return Jsoup.connect(url)
-                .userAgent(USER_AGENT)
-                .header("Accept-Language", "es-419,es;q=0.9,en;q=0.8")
-                .timeout(TIMEOUT_MS)
-                .followRedirects(true);
+        return HumanRequestExecutor.buildConnection(url, USER_AGENT, TIMEOUT_MS, BASE_URL);
     }
 
     private static String identifyServer(String url) {

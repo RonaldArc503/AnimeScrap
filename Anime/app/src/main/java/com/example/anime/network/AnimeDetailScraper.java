@@ -84,15 +84,11 @@ public class AnimeDetailScraper {
                 String normalizedUrl = normalizeDetailUrl(detailUrl);
                 Log.d(TAG, "Fetching detail URL: " + normalizedUrl + " (from: " + detailUrl + ")");
 
-                Connection.Response resp = Jsoup.connect(normalizedUrl)
-                        .userAgent(USER_AGENT)
+                Connection.Response resp = HumanRequestExecutor.executeJsoup(normalizedUrl, () ->
+                    HumanRequestExecutor.buildConnection(normalizedUrl, USER_AGENT, timeoutMs, "https://jkanime.net/")
                         .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
                         .header("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
-                        .header("Referer", "https://jkanime.net/")
-                        .timeout(timeoutMs)
-                        .followRedirects(true)
-                        .ignoreHttpErrors(true)
-                        .execute();
+                        .ignoreHttpErrors(true));
 
                 if (resp.statusCode() == 403) {
                     if (callback != null) {
@@ -179,15 +175,11 @@ public class AnimeDetailScraper {
         String normalizedUrl = normalizeDetailUrl(detailUrl);
         Log.d(TAG, "Fetching detail URL sync: " + normalizedUrl);
 
-        Connection.Response resp = Jsoup.connect(normalizedUrl)
-                .userAgent(USER_AGENT)
+        Connection.Response resp = HumanRequestExecutor.executeJsoup(normalizedUrl, () ->
+            HumanRequestExecutor.buildConnection(normalizedUrl, USER_AGENT, DEFAULT_TIMEOUT, "https://jkanime.net/")
                 .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
                 .header("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
-                .header("Referer", "https://jkanime.net/")
-                .timeout(DEFAULT_TIMEOUT)
-                .followRedirects(true)
-                .ignoreHttpErrors(true)
-                .execute();
+                .ignoreHttpErrors(true));
 
         if (resp.statusCode() == 403) {
             throw new Exception("HTTP 403");

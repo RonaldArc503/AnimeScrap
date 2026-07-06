@@ -61,6 +61,7 @@ import com.example.anime.managers.AnimeSourceResolver;
 import com.example.anime.network.JKAnimeScraper;
 import com.example.anime.network.AnimeV1Scraper;
 import com.example.anime.network.AnimeAV1Scraper;
+import com.example.anime.network.HumanRequestExecutor;
 import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.button.MaterialButton;
 
@@ -990,7 +991,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private boolean episodeExists(String url) {
         try {
-            org.jsoup.nodes.Document doc = org.jsoup.Jsoup.connect(url).userAgent(USER_AGENT).timeout(8000).followRedirects(true).get();
+            org.jsoup.nodes.Document doc = HumanRequestExecutor.getDocument(url, USER_AGENT, 8000, null);
             String html = doc.html();
             return html.contains("video[") || html.contains("iframe") || doc.select("script").size() > 3;
         } catch (Exception e) { Log.w(TAG, "episodeExists false: " + url); return false; }
@@ -2388,7 +2389,8 @@ private void adjustControlSizesForOrientation() {
             org.json.JSONArray serversJson = entry.getJSONArray("servers");
             for (int i = 0; i < serversJson.length(); i++) {
                 org.json.JSONObject sj = serversJson.getJSONObject(i);
-                data.servers.add(new Server(sj.getString("name"), sj.getString("url")));
+                data.servers.add(new Server(sj.getString("name"),
+                        sj.getString("url").replace("player.zilla-networks.com/play/", "player.zilla-networks.com/m3u8/")));
             }
             return data;
         } catch (Exception e) {

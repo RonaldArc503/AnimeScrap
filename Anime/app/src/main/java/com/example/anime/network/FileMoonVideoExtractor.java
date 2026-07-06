@@ -43,13 +43,12 @@ public class FileMoonVideoExtractor {
             if (!filemoonUrl.contains("/d/")) {
                 filemoonUrl = convertToDownloadMode(filemoonUrl);
             }
+            final String finalFilemoonUrl = filemoonUrl;
 
-            Document doc = Jsoup.connect(filemoonUrl)
-                    .userAgent(USER_AGENT)
-                    .header("Referer", filemoonUrl)
-                    .timeout(TIMEOUT_MS)
-                    .followRedirects(true)
-                    .get();
+                Document doc = HumanRequestExecutor.executeJsoup(finalFilemoonUrl, () ->
+                        HumanRequestExecutor.buildConnection(finalFilemoonUrl, USER_AGENT, TIMEOUT_MS, finalFilemoonUrl)
+                            .header("Referer", finalFilemoonUrl))
+                    .parse();
 
             // Estrategia 1: Buscar iframes (reproductor embebido)
             String iframeUrl = extractFromIframe(doc, filemoonUrl);

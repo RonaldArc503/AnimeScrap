@@ -61,11 +61,7 @@ public class LatinoYTScraper {
         Set<String> seenUrls = new HashSet<>();
 
         try {
-            Document doc = Jsoup.connect(BASE_URL)
-                    .userAgent(USER_AGENT)
-                    .timeout(TIMEOUT_MS)
-                    .followRedirects(true)
-                    .get();
+                Document doc = connect(BASE_URL).get();
 
             Log.d(TAG, "HTML length: " + doc.html().length());
 
@@ -144,11 +140,7 @@ public class LatinoYTScraper {
         List<AnimeItem> animes = new ArrayList<>();
         Set<String> seenUrls = new HashSet<>();
 
-        Document doc = Jsoup.connect(BASE_URL)
-                .userAgent(USER_AGENT)
-                .timeout(TIMEOUT_MS)
-                .followRedirects(true)
-                .get();
+        Document doc = connect(BASE_URL).get();
 
         Elements links = doc.select("#popular_widget_info-2 a.series[href*='/anime/']");
         for (Element link : links) {
@@ -193,11 +185,7 @@ public class LatinoYTScraper {
         List<AnimeItem> animes = new ArrayList<>();
         Set<String> seenUrls = new HashSet<>();
 
-        Document doc = Jsoup.connect(BASE_URL)
-                .userAgent(USER_AGENT)
-                .timeout(TIMEOUT_MS)
-                .followRedirects(true)
-                .get();
+        Document doc = connect(BASE_URL).get();
 
         // Slider principal con animes.
         Elements sliderLinks = doc.select(".slide-item a[href*='/anime/']:has(img)");
@@ -264,12 +252,9 @@ public class LatinoYTScraper {
 
         for (String listUrl : listingUrls) {
             try {
-                Document doc = Jsoup.connect(listUrl)
-                        .userAgent(USER_AGENT)
-                        .timeout(TIMEOUT_MS)
-                        .followRedirects(true)
-                        .ignoreHttpErrors(true)
-                        .get();
+                Document doc = connect(listUrl)
+                    .ignoreHttpErrors(true)
+                    .get();
 
                 // Solo procesar si la página devuelve contenido válido
                 if (doc.html().length() < 1000) continue;
@@ -602,11 +587,7 @@ public class LatinoYTScraper {
 
             for (String searchUrl : searchUrls) {
                 try {
-                    Document doc = Jsoup.connect(searchUrl)
-                            .userAgent(USER_AGENT)
-                            .timeout(TIMEOUT_MS)
-                            .followRedirects(true)
-                            .get();
+                        Document doc = connect(searchUrl).get();
 
                     Elements articles = doc.select("article.post, article[class*=anime], div.post-item");
                     for (Element article : articles) {
@@ -658,11 +639,7 @@ public class LatinoYTScraper {
 
             for (String searchUrl : searchUrls) {
                 try {
-                    Document doc = Jsoup.connect(searchUrl)
-                            .userAgent(USER_AGENT)
-                            .timeout(TIMEOUT_MS)
-                            .followRedirects(true)
-                            .get();
+                        Document doc = connect(searchUrl).get();
 
                     // Buscar todos los artículos
                     Elements articles = doc.select("article.post, article[class*=anime], div.post-item");
@@ -763,10 +740,7 @@ public class LatinoYTScraper {
     public static List<String> fetchEpisodes(String animeUrl) throws Exception {
         List<String> episodes = new ArrayList<>();
         try {
-            Document doc = Jsoup.connect(animeUrl)
-                    .userAgent(USER_AGENT)
-                    .timeout(TIMEOUT_MS)
-                    .get();
+                Document doc = connect(animeUrl).get();
 
             Elements episodeLinks = doc.select(
                     "a[href*='/episodio/'], " +
@@ -789,6 +763,10 @@ public class LatinoYTScraper {
             throw e;
         }
         return episodes;
+    }
+
+    private static org.jsoup.Connection connect(String url) {
+        return HumanRequestExecutor.buildConnection(url, USER_AGENT, TIMEOUT_MS, BASE_URL);
     }
 
     private static String normalizeAnimeUrl(String rawUrl) {

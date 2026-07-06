@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
+import okhttp3.Dispatcher;
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -23,14 +24,27 @@ public final class JikanApiClient {
 
     private static final String TOP_ANIME_URL = "https://api.jikan.moe/v4/top/anime";
     private static final String SEASON_NOW_URL = "https://api.jikan.moe/v4/seasons/now";
+        private static final String USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/120.0.6099.230 Mobile Safari/537.36";
+
     private static final OkHttpClient JIKAN_CLIENT = new OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .writeTimeout(10, TimeUnit.SECONDS)
             .followRedirects(true)
+            .retryOnConnectionFailure(true)
+            .dispatcher(buildDispatcher())
             .build();
 
     private JikanApiClient() {
+    }
+
+    private static Dispatcher buildDispatcher() {
+        Dispatcher dispatcher = new Dispatcher();
+        dispatcher.setMaxRequests(4);
+        dispatcher.setMaxRequestsPerHost(2);
+        return dispatcher;
     }
 
     public static List<String> fetchTopAnimeTitles(int limit) throws IOException {
@@ -78,10 +92,11 @@ public final class JikanApiClient {
                 .url(url)
                 .get()
                 .header("Accept", "application/json")
-                .header("User-Agent", "AnimeApp/1.0")
+                .header("Accept-Language", "es-419,es;q=0.9,en-US;q=0.8,en;q=0.7")
+                .header("User-Agent", USER_AGENT)
                 .build();
 
-        try (Response response = JIKAN_CLIENT.newCall(request).execute()) {
+        try (Response response = HumanRequestExecutor.executeOkHttp(JIKAN_CLIENT, request)) {
             if (!response.isSuccessful()) {
                 throw new IOException("Jikan HTTP " + response.code());
             }

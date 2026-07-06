@@ -939,11 +939,7 @@ public class AnimeV1Scraper {
 
     /** Configura la conexión Jsoup con headers comunes. */
     private static org.jsoup.Connection connect(String url) {
-        return Jsoup.connect(url)
-            .userAgent(USER_AGENT)
-            .header("Accept-Language", "es-419,es;q=0.9,en;q=0.8")
-            .timeout(TIMEOUT_MS)
-            .followRedirects(true)
+        return HumanRequestExecutor.buildConnection(url, USER_AGENT, TIMEOUT_MS, BASE_URL)
             // Simular comportamiento humano
             .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8")
             .header("Cache-Control", "no-cache")

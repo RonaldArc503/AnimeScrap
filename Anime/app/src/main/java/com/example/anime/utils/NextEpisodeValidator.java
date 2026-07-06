@@ -6,6 +6,7 @@ import android.util.Log;
 
 import com.example.anime.WatchedManager;
 import com.example.anime.models.AnimeItem;
+import com.example.anime.network.HumanRequestExecutor;
 
 import org.jsoup.Connection;
 import org.jsoup.Jsoup;
@@ -185,12 +186,9 @@ public class NextEpisodeValidator {
         if (targetUrl.isEmpty()) return false;
 
         try {
-            Connection.Response response = Jsoup.connect(targetUrl)
-                    .userAgent(USER_AGENT)
-                    .timeout(VERIFY_TIMEOUT_MS)
-                    .followRedirects(true)
-                    .ignoreHttpErrors(true)
-                    .execute();
+                Connection.Response response = HumanRequestExecutor.executeJsoup(targetUrl, () ->
+                    HumanRequestExecutor.buildConnection(targetUrl, USER_AGENT, VERIFY_TIMEOUT_MS, null)
+                        .ignoreHttpErrors(true));
 
             int statusCode = response.statusCode();
             if (statusCode >= 400) {
