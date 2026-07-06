@@ -35,13 +35,18 @@ public class ScheduleScraper {
             HumanRequestExecutor.buildConnection(URL, USER_AGENT, TIMEOUT_MS, REFERRER)
                 .ignoreHttpErrors(true));
 
-        int status = resp.statusCode();
-        if (status == 403) {
-            Log.w(TAG, "Received 403 from server (Cloudflare?)");
-            throw new Exception("HTTP 403: acceso bloqueado por el servidor");
-        }
+        Document doc;
+        try {
+            int status = resp.statusCode();
+            if (status == 403) {
+                Log.w(TAG, "Received 403 from server (Cloudflare?)");
+                throw new Exception("HTTP 403: acceso bloqueado por el servidor");
+            }
 
-        Document doc = resp.parse();
+            doc = resp.parse();
+        } finally {
+            ((java.io.Closeable) resp).close();
+        }
 
         // Buscar contenedor principal del horario con varios fallbacks
         Element main = null;

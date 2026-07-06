@@ -61,11 +61,21 @@ public final class HumanRequestExecutor {
     }
 
     public static Document getDocument(String url, String userAgent, int timeoutMs) throws IOException {
-        return executeJsoup(url, () -> buildConnection(url, userAgent, timeoutMs, null)).parse();
+        Connection.Response resp = executeJsoup(url, () -> buildConnection(url, userAgent, timeoutMs, null));
+        try {
+            return resp.parse();
+        } finally {
+            ((java.io.Closeable) resp).close();
+        }
     }
 
     public static Document getDocument(String url, String userAgent, int timeoutMs, String referer) throws IOException {
-        return executeJsoup(url, () -> buildConnection(url, userAgent, timeoutMs, referer)).parse();
+        Connection.Response resp = executeJsoup(url, () -> buildConnection(url, userAgent, timeoutMs, referer));
+        try {
+            return resp.parse();
+        } finally {
+            ((java.io.Closeable) resp).close();
+        }
     }
 
     public static Connection buildConnection(String url, String userAgent, int timeoutMs, String referer) {
