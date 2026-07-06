@@ -87,6 +87,10 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+
+import android.animation.ObjectAnimator;
+import android.animation.ValueAnimator;
+import android.graphics.drawable.GradientDrawable;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -287,9 +291,14 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private final java.util.concurrent.atomic.AtomicBoolean cloudSyncInFlight = new java.util.concurrent.atomic.AtomicBoolean(false);
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final Runnable revealPlaybackRunnable = () -> {
+        stopLoadingAnimation();
         if (loadingOverlay != null) loadingOverlay.setVisibility(View.GONE);
         if (btnFullscreen != null) btnFullscreen.setVisibility(View.VISIBLE);
     };
+
+    private GradientDrawable loadingGradient;
+    private ValueAnimator gradientAnimator;
+    private ObjectAnimator pulseAnimator;
 
     private int serverRetryCount = 0;
     private long exoPlayerPosition = 0;
@@ -513,7 +522,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             enterFullscreenOnEpisodeOpen();
             displayAnimeInfo();
             episodeMarkedWatched = false;
-            loadEpisodeData();
+            mainHandler.post(() -> loadEpisodeData());
         } else {
             Toast.makeText(this, "Error: No se recibieron datos del anime", Toast.LENGTH_SHORT).show();
             finish();
@@ -1689,7 +1698,7 @@ private void adjustControlSizesForOrientation() {
                 else togglePlayPause();
                 return true;
             }
-            @Override public boolean onSingleTapConfirmed(MotionEvent e) { toggleControls(); return true; }
+            @Override public boolean onSingleTapConfirmed(MotionEvent e) { if (isPlaying) toggleControls(); return true; }
         });
         gestureDetector.setIsLongpressEnabled(false);
 
@@ -1756,6 +1765,7 @@ private void adjustControlSizesForOrientation() {
     }
 
     private void toggleControls() {
+        if (!isPlaying) return;
         if (customControlsContainer == null) return;
         boolean isLandscape = getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
         if (controlsVisible) {
@@ -1789,6 +1799,51 @@ private void adjustControlSizesForOrientation() {
             controlsHandler.removeCallbacks(hideControlsRunnable);
             controlsHandler.postDelayed(hideControlsRunnable, 3000);
         });
+    }
+
+    private void startLoadingAnimation() {
+        if (loadingOverlay == null) return;
+        if (loadingGradient == null) {
+            loadingGradient = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xFF000000, 0xFF0a0a0a}
+            );
+            loadingGradient.setShape(GradientDrawable.RECTANGLE);
+            loadingOverlay.setBackground(loadingGradient);
+        }
+        stopLoadingAnimation();
+        gradientAnimator = ValueAnimator.ofFloat(0f, 1f);
+        gradientAnimator.setDuration(5000);
+        gradientAnimator.setRepeatCount(ValueAnimator.INFINITE);
+        gradientAnimator.setRepeatMode(ValueAnimator.REVERSE);
+        gradientAnimator.addUpdateListener(anim -> {
+            float f = (float) anim.getAnimatedValue();
+            int top = blendColors(0xFF000000, 0xFF1a1a1a, f);
+            int bot = blendColors(0xFF0a0a0a, 0xFF000000, f);
+            if (loadingGradient != null) loadingGradient.setColors(new int[]{top, bot});
+        });
+        gradientAnimator.start();
+        if (tvLoadingStatus != null) {
+            pulseAnimator = ObjectAnimator.ofFloat(tvLoadingStatus, "alpha", 0.4f, 1f);
+            pulseAnimator.setDuration(1200);
+            pulseAnimator.setRepeatCount(ValueAnimator.INFINITE);
+            pulseAnimator.setRepeatMode(ValueAnimator.REVERSE);
+            pulseAnimator.start();
+        }
+    }
+
+    private void stopLoadingAnimation() {
+        if (gradientAnimator != null) { gradientAnimator.cancel(); gradientAnimator = null; }
+        if (pulseAnimator != null) { pulseAnimator.cancel(); pulseAnimator = null; }
+        if (tvLoadingStatus != null) tvLoadingStatus.setAlpha(1f);
+    }
+
+    private static int blendColors(int from, int to, float fraction) {
+        int a = (from >> 24 & 0xff) + (int) (((to >> 24 & 0xff) - (from >> 24 & 0xff)) * fraction);
+        int r = (from >> 16 & 0xff) + (int) (((to >> 16 & 0xff) - (from >> 16 & 0xff)) * fraction);
+        int g = (from >> 8 & 0xff) + (int) (((to >> 8 & 0xff) - (from >> 8 & 0xff)) * fraction);
+        int b = (from & 0xff) + (int) (((to & 0xff) - (from & 0xff)) * fraction);
+        return a << 24 | r << 16 | g << 8 | b;
     }
 
     private void hidePlayerControlsImmediate() {
@@ -2947,7 +3002,7 @@ private void adjustControlSizesForOrientation() {
         hideNextEpisodeOverlay(); hidePlayerControlsImmediate();
         serverAdapter.setSelected(position);
         tvLoadingStatus.setText(String.format(getString(R.string.trying_server), server.getNombre()));
-        loadingOverlay.setVisibility(View.VISIBLE); progressPlayer.setVisibility(View.VISIBLE);
+        loadingOverlay.setVisibility(View.VISIBLE); progressPlayer.setVisibility(View.VISIBLE); startLoadingAnimation();
         if (btnFullscreen != null) btnFullscreen.setVisibility(View.GONE);
         tvCurrentServer.setText(String.format(getString(R.string.trying_server), server.getNombre()));
         tvCurrentServer.setTextColor(getColor(R.color.warning)); tvCurrentServer.setVisibility(View.VISIBLE);

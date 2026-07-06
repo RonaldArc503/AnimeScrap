@@ -35,23 +35,18 @@ public class ScheduleScraper {
             HumanRequestExecutor.buildConnection(URL, USER_AGENT, TIMEOUT_MS, REFERRER)
                 .ignoreHttpErrors(true));
 
-        Document doc;
-        try {
-            int status = resp.statusCode();
-            if (status == 403) {
-                Log.w(TAG, "Received 403 from server (Cloudflare?)");
-                throw new Exception("HTTP 403: acceso bloqueado por el servidor");
-            }
-
-            doc = resp.parse();
-        } finally {
-            ((java.io.Closeable) resp).close();
+        int status = resp.statusCode();
+        if (status == 403) {
+            Log.w(TAG, "Received 403 from server (Cloudflare?)");
+            throw new Exception("HTTP 403: acceso bloqueado por el servidor");
         }
+
+        Document doc = resp.parse();
 
         // Buscar contenedor principal del horario con varios fallbacks
         Element main = null;
         String[] mainSelectors = new String[]{
-                "section#horario", "#horario", "div.horario-wrapper", "section.horario",
+                "div.horarybox", "section#horario", "#horario", "div.horario-wrapper", "section.horario",
                 "div.schedule", "div.horario", "div.schedule-wrapper", "div#schedule"
         };
         for (String sel : mainSelectors) {
@@ -71,7 +66,7 @@ public class ScheduleScraper {
         Set<String> seen = new HashSet<>(); // evitar duplicados por URL+titulo
 
         // Intentar selectores explícitos de día primero
-        Elements dayBlocks = main.select("div.horario-dia, div.horario__day, div.day, div.schedule-day, .weekday, .dia");
+        Elements dayBlocks = main.select("div.box.semana, div.horario-dia, div.horario__day, div.day, div.schedule-day, .weekday, .dia");
 
         // Si no encontramos, intentar detectar por estructura: header (h2/h3/h4) + bloque siguiente
         if (dayBlocks.isEmpty()) {
@@ -135,7 +130,7 @@ public class ScheduleScraper {
 
             // Buscar los elementos de anime dentro del bloque con múltiples selectores
             Elements items = block.select(
-                    "div.horario-item, div.horario__item, div.anime, div.card, li, article, .anime-item, .schedule-item");
+                    ".box.img, div.horario-item, div.horario__item, div.anime, div.card, li, article, .anime-item, .schedule-item");
 
             // Si no hay items explícitos, buscar anchors que contienen imagen o título
             if (items.isEmpty()) {

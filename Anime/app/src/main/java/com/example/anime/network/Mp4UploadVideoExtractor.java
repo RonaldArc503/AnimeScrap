@@ -34,15 +34,10 @@ public class Mp4UploadVideoExtractor {
             }
             final String finalFetchUrl = fetchUrl;
 
-            org.jsoup.Connection.Response mp4Resp = HumanRequestExecutor.executeJsoup(finalFetchUrl, () ->
+            Document doc = HumanRequestExecutor.executeJsoup(finalFetchUrl, () ->
                     HumanRequestExecutor.buildConnection(finalFetchUrl, USER_AGENT, TIMEOUT_MS, finalFetchUrl)
-                            .header("Referer", "https://jkanime.net/"));
-            Document doc;
-            try {
-                doc = mp4Resp.parse();
-            } finally {
-                ((java.io.Closeable) mp4Resp).close();
-            }
+                            .header("Referer", "https://jkanime.net/"))
+                    .parse();
 
             String html = doc.html();
 

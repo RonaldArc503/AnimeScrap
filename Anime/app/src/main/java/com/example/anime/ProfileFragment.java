@@ -3,6 +3,8 @@ package com.example.anime;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -24,9 +26,12 @@ import com.example.anime.adapters.AnimeAdapter;
 import com.example.anime.adapters.FavoritesAdapter;
 import com.example.anime.adapters.WatchedHistoryAdapter;
 import com.example.anime.auth.FirebaseAuthService;
+import com.example.anime.data.local.LocalPersistenceManager;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.models.User;
+import com.example.anime.repository.CacheRepository;
 import com.example.anime.ui.settings.SettingsActivity;
+import com.example.anime.utils.UnifiedCacheManager;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.firebase.auth.FirebaseUser;
 
@@ -269,15 +274,45 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
                     authService.logout();
                     showLoggedOutState();
                     resetProfileDataViews();
-                    Toast.makeText(requireContext(), "Sesion cerrada", Toast.LENGTH_SHORT).show();
 
-                    Intent intent = new Intent(requireContext(), LoginActivity.class);
-                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
-                    startActivity(intent);
+                    new Thread(() -> {
+                        Context ctx = requireContext();
 
-                    if (getActivity() != null) {
-                        getActivity().finish();
-                    }
+                        // 1. Room: user data tables
+                        LocalPersistenceManager.getInstance(ctx).clearAllUserData();
+
+                        // 2. Room: network cache tables
+                        CacheRepository.getInstance(ctx).clearAllCache();
+
+                        // 3. SharedPreferences: all user-specific prefs
+                        String[] prefNames = {
+                            "anime_favorites", "anime_completed", "watched_episodes",
+                            "watched_history", "watch_history", "continue_watching_new_episodes",
+                            "video_progress", "episode_progress", "episode_position",
+                            "watch_progress", "pending_next_episodes", "local_json_cache",
+                            "anime_settings"
+                        };
+                        for (String name : prefNames) {
+                            ctx.getSharedPreferences(name, Context.MODE_PRIVATE)
+                                .edit().clear().apply();
+                        }
+
+                        // 4. In-memory cache
+                        try {
+                            UnifiedCacheManager.getInstance(ctx).clearAllMemoryCache();
+                        } catch (Exception ignored) {}
+
+                        new Handler(Looper.getMainLooper()).post(() -> {
+                            if (!isAdded()) return;
+                            Toast.makeText(ctx, "Sesion cerrada", Toast.LENGTH_SHORT).show();
+                            Intent intent = new Intent(ctx, LoginActivity.class);
+                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                            startActivity(intent);
+                            if (getActivity() != null) {
+                                getActivity().finish();
+                            }
+                        });
+                    }).start();
                 })
                 .show();
     }

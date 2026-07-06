@@ -90,19 +90,14 @@ public class AnimeDetailScraper {
                         .header("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
                         .ignoreHttpErrors(true));
 
-                Document doc;
-                try {
-                    if (resp.statusCode() == 403) {
-                        if (callback != null) {
-                            activity.runOnUiThread(() -> callback.onError(new Exception("HTTP 403")));
-                        }
-                        return;
+                if (resp.statusCode() == 403) {
+                    if (callback != null) {
+                        activity.runOnUiThread(() -> callback.onError(new Exception("HTTP 403")));
                     }
-
-                    doc = resp.parse();
-                } finally {
-                    ((java.io.Closeable) resp).close();
+                    return;
                 }
+
+                Document doc = resp.parse();
                 Log.d(TAG, "HTML length (initial): " + (doc.html() != null ? doc.html().length() : 0));
                 AnimeDetail detail = parseDetailDoc(doc, normalizedUrl);
 
@@ -186,16 +181,11 @@ public class AnimeDetailScraper {
                 .header("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
                 .ignoreHttpErrors(true));
 
-        Document doc;
-        try {
-            if (resp.statusCode() == 403) {
-                throw new Exception("HTTP 403");
-            }
-
-            doc = resp.parse();
-        } finally {
-            ((java.io.Closeable) resp).close();
+        if (resp.statusCode() == 403) {
+            throw new Exception("HTTP 403");
         }
+
+        Document doc = resp.parse();
         AnimeDetail detail = parseDetailDoc(doc, normalizedUrl);
 
         if ((detail.getSeasons() == null || detail.getSeasons().isEmpty() ||

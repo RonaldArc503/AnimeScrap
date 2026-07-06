@@ -339,6 +339,25 @@ public class LocalPersistenceManager {
     }
 
     // ============================================================
+    // LIMPIAR TODOS LOS DATOS (para cierre de sesión)
+    // ============================================================
+
+    /**
+     * Elimina todos los datos de usuario en Room (favoritos, historial,
+     * continuar viendo, episodios vistos, cola de sync).
+     * Se ejecuta en una transacción atómica.
+     */
+    public void clearAllUserData() {
+        database.runInTransaction(() -> {
+            database.favoriteAnimeDao().deleteAll();
+            database.watchHistoryDao().deleteAll();
+            database.continueWatchingDao().deleteAll();
+            database.watchedEpisodeDao().deleteAll();
+            database.syncQueue().clear();
+        });
+    }
+
+    // ============================================================
     // TRANSACCIONES ATÓMICAS (para sync masivo)
     // ============================================================
 

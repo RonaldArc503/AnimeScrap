@@ -27,7 +27,7 @@ import com.example.anime.adapters.AnimeAdapter;
 import com.example.anime.database.entities.CachedSchedule;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.models.AnimeSchedule;
-import com.example.anime.network.JKAnimeScraper;
+import com.example.anime.network.ScheduleScraper;
 import com.example.anime.network.ScheduleWebRenderer;
 import com.example.anime.repository.CacheRepository;
 import com.example.anime.utils.GsonInstance;
@@ -265,6 +265,8 @@ public class CalendarFragment extends Fragment implements AnimeAdapter.OnAnimeCl
                                     mainHandler.post(() -> isLoading = false);
                                     return;
                                 }
+                            } else {
+                                cacheRepository.deleteSchedule(SCHEDULE_CACHE_KEY);
                             }
                         }
                     } catch (Exception e) {
@@ -272,7 +274,7 @@ public class CalendarFragment extends Fragment implements AnimeAdapter.OnAnimeCl
                     }
                 }
 
-                Map<String, List<AnimeSchedule>> schedule = JKAnimeScraper.fetchFullSchedule();
+                Map<String, List<AnimeSchedule>> schedule = ScheduleScraper.fetchSchedule();
                 int fetchedItems = getTotalScheduleItems(schedule);
                 Log.d(TAG, "fetchFullSchedule items=" + fetchedItems);
                 if (cacheRepository != null && schedule != null && !schedule.isEmpty() && fetchedItems > 0) {
