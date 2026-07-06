@@ -1942,11 +1942,14 @@ private void adjustControlSizesForOrientation() {
 
     private void updateWebViewTimeFromCache() {
         if (lastKnownWebDurationSec > 0 && tvCurrentTime != null && tvTotalTime != null && seekBar != null) {
-            long currentMs = (long)(lastKnownWebCurrentTimeSec * 1000);
+            long elapsedSinceLastProbe = System.currentTimeMillis() - lastWebPlaybackProgressAt;
+            float estimatedCurrent = lastKnownWebCurrentTimeSec + (elapsedSinceLastProbe / 1000f);
+            if (estimatedCurrent > lastKnownWebDurationSec) estimatedCurrent = lastKnownWebDurationSec;
+            long currentMs = (long)(estimatedCurrent * 1000);
             long durationMs = (long)(lastKnownWebDurationSec * 1000);
             tvCurrentTime.setText(formatTime(currentMs));
             tvTotalTime.setText(formatTime(durationMs));
-            seekBar.setProgress((int)(lastKnownWebCurrentTimeSec * 1000 / lastKnownWebDurationSec));
+            seekBar.setProgress((int)(estimatedCurrent * 1000 / lastKnownWebDurationSec));
         }
     }
 
