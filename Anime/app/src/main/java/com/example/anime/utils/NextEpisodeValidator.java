@@ -181,7 +181,7 @@ public class NextEpisodeValidator {
     // ─────────────────────────────────────────────────────────────────────────
 
     /** Verifica en red si la URL de un episodio responde con contenido válido. */
-    static boolean checkEpisodeExists(String url) {
+    public static boolean checkEpisodeExists(String url) {
         String targetUrl = normalizeUrl(url);
         if (targetUrl.isEmpty()) return false;
 

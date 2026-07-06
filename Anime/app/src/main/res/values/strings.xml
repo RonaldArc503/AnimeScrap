@@ -45,7 +45,7 @@
     <!-- WebView Navigation -->
     <string name="window_open_blocked">window.open bloqueado</string>
     <string name="go_to_anime">🎬 Ir al Anime</string>
-    <string name="next_episode_label">Siguiente episodio ▶</string>
+    <string name="next_episode_label">Siguiente episodio</string>
     <string name="next_episode_countdown">%ds</string>
     
     <!-- Settings -->
