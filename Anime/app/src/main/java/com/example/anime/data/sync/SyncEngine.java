@@ -253,8 +253,10 @@ public class SyncEngine {
                 entry.setProgressMs(entity.getProgressMs());
                 entry.setDurationMs(entity.getDurationMs());
                 entry.setLastWatchedAt(entity.getLastWatchedAt());
+                entry.setHasNewEpisode(entity.isHasNewEpisode());
                 entry.setVersion(entity.getVersion());
                 entry.setUpdatedAt(entity.getUpdatedAt());
+                entry.setProgressPercent(entity.getProgressPercent());
                 Tasks.await(firestoreService.saveContinueWatching(entry));
                 return true;
             } else if (SyncOperation.ACTION_DELETE.equals(op.getAction())) {

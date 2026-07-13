@@ -523,7 +523,11 @@ public class EpisodeDetailActivity extends AppCompatActivity
         }
 
         if (animeItem != null) {
-            HomeFragment.saveToHistory(this, animeItem);
+            // No guardar en Continuar viendo si ya fue visto
+            String tmpCleanUrl = WatchedManager.cleanUrl(animeItem.getDetailUrl());
+            if (!WatchedManager.isWatched(this, tmpCleanUrl)) {
+                HomeFragment.saveToHistory(this, animeItem);
+            }
             enterFullscreenOnEpisodeOpen();
             displayAnimeInfo();
             episodeMarkedWatched = false;
@@ -2205,6 +2209,13 @@ private void adjustControlSizesForOrientation() {
                 pageLoadedSuccessfully = true;
                 forceWebAutoplayLoop(view);
                 ensureWebPlaybackStarts(view);
+                final int pageLoadServerIndex = currentServerIndex;
+                mainHandler.postDelayed(() -> {
+                    if (!isPlaying && currentServerIndex == pageLoadServerIndex && pageLoadServerIndex >= 0 && serverList != null && pageLoadServerIndex < serverList.size()) {
+                        Log.d(TAG, "Page loaded but playback not detected (likely cross-origin iframe), assuming success");
+                        onServerLoadSuccess();
+                    }
+                }, 4000);
                 if (isFullscreenMode) scheduleFullscreenReapply();
             }
             @Override public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {

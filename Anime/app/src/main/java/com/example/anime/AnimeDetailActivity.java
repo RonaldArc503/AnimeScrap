@@ -85,6 +85,9 @@ public class AnimeDetailActivity extends AppCompatActivity {
     private LocalPersistenceManager localPersistenceManager;
     private SyncManager syncManager;
 
+    // Flag para evitar escaneo repetido de episodios nuevos en Continuar viendo
+    private boolean continueWatchingCheckDone = false;
+
     private boolean synopsisExpanded = false;
     private static final int SYNOPSIS_MAX_LINES = 4;
 
@@ -533,6 +536,12 @@ public class AnimeDetailActivity extends AppCompatActivity {
         if ("animeav1".equals(animeFuente)) {
             bindRelated(detail, animeFuente);
         }
+
+        // ── Detectar siguiente episodio para Continuar viendo ────
+        if (!continueWatchingCheckDone) {
+            checkAndAddNextEpisodeToContinueWatching();
+            continueWatchingCheckDone = true;
+        }
     }
 
     // ═══════════════════════════════════════════════════════════════
@@ -671,6 +680,48 @@ public class AnimeDetailActivity extends AppCompatActivity {
         CompletedManager.addCompleted(this, completed);
     }
 
+    private void checkAndAddNextEpisodeToContinueWatching() {
+        if (currentDetail == null || currentDetail.getSeasons() == null) return;
+
+        boolean hasWatchedEpisode = false;
+
+        for (Season season : currentDetail.getSeasons()) {
+            if (season == null || season.getEpisodes() == null) continue;
+            for (Episode episode : season.getEpisodes()) {
+                if (episode == null) continue;
+                String episodeUrl = episode.getDetailUrl();
+                if (episodeUrl == null || episodeUrl.trim().isEmpty()) continue;
+                String cleanUrl = WatchedManager.cleanUrl(episodeUrl);
+                if (cleanUrl.isEmpty()) continue;
+
+                boolean isWatched = WatchedManager.isWatched(this, cleanUrl);
+
+                if (!hasWatchedEpisode && isWatched) {
+                    hasWatchedEpisode = true;
+                } else if (hasWatchedEpisode && !isWatched) {
+                    String episodeLabel = episode.getTitle() != null && !episode.getTitle().trim().isEmpty()
+                            ? episode.getTitle().trim()
+                            : (episode.getEpisodeNumber() != null && !episode.getEpisodeNumber().trim().isEmpty()
+                                ? "Episodio " + episode.getEpisodeNumber().trim()
+                                : "Episodio");
+
+                    AnimeItem item = new AnimeItem(
+                            currentAnimeTitle, episodeLabel,
+                            currentAnimePoster, cleanUrl, 0);
+                    item.setFuente(currentAnimeFuente);
+                    item.setNewEpisode(true);
+
+                    HomeFragment.markNewEpisodeFlag(this, cleanUrl);
+                    HomeFragment.saveToHistory(this, item);
+
+                    android.util.Log.d("AnimeDetailActivity",
+                            "Auto-added next episode to Continue Watching: " + cleanUrl);
+                    return;
+                }
+            }
+        }
+    }
+
     private void bindRelated(AnimeDetail detail, String fuente) {
         List<AnimeDetail.RelatedAnime> related = detail.getRelated();
         if (related == null || related.isEmpty()) {
@@ -776,6 +827,10 @@ public class AnimeDetailActivity extends AppCompatActivity {
                             if (totalEps > 0) tvEpisodeCount.setText(String.valueOf(totalEps));
                             refreshPrimaryAction(mainDetail.getSeasons(), currentAnimeTitle, currentAnimePoster, currentAnimeFuente);
                             maybeMarkCompleted(mainDetail.getSeasons(), currentAnimeTitle, currentAnimePoster, currentAnimeFuente);
+                            if (!continueWatchingCheckDone) {
+                                checkAndAddNextEpisodeToContinueWatching();
+                                continueWatchingCheckDone = true;
+                            }
                         });
                     }
                 } catch (Exception e) {
@@ -860,6 +915,9 @@ public class AnimeDetailActivity extends AppCompatActivity {
             tvDetailError.setVisibility(View.GONE);
             fetchDetailForUrl(detailUrl, detectFuente());
         }
+
+        // Revisar si hay nuevos episodios disponibles al regresar del reproductor
+        checkAndAddNextEpisodeToContinueWatching();
     }
 
     @Override

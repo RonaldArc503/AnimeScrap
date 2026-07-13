@@ -177,11 +177,13 @@ public class LocalPersistenceManager {
         ContinueWatchingEntity existing = database.continueWatchingDao().getById(entity.getAnimeId());
         WatchHistoryEntity history = database.watchHistoryDao().getById(entity.getAnimeId());
         if (history != null && history.isCompleted()) {
-            database.continueWatchingDao().deleteById(entity.getAnimeId());
+            history.setCompleted(false);
+            history.setCompletedAt(0L);
+            history.setUpdatedAt(System.currentTimeMillis());
+            database.watchHistoryDao().update(history);
             getSyncEngine().enqueueOperation(new SyncOperation(
-                    SyncOperation.TYPE_CONTINUE, SyncOperation.ACTION_DELETE,
+                    SyncOperation.TYPE_HISTORY, SyncOperation.ACTION_SET,
                     entity.getAnimeId(), null, 0));
-            return;
         }
         if (existing != null) {
             if (existing.getEpisodeNumber() > entity.getEpisodeNumber()) {

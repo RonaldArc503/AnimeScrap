@@ -163,8 +163,8 @@ final class SyncPreferencesRestorer {
                 .apply();
 
         // Restaurar flags hasNewEpisode en SharedPreferences desde Room
+        Set<String> newEpisodeUrls = new HashSet<>();
         if (entries != null) {
-            Set<String> newEpisodeUrls = new HashSet<>();
             for (ContinueWatchingEntity item : entries) {
                 if (item == null || isEmpty(item.getEpisodeUrl())) continue;
                 if (item.isHasNewEpisode()) {
@@ -174,14 +174,12 @@ final class SyncPreferencesRestorer {
                     }
                 }
             }
-            if (!newEpisodeUrls.isEmpty()) {
-                String joined = String.join("||", newEpisodeUrls);
-                context.getSharedPreferences(PREFS_NEW_EPISODES, Context.MODE_PRIVATE)
-                        .edit()
-                        .putString(KEY_NEW_EPISODE_URLS, joined)
-                        .apply();
-            }
         }
+        context.getSharedPreferences(PREFS_NEW_EPISODES, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_NEW_EPISODE_URLS,
+                        newEpisodeUrls.isEmpty() ? "" : String.join("||", newEpisodeUrls))
+                .apply();
     }
 
     private static void restoreWatchedEpisodes(Context context, List<WatchedEpisodeEntity> episodes) {
