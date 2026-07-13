@@ -970,8 +970,10 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         hydrateNewEpisodeUrlsFromStorage();
 
         if (!raw.isEmpty()) {
+            java.util.Set<String> seenEpisodeUrls = new java.util.HashSet<>();
             String[] entries = raw.split("\\|\\|");
-            for (String entry : entries) {
+            for (int entryIndex = entries.length - 1; entryIndex >= 0; entryIndex--) {
+                String entry = entries[entryIndex];
                 // Dividir solo en los primeros 3 pipes para evitar que títulos/episodios con "|" rompan el parse
                 String[] parts = entry.split("\\|", 4); // máximo 4 partes
                 if (parts.length < 4) continue;
@@ -997,13 +999,19 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                 if (WatchedManager.extractEpisodeNumber(url) <= 0) continue;
                 // Safety net: si el episodio ya fue visto, no mostrarlo
                 if (WatchedManager.isWatched(requireContext(), url)) continue;
+                if (!newEpisodeUrls.contains(normalizeEpisodeUrlForFlag(url))
+                        && !ContinueWatchingManager.hasMeaningfulProgress(requireContext(), url)) {
+                    continue;
+                }
+                String episodeKey = WatchedManager.cleanUrl(url);
+                if (episodeKey.isEmpty() || !seenEpisodeUrls.add(episodeKey)) continue;
 
                 // Mostrar siempre el episodio real guardado en historial.
                 // No reemplazar automáticamente por el siguiente episodio.
                 AnimeItem item = new AnimeItem(titulo, episodio, imagen, url, 0);
                 if (!fuente.isEmpty()) item.setFuente(fuente);
                 item.setNewEpisode(newEpisodeUrls.contains(normalizeEpisodeUrlForFlag(url)));
-                listContinue.add(0, item);
+                listContinue.add(item);
             }
         }
 
@@ -1159,6 +1167,12 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         String raw = prefs.getString(KEY_HISTORY, "");
         String animeBaseUrl = getAnimeBaseUrl(cleanDetailUrl);
         String fuente = item.getFuente() != null ? item.getFuente() : "";
+        long progressMs = ContinueWatchingManager.getSavedProgressMs(context, cleanDetailUrl);
+        boolean hasNewEpisodeFlag = item.isNewEpisode()
+                || readNewEpisodeUrls(context).contains(normalizeEpisodeUrlForFlag(cleanDetailUrl));
+        if (!hasNewEpisodeFlag && progressMs < ContinueWatchingManager.MIN_CONTINUE_PROGRESS_MS) {
+            return;
+        }
 
         // Formato: titulo|episodio|imagen|url@@fuente
         // Usar @@ como separador fuente para evitar conflicto con | en textos
@@ -1220,6 +1234,9 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
             }
             // Obtener progreso guardado si existe
             long progressMs = ContinueWatchingManager.getSavedProgressMs(context, cleanUrl);
+            if (!entity.isHasNewEpisode() && progressMs < ContinueWatchingManager.MIN_CONTINUE_PROGRESS_MS) {
+                return;
+            }
             entity.setProgressMs(progressMs);
             entity.setLastWatchedAt(System.currentTimeMillis());
             if (!entity.isHasNewEpisode()

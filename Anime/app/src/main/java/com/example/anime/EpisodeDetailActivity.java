@@ -863,8 +863,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 (nextItem, isNew) -> {
                     if (nextItem != null) {
                         // El episodio existe → guardar en historial normalmente
-                        // Limpiar cualquier progreso/duración residual que pudiera arrastrarse del episodio anterior
-                        ContinueWatchingManager.clearSavedProgress(EpisodeDetailActivity.this, nextUrl);
                         // Si el episodio ya fue visto, no lo metas a Continuar Viendo
                         if (WatchedManager.isWatched(EpisodeDetailActivity.this, nextUrl)) {
                             nextEpisodeAvailable = Boolean.TRUE;
@@ -1614,9 +1612,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
     animeItem = newItem;
     HomeFragment.saveToHistory(this, animeItem);
     parseEpisodeUrl();
-
-    // Borrar el progreso guardado del nuevo episodio
-    clearProgressForUrl(animeItem.getDetailUrl());
 
     displayAnimeInfo();  // Ã¢â€ Â Esto ya actualizarÃƒÂ¡ los textos
     
@@ -3790,7 +3785,7 @@ private void adjustControlSizesForOrientation() {
     private void saveProgressToLocalPersistence(String episodeUrl) {
         if (!managersInitialized || animeItem == null || episodeUrl == null) return;
         try {
-            long progressMs = getSavedProgressMs();
+            long progressMs = getSavedProgressMsForUrl(episodeUrl);
             if (progressMs > 0) {
                 String cleanEpisodeUrl = WatchedManager.cleanUrl(episodeUrl);
                 String animeBaseUrl = getAnimeBaseUrl(cleanEpisodeUrl);
@@ -3884,6 +3879,14 @@ private void adjustControlSizesForOrientation() {
         String msKey  = getProgressMsKey(cleanDetailUrl);
         String secKey = getProgressSecKey(cleanDetailUrl);
         if (msKey == null || secKey == null) return;
+        long previousMs = getSavedProgressMsForUrl(cleanDetailUrl);
+        if (previousMs <= 0L && progressMs < ContinueWatchingManager.MIN_CONTINUE_PROGRESS_MS) {
+            return;
+        }
+        if (previousMs > 0L && progressMs <= previousMs) {
+            lastSavedPlaybackPositionMs = previousMs;
+            return;
+        }
 
         float seconds = progressMs / 1000f;
         getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
@@ -3893,6 +3896,11 @@ private void adjustControlSizesForOrientation() {
                 .putFloat(cleanDetailUrl, seconds)  // clave legacy por URL directa
                 .apply();
         lastSavedPlaybackPositionMs = progressMs;
+        if (animeItem != null
+                && WatchedManager.cleanUrl(animeItem.getDetailUrl()).equals(cleanDetailUrl)
+                && progressMs >= ContinueWatchingManager.MIN_CONTINUE_PROGRESS_MS) {
+            HomeFragment.saveToHistory(this, animeItem);
+        }
         syncCloudPlaybackProgress(false);
     }
 
@@ -3909,8 +3917,13 @@ private void adjustControlSizesForOrientation() {
 
     private long getSavedProgressMs() {
         if (animeItem == null || animeItem.getDetailUrl() == null) return 0L;
+        return getSavedProgressMsForUrl(animeItem.getDetailUrl());
+    }
+
+    private long getSavedProgressMsForUrl(String episodeUrl) {
+        if (episodeUrl == null) return 0L;
         // Limpiar URL antes de buscar la clave
-        String detailUrl = WatchedManager.cleanUrl(animeItem.getDetailUrl());
+        String detailUrl = WatchedManager.cleanUrl(episodeUrl);
         if (detailUrl.isEmpty()) return 0L;
 
         android.content.SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);

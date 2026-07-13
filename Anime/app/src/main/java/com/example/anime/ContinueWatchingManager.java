@@ -36,6 +36,7 @@ public final class ContinueWatchingManager {
     private static final String PREFIX_MS = "progress_ms_";
     private static final String PREFIX_SEC = "progress_sec_";
     private static final String PREFIX_DURATION = "duration_ms_";
+    public static final long MIN_CONTINUE_PROGRESS_MS = 15_000L;
 
     private ContinueWatchingManager() {}
 
@@ -178,6 +179,10 @@ public final class ContinueWatchingManager {
         if (secDirect > 0) return (long) (secDirect * 1000f);
 
         return 0L;
+    }
+
+    public static boolean hasMeaningfulProgress(Context context, String detailUrl) {
+        return getSavedProgressMs(context, detailUrl) >= MIN_CONTINUE_PROGRESS_MS;
     }
 
     /**
