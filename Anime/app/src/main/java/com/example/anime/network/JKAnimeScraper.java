@@ -1027,6 +1027,14 @@ public class JKAnimeScraper implements AnimeSource {
                         Log.w(TAG, "Mp4Upload dedicated extraction failed: " + mpEx.getMessage());
                     }
                 }
+                // Si la URL ya es un manifiesto HLS directo, retornarla sin scraping
+                if (lower.contains("m3u8") || lower.contains("zilla-networks") || lower.contains("player.zilla")) {
+                    String normalized = toPlayableVideoUrl(embedUrl);
+                    if (normalized != null) {
+                        Log.d(TAG, "✓ Direct HLS URL: " + normalized);
+                        return normalized;
+                    }
+                }
             }
 
             Log.d(TAG, "Extrayendo video directo de: " + embedUrl);
@@ -1197,7 +1205,7 @@ public class JKAnimeScraper implements AnimeSource {
         }
 
         if (base.matches(".*\\.(m3u8|mp4|webm|mkv|mpd)$") ||
-                lower.contains("master.m3u8") || lower.contains("index.m3u8") || lower.contains("/hls/")) {
+                lower.contains("master.m3u8") || lower.contains("index.m3u8") || lower.contains("/hls/") || lower.contains("/m3u8/")) {
             return normalized;
         }
 

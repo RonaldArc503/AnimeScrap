@@ -26,6 +26,7 @@ import com.bumptech.glide.request.RequestOptions;
 import com.example.anime.FavoritesManager;
 import com.example.anime.R;
 import com.example.anime.WatchedHistoryManager;
+import com.example.anime.WatchedManager;
 import com.example.anime.models.AnimeItem;
 
 import java.util.ArrayList;
@@ -180,17 +181,7 @@ public class AnimeAdapter extends RecyclerView.Adapter<AnimeAdapter.AnimeViewHol
 
     /** Extrae la URL base del anime (sin el número de episodio al final). */
     private String getAnimeBaseUrl(String detailUrl) {
-        if (detailUrl == null) return "";
-        try {
-            String trimmed = detailUrl.endsWith("/") ? detailUrl.substring(0, detailUrl.length() - 1) : detailUrl;
-            int lastSlash = trimmed.lastIndexOf('/');
-            String lastSegment = trimmed.substring(lastSlash + 1);
-            // Si el último segmento es numérico, es un episodio → quitar
-            if (lastSegment.matches("\\d+")) {
-                return trimmed.substring(0, lastSlash + 1);
-            }
-        } catch (Exception ignored) {}
-        return detailUrl;
+        return WatchedManager.getAnimeBaseUrl(detailUrl);
     }
 
     @Override

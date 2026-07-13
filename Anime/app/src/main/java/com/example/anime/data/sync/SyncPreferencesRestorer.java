@@ -38,6 +38,9 @@ final class SyncPreferencesRestorer {
     private static final String KEY_CONTINUE = "history_urls";
     private static final int MAX_CONTINUE_ITEMS = 30;
 
+    private static final String PREFS_NEW_EPISODES = "continue_watching_new_episodes";
+    private static final String KEY_NEW_EPISODE_URLS = "new_episode_urls";
+
     private static final String PREFS_PROGRESS = "video_progress";
     private static final String PREFIX_PROGRESS_MS = "progress_ms_";
 
@@ -158,6 +161,27 @@ final class SyncPreferencesRestorer {
                 .edit()
                 .putString(KEY_CONTINUE, raw.toString())
                 .apply();
+
+        // Restaurar flags hasNewEpisode en SharedPreferences desde Room
+        if (entries != null) {
+            Set<String> newEpisodeUrls = new HashSet<>();
+            for (ContinueWatchingEntity item : entries) {
+                if (item == null || isEmpty(item.getEpisodeUrl())) continue;
+                if (item.isHasNewEpisode()) {
+                    String clean = WatchedManager.cleanUrl(item.getEpisodeUrl());
+                    if (!clean.isEmpty()) {
+                        newEpisodeUrls.add(clean);
+                    }
+                }
+            }
+            if (!newEpisodeUrls.isEmpty()) {
+                String joined = String.join("||", newEpisodeUrls);
+                context.getSharedPreferences(PREFS_NEW_EPISODES, Context.MODE_PRIVATE)
+                        .edit()
+                        .putString(KEY_NEW_EPISODE_URLS, joined)
+                        .apply();
+            }
+        }
     }
 
     private static void restoreWatchedEpisodes(Context context, List<WatchedEpisodeEntity> episodes) {

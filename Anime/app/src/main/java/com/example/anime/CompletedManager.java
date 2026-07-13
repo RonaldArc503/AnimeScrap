@@ -146,23 +146,6 @@ public class CompletedManager {
     }
 
     private static String getAnimeBaseUrl(String url) {
-        if (url == null) return "";
-        try {
-            String clean = WatchedManager.cleanUrl(url);
-            int qIndex = clean.indexOf('?'); if (qIndex >= 0) clean = clean.substring(0, qIndex);
-            int hIndex = clean.indexOf('#'); if (hIndex >= 0) clean = clean.substring(0, hIndex);
-            String trimmed = clean.endsWith("/") ? clean.substring(0, clean.length() - 1) : clean;
-            String withoutEpisode = trimmed.replaceFirst("(?i)-(?:cap(?:i|í)?tulo|episodio|ep)-\\d+$", "");
-            if (!withoutEpisode.equals(trimmed)) {
-                return withoutEpisode.endsWith("/") ? withoutEpisode : withoutEpisode + "/";
-            }
-            int lastSlash = trimmed.lastIndexOf('/');
-            if (lastSlash > 0 && trimmed.substring(lastSlash + 1).matches("\\d+")) {
-                return trimmed.substring(0, lastSlash + 1);
-            }
-            return clean.endsWith("/") ? clean : clean + "/";
-        } catch (Exception ignored) {
-            return url;
-        }
+        return WatchedManager.getAnimeBaseUrl(url);
     }
 }

@@ -115,7 +115,10 @@ public class ContinueWatchingAdapter extends RecyclerView.Adapter<ContinueWatchi
         if (progressMs > 5000) {
             holder.tvTime.setVisibility(View.VISIBLE);
             holder.tvTime.setText(ContinueWatchingManager.formatTime(progressMs));
-            float ratio = Math.min(1f, (float) progressMs / ESTIMATED_DURATION_MS);
+            // Usar duración real si está guardada, sino estimar 24min
+            long actualDurationMs = ContinueWatchingManager.getSavedDurationMs(context, item.getDetailUrl());
+            long effectiveDuration = actualDurationMs > 0 ? actualDurationMs : ESTIMATED_DURATION_MS;
+            float ratio = Math.min(1f, (float) progressMs / effectiveDuration);
             setProgressBarWidth(holder.viewProgressFill, ratio);
         } else {
             holder.tvTime.setVisibility(View.GONE);
@@ -275,15 +278,7 @@ public class ContinueWatchingAdapter extends RecyclerView.Adapter<ContinueWatchi
     }
 
     private String getAnimeBaseUrl(String detailUrl) {
-        if (detailUrl == null) return "";
-        try {
-            String clean = WatchedManager.cleanUrl(detailUrl);
-            String trimmed = clean.endsWith("/") ? clean.substring(0, clean.length() - 1) : clean;
-            int lastSlash = trimmed.lastIndexOf('/');
-            if (lastSlash >= 0 && trimmed.substring(lastSlash + 1).matches("\\d+"))
-                return trimmed.substring(0, lastSlash + 1);
-        } catch (Exception ignored) {}
-        return detailUrl;
+        return WatchedManager.getAnimeBaseUrl(detailUrl);
     }
 
     // ─────────────────────────────────────────────────────────────

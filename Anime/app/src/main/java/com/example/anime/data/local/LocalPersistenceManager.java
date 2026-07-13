@@ -196,6 +196,10 @@ public class LocalPersistenceManager {
                 entity.setDurationMs(Math.max(existing.getDurationMs(), entity.getDurationMs()));
                 entity.setProgressPercent(Math.max(existing.getProgressPercent(), entity.getProgressPercent()));
             }
+            // Preservar hasNewEpisode: si el existing o el nuevo lo tienen true, mantener true
+            if (existing.isHasNewEpisode()) {
+                entity.setHasNewEpisode(true);
+            }
             entity.setVersion(existing.getVersion() + 1);
             database.continueWatchingDao().update(entity);
         } else {

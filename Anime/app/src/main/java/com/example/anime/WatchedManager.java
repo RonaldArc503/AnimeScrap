@@ -237,6 +237,39 @@ public class WatchedManager {
         return clean;
     }
 
+    /**
+     * Extrae la URL base del anime (sin número de episodio ni sufijos).
+     * Unifica todas las implementaciones duplicadas en el código base.
+     *
+     * Flujo:
+     * 1. cleanUrl() → elimina espacios, query, hash, sufijos de fuente
+     * 2. Elimina query y hash nuevamente (por si cleanUrl no lo hizo)
+     * 3. Quita trailing slash
+     * 4. Regex: elimina -(capitulo|episodio|ep)-NUMERO del final
+     * 5. Fallback: si el último segmento del path es numérico, lo quita
+     * 6. Asegura trailing slash al final
+     */
+    public static String getAnimeBaseUrl(String url) {
+        if (url == null) return "";
+        try {
+            String clean = cleanUrl(url);
+            int qIndex = clean.indexOf('?'); if (qIndex >= 0) clean = clean.substring(0, qIndex);
+            int hIndex = clean.indexOf('#'); if (hIndex >= 0) clean = clean.substring(0, hIndex);
+            String trimmed = clean.endsWith("/") ? clean.substring(0, clean.length() - 1) : clean;
+            String withoutEpisode = trimmed.replaceFirst("(?i)-(?:cap(?:i|í)?tulo|episodio|ep)-\\d+$", "");
+            if (!withoutEpisode.equals(trimmed)) {
+                return withoutEpisode.endsWith("/") ? withoutEpisode : withoutEpisode + "/";
+            }
+            int lastSlash = trimmed.lastIndexOf('/');
+            if (lastSlash > 0 && trimmed.substring(lastSlash + 1).matches("\\d+")) {
+                return trimmed.substring(0, lastSlash + 1);
+            }
+            return clean.endsWith("/") ? clean : clean + "/";
+        } catch (Exception ignored) {
+            return url;
+        }
+    }
+
     private static void syncToCloud(Context ctx) {
     }
 }

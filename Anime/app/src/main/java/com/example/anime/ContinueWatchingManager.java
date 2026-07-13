@@ -35,6 +35,7 @@ public final class ContinueWatchingManager {
     public static final String PREFS_PROGRESS = "video_progress";
     private static final String PREFIX_MS = "progress_ms_";
     private static final String PREFIX_SEC = "progress_sec_";
+    private static final String PREFIX_DURATION = "duration_ms_";
 
     private ContinueWatchingManager() {}
 
@@ -179,6 +180,53 @@ public final class ContinueWatchingManager {
         return 0L;
     }
 
+    /**
+     * Guarda la duración real del episodio en SharedPreferences (misma clave que el progreso).
+     */
+    public static void saveDurationMs(Context context, String detailUrl, long durationMs) {
+        if (context == null || detailUrl == null || detailUrl.trim().isEmpty() || durationMs <= 0) return;
+        String clean = WatchedManager.cleanUrl(detailUrl);
+        if (clean.isEmpty()) return;
+        context.getSharedPreferences(PREFS_PROGRESS, Context.MODE_PRIVATE)
+                .edit()
+                .putLong(PREFIX_DURATION + clean, durationMs)
+                .apply();
+    }
+
+    /**
+     * Lee la duración real guardada del episodio. Retorna 0 si no hay duración guardada.
+     */
+    public static long getSavedDurationMs(Context context, String detailUrl) {
+        if (context == null || detailUrl == null || detailUrl.trim().isEmpty()) return 0L;
+        String clean = WatchedManager.cleanUrl(detailUrl);
+        if (clean.isEmpty()) return 0L;
+        return context.getSharedPreferences(PREFS_PROGRESS, Context.MODE_PRIVATE)
+                .getLong(PREFIX_DURATION + clean, 0L);
+    }
+
+    public static void clearSavedProgress(Context context, String detailUrl) {
+        if (context == null || detailUrl == null || detailUrl.trim().isEmpty()) return;
+        String cleanUrl = WatchedManager.cleanUrl(detailUrl);
+        String identity = normalizeEpisodeIdentity(cleanUrl);
+        if (identity == null && cleanUrl.isEmpty()) return;
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_PROGRESS, Context.MODE_PRIVATE);
+        SharedPreferences.Editor editor = prefs.edit();
+        if (identity != null && !identity.isEmpty()) {
+            editor.remove(PREFIX_MS + identity);
+            editor.remove(PREFIX_SEC + identity);
+        }
+        if (!cleanUrl.isEmpty()) {
+            editor.remove(PREFIX_MS + cleanUrl);
+            editor.remove(PREFIX_SEC + cleanUrl);
+            editor.remove(PREFIX_DURATION + cleanUrl);
+            editor.remove(cleanUrl);
+        }
+        editor.remove(PREFIX_MS + detailUrl);
+        editor.remove(detailUrl);
+        editor.commit();
+        android.util.Log.d("ContinueWatchingManager", "Progress cleared for: " + cleanUrl);
+    }
+
     @Nullable
     public static ResumeTarget resolveResumeTarget(
             Context context,
@@ -202,6 +250,8 @@ public final class ContinueWatchingManager {
     public static void openEpisode(Context context, AnimeItem item) {
         if (context == null || item == null || item.getDetailUrl() == null) return;
         HomeFragment.clearNewEpisodeFlag(context, item.getDetailUrl());
+        // Limpiar flag en el item para que bridgeContinueWatchingToRoom no lo guarde en Room
+        item.setNewEpisode(false);
         HomeFragment.saveToHistory(context, item);
 
         // BRIDGE: Registrar automáticamente en WatchHistory (historial parcial)
@@ -392,25 +442,6 @@ public final class ContinueWatchingManager {
     }
 
     private static String getAnimeBaseUrl(String url) {
-        if (url == null) return "";
-        try {
-            String clean = WatchedManager.cleanUrl(url);
-            int queryIndex = clean.indexOf('?');
-            if (queryIndex >= 0) clean = clean.substring(0, queryIndex);
-            int hashIndex = clean.indexOf('#');
-            if (hashIndex >= 0) clean = clean.substring(0, hashIndex);
-
-            String trimmed = clean.endsWith("/") ? clean.substring(0, clean.length() - 1) : clean;
-            String withoutEpisode = trimmed.replaceFirst("(?i)-(?:cap(?:i|í)?tulo|episodio|ep)-\\d+$", "");
-            if (!withoutEpisode.equals(trimmed)) {
-                return withoutEpisode.endsWith("/") ? withoutEpisode : withoutEpisode + "/";
-            }
-
-            int lastSlash = trimmed.lastIndexOf('/');
-            if (lastSlash > 0 && trimmed.substring(lastSlash + 1).matches("\\d+")) {
-                return trimmed.substring(0, lastSlash + 1);
-            }
-        } catch (Exception ignored) {}
-        return url.endsWith("/") ? url : (url + "/");
+        return WatchedManager.getAnimeBaseUrl(url);
     }
 }
