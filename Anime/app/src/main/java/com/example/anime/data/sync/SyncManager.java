@@ -118,6 +118,8 @@ public class SyncManager {
             syncStatusLiveData.postValue(SyncStatus.SUCCESS);
             SyncMigrationHelper.migrateIfNeeded(context);
             SyncPreferencesRestorer.restoreFromRoom(context, localPersistenceManager);
+            // After login sync, run the tracker to detect any new episodes
+            com.example.anime.ContinueWatchingTracker.runTracking(context);
             if (onComplete != null) {
                 onComplete.run();
             }
@@ -126,6 +128,7 @@ public class SyncManager {
 
     public void forceSyncAll() {
         syncEngine.forceSyncAll();
+        com.example.anime.ContinueWatchingTracker.runTracking(context);
     }
 
     public long getLastSyncAt() {

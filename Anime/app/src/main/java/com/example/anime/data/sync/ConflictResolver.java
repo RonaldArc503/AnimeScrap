@@ -109,6 +109,15 @@ public class ConflictResolver {
         if (local == null) return new MergeResult<>(cloud, false, true);
         if (cloud == null) return new MergeResult<>(local, true, false);
 
+        if (cloud.getEpisodeNumber() > 0
+                && local.getEpisodeNumber() > 0
+                && cloud.getEpisodeNumber() != local.getEpisodeNumber()) {
+            if (cloud.getEpisodeNumber() < local.getEpisodeNumber()) {
+                return new MergeResult<>(cloud, false, true);
+            }
+            return new MergeResult<>(local, true, false);
+        }
+
         if (cloud.getEpisodeNumber() > local.getEpisodeNumber()) {
             return new MergeResult<>(cloud, false, true);
         }

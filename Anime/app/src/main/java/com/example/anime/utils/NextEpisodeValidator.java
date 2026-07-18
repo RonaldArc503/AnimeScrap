@@ -150,9 +150,6 @@ public class NextEpisodeValidator {
                 boolean exists = checkEpisodeExists(pending.nextUrl);
                 if (exists) {
                     Log.d(TAG, "¡Nuevo episodio disponible!: " + pending.nextUrl);
-                    // Eliminar el pending y notificar
-                    prefs.edit().remove(entry.getKey()).apply();
-
                     AnimeItem newItem = buildNextItemFromPending(pending, true);
                     mainHandler.post(() -> callback.onNewEpisodeAvailable(newItem));
                 }
@@ -161,10 +158,52 @@ public class NextEpisodeValidator {
     }
 
     /**
+     * Creates a pending entry for when the user watched an episode and the next one
+     * is not yet available. This is used when marking as watched from outside the
+     * EpisodeDetailActivity (e.g., from the CW adapter context menu).
+     * The pending entry will be checked periodically by checkPendingNextEpisodes().
+     *
+     * @param context     context
+     * @param currentItem the item that was just marked as watched
+     * @param nextUrl     the URL of the next episode (may not exist yet)
+     * @param nextEpNum   the episode number of the next episode
+     */
+    public static void createPendingFromWatched(Context context, AnimeItem currentItem, String nextUrl, int nextEpNum) {
+        if (currentItem == null || nextUrl == null || nextUrl.isEmpty()) return;
+        String cleanNextUrl = normalizeUrl(nextUrl);
+        if (cleanNextUrl.isEmpty()) return;
+        // Check if the next episode already exists — if yes, don't create pending
+        if (checkEpisodeExists(cleanNextUrl)) return;
+        savePending(context, currentItem, nextEpNum, nextUrl);
+    }
+
+    /**
      * Elimina todos los pendings de un anime específico (p.ej. al limpiar historial).
      */
     public static void removePendingForAnime(Context context, String animeDetailUrl) {
         removePending(context, animeDetailUrl);
+    }
+
+    public static void removePendingForEpisodeUrl(Context context, String episodeUrl) {
+        if (context == null || episodeUrl == null) return;
+        String cleanEpisodeUrl = normalizeUrl(episodeUrl);
+        if (cleanEpisodeUrl.isEmpty()) return;
+
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_PENDING, Context.MODE_PRIVATE);
+        SharedPreferences.Editor editor = prefs.edit();
+        boolean changed = false;
+        for (java.util.Map.Entry<String, ?> entry : prefs.getAll().entrySet()) {
+            if (!entry.getKey().startsWith(PENDING_KEY_PREFIX)) continue;
+            Object raw = entry.getValue();
+            if (!(raw instanceof String)) continue;
+            PendingEntry pending = PendingEntry.fromString((String) raw);
+            if (pending == null) continue;
+            if (cleanEpisodeUrl.equals(normalizeUrl(pending.nextUrl))) {
+                editor.remove(entry.getKey());
+                changed = true;
+            }
+        }
+        if (changed) editor.apply();
     }
 
     /**

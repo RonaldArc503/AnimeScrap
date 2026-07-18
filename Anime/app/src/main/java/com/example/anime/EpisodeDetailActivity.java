@@ -293,10 +293,15 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final Runnable revealPlaybackRunnable = () -> {
         if (!pageLoadedSuccessfully && !isPlaying) return;
+        hideLoadingOverlayNow();
+    };
+
+    private void hideLoadingOverlayNow() {
         stopLoadingAnimation();
         if (loadingOverlay != null) loadingOverlay.setVisibility(View.GONE);
+        if (progressPlayer != null) progressPlayer.setVisibility(View.GONE);
         if (btnFullscreen != null) btnFullscreen.setVisibility(View.VISIBLE);
-    };
+    }
 
     private GradientDrawable loadingGradient;
     private ValueAnimator gradientAnimator;
@@ -1098,6 +1103,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
                         cancelTimeout();
                         runOnUiThread(() -> onServerLoadSuccess());
                     }
+                    runOnUiThread(EpisodeDetailActivity.this::hideLoadingOverlayNow);
 
                     // Guardar duración real y calcular tiempo exacto para overlay (100s antes del final)
                     long durationMs = player.getDuration();
@@ -1149,7 +1155,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             }
             @Override public void onIsPlayingChanged(boolean isPlayingNow) {
                 isPlaying = isPlayingNow;
-                if (isPlayingNow) { startExoStallMonitor(); cancelTimeout(); if (controlsVisible) runOnUiThread(() -> { controlsHandler.removeCallbacks(hideControlsRunnable); controlsHandler.postDelayed(hideControlsRunnable, 3000); }); }
+                if (isPlayingNow) { startExoStallMonitor(); cancelTimeout(); runOnUiThread(EpisodeDetailActivity.this::hideLoadingOverlayNow); if (controlsVisible) runOnUiThread(() -> { controlsHandler.removeCallbacks(hideControlsRunnable); controlsHandler.postDelayed(hideControlsRunnable, 3000); }); }
                 else stopExoStallMonitor();
                 runOnUiThread(() -> { setPlayPauseIcon(isPlayingNow); updateTimeDisplay(); });
             }

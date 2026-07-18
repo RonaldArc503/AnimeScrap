@@ -2,6 +2,7 @@ package com.example.anime.data.local;
 
 import android.content.Context;
 
+import com.example.anime.WatchedManager;
 import com.example.anime.data.local.entity.ContinueWatchingEntity;
 import com.example.anime.data.local.entity.FavoriteAnimeEntity;
 import com.example.anime.data.local.entity.WatchHistoryEntity;
@@ -186,12 +187,19 @@ public class LocalPersistenceManager {
                     entity.getAnimeId(), null, 0));
         }
         if (existing != null) {
-            if (existing.getEpisodeNumber() > entity.getEpisodeNumber()) {
+            boolean existingEpisodeStillPending = existing.getEpisodeNumber() > 0
+                    && entity.getEpisodeNumber() > 0
+                    && existing.getEpisodeNumber() < entity.getEpisodeNumber()
+                    && !WatchedManager.isWatched(context, existing.getEpisodeUrl())
+                    && !isEpisodeWatched(existing.getEpisodeUrl());
+            if (existingEpisodeStillPending) {
                 entity.setEpisodeNumber(existing.getEpisodeNumber());
                 entity.setEpisodeUrl(existing.getEpisodeUrl());
+                entity.setDetailUrl(existing.getDetailUrl());
                 entity.setProgressMs(existing.getProgressMs());
                 entity.setDurationMs(existing.getDurationMs());
                 entity.setProgressPercent(existing.getProgressPercent());
+                entity.setLastWatchedAt(existing.getLastWatchedAt());
             } else if (existing.getEpisodeNumber() == entity.getEpisodeNumber()
                     && existing.getProgressMs() > entity.getProgressMs()) {
                 entity.setProgressMs(existing.getProgressMs());

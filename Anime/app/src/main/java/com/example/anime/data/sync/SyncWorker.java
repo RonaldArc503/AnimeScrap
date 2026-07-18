@@ -7,6 +7,8 @@ import androidx.annotation.NonNull;
 import androidx.work.Worker;
 import androidx.work.WorkerParameters;
 
+import com.example.anime.ContinueWatchingTracker;
+
 public class SyncWorker extends Worker {
 
     private static final String TAG = "SyncWorker";
@@ -25,6 +27,8 @@ public class SyncWorker extends Worker {
 
         try {
             syncEngine.processQueue();
+            // After sync, also run the Continue Watching tracker to detect new episodes
+            ContinueWatchingTracker.runTracking(context);
             Log.d(TAG, "SyncWorker completado");
             return Result.success();
         } catch (Exception e) {

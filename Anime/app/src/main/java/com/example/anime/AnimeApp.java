@@ -43,6 +43,7 @@ public class AnimeApp extends Application {
         configureFirestore();
         SyncEngine.getInstance(this).init();
         schedulePeriodicSync();
+        // Tracker runs on first UI attach (HomeFragment.loadRecentEpisodes) or periodic sync
         clearExpiredPersistentCache();
     }
 
