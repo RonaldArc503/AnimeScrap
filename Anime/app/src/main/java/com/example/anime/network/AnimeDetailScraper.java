@@ -45,34 +45,44 @@ public class AnimeDetailScraper {
     }
 
     public static void fetch(Activity activity, String detailUrl, int timeoutMs, DetailCallback callback) {
-        // Si la URL es de animev1.com, usar AnimeV1Scraper directamente
         if (detailUrl != null && detailUrl.toLowerCase().contains("animev1.com")) {
             executor.execute(() -> {
                 try {
                     AnimeDetail detail = AnimeV1Scraper.getAnimeDetail(detailUrl);
                     if (callback != null) {
-                        activity.runOnUiThread(() -> callback.onResult(detail));
+                        activity.runOnUiThread(() -> {
+                            if (activity.isFinishing() || activity.isDestroyed()) return;
+                            callback.onResult(detail);
+                        });
                     }
                 } catch (Exception e) {
                     if (callback != null) {
-                        activity.runOnUiThread(() -> callback.onError(e));
+                        activity.runOnUiThread(() -> {
+                            if (activity.isFinishing() || activity.isDestroyed()) return;
+                            callback.onError(e);
+                        });
                     }
                 }
             });
             return;
         }
         
-        // Si la URL es de jkanime.net, usar JKAnimeScraper directamente (AJAX + Gson)
         if (detailUrl != null && detailUrl.toLowerCase().contains("jkanime.net")) {
             executor.execute(() -> {
                 try {
                     AnimeDetail detail = JKAnimeScraper.getAnimeDetail(detailUrl);
                     if (callback != null) {
-                        activity.runOnUiThread(() -> callback.onResult(detail));
+                        activity.runOnUiThread(() -> {
+                            if (activity.isFinishing() || activity.isDestroyed()) return;
+                            callback.onResult(detail);
+                        });
                     }
                 } catch (Exception e) {
                     if (callback != null) {
-                        activity.runOnUiThread(() -> callback.onError(e));
+                        activity.runOnUiThread(() -> {
+                            if (activity.isFinishing() || activity.isDestroyed()) return;
+                            callback.onError(e);
+                        });
                     }
                 }
             });
@@ -92,7 +102,10 @@ public class AnimeDetailScraper {
 
                 if (resp.statusCode() == 403) {
                     if (callback != null) {
-                        activity.runOnUiThread(() -> callback.onError(new Exception("HTTP 403")));
+                        activity.runOnUiThread(() -> {
+                            if (activity.isFinishing() || activity.isDestroyed()) return;
+                            callback.onError(new Exception("HTTP 403"));
+                        });
                     }
                     return;
                 }
@@ -116,19 +129,28 @@ public class AnimeDetailScraper {
                                 if (dd.getSeasons() == null || dd.getSeasons().isEmpty() ||
                                         dd.getSeasons().get(0).getEpisodes().isEmpty()) {
                                     if (callback != null) {
-                                        activity.runOnUiThread(() -> callback.onError(new Exception("No episodes found after render")));
+                                        activity.runOnUiThread(() -> {
+                                            if (activity.isFinishing() || activity.isDestroyed()) return;
+                                            callback.onError(new Exception("No episodes found after render"));
+                                        });
                                     }
                                 } else {
                                     if (normalizedUrl.contains("latinoyt.com")) {
                                         detectLatinoYTSeasons(dd, normalizedUrl);
                                     }
                                     if (callback != null) {
-                                        activity.runOnUiThread(() -> callback.onResult(dd));
+                                        activity.runOnUiThread(() -> {
+                                            if (activity.isFinishing() || activity.isDestroyed()) return;
+                                            callback.onResult(dd);
+                                        });
                                     }
                                 }
                             } catch (Exception e) {
                                 if (callback != null) {
-                                    activity.runOnUiThread(() -> callback.onError(e));
+                                    activity.runOnUiThread(() -> {
+                                        if (activity.isFinishing() || activity.isDestroyed()) return;
+                                        callback.onError(e);
+                                    });
                                 }
                             }
                         }
@@ -136,7 +158,10 @@ public class AnimeDetailScraper {
                         @Override
                         public void onError(Exception e) {
                             if (callback != null) {
-                                activity.runOnUiThread(() -> callback.onError(e));
+                                activity.runOnUiThread(() -> {
+                                    if (activity.isFinishing() || activity.isDestroyed()) return;
+                                    callback.onError(e);
+                                });
                             }
                         }
                     });
@@ -145,14 +170,20 @@ public class AnimeDetailScraper {
                         detectLatinoYTSeasons(detail, normalizedUrl);
                     }
                     if (callback != null) {
-                        activity.runOnUiThread(() -> callback.onResult(detail));
+                        activity.runOnUiThread(() -> {
+                            if (activity.isFinishing() || activity.isDestroyed()) return;
+                            callback.onResult(detail);
+                        });
                     }
                 }
 
             } catch (Exception e) {
                 Log.e(TAG, "Error fetching detail", e);
                 if (callback != null) {
-                    activity.runOnUiThread(() -> callback.onError(e));
+                    activity.runOnUiThread(() -> {
+                        if (activity.isFinishing() || activity.isDestroyed()) return;
+                        callback.onError(e);
+                    });
                 }
             }
         });

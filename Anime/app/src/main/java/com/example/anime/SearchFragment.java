@@ -31,6 +31,7 @@ import com.example.anime.utils.GsonInstance;
 import com.google.gson.reflect.TypeToken;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -57,12 +58,12 @@ public class SearchFragment extends Fragment implements AnimeAdapter.OnAnimeClic
     private CacheRepository cacheRepository;
 
     private final Map<String, List<AnimeItem>> queryCache =
-            new LinkedHashMap<String, List<AnimeItem>>(16, 0.75f, true) {
+            Collections.synchronizedMap(new LinkedHashMap<String, List<AnimeItem>>(16, 0.75f, true) {
                 @Override
                 protected boolean removeEldestEntry(Map.Entry<String, List<AnimeItem>> eldest) {
                     return size() > 10;
                 }
-            };
+            });
 
     @Nullable
     @Override

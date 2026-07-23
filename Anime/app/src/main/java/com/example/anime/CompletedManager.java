@@ -20,6 +20,7 @@ public class CompletedManager {
 
     private static final String PREFS_NAME = "anime_completed";
     private static final String KEY_COMPLETED = "completed_list";
+    private static final int CACHE_VERSION = 1;
 
     private CompletedManager() {}
 
@@ -90,6 +91,14 @@ public class CompletedManager {
         String json = getCompletedJson(ctx);
         List<AnimeItem> list = new ArrayList<>();
         try {
+            JSONObject wrapper = new JSONObject(json);
+            if (wrapper.has("_cacheVersion")) {
+                int version = wrapper.optInt("_cacheVersion", 0);
+                if (version != CACHE_VERSION) return list;
+                json = wrapper.getJSONArray("data").toString();
+            }
+        } catch (Exception ignored) {}
+        try {
             JSONArray arr = new JSONArray(json);
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject obj = arr.getJSONObject(i);
@@ -107,8 +116,15 @@ public class CompletedManager {
 
     /** Obtiene el JSON crudo de terminados para sincronizacion cloud. */
     public static String getCompletedJson(Context ctx) {
-        return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        String raw = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .getString(KEY_COMPLETED, "[]");
+        try {
+            JSONObject wrapper = new JSONObject(raw);
+            if (wrapper.has("_cacheVersion")) {
+                return wrapper.getJSONArray("data").toString();
+            }
+        } catch (Exception ignored) {}
+        return raw;
     }
 
     /** Reemplaza terminados con un JSON externo (ej. Firebase). */
@@ -117,7 +133,10 @@ public class CompletedManager {
         if (completedJson != null && !completedJson.trim().isEmpty()) {
             try {
                 JSONArray arr = new JSONArray(completedJson);
-                safeJson = arr.toString();
+                JSONObject wrapper = new JSONObject();
+                wrapper.put("_cacheVersion", CACHE_VERSION);
+                wrapper.put("data", arr);
+                safeJson = wrapper.toString();
             } catch (Exception ignored) {
                 safeJson = "[]";
             }
@@ -141,8 +160,16 @@ public class CompletedManager {
                 arr.put(obj);
             } catch (Exception ignored) {}
         }
-        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit().putString(KEY_COMPLETED, arr.toString()).apply();
+        try {
+            JSONObject wrapper = new JSONObject();
+            wrapper.put("_cacheVersion", CACHE_VERSION);
+            wrapper.put("data", arr);
+            ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit().putString(KEY_COMPLETED, wrapper.toString()).apply();
+        } catch (Exception ignored) {
+            ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit().putString(KEY_COMPLETED, arr.toString()).apply();
+        }
     }
 
     private static String getAnimeBaseUrl(String url) {

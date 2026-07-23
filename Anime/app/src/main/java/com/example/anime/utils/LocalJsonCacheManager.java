@@ -163,7 +163,13 @@ public class LocalJsonCacheManager {
     }
 
     private static String sanitizeKey(String key) {
-        return key == null ? "" : key.trim().replaceAll("[^a-zA-Z0-9_\\-]", "_");
+        if (key == null || key.trim().isEmpty()) return "";
+        String cleaned = key.trim().replaceAll("[^a-zA-Z0-9_\\-]", "_");
+        if (!cleaned.equals(key.trim())) {
+            String hash = Integer.toHexString(key.trim().hashCode());
+            cleaned = cleaned + "_" + hash;
+        }
+        return cleaned;
     }
 
     public static final class CacheEntry {

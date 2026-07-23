@@ -27,8 +27,24 @@ public class SyncManager {
 
     private final MutableLiveData<SyncStatus> syncStatusLiveData = new MutableLiveData<>(SyncStatus.IDLE);
 
+    private final java.util.List<Runnable> syncCompleteListeners = new java.util.concurrent.CopyOnWriteArrayList<>();
+
     public enum SyncStatus {
         IDLE, SYNCING, SUCCESS, ERROR, OFFLINE
+    }
+
+    public void addSyncCompleteListener(Runnable listener) {
+        if (listener != null) syncCompleteListeners.add(listener);
+    }
+
+    public void removeSyncCompleteListener(Runnable listener) {
+        if (listener != null) syncCompleteListeners.remove(listener);
+    }
+
+    public void notifySyncComplete() {
+        for (Runnable r : syncCompleteListeners) {
+            try { r.run(); } catch (Exception ignored) {}
+        }
     }
 
     private SyncManager(Context context) {
@@ -120,6 +136,7 @@ public class SyncManager {
             SyncPreferencesRestorer.restoreFromRoom(context, localPersistenceManager);
             // After login sync, run the tracker to detect any new episodes
             com.example.anime.ContinueWatchingTracker.runTracking(context);
+            notifySyncComplete();
             if (onComplete != null) {
                 onComplete.run();
             }
@@ -129,6 +146,7 @@ public class SyncManager {
     public void forceSyncAll() {
         syncEngine.forceSyncAll();
         com.example.anime.ContinueWatchingTracker.runTracking(context);
+        notifySyncComplete();
     }
 
     public long getLastSyncAt() {

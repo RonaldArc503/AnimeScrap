@@ -30,6 +30,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -50,14 +52,17 @@ public class JKAnimeScraper implements AnimeSource {
     private static final int TIMEOUT_MS = 20000;
 
     // In-memory cache for AnimeDetail (TTL: 10 minutes)
-    private static final Map<String, AnimeDetail> detailCache = new HashMap<>();
-    private static final Map<String, Long> detailCacheTime = new HashMap<>();
+    private static final Map<String, AnimeDetail> detailCache = new ConcurrentHashMap<>();
+    private static final Map<String, Long> detailCacheTime = new ConcurrentHashMap<>();
     private static final long DETAIL_CACHE_TTL_MS = 10 * 60 * 1000L;
 
     // In-memory cache for EpisodeData (TTL: 5 minutes)
-    private static final Map<String, EpisodeData> episodeCache = new HashMap<>();
-    private static final Map<String, Long> episodeCacheTime = new HashMap<>();
+    private static final Map<String, EpisodeData> episodeCache = new ConcurrentHashMap<>();
+    private static final Map<String, Long> episodeCacheTime = new ConcurrentHashMap<>();
     private static final long EPISODE_CACHE_TTL_MS = 5 * 60 * 1000L;
+
+    // ReadWriteLock for thread-safe check+put on caches above
+    private static final ReentrantReadWriteLock cacheLock = new ReentrantReadWriteLock();
 
     @Override
     public List<AnimeItem> fetchByGenre(String genre, int page) throws IOException {
@@ -461,14 +466,19 @@ public class JKAnimeScraper implements AnimeSource {
     // ================== DATOS DE EPISODIO ==================
 
     public static EpisodeData getEpisodeData(String episodeUrl) throws IOException {
-        // Check in-memory cache
-        Long cachedTime = episodeCacheTime.get(episodeUrl);
-        if (cachedTime != null && (System.currentTimeMillis() - cachedTime) < EPISODE_CACHE_TTL_MS) {
-            EpisodeData cached = episodeCache.get(episodeUrl);
-            if (cached != null) {
-                Log.d(TAG, "EpisodeData cache hit: " + episodeUrl);
-                return cached;
+        // Check in-memory cache (read lock)
+        cacheLock.readLock().lock();
+        try {
+            Long cachedTime = episodeCacheTime.get(episodeUrl);
+            if (cachedTime != null && (System.currentTimeMillis() - cachedTime) < EPISODE_CACHE_TTL_MS) {
+                EpisodeData cached = episodeCache.get(episodeUrl);
+                if (cached != null) {
+                    Log.d(TAG, "EpisodeData cache hit: " + episodeUrl);
+                    return cached;
+                }
             }
+        } finally {
+            cacheLock.readLock().unlock();
         }
 
         // Detectar si es latinoyt.com
@@ -588,8 +598,13 @@ public class JKAnimeScraper implements AnimeSource {
 
         data.servers = servers;
 
-        episodeCache.put(episodeUrl, data);
-        episodeCacheTime.put(episodeUrl, System.currentTimeMillis());
+        cacheLock.writeLock().lock();
+        try {
+            episodeCache.put(episodeUrl, data);
+            episodeCacheTime.put(episodeUrl, System.currentTimeMillis());
+        } finally {
+            cacheLock.writeLock().unlock();
+        }
 
         return data;
     }
@@ -1282,8 +1297,13 @@ public class JKAnimeScraper implements AnimeSource {
 
         data.servers = servers;
         if (!servers.isEmpty()) {
-            episodeCache.put(episodeUrl, data);
-            episodeCacheTime.put(episodeUrl, System.currentTimeMillis());
+            cacheLock.writeLock().lock();
+            try {
+                episodeCache.put(episodeUrl, data);
+                episodeCacheTime.put(episodeUrl, System.currentTimeMillis());
+            } finally {
+                cacheLock.writeLock().unlock();
+            }
         }
         return data;
     }
@@ -1293,21 +1313,27 @@ public class JKAnimeScraper implements AnimeSource {
     public static AnimeDetail getAnimeDetail(String detailUrl) throws IOException {
         String normalizedDetailUrl = ensureTrailingSlash(detailUrl);
 
-        Long cachedTime = detailCacheTime.get(normalizedDetailUrl);
-        if (cachedTime != null && (System.currentTimeMillis() - cachedTime) < DETAIL_CACHE_TTL_MS) {
-            AnimeDetail cached = detailCache.get(normalizedDetailUrl);
-            if (cached != null) {
-                String cachedTitle = cached.getTitle() != null ? cached.getTitle().trim() : "";
-                if (!cachedTitle.isEmpty()) {
-                    Log.d(TAG, "AnimeDetail cache hit: " + normalizedDetailUrl);
-                    return cached;
-                }
+        // Check in-memory cache (read lock)
+        cacheLock.readLock().lock();
+        try {
+            Long cachedTime = detailCacheTime.get(normalizedDetailUrl);
+            if (cachedTime != null && (System.currentTimeMillis() - cachedTime) < DETAIL_CACHE_TTL_MS) {
+                AnimeDetail cached = detailCache.get(normalizedDetailUrl);
+                if (cached != null) {
+                    String cachedTitle = cached.getTitle() != null ? cached.getTitle().trim() : "";
+                    if (!cachedTitle.isEmpty()) {
+                        Log.d(TAG, "AnimeDetail cache hit: " + normalizedDetailUrl);
+                        return cached;
+                    }
 
-                // Evitar mantener cache inválida donde faltó el título.
-                Log.d(TAG, "AnimeDetail cache stale (empty title), refreshing: " + normalizedDetailUrl);
-                detailCache.remove(normalizedDetailUrl);
-                detailCacheTime.remove(normalizedDetailUrl);
+                    // Evitar mantener cache inválida donde faltó el título.
+                    Log.d(TAG, "AnimeDetail cache stale (empty title), refreshing: " + normalizedDetailUrl);
+                    detailCache.remove(normalizedDetailUrl);
+                    detailCacheTime.remove(normalizedDetailUrl);
+                }
             }
+        } finally {
+            cacheLock.readLock().unlock();
         }
         
         org.jsoup.Connection.Response detailResponse = configureConnection(normalizedDetailUrl).execute();
@@ -1377,11 +1403,16 @@ public class JKAnimeScraper implements AnimeSource {
         
         detail.setSeasons(seasons);
 
-        if (!seasons.isEmpty()) {
-            detailCache.put(normalizedDetailUrl, detail);
-            detailCacheTime.put(normalizedDetailUrl, System.currentTimeMillis());
-        } else {
-            Log.w(TAG, "Skipping detail cache due empty parse result: " + normalizedDetailUrl);
+        cacheLock.writeLock().lock();
+        try {
+            if (!seasons.isEmpty()) {
+                detailCache.put(normalizedDetailUrl, detail);
+                detailCacheTime.put(normalizedDetailUrl, System.currentTimeMillis());
+            } else {
+                Log.w(TAG, "Skipping detail cache due empty parse result: " + normalizedDetailUrl);
+            }
+        } finally {
+            cacheLock.writeLock().unlock();
         }
         return detail;
     }
@@ -2050,10 +2081,15 @@ public class JKAnimeScraper implements AnimeSource {
     }
 
     public static void clearDetailCache() {
-        detailCache.clear();
-        detailCacheTime.clear();
-        episodeCache.clear();
-        episodeCacheTime.clear();
+        cacheLock.writeLock().lock();
+        try {
+            detailCache.clear();
+            detailCacheTime.clear();
+            episodeCache.clear();
+            episodeCacheTime.clear();
+        } finally {
+            cacheLock.writeLock().unlock();
+        }
     }
 
     // ================== HELPERS ==================

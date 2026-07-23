@@ -152,6 +152,7 @@ public class WebPlayerController {
             public void onPlayStateChanged(boolean playing) {
                 if (activity != null) {
                     activity.runOnUiThread(() -> {
+                        if (activity.isFinishing() || activity.isDestroyed()) return;
                         if (btnPlayPause != null) {
                             btnPlayPause.setImageResource(playing ?
                                     android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play);

@@ -21,6 +21,7 @@ public class FavoritesManager {
 
     private static final String PREFS_NAME = "anime_favorites";
     private static final String KEY_FAVORITES = "favorites_list";
+    private static final int CACHE_VERSION = 1;
 
     private FavoritesManager() {}
 
@@ -84,6 +85,15 @@ public class FavoritesManager {
         String json = getFavoritesJson(ctx);
         List<AnimeItem> list = new ArrayList<>();
         try {
+            // Try wrapper format first
+            JSONObject wrapper = new JSONObject(json);
+            if (wrapper.has("_cacheVersion")) {
+                int version = wrapper.optInt("_cacheVersion", 0);
+                if (version != CACHE_VERSION) return list;
+                json = wrapper.getJSONArray("data").toString();
+            }
+        } catch (Exception ignored) {}
+        try {
             JSONArray arr = new JSONArray(json);
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject obj = arr.getJSONObject(i);
@@ -107,8 +117,15 @@ public class FavoritesManager {
 
     /** Obtiene el JSON crudo de favoritos para sincronizacion cloud. */
     public static String getFavoritesJson(Context ctx) {
-        return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        String raw = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .getString(KEY_FAVORITES, "[]");
+        try {
+            JSONObject wrapper = new JSONObject(raw);
+            if (wrapper.has("_cacheVersion")) {
+                return wrapper.getJSONArray("data").toString();
+            }
+        } catch (Exception ignored) {}
+        return raw;
     }
 
     /** Reemplaza favoritos con un JSON externo (ej. Firebase). */
@@ -117,7 +134,10 @@ public class FavoritesManager {
         if (favoritesJson != null && !favoritesJson.trim().isEmpty()) {
             try {
                 JSONArray arr = new JSONArray(favoritesJson);
-                safeJson = arr.toString();
+                JSONObject wrapper = new JSONObject();
+                wrapper.put("_cacheVersion", CACHE_VERSION);
+                wrapper.put("data", arr);
+                safeJson = wrapper.toString();
             } catch (Exception ignored) {
                 safeJson = "[]";
             }
@@ -142,7 +162,15 @@ public class FavoritesManager {
                 arr.put(obj);
             } catch (Exception ignored) {}
         }
-        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit().putString(KEY_FAVORITES, arr.toString()).apply();
+        try {
+            JSONObject wrapper = new JSONObject();
+            wrapper.put("_cacheVersion", CACHE_VERSION);
+            wrapper.put("data", arr);
+            ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit().putString(KEY_FAVORITES, wrapper.toString()).apply();
+        } catch (Exception ignored) {
+            ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit().putString(KEY_FAVORITES, arr.toString()).apply();
+        }
     }
 }

@@ -140,6 +140,7 @@ public class WebPlayerController {
         @JavascriptInterface
         public void onPlayStateChanged(boolean playing) {
             activity.runOnUiThread(() -> {
+                if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
                 if (activity.getBtnPlayPause() != null)
                     activity.getBtnPlayPause().setImageResource(playing ?
                             com.example.anime.R.drawable.ic_pause :

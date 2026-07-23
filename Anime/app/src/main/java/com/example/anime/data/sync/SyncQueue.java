@@ -29,7 +29,7 @@ public interface SyncQueue {
     @Query("SELECT * FROM sync_queue WHERE dataType = :dataType ORDER BY createdAt ASC LIMIT 1")
     SyncOperation peekNextByType(String dataType);
 
-    @Query("SELECT * FROM sync_queue WHERE nextRetryAt <= :now AND retryCount < 10 ORDER BY priority DESC, createdAt ASC")
+    @Query("SELECT * FROM sync_queue WHERE nextRetryAt <= :now AND retryCount < 10 ORDER BY priority DESC, createdAt ASC LIMIT 50")
     List<SyncOperation> getReady(long now);
 
     @Query("SELECT * FROM sync_queue ORDER BY priority DESC, createdAt ASC")

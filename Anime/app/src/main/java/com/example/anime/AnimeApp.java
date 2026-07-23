@@ -9,6 +9,11 @@ import androidx.work.NetworkType;
 import androidx.work.PeriodicWorkRequest;
 import androidx.work.WorkManager;
 
+import androidx.lifecycle.Lifecycle;
+import androidx.lifecycle.LifecycleObserver;
+import androidx.lifecycle.OnLifecycleEvent;
+import androidx.lifecycle.ProcessLifecycleOwner;
+
 import com.example.anime.data.sync.SyncEngine;
 import com.example.anime.data.sync.SyncWorker;
 import com.example.anime.repository.CacheRepository;
@@ -19,7 +24,10 @@ import com.google.firebase.firestore.FirebaseFirestore;
 import java.io.File;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+
+import com.example.anime.utils.LocalJsonCacheManager;
 
 /**
  * App-level bootstrap:
@@ -33,6 +41,7 @@ public class AnimeApp extends Application {
     private static final long HTTP_CACHE_SIZE = 20L * 1024 * 1024; // 20 MB
 
     private static final ExecutorService APP_IO = Executors.newSingleThreadExecutor();
+    private static final ScheduledExecutorService APP_SCHEDULER = Executors.newSingleThreadScheduledExecutor();
     private static volatile boolean firebasePersistenceConfigured = false;
 
     @Override
@@ -43,8 +52,22 @@ public class AnimeApp extends Application {
         configureFirestore();
         SyncEngine.getInstance(this).init();
         schedulePeriodicSync();
-        // Tracker runs on first UI attach (HomeFragment.loadRecentEpisodes) or periodic sync
+        observeAppLifecycle();
         clearExpiredPersistentCache();
+    }
+
+    private void observeAppLifecycle() {
+        try {
+            ProcessLifecycleOwner.get().getLifecycle().addObserver(new LifecycleObserver() {
+                @OnLifecycleEvent(Lifecycle.Event.ON_STOP)
+                void onAppBackground() {
+                    Log.d(TAG, "App went to background, flushing sync queue...");
+                    SyncEngine.getInstance(AnimeApp.this).processQueue();
+                }
+            });
+        } catch (Exception e) {
+            Log.w(TAG, "Failed to observe app lifecycle: " + e.getMessage());
+        }
     }
 
     /**
@@ -131,5 +154,15 @@ public class AnimeApp extends Application {
                 Log.w(TAG, "Failed to clear expired cache on startup: " + e.getMessage());
             }
         });
+
+        // Schedule periodic cleanup every 6 hours
+        APP_SCHEDULER.scheduleAtFixedRate(() -> {
+            try {
+                CacheRepository.getInstance(getApplicationContext()).clearExpiredCache();
+                Log.d(TAG, "Periodic cache cleanup finished");
+            } catch (Exception e) {
+                Log.w(TAG, "Periodic cache cleanup failed: " + e.getMessage());
+            }
+        }, 6, 6, TimeUnit.HOURS);
     }
 }

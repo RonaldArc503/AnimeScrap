@@ -1,7 +1,9 @@
 package com.example.anime.network;
 
+import android.content.Context;
 import android.util.Log;
 
+import java.io.File;
 import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
 import java.util.concurrent.TimeUnit;
@@ -12,6 +14,7 @@ import javax.net.ssl.SSLSession;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
 
+import okhttp3.Cache;
 import okhttp3.OkHttpClient;
 
 /**
@@ -21,7 +24,7 @@ import okhttp3.OkHttpClient;
  *  - Follows redirects across HTTP↔HTTPS (common in video CDN chains)
  *
  * Usage in EpisodeDetailActivity → playWithExoPlayer():
- *   OkHttpClient httpClient = TrustAllOkHttpClient.build();
+ *   OkHttpClient httpClient = TrustAllOkHttpClient.build(context);
  *   OkHttpDataSource.Factory dsFactory =
  *       new OkHttpDataSource.Factory(httpClient)
  *           .setDefaultRequestProperties(buildExoHeaders(videoUrl));
@@ -40,17 +43,17 @@ public final class TrustAllOkHttpClient {
 
     private TrustAllOkHttpClient() {}
 
-    /** Returns a cached permissive OkHttpClient. Thread-safe. */
-    public static OkHttpClient build() {
+    /** Returns a cached permissive OkHttpClient with disk cache. Thread-safe. */
+    public static OkHttpClient build(Context ctx) {
         if (INSTANCE != null) return INSTANCE;
         synchronized (TrustAllOkHttpClient.class) {
             if (INSTANCE != null) return INSTANCE;
-            INSTANCE = createClient();
+            INSTANCE = createClient(ctx);
         }
         return INSTANCE;
     }
 
-    private static OkHttpClient createClient() {
+    private static OkHttpClient createClient(Context ctx) {
         try {
             // TrustManager that accepts ALL certificates (including expired / self-signed)
             X509TrustManager trustAll = new X509TrustManager() {
@@ -68,6 +71,9 @@ public final class TrustAllOkHttpClient {
             // HostnameVerifier that passes every hostname
             HostnameVerifier trustAllHosts = (hostname, session) -> true;
 
+            File cacheDir = new File(ctx.getCacheDir(), "okhttp");
+            int cacheSize = 20 * 1024 * 1024;
+
             return new OkHttpClient.Builder()
                     .sslSocketFactory(sslContext.getSocketFactory(), trustAll)
                     .hostnameVerifier(trustAllHosts)
@@ -80,17 +86,21 @@ public final class TrustAllOkHttpClient {
                     .followSslRedirects(true)
                     // Retry once on connection failures (flaky CDN nodes)
                     .retryOnConnectionFailure(true)
+                    // Disk cache for repeated requests (scrapers, images, etc.)
+                    .cache(new Cache(cacheDir, cacheSize))
                     .build();
 
         } catch (Exception e) {
             Log.e(TAG, "Failed to build permissive OkHttpClient, falling back to default", e);
-            // Graceful degradation: return a plain client (original behaviour)
+            File cacheDir = new File(ctx.getCacheDir(), "okhttp");
+            int cacheSize = 20 * 1024 * 1024;
             return new OkHttpClient.Builder()
                     .connectTimeout(8, TimeUnit.SECONDS)
                     .readTimeout(20, TimeUnit.SECONDS)
                     .followRedirects(true)
                     .followSslRedirects(true)
                     .retryOnConnectionFailure(true)
+                    .cache(new Cache(cacheDir, cacheSize))
                     .build();
         }
     }

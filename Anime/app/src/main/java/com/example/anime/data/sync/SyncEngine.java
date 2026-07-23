@@ -15,14 +15,18 @@ import com.example.anime.data.models.WatchedEpisode;
 import com.example.anime.data.models.WatchHistoryEntry;
 import com.example.anime.data.remote.FirestoreService;
 import com.google.android.gms.tasks.Tasks;
+import com.google.firebase.auth.FirebaseAuthException;
+import com.google.firebase.firestore.FirebaseFirestoreException;
 import com.google.firebase.firestore.DocumentSnapshot;
 import com.google.firebase.firestore.QuerySnapshot;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public class SyncEngine {
@@ -65,7 +69,26 @@ public class SyncEngine {
         initialized = true;
         networkObserver.init();
         networkObserver.setOnOnlineListener(this::processQueue);
-        processQueueDelayed();
+        if (networkObserver.isConnected()) {
+            processQueueDelayed();
+        } else {
+            Log.d(TAG, "init: offline, queue will be processed when connectivity is restored");
+            scheduleInitialSyncWork();
+        }
+    }
+
+    private void scheduleInitialSyncWork() {
+        try {
+            androidx.work.OneTimeWorkRequest syncRequest =
+                    new androidx.work.OneTimeWorkRequest.Builder(SyncWorker.class)
+                            .setInitialDelay(5, TimeUnit.SECONDS)
+                            .addTag("initial_sync")
+                            .build();
+            androidx.work.WorkManager.getInstance(context).enqueue(syncRequest);
+            Log.d(TAG, "Initial sync work scheduled (5s delay)");
+        } catch (Exception e) {
+            Log.w(TAG, "Failed to schedule initial sync work: " + e.getMessage());
+        }
     }
 
     public void destroy() {
@@ -100,7 +123,8 @@ public class SyncEngine {
         executor.execute(() -> {
             try {
                 int processed = 0;
-                while (running.get() && networkObserver.isConnected()) {
+                int fatalErrors = 0;
+                while (running.get() && networkObserver.isConnected() && fatalErrors < 5) {
                     List<SyncOperation> operations = syncQueue.getReady(System.currentTimeMillis());
                     if (operations.isEmpty()) break;
                     for (SyncOperation op : operations) {
@@ -110,7 +134,12 @@ public class SyncEngine {
                             syncQueue.dequeue(op);
                             processed++;
                         } else {
-                            if (op.shouldRetry()) {
+                            if (isFatalError(op.getLastError())) {
+                                Log.e(TAG, "Fatal error, removing permanently: " + op.getId()
+                                        + " error=" + op.getLastError());
+                                syncQueue.dequeue(op);
+                                fatalErrors++;
+                            } else if (op.shouldRetry()) {
                                 long nextRetry = op.computeNextRetry();
                                 syncQueue.markFailed(op.getId(), op.getLastError(), nextRetry);
                             } else {
@@ -121,6 +150,9 @@ public class SyncEngine {
                     }
                 }
                 if (processed > 0) Log.d(TAG, "Processed " + processed + " operations");
+                if (fatalErrors >= 5) {
+                    Log.e(TAG, "Too many fatal errors (" + fatalErrors + "), stopping queue processing");
+                }
             } finally {
                 running.set(false);
             }
@@ -244,7 +276,10 @@ public class SyncEngine {
         try {
             if (SyncOperation.ACTION_SET.equals(op.getAction())) {
                 ContinueWatchingEntity entity = appDatabase.continueWatchingDao().getById(op.getEntityId());
-                if (entity == null) return true;
+                if (entity == null) {
+                    Log.w(TAG, "executeContinueOp: entity not found for id=" + op.getEntityId());
+                    return true;
+                }
                 ContinueWatchingEntry entry = new ContinueWatchingEntry(
                         entity.getAnimeId(), entity.getTitulo(), entity.getImagenUrl(),
                         entity.getDetailUrl(), entity.getFuente());
@@ -258,13 +293,19 @@ public class SyncEngine {
                 entry.setUpdatedAt(entity.getUpdatedAt());
                 entry.setProgressPercent(entity.getProgressPercent());
                 Tasks.await(firestoreService.saveContinueWatching(entry));
+                Log.d(TAG, "Continue watching synced to Firestore: " + op.getEntityId()
+                        + " | titulo=" + entity.getTitulo()
+                        + " | episodeUrl=" + entity.getEpisodeUrl()
+                        + " | progressMs=" + entity.getProgressMs());
                 return true;
             } else if (SyncOperation.ACTION_DELETE.equals(op.getAction())) {
                 Tasks.await(firestoreService.removeContinueWatching(op.getEntityId()));
+                Log.d(TAG, "Continue watching deleted from Firestore: " + op.getEntityId());
                 return true;
             }
         } catch (ExecutionException | InterruptedException e) {
             op.setLastError(e.getMessage());
+            Log.e(TAG, "executeContinueOp failed for id=" + op.getEntityId() + ": " + e.getMessage());
             return false;
         }
         return true;
@@ -416,6 +457,15 @@ public class SyncEngine {
         }
     }
 
+    private boolean isFatalError(String errorMessage) {
+        if (errorMessage == null) return false;
+        String lower = errorMessage.toLowerCase();
+        if (lower.contains("permission_denied") || lower.contains("permission denied")) return true;
+        if (lower.contains("unauthenticated")) return true;
+        if (lower.contains("auth/")) return true;
+        return false;
+    }
+
     private void enqueueIfNotExists(String dataType, String action, String entityId) {
         if (syncQueue.countByEntity(dataType, action, entityId) == 0) {
             syncQueue.enqueue(new SyncOperation(dataType, action, entityId, null, 0));
@@ -439,11 +489,43 @@ public class SyncEngine {
         for (ContinueWatchingEntity c : cw) {
             enqueueIfNotExists(SyncOperation.TYPE_CONTINUE, SyncOperation.ACTION_SET, c.getAnimeId());
         }
-        List<WatchedEpisodeEntity> we = appDatabase.watchedEpisodeDao().getUnsynced();
+        List<WatchedEpisodeEntity> we = appDatabase.watchedEpisodeDao().getAll();
         for (WatchedEpisodeEntity w : we) {
             enqueueIfNotExists(SyncOperation.TYPE_WATCHED, SyncOperation.ACTION_SET, w.getEpisodeUrl());
         }
         processQueue();
+    }
+
+    /**
+     * Fuerza el procesamiento de la cola de sync y espera hasta que se complete
+     * o se alcance el timeout. Retorna true si la cola se vació completamente.
+     */
+    public boolean flushAndSync(long timeoutMs) {
+        if (!networkObserver.isConnected()) {
+            Log.w(TAG, "flushAndSync: offline, skipping");
+            return false;
+        }
+        final CountDownLatch latch = new CountDownLatch(1);
+        executor.execute(() -> {
+            try {
+                processQueue();
+            } finally {
+                latch.countDown();
+            }
+        });
+        try {
+            boolean completed = latch.await(timeoutMs, TimeUnit.MILLISECONDS);
+            if (completed) {
+                Log.d(TAG, "flushAndSync completed successfully");
+            } else {
+                Log.w(TAG, "flushAndSync timed out after " + timeoutMs + "ms");
+            }
+            return completed;
+        } catch (InterruptedException e) {
+            Log.w(TAG, "flushAndSync interrupted", e);
+            Thread.currentThread().interrupt();
+            return false;
+        }
     }
 
     public int getQueueSize() {

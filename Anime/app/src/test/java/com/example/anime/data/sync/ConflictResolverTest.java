@@ -124,15 +124,49 @@ public class ConflictResolverTest {
     }
 
     @Test
-    public void resolveContinueWatching_higherVersion_wins() {
+    public void resolveContinueWatching_differentEpisodes_recentWatchedAt_wins() {
         ContinueWatchingEntity local = new ContinueWatchingEntity("a1", "t", "img", "url", "src");
         local.setVersion(1);
         local.setEpisodeNumber(3);
+        local.setLastWatchedAt(1000);
         ContinueWatchingEntity cloud = new ContinueWatchingEntity("a1", "t", "img", "url", "src");
-        cloud.setVersion(5);
+        cloud.setVersion(1);
         cloud.setEpisodeNumber(6);
+        cloud.setLastWatchedAt(5000);
         ConflictResolver.MergeResult<ContinueWatchingEntity> r = ConflictResolver.resolveContinueWatching(local, cloud);
-        assertTrue(r.cloudWins);
+        assertTrue("Cloud should win (more recent lastWatchedAt)", r.cloudWins);
         assertEquals(6, r.resolved.getEpisodeNumber());
+    }
+
+    @Test
+    public void resolveContinueWatching_sameEpisode_higherProgressMs_wins() {
+        ContinueWatchingEntity local = new ContinueWatchingEntity("a1", "t", "img", "url", "src");
+        local.setVersion(1);
+        local.setEpisodeNumber(5);
+        local.setProgressMs(30000);
+        ContinueWatchingEntity cloud = new ContinueWatchingEntity("a1", "t", "img", "url", "src");
+        cloud.setVersion(1);
+        cloud.setEpisodeNumber(5);
+        cloud.setProgressMs(90000);
+        ConflictResolver.MergeResult<ContinueWatchingEntity> r = ConflictResolver.resolveContinueWatching(local, cloud);
+        assertTrue("Cloud should win (higher progress)", r.cloudWins);
+        assertEquals(90000, r.resolved.getProgressMs());
+    }
+
+    @Test
+    public void resolveContinueWatching_tie_higherVersion_wins() {
+        ContinueWatchingEntity local = new ContinueWatchingEntity("a1", "t", "img", "url", "src");
+        local.setVersion(1);
+        local.setEpisodeNumber(5);
+        local.setProgressMs(50000);
+        local.setLastWatchedAt(1000);
+        ContinueWatchingEntity cloud = new ContinueWatchingEntity("a1", "t", "img", "url", "src");
+        cloud.setVersion(3);
+        cloud.setEpisodeNumber(5);
+        cloud.setProgressMs(50000);
+        cloud.setLastWatchedAt(1000);
+        ConflictResolver.MergeResult<ContinueWatchingEntity> r = ConflictResolver.resolveContinueWatching(local, cloud);
+        assertTrue("Cloud should win (higher version when tied)", r.cloudWins);
+        assertEquals(3, r.resolved.getVersion());
     }
 }

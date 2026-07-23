@@ -89,6 +89,10 @@ public final class ContinueWatchingManager {
                 if (url.isEmpty()) continue;
 
                 AnimeItem item = new AnimeItem(titulo, episodio, imagen, url, 0);
+                if (fuente.isEmpty()) {
+                    if (url.contains("animeav1.com")) fuente = "animeav1";
+                    else if (url.contains("animev1.com")) fuente = "animev1";
+                }
                 if (!fuente.isEmpty()) item.setFuente(fuente);
                 item.setNewEpisode(newEpisodeUrls.contains(normalizeEpisodeUrlForFlag(url)));
                 items.add(0, item);
@@ -336,6 +340,10 @@ public final class ContinueWatchingManager {
             if (!getAnimeBaseUrl(episodeUrl).equals(targetBaseUrl)) continue;
 
             AnimeItem item = new AnimeItem(title, episode, image, episodeUrl, 0);
+            if (fuente.isEmpty()) {
+                if (episodeUrl.contains("animeav1.com")) fuente = "animeav1";
+                else if (episodeUrl.contains("animev1.com")) fuente = "animev1";
+            }
             if (!fuente.isEmpty()) item.setFuente(fuente);
             return item;
         }

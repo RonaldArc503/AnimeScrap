@@ -30,8 +30,6 @@ public class WatchedManager {
         SharedPreferences prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         Set<String> watched = new HashSet<>(prefs.getStringSet(KEY, new HashSet<>()));
         boolean changed = watched.add(norm);
-        // También guardar la versión sin trailing slash por compatibilidad
-        changed |= watched.add(clean);
         if (changed) {
             prefs.edit().putStringSet(KEY, watched).apply();
             syncToCloud(ctx);

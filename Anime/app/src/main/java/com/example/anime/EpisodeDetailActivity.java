@@ -144,6 +144,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private static final long EPISODE_CACHE_TTL_MS = 6 * 60 * 1000L;
     private static final String EPISODE_DISK_CACHE_PREFS  = "av1_episode_disk_cache";
     private static final long   EPISODE_DISK_CACHE_TTL_MS = 4 * 60 * 60 * 1000L;
+    private static final int    EPISODE_DISK_CACHE_VERSION = 1;
     private static final Set<String> PREWARM_IN_FLIGHT = new HashSet<>();
     private static final int EPISODE_CACHE_MAX_ENTRIES = 40;
     private static final Map<String, CachedEpisodeData> EPISODE_DATA_CACHE = new LinkedHashMap<String, CachedEpisodeData>(
@@ -690,7 +691,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
         private void checkAndNavigateNext(boolean isAutomatic) {
-        if (currentEpisodeNumber <= 0 || animeBaseUrl.isEmpty()) return;
+        if (currentEpisodeNumber <= 0 || animeBaseUrl.isEmpty() || isDestroyed() || isFinishing()) return;
         if (!isAutomatic && nextEpisodeAvailable == null) {
             Toast.makeText(this, "Verificando disponibilidad...", Toast.LENGTH_SHORT).show();
             return;
@@ -1329,6 +1330,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 exoPlayer.release();
                 exoPlayer = null;
             }
+            wasExoPlayerPlaying = false;
             exoTrackSelector = null;
             playWithWebView(embedUrl);
         }
@@ -1584,6 +1586,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void navigateToEpisode(int episodeNumber) {
+    if (isDestroyed() || isFinishing()) return;
     saveCurrentProgressSnapshot();
     String newUrl = buildEpisodeUrl(episodeNumber);
     AnimeItem newItem = new AnimeItem(animeItem.getTitulo(), "Episodio " + episodeNumber,
@@ -2472,6 +2475,7 @@ private void adjustControlSizesForOrientation() {
     }
 
   private void displayAnimeInfo() {
+    if (isDestroyed()) return;
     tvTitle.setText(animeItem.getTitulo()); 
     tvEpisode.setText(animeItem.getEpisodio());
     
@@ -2559,6 +2563,7 @@ private void adjustControlSizesForOrientation() {
             }
             entry.put("titulo",    data.titulo != null ? data.titulo : "");
             entry.put("savedAt",   System.currentTimeMillis());
+            entry.put("_cacheVersion", EPISODE_DISK_CACHE_VERSION);
 
             getSharedPreferences(EPISODE_DISK_CACHE_PREFS, MODE_PRIVATE)
                     .edit()
@@ -2581,8 +2586,13 @@ private void adjustControlSizesForOrientation() {
 
             org.json.JSONObject entry = new org.json.JSONObject(raw);
             long savedAt = entry.optLong("savedAt", 0L);
+            int version = entry.optInt("_cacheVersion", 0);
+            if (version != EPISODE_DISK_CACHE_VERSION) {
+                getSharedPreferences(EPISODE_DISK_CACHE_PREFS, MODE_PRIVATE)
+                        .edit().remove(url).apply();
+                return null;
+            }
             if (System.currentTimeMillis() - savedAt > EPISODE_DISK_CACHE_TTL_MS) {
-                // Entrada caducada: borrar para no acumular basura
                 getSharedPreferences(EPISODE_DISK_CACHE_PREFS, MODE_PRIVATE)
                         .edit().remove(url).apply();
                 return null;
@@ -2635,9 +2645,10 @@ private void adjustControlSizesForOrientation() {
             if (raw != null) {
                 org.json.JSONObject entry = new org.json.JSONObject(raw);
                 long savedAt = entry.optLong("savedAt", 0L);
-                if (System.currentTimeMillis() - savedAt < EPISODE_DISK_CACHE_TTL_MS) {
+                int version = entry.optInt("_cacheVersion", 0);
+                if (version == EPISODE_DISK_CACHE_VERSION && System.currentTimeMillis() - savedAt < EPISODE_DISK_CACHE_TTL_MS) {
                     Log.d("EpisodeDetailActivity", "Prewarm skip (disk cache fresh): " + cacheKey);
-                    return; // Ya está vigente, no hacer nada
+                    return;
                 }
             }
         } catch (Exception ignored) {}
@@ -2675,6 +2686,7 @@ private void adjustControlSizesForOrientation() {
                 }
                 entry.put("titulo",   av1Data.titulo != null ? av1Data.titulo : "");
                 entry.put("savedAt",  System.currentTimeMillis());
+                entry.put("_cacheVersion", EPISODE_DISK_CACHE_VERSION);
 
                 context.getSharedPreferences(EPISODE_DISK_CACHE_PREFS, android.content.Context.MODE_PRIVATE)
                         .edit()
@@ -3276,6 +3288,7 @@ private void adjustControlSizesForOrientation() {
             exoPlayer.release();
             exoPlayer = null;
         }
+        wasExoPlayerPlaying = false;
         exoTrackSelector = null;
         stopTimeUpdater();
         if (webViewPlayer == null) return;
@@ -3404,7 +3417,7 @@ private void adjustControlSizesForOrientation() {
         webViewProgressHandler.removeCallbacksAndMessages(null);
         webViewEndHandler.removeCallbacksAndMessages(null);
         webPlaybackProbeHandler.removeCallbacksAndMessages(null);
-        if (webViewPlayer != null) { webViewPlayer.setVisibility(View.GONE); try { webViewPlayer.onPause(); webViewPlayer.pauseTimers(); } catch (Exception ignored) {} }
+        if (webViewPlayer != null) { webViewPlayer.setVisibility(View.GONE); try { webViewPlayer.onPause(); webViewPlayer.pauseTimers(); webViewPlayer.evaluateJavascript("(function(){try{document.querySelectorAll('video,audio').forEach(function(e){e.pause();e.currentTime=0;e.src='';e.load();});}catch(e){}})();", null); } catch (Exception ignored) {} }
         if (exoPlayer != null) {
             if (exoPlayerView != null) exoPlayerView.setPlayer(null);
             exoPlayer.release();
@@ -3503,7 +3516,7 @@ private void adjustControlSizesForOrientation() {
             }
         });
 
-        OkHttpClient httpClient = TrustAllOkHttpClient.build();
+        OkHttpClient httpClient = TrustAllOkHttpClient.build(this);
         Map<String, String> exoHeaders = buildExoPlayerHeaders(videoUrl);
         OkHttpDataSource.Factory okHttpDataSourceFactory = new OkHttpDataSource.Factory(httpClient).setDefaultRequestProperties(exoHeaders);
 
@@ -3795,8 +3808,10 @@ private void adjustControlSizesForOrientation() {
             if (progressMs > 0) {
                 String cleanEpisodeUrl = WatchedManager.cleanUrl(episodeUrl);
                 String animeBaseUrl = getAnimeBaseUrl(cleanEpisodeUrl);
+                String animeId = LocalPersistenceManager.normalizeUrlToId(animeBaseUrl);
+
                 WatchHistoryEntity historyEntity = new WatchHistoryEntity(
-                        LocalPersistenceManager.normalizeUrlToId(animeBaseUrl),
+                        animeId,
                         animeItem.getTitulo(),
                         animeItem.getImagenUrl(),
                         animeBaseUrl,
@@ -3808,6 +3823,27 @@ private void adjustControlSizesForOrientation() {
                 historyEntity.setLastEpisodeNumber(currentEpisodeNumber);
                 historyEntity.setWatchedAt(System.currentTimeMillis());
                 localPersistenceManager.saveProgress(historyEntity);
+
+                // También guardar ContinueWatching para que llegue a Firestore
+                com.example.anime.data.local.entity.ContinueWatchingEntity cwEntity =
+                        new com.example.anime.data.local.entity.ContinueWatchingEntity(
+                                animeId,
+                                animeItem.getTitulo(),
+                                animeItem.getImagenUrl(),
+                                cleanEpisodeUrl,
+                                animeItem.getFuente()
+                        );
+                cwEntity.setEpisodeUrl(cleanEpisodeUrl);
+                cwEntity.setEpisodeNumber(currentEpisodeNumber);
+                cwEntity.setProgressMs(progressMs);
+                cwEntity.setLastWatchedAt(System.currentTimeMillis());
+                // Si el episodio tiene flag de nuevo, preservarlo para que llegue a cloud
+                if (animeItem.isNewEpisode()) {
+                    cwEntity.setHasNewEpisode(true);
+                }
+                localPersistenceManager.saveContinueWatching(cwEntity);
+
+                Log.d(TAG, "Progress + ContinueWatching saved to Room: " + cleanEpisodeUrl + " ms=" + progressMs);
             }
         } catch (Exception e) {
             Log.w(TAG, "Error saving progress to LocalPersistenceManager: " + e.getMessage());
@@ -4085,8 +4121,6 @@ private void adjustControlSizesForOrientation() {
                 startWebViewEndDetector();
                 startWebViewProgressMonitor();
             }, 800);
-        } else if (webViewPlayer != null) {
-            webViewPlayer.onResume(); webViewPlayer.resumeTimers();
         }
     }
 
@@ -4156,6 +4190,8 @@ private void adjustControlSizesForOrientation() {
             wasExoPlayerPlaying = exoPlayer.isPlaying();
             exoPlayer.pause();
         }
+        saveCurrentProgressSnapshot();
+        syncCloudPlaybackProgress(true);
         if (audioOptimizer != null) {
             audioOptimizer.releaseAudioFocus();
         }

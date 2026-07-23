@@ -1,9 +1,13 @@
 package com.example.anime.database;
 
 import android.content.Context;
+import androidx.annotation.NonNull;
 import androidx.room.Database;
 import androidx.room.Room;
 import androidx.room.RoomDatabase;
+import androidx.room.migration.Migration;
+import androidx.sqlite.db.SupportSQLiteDatabase;
+
 import com.example.anime.database.entities.CachedAnimeDetail;
 import com.example.anime.database.entities.CachedEpisodeList;
 import com.example.anime.database.entities.CachedSchedule;
@@ -20,7 +24,7 @@ import com.example.anime.database.dao.CachedScheduleDao;
         CachedSearchResult.class,
         CachedSchedule.class
     },
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 public abstract class AppDatabase extends RoomDatabase {
@@ -28,6 +32,16 @@ public abstract class AppDatabase extends RoomDatabase {
     public static final String DATABASE_NAME = "anime_app_db";
     
     private static volatile AppDatabase INSTANCE;
+
+    static final Migration MIGRATION_1_2 = new Migration(1, 2) {
+        @Override
+        public void migrate(@NonNull SupportSQLiteDatabase database) {
+            database.execSQL("ALTER TABLE cached_anime_details ADD COLUMN cacheVersion INTEGER NOT NULL DEFAULT 1");
+            database.execSQL("ALTER TABLE cached_episode_lists ADD COLUMN cacheVersion INTEGER NOT NULL DEFAULT 1");
+            database.execSQL("ALTER TABLE cached_search_results ADD COLUMN cacheVersion INTEGER NOT NULL DEFAULT 1");
+            database.execSQL("ALTER TABLE cached_schedules ADD COLUMN cacheVersion INTEGER NOT NULL DEFAULT 1");
+        }
+    };
     
     // DAOs
     public abstract CachedAnimeDetailDao cachedAnimeDetailDao();
@@ -48,7 +62,8 @@ public abstract class AppDatabase extends RoomDatabase {
                             AppDatabase.class,
                             DATABASE_NAME
                         )
-                        .fallbackToDestructiveMigration() // Allow destructive migrations in dev
+                        .addMigrations(MIGRATION_1_2)
+                        .fallbackToDestructiveMigration()
                         .build();
                 }
             }

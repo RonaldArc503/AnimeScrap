@@ -109,40 +109,32 @@ public class ConflictResolver {
         if (local == null) return new MergeResult<>(cloud, false, true);
         if (cloud == null) return new MergeResult<>(local, true, false);
 
-        if (cloud.getEpisodeNumber() > 0
-                && local.getEpisodeNumber() > 0
-                && cloud.getEpisodeNumber() != local.getEpisodeNumber()) {
-            if (cloud.getEpisodeNumber() < local.getEpisodeNumber()) {
-                return new MergeResult<>(cloud, false, true);
-            }
-            return new MergeResult<>(local, true, false);
-        }
-
-        if (cloud.getEpisodeNumber() > local.getEpisodeNumber()) {
-            return new MergeResult<>(cloud, false, true);
-        }
-        if (local.getEpisodeNumber() > cloud.getEpisodeNumber()) {
-            return new MergeResult<>(local, true, false);
-        }
-
-        if (cloud.getProgressMs() > local.getProgressMs()) {
-            return new MergeResult<>(cloud, false, true);
-        }
-        if (local.getProgressMs() > cloud.getProgressMs()) {
-            return new MergeResult<>(local, true, false);
-        }
-
+        // Elegir el dispositivo con lastWatchedAt más reciente (progreso más actual)
+        boolean useCloud;
         if (cloud.getLastWatchedAt() > local.getLastWatchedAt()) {
-            return new MergeResult<>(cloud, false, true);
-        }
-        if (local.getLastWatchedAt() > cloud.getLastWatchedAt()) {
-            return new MergeResult<>(local, true, false);
+            useCloud = true;
+        } else if (local.getLastWatchedAt() > cloud.getLastWatchedAt()) {
+            useCloud = false;
+        } else {
+            useCloud = cloud.getEpisodeNumber() >= local.getEpisodeNumber();
         }
 
-        if (cloud.getVersion() > local.getVersion()) {
-            return new MergeResult<>(cloud, false, true);
+        MergeResult<ContinueWatchingEntity> result;
+        if (useCloud) {
+            result = new MergeResult<>(cloud, false, true);
+        } else {
+            result = new MergeResult<>(local, true, false);
         }
-        return new MergeResult<>(local, true, false);
+
+        // Preservar hasNewEpisode como OR lógico entre ambos dispositivos
+        if (local.isHasNewEpisode() || cloud.isHasNewEpisode()) {
+            result.resolved.setHasNewEpisode(true);
+        }
+
+        // Preservar el updatedAt más reciente
+        result.resolved.setUpdatedAt(Math.max(local.getUpdatedAt(), cloud.getUpdatedAt()));
+
+        return result;
     }
 
     public static MergeResult<FavoriteAnimeEntity> resolveFavorite(
@@ -152,11 +144,6 @@ public class ConflictResolver {
         if (cloud == null) return new MergeResult<>(local, true, false);
 
         if (cloud.getVersion() > local.getVersion()) {
-            String localId = local.getAnimeId();
-            String cloudId = cloud.getAnimeId();
-            if (localId != null && localId.equals(cloudId)) {
-                return new MergeResult<>(cloud, false, true);
-            }
             return new MergeResult<>(cloud, false, true);
         }
         if (local.getVersion() > cloud.getVersion()) {

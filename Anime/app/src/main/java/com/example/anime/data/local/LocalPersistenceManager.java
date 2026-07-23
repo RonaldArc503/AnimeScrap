@@ -1,6 +1,7 @@
 package com.example.anime.data.local;
 
 import android.content.Context;
+import android.util.Log;
 
 import com.example.anime.WatchedManager;
 import com.example.anime.data.local.entity.ContinueWatchingEntity;
@@ -362,6 +363,11 @@ public class LocalPersistenceManager {
      * Se ejecuta en una transacción atómica.
      */
     public void clearAllUserData() {
+        try {
+            getSyncEngine().flushAndSync(30_000L);
+        } catch (Exception e) {
+            Log.w(TAG, "Error flushing sync before clear: " + e.getMessage());
+        }
         database.runInTransaction(() -> {
             database.favoriteAnimeDao().deleteAll();
             database.watchHistoryDao().deleteAll();
@@ -369,6 +375,7 @@ public class LocalPersistenceManager {
             database.watchedEpisodeDao().deleteAll();
             database.syncQueue().clear();
         });
+        Log.d(TAG, "All user data cleared after flush");
     }
 
     // ============================================================

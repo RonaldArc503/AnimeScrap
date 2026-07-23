@@ -57,9 +57,13 @@ public class AnimeDetailAllActivity extends AppCompatActivity {
         executor.submit(() -> {
             try {
                 AnimeDetail detail = JKAnimeScraper.getAnimeDetail(url);
-                runOnUiThread(() -> bindDetail(detail));
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    bindDetail(detail);
+                });
             } catch (Exception e) {
                 runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
                     tvTitle.setText("Error cargando detalle");
                 });
             }

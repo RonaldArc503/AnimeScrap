@@ -6,11 +6,16 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 
+import com.example.anime.data.local.LocalPersistenceManager;
+import com.example.anime.data.local.entity.ContinueWatchingEntity;
+import com.example.anime.models.AnimeDetail;
 import com.example.anime.models.AnimeItem;
+import com.example.anime.network.AnimeAV1Scraper;
 import com.example.anime.utils.NextEpisodeValidator;
 
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
@@ -147,9 +152,32 @@ public final class ContinueWatchingTracker {
             String metaFuente = lookupMetadataFromCw(ctx, baseUrl, 2);       // fuente
             if (metaTitulo == null) {
                 metaTitulo = baseUrl.replaceFirst("https?://", "").replaceFirst("\\..*", "");
+                // Try to resolve real title and poster from anime detail page
+                try {
+                    String detailUrl = baseUrl;
+                    if (detailUrl.contains("animeav1.com")) {
+                        AnimeDetail detail = AnimeAV1Scraper.getAnimeDetail(detailUrl);
+                        if (detail != null) {
+                            if (detail.getTitle() != null && !detail.getTitle().isEmpty()) {
+                                metaTitulo = detail.getTitle();
+                            }
+                            if (detail.getPoster() != null && !detail.getPoster().isEmpty()) {
+                                metaImagen = detail.getPoster();
+                            }
+                        }
+                    }
+                } catch (Exception e) {
+                    Log.w(TAG, "Failed to fetch anime detail metadata: " + e.getMessage());
+                }
             }
             if (metaImagen == null) metaImagen = "";
-            if (metaFuente == null) metaFuente = "";
+            if (metaFuente == null || metaFuente.isEmpty()) {
+                if (cleanNextUrl.contains("animeav1.com")) {
+                    metaFuente = "animeav1";
+                } else if (cleanNextUrl.contains("animev1.com")) {
+                    metaFuente = "animev1";
+                }
+            }
 
             AnimeItem item = new AnimeItem(metaTitulo, episodeLabel, metaImagen, cleanNextUrl, 0);
             if (!metaFuente.isEmpty()) item.setFuente(metaFuente);
@@ -181,6 +209,11 @@ public final class ContinueWatchingTracker {
                 NextEpisodeValidator.removePendingForEpisodeUrl(ctx, cleanUrl);
                 return;
             }
+            // Ensure fuente is set from URL if still empty
+            if (newItem.getFuente() == null || newItem.getFuente().isEmpty()) {
+                if (cleanUrl.contains("animeav1.com")) newItem.setFuente("animeav1");
+                else if (cleanUrl.contains("animev1.com")) newItem.setFuente("animev1");
+            }
             HomeFragment.markNewEpisodeFlag(ctx, cleanUrl);
             newItem.setNewEpisode(true);
             HomeFragment.saveToHistory(ctx, newItem);
@@ -195,6 +228,19 @@ public final class ContinueWatchingTracker {
 
     private static Set<String> getCurrentCwUrls(Context ctx) {
         Set<String> urls = new HashSet<>();
+        // Leer de Room primero (fuente de verdad sincronizada)
+        try {
+            List<ContinueWatchingEntity> roomEntries = LocalPersistenceManager.getInstance(ctx).getContinueWatching();
+            if (roomEntries != null) {
+                for (ContinueWatchingEntity entity : roomEntries) {
+                    String clean = WatchedManager.cleanUrl(entity.getEpisodeUrl());
+                    if (!clean.isEmpty()) urls.add(clean);
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "getCurrentCwUrls from Room failed: " + e.getMessage());
+        }
+        // Complementar con SharedPreferences para datos legacy no migrados
         SharedPreferences prefs = ctx.getSharedPreferences(PREFS_HISTORY, Context.MODE_PRIVATE);
         String raw = prefs.getString(KEY_HISTORY, "");
         if (!raw.isEmpty()) {
@@ -229,6 +275,28 @@ public final class ContinueWatchingTracker {
      * @param type 0=title, 1=image, 2=fuente. Returns null if not found.
      */
     private static String lookupMetadataFromCw(Context ctx, String animeBaseUrl, int type) {
+        // Leer de Room primero
+        try {
+            String roomAnimeId = LocalPersistenceManager.normalizeUrlToId(animeBaseUrl);
+            ContinueWatchingEntity roomEntry = LocalPersistenceManager.getInstance(ctx).getContinueWatchingEntry(roomAnimeId);
+            if (roomEntry != null) {
+                if (type == 0) {
+                    String t = roomEntry.getTitulo();
+                    if (t != null && !t.trim().isEmpty()) return t;
+                }
+                if (type == 1) {
+                    String img = roomEntry.getImagenUrl();
+                    if (img != null && !img.trim().isEmpty()) return img;
+                }
+                if (type == 2) {
+                    String f = roomEntry.getFuente();
+                    if (f != null && !f.trim().isEmpty()) return f;
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "lookupMetadataFromCw Room failed: " + e.getMessage());
+        }
+        // Fallback a SharedPreferences
         SharedPreferences prefs = ctx.getSharedPreferences(PREFS_HISTORY, Context.MODE_PRIVATE);
         String raw = prefs.getString(KEY_HISTORY, "");
         if (raw.isEmpty()) return null;
@@ -240,10 +308,9 @@ public final class ContinueWatchingTracker {
             String clean = WatchedManager.cleanUrl(url);
             if (clean.isEmpty()) continue;
             if (!animeBaseUrl.equals(WatchedManager.getAnimeBaseUrl(clean))) continue;
-            // Found an existing entry for this anime
-            if (type == 0) return parts[0]; // title
-            if (type == 1) return parts[2]; // image
-            if (type == 2) { // fuente
+            if (type == 0) return parts[0];
+            if (type == 1) return parts[2];
+            if (type == 2) {
                 String fuente = urlRaw.contains("@@") ? urlRaw.substring(urlRaw.indexOf("@@") + 2) : "";
                 return fuente.isEmpty() ? null : fuente;
             }

@@ -25,6 +25,7 @@ public class WatchedHistoryManager {
     private static final String PREFS_NAME = "watched_history";
     private static final String KEY_HISTORY = "watched_history_json";
     private static final int MAX_HISTORY = 200;
+    private static final int CACHE_VERSION = 1;
 
     private WatchedHistoryManager() {}
 
@@ -137,6 +138,14 @@ public class WatchedHistoryManager {
         String json = getWatchedHistoryJson(ctx);
         List<WatchedEntry> list = new ArrayList<>();
         try {
+            JSONObject wrapper = new JSONObject(json);
+            if (wrapper.has("_cacheVersion")) {
+                int version = wrapper.optInt("_cacheVersion", 0);
+                if (version != CACHE_VERSION) return list;
+                json = wrapper.getJSONArray("data").toString();
+            }
+        } catch (Exception ignored) {}
+        try {
             JSONArray arr = new JSONArray(json);
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject obj = arr.optJSONObject(i);
@@ -162,8 +171,15 @@ public class WatchedHistoryManager {
 
     public static String getWatchedHistoryJson(Context ctx) {
         if (ctx == null) return "[]";
-        return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        String raw = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .getString(KEY_HISTORY, "[]");
+        try {
+            JSONObject wrapper = new JSONObject(raw);
+            if (wrapper.has("_cacheVersion")) {
+                return wrapper.getJSONArray("data").toString();
+            }
+        } catch (Exception ignored) {}
+        return raw;
     }
 
     public static void replaceWatchedHistoryFromJson(Context ctx, String json) {
@@ -172,7 +188,10 @@ public class WatchedHistoryManager {
         if (json != null && !json.trim().isEmpty()) {
             try {
                 JSONArray arr = new JSONArray(json);
-                safeJson = arr.toString();
+                JSONObject wrapper = new JSONObject();
+                wrapper.put("_cacheVersion", CACHE_VERSION);
+                wrapper.put("data", arr);
+                safeJson = wrapper.toString();
             } catch (Exception ignored) {
                 safeJson = "[]";
             }
@@ -198,8 +217,16 @@ public class WatchedHistoryManager {
                 arr.put(obj);
             } catch (Exception ignored) {}
         }
-        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit().putString(KEY_HISTORY, arr.toString()).apply();
+        try {
+            JSONObject wrapper = new JSONObject();
+            wrapper.put("_cacheVersion", CACHE_VERSION);
+            wrapper.put("data", arr);
+            ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit().putString(KEY_HISTORY, wrapper.toString()).apply();
+        } catch (Exception ignored) {
+            ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit().putString(KEY_HISTORY, arr.toString()).apply();
+        }
     }
 
     private static String safeText(String value) {

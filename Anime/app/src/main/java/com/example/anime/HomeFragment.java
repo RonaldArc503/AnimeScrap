@@ -55,6 +55,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.Timer;
 import java.util.TimerTask;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -83,17 +85,17 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     private static final String CACHE_KEY_HOME_SEASON_NOW = "home:season_now";
     private static final String CACHE_KEY_HOME_SEASON_SPRING_2024 = "home:season_spring_2024";
 
-    // Cache en memoria para evitar requests cada vez que se recrea HomeFragment.
-    private static final List<AnimeItem> HOME_RECENT_MEM_CACHE = new ArrayList<>();
-    private static long HOME_RECENT_MEM_CACHE_AT = 0L;
+    // Cache en memoria thread-safe para evitar requests cada vez que se recrea HomeFragment.
+    private static final List<AnimeItem> HOME_RECENT_MEM_CACHE = new CopyOnWriteArrayList<>();
+    private static volatile long HOME_RECENT_MEM_CACHE_AT = 0L;
 
-    private static final List<AnimeItem> HOME_CAROUSEL_MEM_CACHE = new ArrayList<>();
-    private static long HOME_CAROUSEL_MEM_CACHE_AT = 0L;
+    private static final List<AnimeItem> HOME_CAROUSEL_MEM_CACHE = new CopyOnWriteArrayList<>();
+    private static volatile long HOME_CAROUSEL_MEM_CACHE_AT = 0L;
 
-    private static final Map<String, List<AnimeItem>> HOME_GENRE_MEM_CACHE = new HashMap<>();
-    private static final Map<String, Long> HOME_GENRE_MEM_CACHE_AT = new HashMap<>();
-        private static final Set<String> HOME_GENRE_DISK_KEYS = new HashSet<>();
-    private static final Set<String> IN_FLIGHT_GENRE_FETCHES = new HashSet<>();
+    private static final Map<String, List<AnimeItem>> HOME_GENRE_MEM_CACHE = new ConcurrentHashMap<>();
+    private static final Map<String, Long> HOME_GENRE_MEM_CACHE_AT = new ConcurrentHashMap<>();
+    private static final Set<String> HOME_GENRE_DISK_KEYS = ConcurrentHashMap.newKeySet();
+    private static final Set<String> IN_FLIGHT_GENRE_FETCHES = ConcurrentHashMap.newKeySet();
 
     private static final String[][] GENRES = {
             {"Acción", "accion"}, {"Romance", "romance"}, {"Aventura", "aventura"},
@@ -295,6 +297,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                     nextItem.setNewEpisode(true);
                     if (getActivity() != null) {
                         getActivity().runOnUiThread(() -> {
+                            if (!isAdded()) return;
                             markNewEpisodeFlag(ctx, cleanNextUrl);
                             saveToHistory(ctx, nextItem);
                             refreshContinueWatchingSection();
@@ -1006,27 +1009,29 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     }
 
     private void loadContinueWatching() {
-        SharedPreferences prefs = requireContext().getSharedPreferences(PREFS_HISTORY, Context.MODE_PRIVATE);
-        String raw = prefs.getString(KEY_HISTORY, "");
         listContinue.clear();
         hydrateNewEpisodeUrlsFromStorage();
         java.util.LinkedHashMap<String, AnimeItem> pendingByAnime = new java.util.LinkedHashMap<>();
 
+        // 1. Leer primero de Room (fuente de verdad sincronizada con cloud)
+        hydrateContinueWatchingFromRoom(pendingByAnime);
+
+        // 2. Complementar con SharedPreferences para datos legacy no migrados
+        SharedPreferences prefs = requireContext().getSharedPreferences(PREFS_HISTORY, Context.MODE_PRIVATE);
+        String raw = prefs.getString(KEY_HISTORY, "");
         if (!raw.isEmpty()) {
             java.util.Set<String> seenEpisodeUrls = new java.util.HashSet<>();
             String[] entries = raw.split("\\|\\|");
             for (int entryIndex = entries.length - 1; entryIndex >= 0; entryIndex--) {
                 String entry = entries[entryIndex];
-                // Dividir solo en los primeros 3 pipes para evitar que títulos/episodios con "|" rompan el parse
-                String[] parts = entry.split("\\|", 4); // máximo 4 partes
+                String[] parts = entry.split("\\|", 4);
                 if (parts.length < 4) continue;
 
                 String titulo   = parts[0];
                 String episodio = parts[1];
                 String imagen   = parts[2];
-                String urlRaw   = parts[3]; // puede ser "url@@fuente" o solo "url"
+                String urlRaw   = parts[3];
 
-                // Extraer URL y fuente
                 String url;
                 String fuente;
                 if (urlRaw.contains("@@")) {
@@ -1035,20 +1040,16 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                     fuente = urlRaw.substring(sep + 2);
                 } else {
                     url    = WatchedManager.cleanUrl(urlRaw);
-                    fuente = ""; // no hay fuente guardada en este entry viejo
+                    fuente = "";
                 }
 
                 if (url.isEmpty()) continue;
                 if (WatchedManager.extractEpisodeNumber(url) <= 0) continue;
-                // Safety net: si el episodio ya fue visto, no mostrarlo
-                // (excepto si tiene flag de nuevo episodio — nunca ocultar un episodio nuevo no visto)
                 boolean isEntryNew = newEpisodeUrls.contains(normalizeEpisodeUrlForFlag(url));
                 if (WatchedManager.isWatched(requireContext(), url) && !isEntryNew) continue;
                 String episodeKey = WatchedManager.cleanUrl(url);
                 if (episodeKey.isEmpty() || !seenEpisodeUrls.add(episodeKey)) continue;
 
-                // Mostrar siempre el episodio real guardado en historial.
-                // No reemplazar automáticamente por el siguiente episodio.
                 AnimeItem item = new AnimeItem(titulo, episodio, imagen, url, 0);
                 if (!fuente.isEmpty()) item.setFuente(fuente);
                 item.setNewEpisode(newEpisodeUrls.contains(normalizeEpisodeUrlForFlag(url)));
@@ -1056,7 +1057,11 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
             }
         }
 
-        hydrateContinueWatchingFromRoom(pendingByAnime);
+        // 3. Si SharedPreferences está vacío pero Room tiene datos, restaurar SP desde Room
+        if (raw.isEmpty() && !pendingByAnime.isEmpty()) {
+            restoreSharedPreferencesFromRoom(pendingByAnime);
+        }
+
         listContinue.addAll(pendingByAnime.values());
 
         int prewarmQueued = 0;
@@ -1085,6 +1090,32 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         }
     }
 
+    private void restoreSharedPreferencesFromRoom(java.util.LinkedHashMap<String, AnimeItem> pendingByAnime) {
+        try {
+            StringBuilder raw = new StringBuilder();
+            for (AnimeItem item : pendingByAnime.values()) {
+                if (item == null || item.getDetailUrl() == null) continue;
+                if (raw.length() > 0) raw.append("||");
+                String url = item.getDetailUrl();
+                String fuente = item.getFuente();
+                if (fuente != null && !fuente.isEmpty()) {
+                    url = url + "@@" + fuente;
+                }
+                raw.append(item.getTitulo() != null ? item.getTitulo() : "").append("|")
+                        .append(item.getEpisodio() != null ? item.getEpisodio() : "").append("|")
+                        .append(item.getImagenUrl() != null ? item.getImagenUrl() : "").append("|")
+                        .append(url);
+            }
+            requireContext().getSharedPreferences(PREFS_HISTORY, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_HISTORY, raw.toString())
+                    .apply();
+            android.util.Log.d("HomeFragment", "SharedPreferences restored from Room: " + pendingByAnime.size() + " items");
+        } catch (Exception e) {
+            android.util.Log.w("HomeFragment", "Failed to restore SharedPreferences from Room: " + e.getMessage());
+        }
+    }
+
     private void hydrateNewEpisodeUrlsFromStorage() {
         if (!isAdded()) return;
         newEpisodeUrls.clear();
@@ -1101,6 +1132,11 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
             if (entries == null) return;
             for (com.example.anime.data.local.entity.ContinueWatchingEntity entity : entries) {
                 if (entity == null) continue;
+                String title = entity.getTitulo();
+                String img = entity.getImagenUrl();
+                if (title == null || title.trim().isEmpty() || img == null || img.trim().isEmpty()) continue;
+                String lowerTitle = title.trim().toLowerCase();
+                if (lowerTitle.equals("animeav1") || lowerTitle.equals("animev1") || lowerTitle.equals("jkanime") || lowerTitle.equals("latinoyt")) continue;
                 String episodeUrl = WatchedManager.cleanUrl(entity.getEpisodeUrl());
                 if (episodeUrl.isEmpty()) episodeUrl = WatchedManager.cleanUrl(entity.getDetailUrl());
                 if (episodeUrl.isEmpty()) continue;
@@ -1108,9 +1144,9 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                         ? entity.getEpisodeNumber()
                         : WatchedManager.extractEpisodeNumber(episodeUrl);
                 AnimeItem item = new AnimeItem(
-                        entity.getTitulo(),
+                        title,
                         episodeNumber > 0 ? "Episodio " + episodeNumber : "",
-                        entity.getImagenUrl(),
+                        img,
                         episodeUrl,
                         0
                 );
@@ -1126,8 +1162,23 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         }
     }
 
+    private static boolean isValidContinueItem(AnimeItem item) {
+        if (item == null) return false;
+        String title = item.getTitulo();
+        if (title == null || title.trim().isEmpty()) return false;
+        String lower = title.trim().toLowerCase();
+        if (lower.equals("animeav1") || lower.equals("animev1") || lower.equals("jkanime") || lower.equals("latinoyt")) return false;
+        if (lower.startsWith("http")) return false;
+        if (title.contains(".") && !title.contains(" ")) return false;
+        String img = item.getImagenUrl();
+        if (img == null || img.trim().isEmpty()) return false;
+        String url = item.getDetailUrl();
+        return url != null && !url.trim().isEmpty();
+    }
+
     private void addSequentialContinueCandidate(Map<String, AnimeItem> pendingByAnime, AnimeItem item) {
         if (pendingByAnime == null || item == null) return;
+        if (!isValidContinueItem(item)) return;
         String cleanUrl = WatchedManager.cleanUrl(item.getDetailUrl());
         if (cleanUrl.isEmpty()) return;
         int episodeNumber = WatchedManager.extractEpisodeNumber(cleanUrl);
@@ -1326,6 +1377,16 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
             fuente = bestFuente;
         }
 
+        // Validar que tengamos título e imagen válidos antes de persistir
+        boolean hasValidTitle = finalTitle != null && !finalTitle.trim().isEmpty()
+            && !finalTitle.trim().equalsIgnoreCase("animeav1")
+            && !finalTitle.trim().equalsIgnoreCase("animev1")
+            && !finalTitle.trim().equalsIgnoreCase("jkanime")
+            && !finalTitle.trim().equalsIgnoreCase("latinoyt")
+            && !finalTitle.trim().startsWith("http");
+        boolean hasValidImage = finalImagen != null && !finalImagen.trim().isEmpty();
+        if (!hasValidTitle || !hasValidImage) return;
+
         // Formato: titulo|episodio|imagen|url@@fuente
         // Usar @@ como separador fuente para evitar conflicto con | en textos
         String urlWithFuente = fuente.isEmpty() ? cleanDetailUrl : (cleanDetailUrl + "@@" + fuente);
@@ -1381,8 +1442,11 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
      * Guarda/actualiza ContinueWatching en Room para que SyncManager pueda subirlo a Firestore.
      */
     private static void bridgeContinueWatchingToRoom(Context context, AnimeItem item, String cleanUrl, String animeBaseUrl) {
+        if (!isValidContinueItem(item)) {
+            Log.d("HomeFragment", "Bridge skipped: invalid item (no title/image) for: " + cleanUrl);
+            return;
+        }
         try {
-            // Importar los tipos necesarios
             com.example.anime.data.local.LocalPersistenceManager lpm =
                     com.example.anime.data.local.LocalPersistenceManager.getInstance(context);
             String animeId = com.example.anime.data.local.LocalPersistenceManager.normalizeUrlToId(animeBaseUrl);
@@ -1397,15 +1461,10 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
             entity.setEpisodeUrl(cleanUrl);
             int epNumber = WatchedManager.extractEpisodeNumber(cleanUrl);
             if (epNumber > 0) entity.setEpisodeNumber(epNumber);
-            // Preservar hasNewEpisode en Room para que sobreviva a sync restore
             if (item.isNewEpisode()) {
                 entity.setHasNewEpisode(true);
             }
-            // Obtener progreso guardado si existe
             long progressMs = ContinueWatchingManager.getSavedProgressMs(context, cleanUrl);
-            if (!entity.isHasNewEpisode() && progressMs < ContinueWatchingManager.MIN_CONTINUE_PROGRESS_MS) {
-                return;
-            }
             entity.setProgressMs(progressMs);
             entity.setLastWatchedAt(System.currentTimeMillis());
             if (!entity.isHasNewEpisode()
@@ -1478,7 +1537,17 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         List<AnimeItem> cached = new ArrayList<>();
         for (String entry : raw.split("\\|\\|")) {
             String[] p = entry.split("\\|");
-            if (p.length >= 4) cached.add(new AnimeItem(p[0], p[1], p[2], p[3], 0));
+            if (p.length >= 4) {
+                AnimeItem ai = new AnimeItem(p[0], p[1], p[2], p[3], 0);
+                // Parse fuente from @@ suffix in URL
+                String urlRaw = p[3];
+                if (urlRaw.contains("@@")) {
+                    int sep = urlRaw.indexOf("@@");
+                    ai.setDetailUrl(urlRaw.substring(0, sep));
+                    ai.setFuente(urlRaw.substring(sep + 2));
+                }
+                cached.add(ai);
+            }
         }
         if (!cached.isEmpty()) {
             HOME_RECENT_MEM_CACHE.clear();
@@ -1505,7 +1574,12 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
             sb.append(it.getTitulo()    != null ? it.getTitulo()    : "").append("|");
             sb.append(it.getEpisodio()  != null ? it.getEpisodio()  : "").append("|");
             sb.append(it.getImagenUrl() != null ? it.getImagenUrl() : "").append("|");
-            sb.append(it.getDetailUrl() != null ? it.getDetailUrl() : "");
+            String detailUrl = it.getDetailUrl() != null ? it.getDetailUrl() : "";
+            String fuente = it.getFuente();
+            if (fuente != null && !fuente.isEmpty()) {
+                detailUrl = detailUrl + "@@" + fuente;
+            }
+            sb.append(detailUrl);
         }
         List<AnimeItem> toCache = copyAnimeItems(items.subList(0, Math.min(30, items.size())));
         if (localJsonCache != null) {
@@ -1883,6 +1957,13 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
             String titulo = meta != null ? meta.titulo : baseUrl.replaceFirst("https?://", "").replaceFirst("\\..*", "");
             String imagen = meta != null ? meta.imagen : "";
             String fuente = meta != null ? meta.fuente : "";
+            if (fuente == null || fuente.isEmpty()) {
+                if (cleanNextUrl.contains("animeav1.com")) {
+                    fuente = "animeav1";
+                } else if (cleanNextUrl.contains("animev1.com")) {
+                    fuente = "animev1";
+                }
+            }
 
             String episodeLabel = "Episodio " + nextEpNum;
             AnimeItem item = new AnimeItem(titulo, episodeLabel, imagen, cleanNextUrl, 0);
@@ -1994,9 +2075,21 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         if (added) refreshContinueWatchingSection();
     }
 
+    private final Runnable syncCompleteListener = () -> {
+        if (isAdded() && !isDetached()) {
+            new Handler(Looper.getMainLooper()).post(() -> {
+                loadContinueWatching();
+                lastWatchedScanMs = 0L;
+                checkPendingEpisodesAvailability();
+            });
+        }
+    };
+
     @Override
     public void onResume() {
         super.onResume();
+        com.example.anime.data.sync.SyncManager.getInstance(requireContext())
+                .addSyncCompleteListener(syncCompleteListener);
         loadContinueWatching();
         lastWatchedScanMs = 0L;
         checkPendingEpisodesAvailability();
@@ -2005,6 +2098,8 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     @Override
     public void onPause() {
         super.onPause();
+        com.example.anime.data.sync.SyncManager.getInstance(requireContext())
+                .removeSyncCompleteListener(syncCompleteListener);
         pendingCheckHandler.removeCallbacksAndMessages(null);
     }
 
@@ -2023,6 +2118,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
             bgExecutor.shutdown();
         }
         if (!executor.isShutdown()) executor.shutdownNow();
+        if (!genreExecutor.isShutdown()) genreExecutor.shutdown();
     }
 
     private static class HistoryEntryInfo {

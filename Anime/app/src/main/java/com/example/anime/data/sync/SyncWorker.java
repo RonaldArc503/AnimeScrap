@@ -8,10 +8,15 @@ import androidx.work.Worker;
 import androidx.work.WorkerParameters;
 
 import com.example.anime.ContinueWatchingTracker;
+import com.example.anime.data.local.LocalPersistenceManager;
+import android.os.Handler;
+import android.os.Looper;
 
 public class SyncWorker extends Worker {
 
     private static final String TAG = "SyncWorker";
+    private static long lastRestorationAt = 0L;
+    private static final long RESTORATION_COOLDOWN_MS = 30_000L;
 
     public SyncWorker(@NonNull Context context, @NonNull WorkerParameters params) {
         super(context, params);
@@ -20,19 +25,33 @@ public class SyncWorker extends Worker {
     @NonNull
     @Override
     public Result doWork() {
-        Log.d(TAG, "SyncWorker iniciado...");
+        Log.d(TAG, "SyncWorker started...");
 
         Context context = getApplicationContext();
         SyncEngine syncEngine = SyncEngine.getInstance(context);
 
         try {
             syncEngine.processQueue();
-            // After sync, also run the Continue Watching tracker to detect new episodes
+
+            long now = System.currentTimeMillis();
+            if (now - lastRestorationAt >= RESTORATION_COOLDOWN_MS) {
+                lastRestorationAt = now;
+                SyncPreferencesRestorer.restoreFromRoom(context,
+                        LocalPersistenceManager.getInstance(context));
+                Log.d(TAG, "SharedPreferences restored from Room after periodic sync");
+            }
+
             ContinueWatchingTracker.runTracking(context);
-            Log.d(TAG, "SyncWorker completado");
+            Log.d(TAG, "SyncWorker completed");
+            // Notify UI listeners that sync is complete
+            new Handler(Looper.getMainLooper()).post(() -> {
+                try {
+                    SyncManager.getInstance(context).notifySyncComplete();
+                } catch (Exception ignored) {}
+            });
             return Result.success();
         } catch (Exception e) {
-            Log.e(TAG, "SyncWorker falló: " + e.getMessage(), e);
+            Log.e(TAG, "SyncWorker failed: " + e.getMessage(), e);
             return Result.retry();
         }
     }

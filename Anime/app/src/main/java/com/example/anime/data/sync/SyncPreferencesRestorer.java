@@ -18,7 +18,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-final class SyncPreferencesRestorer {
+public class SyncPreferencesRestorer {
 
     private static final String TAG = "SyncPrefsRestorer";
 
@@ -139,6 +139,11 @@ final class SyncPreferencesRestorer {
             }
         }
 
+        // Leer SP existente para preservar entradas que Room aún no tiene (race condition)
+        SharedPreferences cwPrefs = context.getSharedPreferences(PREFS_CONTINUE, Context.MODE_PRIVATE);
+        String existingRaw = cwPrefs.getString(KEY_CONTINUE, "");
+        Set<String> roomEpisodeUrls = new HashSet<>();
+
         StringBuilder raw = new StringBuilder();
         if (entries != null && !entries.isEmpty()) {
             int start = Math.max(0, entries.size() - MAX_CONTINUE_ITEMS);
@@ -146,6 +151,9 @@ final class SyncPreferencesRestorer {
                 ContinueWatchingEntity item = entries.get(i);
                 if (item == null || isEmpty(item.getEpisodeUrl())) continue;
                 if (completedAnimeIds.contains(item.getAnimeId())) continue;
+                String cleanEpUrl = WatchedManager.cleanUrl(item.getEpisodeUrl());
+                if (cleanEpUrl.isEmpty()) continue;
+                roomEpisodeUrls.add(cleanEpUrl);
                 if (raw.length() > 0) raw.append("||");
                 String url = item.getEpisodeUrl();
                 if (!isEmpty(item.getFuente())) {
@@ -157,8 +165,21 @@ final class SyncPreferencesRestorer {
                         .append(url);
             }
         }
-        context.getSharedPreferences(PREFS_CONTINUE, Context.MODE_PRIVATE)
-                .edit()
+        // Merge: preservar entradas de SP que no están en Room (escrituras recientes no migradas)
+        if (!existingRaw.isEmpty()) {
+            for (String entry : existingRaw.split("\\|\\|")) {
+                if (entry.trim().isEmpty()) continue;
+                String[] parts = entry.split("\\|", 4);
+                if (parts.length < 4) continue;
+                String urlRaw = parts[3];
+                String url = urlRaw.contains("@@") ? urlRaw.substring(0, urlRaw.indexOf("@@")) : urlRaw;
+                String clean = WatchedManager.cleanUrl(url);
+                if (clean.isEmpty() || roomEpisodeUrls.contains(clean)) continue;
+                if (raw.length() > 0) raw.append("||");
+                raw.append(entry);
+            }
+        }
+        cwPrefs.edit()
                 .putString(KEY_CONTINUE, raw.toString())
                 .apply();
 
