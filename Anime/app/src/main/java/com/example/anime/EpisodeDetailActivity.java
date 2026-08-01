@@ -208,6 +208,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private static final long WEB_JS_MIN_INTERVAL_ULTRA_MS = 1200L;
     private static final long WEB_PROGRESS_SAVE_MIN_INTERVAL_MS = 5000L;
     private static final long MIN_PROGRESS_DELTA_MS = 2000L;
+    private static final long CONTINUE_HISTORY_BRIDGE_MIN_INTERVAL_MS = 25_000L;
+    private static final long CONTINUE_HISTORY_BRIDGE_MIN_PROGRESS_DELTA_MS = 12_000L;
 
     private static final String USER_AGENT =
             "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
@@ -377,6 +379,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private long lastJsExecutionTime = 0L;
     private long lastWebProgressSaveAtMs = 0L;
     private long lastSavedPlaybackPositionMs = -1L;
+    private long lastContinueHistoryBridgeAtMs = 0L;
+    private long lastContinueHistoryBridgeProgressMs = -1L;
+    private String lastContinueHistoryBridgeUrl = "";
     private boolean isActivityPaused = false;
     private boolean replayFromStartRequested = false;
     private boolean audioUnlocked = false;
@@ -437,10 +442,19 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private boolean isJKAnimeNativePlayer() {
         if (currentServerIndex < 0 || currentServerIndex >= serverList.size()) return false;
+        return isJkLikeServer(serverList.get(currentServerIndex));
+    }
+
+    private boolean isCurrentServerJkLike() {
+        if (currentServerIndex < 0 || currentServerIndex >= serverList.size()) return false;
+        return isJkLikeServer(serverList.get(currentServerIndex));
+    }
+
+    private boolean isJkLikeServer(@Nullable Server server) {
+        if (server == null) return false;
         try {
-            Server s = serverList.get(currentServerIndex);
-            String name = s.getNombre() == null ? "" : s.getNombre().toLowerCase();
-            String url = s.getEmbedUrl() == null ? "" : s.getEmbedUrl().toLowerCase();
+            String name = server.getNombre() == null ? "" : server.getNombre().toLowerCase();
+            String url = server.getEmbedUrl() == null ? "" : server.getEmbedUrl().toLowerCase();
             return name.contains("desu") || name.contains("magi") || name.contains("jklatino")
                     || name.contains("jkanime player") || name.contains("jkplayer")
                     || url.contains("jkdesu.com") || url.contains("jkdesa.com")
@@ -1317,6 +1331,12 @@ public class EpisodeDetailActivity extends AppCompatActivity
             if (exoStabilityLevel < 2) {
                 applyExoStabilityFallback();
                 mainHandler.postDelayed(exoLongBufferingRunnable, EXO_LONG_BUFFERING_MS);
+                return;
+            }
+
+            if (isCurrentServerJkLike()) {
+                Log.w(TAG, "ExoPlayer prolonged buffering on JK-like server: switching to WebView fallback");
+                fallbackToWebView();
                 return;
             }
 
@@ -3097,8 +3117,12 @@ private void adjustControlSizesForOrientation() {
     }
 
     private boolean isFastStartPreferredServer(Server server) {
-        if (!isCurrentEpisodeAv1Playback() || server == null) return false;
-        return isAv1HlsServer(server);
+        if (server == null) return false;
+        if (isCurrentEpisodeAv1Playback()) {
+            return isAv1HlsServer(server);
+        }
+        // JK-like providers benefit from WebView-first start and optional Exo upgrade.
+        return isJkLikeServer(server);
     }
 
     private int findPreferredAv1HlsIndex(List<Server> servers) {
@@ -3245,7 +3269,7 @@ private void adjustControlSizesForOrientation() {
         exoPlayerView.setVisibility(View.GONE); webViewPlayer.setVisibility(View.GONE);
 
         if (isFastStartPreferredServer(server)) {
-            Log.d(TAG, "[playServer] Fast start AV1 preferred server: " + server.getNombre());
+            Log.d(TAG, "[playServer] Fast start hybrid preferred server: " + server.getNombre());
             mainHandler.post(() -> {
                 if (currentServerIndex != requestedPosition) return;
                 Log.d(TAG, "[playServer] WebView fast start: " + server.getEmbedUrl());
@@ -4032,12 +4056,36 @@ private void adjustControlSizesForOrientation() {
                 .putFloat(cleanDetailUrl, seconds)  // clave legacy por URL directa
                 .apply();
         lastSavedPlaybackPositionMs = progressMs;
-        if (animeItem != null
-                && WatchedManager.cleanUrl(animeItem.getDetailUrl()).equals(cleanDetailUrl)
-                && progressMs >= ContinueWatchingManager.MIN_CONTINUE_PROGRESS_MS) {
+        if (shouldBridgeContinueWatchingToHistory(cleanDetailUrl, progressMs)) {
             HomeFragment.saveToHistory(this, animeItem);
         }
         syncCloudPlaybackProgress(false);
+    }
+
+    private boolean shouldBridgeContinueWatchingToHistory(String cleanDetailUrl, long progressMs) {
+        if (animeItem == null || cleanDetailUrl == null || cleanDetailUrl.isEmpty()) return false;
+        String currentEpisodeUrl = WatchedManager.cleanUrl(animeItem.getDetailUrl());
+        if (!cleanDetailUrl.equals(currentEpisodeUrl)) return false;
+        if (progressMs < ContinueWatchingManager.MIN_CONTINUE_PROGRESS_MS) return false;
+
+        long now = System.currentTimeMillis();
+        boolean sameEpisode = cleanDetailUrl.equals(lastContinueHistoryBridgeUrl);
+        long progressDeltaMs = sameEpisode && lastContinueHistoryBridgeProgressMs >= 0L
+                ? Math.abs(progressMs - lastContinueHistoryBridgeProgressMs)
+                : Long.MAX_VALUE;
+
+        boolean shouldPersist = !sameEpisode
+                || lastContinueHistoryBridgeAtMs <= 0L
+                || progressDeltaMs >= CONTINUE_HISTORY_BRIDGE_MIN_PROGRESS_DELTA_MS
+                || (now - lastContinueHistoryBridgeAtMs) >= CONTINUE_HISTORY_BRIDGE_MIN_INTERVAL_MS;
+
+        if (shouldPersist) {
+            lastContinueHistoryBridgeUrl = cleanDetailUrl;
+            lastContinueHistoryBridgeProgressMs = progressMs;
+            lastContinueHistoryBridgeAtMs = now;
+            return true;
+        }
+        return false;
     }
 
     private void clearProgressForUrl(String detailUrl) {

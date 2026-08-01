@@ -9,11 +9,12 @@ import com.example.anime.models.AnimeItem;
 import com.example.anime.network.HumanRequestExecutor;
 
 import org.jsoup.Connection;
-import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 
 import java.io.IOException;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * NextEpisodeValidator
@@ -43,6 +44,11 @@ public class NextEpisodeValidator {
 
     // Timeout para la verificación en red (ms)
     private static final int VERIFY_TIMEOUT_MS = 8_000;
+    private static final long NEGATIVE_CACHE_HTTP_404_MS = 30L * 60L * 1000L;
+    private static final long NEGATIVE_CACHE_HTTP_5XX_MS = 5L * 60L * 1000L;
+    private static final long NEGATIVE_CACHE_DEFAULT_MS = 3L * 60L * 1000L;
+    private static final long NEGATIVE_CACHE_IO_MS = 2L * 60L * 1000L;
+    private static final Map<String, Long> NEGATIVE_EPISODE_CACHE_UNTIL = new ConcurrentHashMap<>();
 
     // User-Agent estándar
     private static final String USER_AGENT =
@@ -224,6 +230,12 @@ public class NextEpisodeValidator {
         String targetUrl = normalizeUrl(url);
         if (targetUrl.isEmpty()) return false;
 
+        long now = System.currentTimeMillis();
+        Long retryAt = NEGATIVE_EPISODE_CACHE_UNTIL.get(targetUrl);
+        if (retryAt != null && retryAt > now) {
+            return false;
+        }
+
         try {
                 Connection.Response response = HumanRequestExecutor.executeJsoup(targetUrl, () ->
                     HumanRequestExecutor.buildConnection(targetUrl, USER_AGENT, VERIFY_TIMEOUT_MS, null)
@@ -231,22 +243,30 @@ public class NextEpisodeValidator {
 
             int statusCode = response.statusCode();
             if (statusCode >= 400) {
+                cacheNegativeAvailability(targetUrl, statusCode);
                 Log.d(TAG, "Episode not available (HTTP " + statusCode + "): " + targetUrl);
                 return false;
             }
 
             String finalUrl = response.url() != null ? normalizeUrl(response.url().toString()) : targetUrl;
             if (looksLikeUnexpectedRedirect(targetUrl, finalUrl)) {
+                cacheNegativeAvailability(targetUrl, NEGATIVE_CACHE_DEFAULT_MS);
                 Log.d(TAG, "Episode redirected away from expected URL: " + targetUrl + " -> " + finalUrl);
                 return false;
             }
 
             Document doc = response.parse();
             String html = doc.html();
-            if (html == null || html.isEmpty()) return false;
+            if (html == null || html.isEmpty()) {
+                cacheNegativeAvailability(targetUrl, NEGATIVE_CACHE_DEFAULT_MS);
+                return false;
+            }
 
             String lower = html.toLowerCase();
-            if (containsUnavailableMarkers(lower)) return false;
+            if (containsUnavailableMarkers(lower)) {
+                cacheNegativeAvailability(targetUrl, NEGATIVE_CACHE_DEFAULT_MS);
+                return false;
+            }
 
             boolean hasVideo = lower.contains("<video")
                     || lower.contains("videojs")
@@ -260,17 +280,45 @@ public class NextEpisodeValidator {
                     || lower.contains("reproductor");
             boolean hasScripts = doc.select("script").size() > 0;
 
-            if (hasVideo || hasIframe || hasEpisodeUi) return true;
+            if (hasVideo || hasIframe || hasEpisodeUi) {
+                NEGATIVE_EPISODE_CACHE_UNTIL.remove(targetUrl);
+                return true;
+            }
 
             // Fallback conservador: página válida, sin marcadores de error y con contenido real.
-            return hasScripts && html.length() > 2000;
+            boolean looksAvailable = hasScripts && html.length() > 2000;
+            if (looksAvailable) {
+                NEGATIVE_EPISODE_CACHE_UNTIL.remove(targetUrl);
+            } else {
+                cacheNegativeAvailability(targetUrl, NEGATIVE_CACHE_DEFAULT_MS);
+            }
+            return looksAvailable;
         } catch (IOException e) {
+            cacheNegativeAvailability(targetUrl, NEGATIVE_CACHE_IO_MS);
             Log.w(TAG, "episodeExists IOException: " + targetUrl + " -> " + e.getMessage());
             return false;
         } catch (Exception e) {
+            cacheNegativeAvailability(targetUrl, NEGATIVE_CACHE_IO_MS);
             Log.w(TAG, "episodeExists error: " + targetUrl, e);
             return false;
         }
+    }
+
+    private static void cacheNegativeAvailability(String targetUrl, int statusCode) {
+        long ttlMs;
+        if (statusCode == 404) {
+            ttlMs = NEGATIVE_CACHE_HTTP_404_MS;
+        } else if (statusCode >= 500) {
+            ttlMs = NEGATIVE_CACHE_HTTP_5XX_MS;
+        } else {
+            ttlMs = NEGATIVE_CACHE_DEFAULT_MS;
+        }
+        cacheNegativeAvailability(targetUrl, ttlMs);
+    }
+
+    private static void cacheNegativeAvailability(String targetUrl, long ttlMs) {
+        if (targetUrl == null || targetUrl.isEmpty() || ttlMs <= 0L) return;
+        NEGATIVE_EPISODE_CACHE_UNTIL.put(targetUrl, System.currentTimeMillis() + ttlMs);
     }
 
     private static String normalizeUrl(String rawUrl) {
@@ -334,6 +382,15 @@ public class NextEpisodeValidator {
     private static void savePending(Context context, AnimeItem currentItem, int nextEpNum, String nextUrl) {
         SharedPreferences prefs = context.getSharedPreferences(PREFS_PENDING, Context.MODE_PRIVATE);
         String key = PENDING_KEY_PREFIX + sanitizeKey(currentItem.getDetailUrl());
+        String existingRaw = prefs.getString(key, null);
+        if (existingRaw != null) {
+            PendingEntry existing = PendingEntry.fromString(existingRaw);
+            if (existing != null
+                    && normalizeUrl(existing.nextUrl).equals(normalizeUrl(nextUrl))
+                    && existing.nextEpNum == nextEpNum) {
+                return;
+            }
+        }
         PendingEntry entry = new PendingEntry(
                 nextUrl,
                 currentItem.getTitulo(),

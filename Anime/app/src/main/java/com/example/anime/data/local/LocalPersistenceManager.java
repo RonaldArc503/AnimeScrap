@@ -10,10 +10,11 @@ import com.example.anime.data.local.entity.WatchHistoryEntity;
 import com.example.anime.data.local.entity.WatchedEpisodeEntity;
 import com.example.anime.data.remote.FirestoreService;
 import com.example.anime.data.sync.SyncEngine;
-import com.example.anime.data.sync.SyncManager;
 import com.example.anime.data.sync.SyncOperation;
 
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Fachada unificada para toda la persistencia local a través de Room.
@@ -27,10 +28,15 @@ import java.util.List;
 public class LocalPersistenceManager {
 
     private static final String TAG = "LocalPersistenceManager";
+    private static final long CONTINUE_SYNC_MIN_INTERVAL_MS = 30_000L;
+    private static final long CONTINUE_SYNC_MIN_PROGRESS_DELTA_MS = 15_000L;
     private static volatile LocalPersistenceManager INSTANCE;
 
     private final AppDatabase database;
     private final Context context;
+    private final Map<String, Long> lastContinueSyncAtMs = new ConcurrentHashMap<>();
+    private final Map<String, Long> lastContinueSyncProgressMs = new ConcurrentHashMap<>();
+    private final Map<String, Integer> lastContinueSyncEpisode = new ConcurrentHashMap<>();
     private SyncEngine syncEngine;
 
     private LocalPersistenceManager(Context context) {
@@ -198,6 +204,7 @@ public class LocalPersistenceManager {
                 && (WatchedManager.isWatched(context, cleanEpisodeUrl) || isEpisodeWatched(cleanEpisodeUrl))) {
             if (entity.getAnimeId() != null && !entity.getAnimeId().trim().isEmpty()) {
                 database.continueWatchingDao().deleteById(entity.getAnimeId());
+                clearContinueSyncState(entity.getAnimeId());
                 getSyncEngine().enqueueOperation(new SyncOperation(
                         SyncOperation.TYPE_CONTINUE, SyncOperation.ACTION_DELETE,
                         entity.getAnimeId(), null, 0));
@@ -206,7 +213,8 @@ public class LocalPersistenceManager {
             return;
         }
 
-        entity.setUpdatedAt(System.currentTimeMillis());
+        long now = System.currentTimeMillis();
+        entity.setUpdatedAt(now);
         ContinueWatchingEntity existing = database.continueWatchingDao().getById(entity.getAnimeId());
         WatchHistoryEntity history = database.watchHistoryDao().getById(entity.getAnimeId());
         if (history != null && history.isCompleted()) {
@@ -258,13 +266,18 @@ public class LocalPersistenceManager {
             entity.setVersion(1);
             database.continueWatchingDao().insert(entity);
         }
-        getSyncEngine().enqueueOperation(new SyncOperation(
-                SyncOperation.TYPE_CONTINUE, SyncOperation.ACTION_SET,
-                entity.getAnimeId(), null, 0));
+
+        if (shouldEnqueueContinueSync(entity, existing, now)) {
+            getSyncEngine().enqueueOperation(new SyncOperation(
+                    SyncOperation.TYPE_CONTINUE, SyncOperation.ACTION_SET,
+                    entity.getAnimeId(), null, 0));
+            rememberContinueSyncState(entity, now);
+        }
     }
 
     public void removeContinueWatching(String animeId) {
         database.continueWatchingDao().deleteById(animeId);
+        clearContinueSyncState(animeId);
         getSyncEngine().enqueueOperation(new SyncOperation(
                 SyncOperation.TYPE_CONTINUE, SyncOperation.ACTION_DELETE,
                 animeId, null, 0));
@@ -432,5 +445,52 @@ public class LocalPersistenceManager {
      */
     public static String normalizeUrlToId(String url) {
         return FirestoreService.normalizeUrlToId(url);
+    }
+
+    private boolean shouldEnqueueContinueSync(ContinueWatchingEntity entity,
+                                              ContinueWatchingEntity previous,
+                                              long now) {
+        if (entity == null) return false;
+        String animeId = entity.getAnimeId();
+        if (animeId == null || animeId.trim().isEmpty()) return true;
+
+        if (previous == null) return true;
+
+        if (previous.getEpisodeNumber() != entity.getEpisodeNumber()) return true;
+        if (!sameNormalizedEpisodeUrl(previous.getEpisodeUrl(), entity.getEpisodeUrl())) return true;
+        if (previous.isHasNewEpisode() != entity.isHasNewEpisode()) return true;
+
+        Long lastAt = lastContinueSyncAtMs.get(animeId);
+        Long lastProgress = lastContinueSyncProgressMs.get(animeId);
+        Integer lastEpisode = lastContinueSyncEpisode.get(animeId);
+
+        if (lastAt == null || lastProgress == null || lastEpisode == null) return true;
+        if (lastEpisode != entity.getEpisodeNumber()) return true;
+
+        long progressDelta = Math.abs(entity.getProgressMs() - lastProgress);
+        if (progressDelta >= CONTINUE_SYNC_MIN_PROGRESS_DELTA_MS) return true;
+
+        return (now - lastAt) >= CONTINUE_SYNC_MIN_INTERVAL_MS;
+    }
+
+    private void rememberContinueSyncState(ContinueWatchingEntity entity, long now) {
+        String animeId = entity != null ? entity.getAnimeId() : null;
+        if (animeId == null || animeId.trim().isEmpty()) return;
+        lastContinueSyncAtMs.put(animeId, now);
+        lastContinueSyncProgressMs.put(animeId, entity.getProgressMs());
+        lastContinueSyncEpisode.put(animeId, entity.getEpisodeNumber());
+    }
+
+    private void clearContinueSyncState(String animeId) {
+        if (animeId == null || animeId.trim().isEmpty()) return;
+        lastContinueSyncAtMs.remove(animeId);
+        lastContinueSyncProgressMs.remove(animeId);
+        lastContinueSyncEpisode.remove(animeId);
+    }
+
+    private boolean sameNormalizedEpisodeUrl(String left, String right) {
+        String a = WatchedManager.cleanUrl(left);
+        String b = WatchedManager.cleanUrl(right);
+        return a.equals(b);
     }
 }
