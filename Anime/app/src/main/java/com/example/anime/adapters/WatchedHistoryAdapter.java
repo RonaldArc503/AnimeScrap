@@ -1,7 +1,6 @@
 package com.example.anime.adapters;
 
 import android.content.Context;
-import android.content.Intent;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -19,7 +18,6 @@ import com.bumptech.glide.request.RequestOptions;
 import com.example.anime.ContinueWatchingManager;
 import com.example.anime.R;
 import com.example.anime.WatchedHistoryManager;
-import com.example.anime.activities.EpisodeDetailActivity;
 import com.example.anime.models.AnimeItem;
 
 import java.util.List;
@@ -91,12 +89,7 @@ public class WatchedHistoryAdapter extends RecyclerView.Adapter<WatchedHistoryAd
         if (entry.fuente != null && !entry.fuente.isEmpty()) {
             item.setFuente(entry.fuente);
         }
-        Intent intent = new Intent(ctx, EpisodeDetailActivity.class);
-        intent.putExtra("anime_item", item);
-        if (!(ctx instanceof android.app.Activity)) {
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        }
-        ctx.startActivity(intent);
+        ContinueWatchingManager.openEpisode(ctx, item);
     }
 
     static class VH extends RecyclerView.ViewHolder {

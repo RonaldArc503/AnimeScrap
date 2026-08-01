@@ -122,11 +122,21 @@ public class LocalPersistenceManager {
                 entity.setProgressMs(existing.getProgressMs());
                 entity.setDurationMs(existing.getDurationMs());
                 entity.setProgressPercent(existing.getProgressPercent());
-            } else if (existing.getEpisodeNumber() == entity.getEpisodeNumber()
-                    && existing.getProgressMs() > entity.getProgressMs()) {
-                entity.setProgressMs(existing.getProgressMs());
-                entity.setDurationMs(Math.max(existing.getDurationMs(), entity.getDurationMs()));
-                entity.setProgressPercent(Math.max(existing.getProgressPercent(), entity.getProgressPercent()));
+            } else if (existing.getEpisodeNumber() == entity.getEpisodeNumber()) {
+                if (entity.getDurationMs() <= 0L) {
+                    entity.setDurationMs(existing.getDurationMs());
+                } else {
+                    entity.setDurationMs(Math.max(existing.getDurationMs(), entity.getDurationMs()));
+                }
+
+                if (entity.getProgressPercent() <= 0) {
+                    if (entity.getDurationMs() > 0L) {
+                        entity.setProgressPercent((int) Math.min(100L,
+                                (entity.getProgressMs() * 100L) / entity.getDurationMs()));
+                    } else {
+                        entity.setProgressPercent(existing.getProgressPercent());
+                    }
+                }
             }
             entity.setVersion(existing.getVersion() + 1);
             database.watchHistoryDao().update(entity);
@@ -175,6 +185,27 @@ public class LocalPersistenceManager {
     // ============================================================
 
     public void saveContinueWatching(ContinueWatchingEntity entity) {
+        if (entity == null) return;
+        String cleanEpisodeUrl = WatchedManager.cleanUrl(entity.getEpisodeUrl());
+        if (cleanEpisodeUrl.isEmpty()) {
+            cleanEpisodeUrl = WatchedManager.cleanUrl(entity.getDetailUrl());
+            if (!cleanEpisodeUrl.isEmpty()) {
+                entity.setEpisodeUrl(cleanEpisodeUrl);
+            }
+        }
+
+        if (!cleanEpisodeUrl.isEmpty()
+                && (WatchedManager.isWatched(context, cleanEpisodeUrl) || isEpisodeWatched(cleanEpisodeUrl))) {
+            if (entity.getAnimeId() != null && !entity.getAnimeId().trim().isEmpty()) {
+                database.continueWatchingDao().deleteById(entity.getAnimeId());
+                getSyncEngine().enqueueOperation(new SyncOperation(
+                        SyncOperation.TYPE_CONTINUE, SyncOperation.ACTION_DELETE,
+                        entity.getAnimeId(), null, 0));
+            }
+            Log.d(TAG, "Skip ContinueWatching save for watched episode: " + cleanEpisodeUrl);
+            return;
+        }
+
         entity.setUpdatedAt(System.currentTimeMillis());
         ContinueWatchingEntity existing = database.continueWatchingDao().getById(entity.getAnimeId());
         WatchHistoryEntity history = database.watchHistoryDao().getById(entity.getAnimeId());
@@ -201,11 +232,21 @@ public class LocalPersistenceManager {
                 entity.setDurationMs(existing.getDurationMs());
                 entity.setProgressPercent(existing.getProgressPercent());
                 entity.setLastWatchedAt(existing.getLastWatchedAt());
-            } else if (existing.getEpisodeNumber() == entity.getEpisodeNumber()
-                    && existing.getProgressMs() > entity.getProgressMs()) {
-                entity.setProgressMs(existing.getProgressMs());
-                entity.setDurationMs(Math.max(existing.getDurationMs(), entity.getDurationMs()));
-                entity.setProgressPercent(Math.max(existing.getProgressPercent(), entity.getProgressPercent()));
+            } else if (existing.getEpisodeNumber() == entity.getEpisodeNumber()) {
+                if (entity.getDurationMs() <= 0L) {
+                    entity.setDurationMs(existing.getDurationMs());
+                } else {
+                    entity.setDurationMs(Math.max(existing.getDurationMs(), entity.getDurationMs()));
+                }
+
+                if (entity.getProgressPercent() <= 0) {
+                    if (entity.getDurationMs() > 0L) {
+                        entity.setProgressPercent((int) Math.min(100L,
+                                (entity.getProgressMs() * 100L) / entity.getDurationMs()));
+                    } else {
+                        entity.setProgressPercent(existing.getProgressPercent());
+                    }
+                }
             }
             // Preservar hasNewEpisode: si el existing o el nuevo lo tienen true, mantener true
             if (existing.isHasNewEpisode()) {

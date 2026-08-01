@@ -37,6 +37,7 @@ public final class ContinueWatchingManager {
     private static final String PREFIX_SEC = "progress_sec_";
     private static final String PREFIX_DURATION = "duration_ms_";
     public static final long MIN_CONTINUE_PROGRESS_MS = 15_000L;
+    public static final String EXTRA_REPLAY_FROM_START = "replay_from_start";
 
     private ContinueWatchingManager() {}
 
@@ -87,6 +88,8 @@ public final class ContinueWatchingManager {
                 }
 
                 if (url.isEmpty()) continue;
+                boolean isEntryNew = newEpisodeUrls.contains(normalizeEpisodeUrlForFlag(url));
+                if (WatchedManager.isWatched(context, url) && !isEntryNew) continue;
 
                 AnimeItem item = new AnimeItem(titulo, episodio, imagen, url, 0);
                 if (fuente.isEmpty()) {
@@ -94,7 +97,7 @@ public final class ContinueWatchingManager {
                     else if (url.contains("animev1.com")) fuente = "animev1";
                 }
                 if (!fuente.isEmpty()) item.setFuente(fuente);
-                item.setNewEpisode(newEpisodeUrls.contains(normalizeEpisodeUrlForFlag(url)));
+                item.setNewEpisode(isEntryNew);
                 items.add(0, item);
             }
         }
@@ -258,25 +261,39 @@ public final class ContinueWatchingManager {
 
     public static void openEpisode(Context context, AnimeItem item) {
         if (context == null || item == null || item.getDetailUrl() == null) return;
-        HomeFragment.clearNewEpisodeFlag(context, item.getDetailUrl());
+        String cleanUrl = WatchedManager.cleanUrl(item.getDetailUrl());
+        if (cleanUrl.isEmpty()) return;
+
+        item.setDetailUrl(cleanUrl);
+        boolean replayFromStart = WatchedManager.isWatched(context, cleanUrl);
+
+        HomeFragment.clearNewEpisodeFlag(context, cleanUrl);
         // Limpiar flag en el item para que bridgeContinueWatchingToRoom no lo guarde en Room
         item.setNewEpisode(false);
-        HomeFragment.saveToHistory(context, item);
 
-        // BRIDGE: Registrar automáticamente en WatchHistory (historial parcial)
-        // para que cualquier anime que el usuario empezó a ver esté en su historial,
-        // incluso si solo vio parte del episodio y no lo completó.
-        try {
-            String cleanUrl = WatchedManager.cleanUrl(item.getDetailUrl());
-            long progressMs = getSavedProgressMs(context, cleanUrl);
-            WatchedHistoryManager.addWatchedEpisode(context, item, progressMs);
-            android.util.Log.d("ContinueWatchingManager", "Partial watch recorded in History: " + cleanUrl);
-        } catch (Exception e) {
-            android.util.Log.w("ContinueWatchingManager", "Failed to record partial history: " + e.getMessage());
+        if (replayFromStart) {
+            // Reproducción intencional de episodio ya visto: iniciar en 00:00 y no reinsertar en CW.
+            clearSavedProgress(context, cleanUrl);
+            HomeFragment.removeFromHistory(context, item);
+            android.util.Log.d("ContinueWatchingManager", "Replay from start for watched episode: " + cleanUrl);
+        } else {
+            HomeFragment.saveToHistory(context, item);
+
+            // BRIDGE: Registrar automáticamente en WatchHistory (historial parcial)
+            // para que cualquier anime que el usuario empezó a ver esté en su historial,
+            // incluso si solo vio parte del episodio y no lo completó.
+            try {
+                long progressMs = getSavedProgressMs(context, cleanUrl);
+                WatchedHistoryManager.addWatchedEpisode(context, item, progressMs);
+                android.util.Log.d("ContinueWatchingManager", "Partial watch recorded in History: " + cleanUrl);
+            } catch (Exception e) {
+                android.util.Log.w("ContinueWatchingManager", "Failed to record partial history: " + e.getMessage());
+            }
         }
 
         Intent intent = new Intent(context, EpisodeDetailActivity.class);
         intent.putExtra("anime_item", item);
+        intent.putExtra(EXTRA_REPLAY_FROM_START, replayFromStart);
         if (!(context instanceof Activity)) {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         }
@@ -309,6 +326,7 @@ public final class ContinueWatchingManager {
     private static AnimeItem findHistoryItemForAnime(Context context, String animeDetailUrl) {
         String targetBaseUrl = getAnimeBaseUrl(animeDetailUrl);
         if (targetBaseUrl.isEmpty()) return null;
+        java.util.Set<String> newEpisodeUrls = readNewEpisodeUrls(context);
 
         SharedPreferences prefs = context.getSharedPreferences(PREFS_HISTORY, Context.MODE_PRIVATE);
         String raw = prefs.getString(KEY_HISTORY, "");
@@ -338,6 +356,8 @@ public final class ContinueWatchingManager {
             }
 
             if (!getAnimeBaseUrl(episodeUrl).equals(targetBaseUrl)) continue;
+            boolean isEntryNew = newEpisodeUrls.contains(normalizeEpisodeUrlForFlag(episodeUrl));
+            if (WatchedManager.isWatched(context, episodeUrl) && !isEntryNew) continue;
 
             AnimeItem item = new AnimeItem(title, episode, image, episodeUrl, 0);
             if (fuente.isEmpty()) {

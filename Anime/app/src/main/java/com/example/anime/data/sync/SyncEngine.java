@@ -3,6 +3,7 @@ package com.example.anime.data.sync;
 import android.content.Context;
 import android.util.Log;
 
+import com.example.anime.WatchedManager;
 import com.example.anime.data.local.AppDatabase;
 import com.example.anime.data.local.entity.ContinueWatchingEntity;
 import com.example.anime.data.local.entity.FavoriteAnimeEntity;
@@ -334,8 +335,8 @@ public class SyncEngine {
         try {
             downloadAndMergeFavorites();
             downloadAndMergeWatchHistory();
-            downloadAndMergeContinueWatching();
             downloadAndMergeWatchedEpisodes();
+            downloadAndMergeContinueWatching();
             Log.d(TAG, "Download and merge completed");
         } catch (Exception e) {
             Log.e(TAG, "Error during download and merge", e);
@@ -399,6 +400,27 @@ public class SyncEngine {
                 for (ContinueWatchingEntry cloudEntry : cloudCW) {
                     ContinueWatchingEntity localEntry = appDatabase.continueWatchingDao().getById(cloudEntry.getAnimeId());
                     WatchHistoryEntity localHistory = appDatabase.watchHistoryDao().getById(cloudEntry.getAnimeId());
+                    String cloudEpisodeUrl = WatchedManager.cleanUrl(cloudEntry.getEpisodeUrl());
+
+                    if (!cloudEpisodeUrl.isEmpty() && appDatabase.watchedEpisodeDao().isWatched(cloudEpisodeUrl)) {
+                        appDatabase.continueWatchingDao().deleteById(cloudEntry.getAnimeId());
+                        enqueueIfNotExists(SyncOperation.TYPE_CONTINUE,
+                                SyncOperation.ACTION_DELETE,
+                                cloudEntry.getAnimeId());
+                        continue;
+                    }
+
+                    if (localEntry != null) {
+                        String localEpisodeUrl = WatchedManager.cleanUrl(localEntry.getEpisodeUrl());
+                        if (!localEpisodeUrl.isEmpty() && appDatabase.watchedEpisodeDao().isWatched(localEpisodeUrl)) {
+                            appDatabase.continueWatchingDao().deleteById(cloudEntry.getAnimeId());
+                            enqueueIfNotExists(SyncOperation.TYPE_CONTINUE,
+                                    SyncOperation.ACTION_DELETE,
+                                    cloudEntry.getAnimeId());
+                            continue;
+                        }
+                    }
+
                     if (localHistory != null && localHistory.isCompleted()) {
                         appDatabase.continueWatchingDao().deleteById(cloudEntry.getAnimeId());
                         enqueueIfNotExists(SyncOperation.TYPE_CONTINUE,

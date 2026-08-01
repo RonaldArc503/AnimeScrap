@@ -175,6 +175,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     private final Handler        mainHandler  = new Handler(Looper.getMainLooper());
     private final Handler        pendingCheckHandler = new Handler(Looper.getMainLooper());
     private long lastWatchedScanMs = 0L;
+    private volatile boolean homeTrackingActive = false;
 
     // Géneros de AnimeAV1 y AnimeV1
     private static final String[][] V1_GENEROS = {
@@ -1046,7 +1047,10 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                 if (url.isEmpty()) continue;
                 if (WatchedManager.extractEpisodeNumber(url) <= 0) continue;
                 boolean isEntryNew = newEpisodeUrls.contains(normalizeEpisodeUrlForFlag(url));
-                if (WatchedManager.isWatched(requireContext(), url) && !isEntryNew) continue;
+                if (WatchedManager.isWatched(requireContext(), url)) {
+                    clearNewEpisodeFlag(requireContext(), url);
+                    continue;
+                }
                 String episodeKey = WatchedManager.cleanUrl(url);
                 if (episodeKey.isEmpty() || !seenEpisodeUrls.add(episodeKey)) continue;
 
@@ -1185,8 +1189,10 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         if (episodeNumber <= 0) return;
         boolean isEntryNew = item.isNewEpisode()
                 || newEpisodeUrls.contains(normalizeEpisodeUrlForFlag(cleanUrl));
-        // Don't filter watched entries that are new — keep them visible until watched
-        if (WatchedManager.isWatched(requireContext(), cleanUrl) && !isEntryNew) return;
+        if (WatchedManager.isWatched(requireContext(), cleanUrl)) {
+            clearNewEpisodeFlag(requireContext(), cleanUrl);
+            return;
+        }
 
         boolean isNew = isEntryNew;
 
@@ -1331,6 +1337,10 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         long progressMs = ContinueWatchingManager.getSavedProgressMs(context, cleanDetailUrl);
         boolean hasNewEpisodeFlag = item.isNewEpisode()
                 || readNewEpisodeUrls(context).contains(normalizeEpisodeUrlForFlag(cleanDetailUrl));
+        if (WatchedManager.isWatched(context, cleanDetailUrl) && !hasNewEpisodeFlag) {
+            removeFromHistory(context, item);
+            return;
+        }
         if (!hasNewEpisodeFlag && progressMs < ContinueWatchingManager.MIN_CONTINUE_PROGRESS_MS) {
             return;
         }
@@ -1816,6 +1826,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
 
     private void checkPendingEpisodesAvailability() {
         if (getContext() == null) return;
+        if (!homeTrackingActive || ContinueWatchingTracker.isPlaybackSessionActive()) return;
 
         pendingCheckHandler.removeCallbacksAndMessages(null);
         scheduleWatchedScanIfNeeded();
@@ -1825,6 +1836,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                 bgExecutor,
                 newItem -> {
                     if (getContext() == null || isDetached()) return;
+                    if (!homeTrackingActive || ContinueWatchingTracker.isPlaybackSessionActive()) return;
 
                     String cleanUrl = WatchedManager.cleanUrl(newItem.getDetailUrl());
                     // Si ya fue visto, no lo agregues a Continuar Viendo
@@ -1852,6 +1864,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     }
 
     private void scheduleWatchedScanIfNeeded() {
+        if (!homeTrackingActive || ContinueWatchingTracker.isPlaybackSessionActive()) return;
         long now = System.currentTimeMillis();
         if (now - lastWatchedScanMs < WATCHED_SCAN_COOLDOWN_MS) return;
         lastWatchedScanMs = now;
@@ -1859,6 +1872,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     }
 
     private void scanWatchedForNextEpisodes() {
+        if (!homeTrackingActive || ContinueWatchingTracker.isPlaybackSessionActive()) return;
         Context ctx = getContext();
         if (ctx == null) return;
 
@@ -1931,6 +1945,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
 
         int processed = 0;
         for (String url : toProcess) {
+            if (!homeTrackingActive || ContinueWatchingTracker.isPlaybackSessionActive()) return;
             if (processed >= 10) break;
 
             if (NextEpisodeValidator.hasPending(ctx, url)) continue;
@@ -1972,6 +1987,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
 
             mainHandler.post(() -> {
                 if (!isAdded() || isDetached()) return;
+                if (!homeTrackingActive || ContinueWatchingTracker.isPlaybackSessionActive()) return;
                 markNewEpisodeFlag(ctx, cleanNextUrl);
                 saveToHistory(ctx, item);
                 refreshContinueWatchingSection();
@@ -2076,7 +2092,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     }
 
     private final Runnable syncCompleteListener = () -> {
-        if (isAdded() && !isDetached()) {
+        if (isAdded() && !isDetached() && homeTrackingActive && !ContinueWatchingTracker.isPlaybackSessionActive()) {
             new Handler(Looper.getMainLooper()).post(() -> {
                 loadContinueWatching();
                 lastWatchedScanMs = 0L;
@@ -2088,6 +2104,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     @Override
     public void onResume() {
         super.onResume();
+        homeTrackingActive = true;
         com.example.anime.data.sync.SyncManager.getInstance(requireContext())
                 .addSyncCompleteListener(syncCompleteListener);
         loadContinueWatching();
@@ -2098,6 +2115,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     @Override
     public void onPause() {
         super.onPause();
+        homeTrackingActive = false;
         com.example.anime.data.sync.SyncManager.getInstance(requireContext())
                 .removeSyncCompleteListener(syncCompleteListener);
         pendingCheckHandler.removeCallbacksAndMessages(null);

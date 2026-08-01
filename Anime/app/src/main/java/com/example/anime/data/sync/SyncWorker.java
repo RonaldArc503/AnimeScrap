@@ -33,15 +33,22 @@ public class SyncWorker extends Worker {
         try {
             syncEngine.processQueue();
 
+            boolean playbackActive = ContinueWatchingTracker.isPlaybackSessionActive();
+            if (playbackActive) {
+                Log.d(TAG, "Playback active: skipping restore/tracker in periodic sync");
+            }
+
             long now = System.currentTimeMillis();
-            if (now - lastRestorationAt >= RESTORATION_COOLDOWN_MS) {
+            if (!playbackActive && now - lastRestorationAt >= RESTORATION_COOLDOWN_MS) {
                 lastRestorationAt = now;
                 SyncPreferencesRestorer.restoreFromRoom(context,
                         LocalPersistenceManager.getInstance(context));
                 Log.d(TAG, "SharedPreferences restored from Room after periodic sync");
             }
 
-            ContinueWatchingTracker.runTracking(context);
+            if (!playbackActive) {
+                ContinueWatchingTracker.runTracking(context);
+            }
             Log.d(TAG, "SyncWorker completed");
             // Notify UI listeners that sync is complete
             new Handler(Looper.getMainLooper()).post(() -> {

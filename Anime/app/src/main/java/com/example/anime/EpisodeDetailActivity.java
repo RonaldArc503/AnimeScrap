@@ -54,6 +54,7 @@ import com.example.anime.data.local.LocalPersistenceManager;
 import com.example.anime.data.local.entity.ContinueWatchingEntity;
 import com.example.anime.data.local.entity.WatchedEpisodeEntity;
 import com.example.anime.data.local.entity.WatchHistoryEntity;
+import com.example.anime.data.sync.SyncEngine;
 import com.example.anime.data.sync.SyncManager;
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseUser;
@@ -377,6 +378,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private long lastWebProgressSaveAtMs = 0L;
     private long lastSavedPlaybackPositionMs = -1L;
     private boolean isActivityPaused = false;
+    private boolean replayFromStartRequested = false;
     private boolean audioUnlocked = false;
     private boolean lastAppliedWebFullscreenState = false;
     private long lastFullscreenReapplyScheduledAtMs = 0L;
@@ -483,6 +485,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             wasExoPlayerPlaying = savedInstanceState.getBoolean("wasExoPlayerPlaying", false);
             currentServerIndex = savedInstanceState.getInt("currentServerIndex", -1);
             animeItem = (AnimeItem) savedInstanceState.getSerializable("animeItem");
+            replayFromStartRequested = savedInstanceState.getBoolean(ContinueWatchingManager.EXTRA_REPLAY_FROM_START, false);
         }
 
         setContentView(R.layout.activity_episode_detail);
@@ -527,6 +530,13 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
         if (animeItem == null) {
             animeItem = (AnimeItem) getIntent().getSerializableExtra("anime_item");
+        }
+        replayFromStartRequested = replayFromStartRequested
+                || getIntent().getBooleanExtra(ContinueWatchingManager.EXTRA_REPLAY_FROM_START, false);
+        if (replayFromStartRequested) {
+            exoPlayerPosition = 0L;
+            wasExoPlayerPlaying = false;
+            lastSavedPlaybackPositionMs = -1L;
         }
 
         if (animeItem != null) {
@@ -3885,6 +3895,8 @@ private void adjustControlSizesForOrientation() {
                 String cleanEpisodeUrl = WatchedManager.cleanUrl(episodeUrl);
                 String animeBaseUrl = getAnimeBaseUrl(cleanEpisodeUrl);
                 String animeId = LocalPersistenceManager.normalizeUrlToId(animeBaseUrl);
+                boolean alreadyWatched = WatchedManager.isWatched(this, cleanEpisodeUrl)
+                    || localPersistenceManager.isEpisodeWatched(cleanEpisodeUrl);
 
                 WatchHistoryEntity historyEntity = new WatchHistoryEntity(
                         animeId,
@@ -3899,6 +3911,12 @@ private void adjustControlSizesForOrientation() {
                 historyEntity.setLastEpisodeNumber(currentEpisodeNumber);
                 historyEntity.setWatchedAt(System.currentTimeMillis());
                 localPersistenceManager.saveProgress(historyEntity);
+
+                if (alreadyWatched) {
+                    localPersistenceManager.removeContinueWatching(animeId);
+                    Log.d(TAG, "Progress saved only to history (watched episode): " + cleanEpisodeUrl + " ms=" + progressMs);
+                    return;
+                }
 
                 // También guardar ContinueWatching para que llegue a Firestore
                 com.example.anime.data.local.entity.ContinueWatchingEntity cwEntity =
@@ -4001,8 +4019,8 @@ private void adjustControlSizesForOrientation() {
         if (previousMs <= 0L && progressMs < ContinueWatchingManager.MIN_CONTINUE_PROGRESS_MS) {
             return;
         }
-        if (previousMs > 0L && progressMs <= previousMs) {
-            lastSavedPlaybackPositionMs = previousMs;
+        if (previousMs > 0L && progressMs == previousMs) {
+            lastSavedPlaybackPositionMs = progressMs;
             return;
         }
 
@@ -4043,6 +4061,13 @@ private void adjustControlSizesForOrientation() {
         // Limpiar URL antes de buscar la clave
         String detailUrl = WatchedManager.cleanUrl(episodeUrl);
         if (detailUrl.isEmpty()) return 0L;
+
+        if (replayFromStartRequested && animeItem != null) {
+            String currentEpisodeUrl = WatchedManager.cleanUrl(animeItem.getDetailUrl());
+            if (!currentEpisodeUrl.isEmpty() && currentEpisodeUrl.equals(detailUrl)) {
+                return 0L;
+            }
+        }
 
         android.content.SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         String msKey = getProgressMsKey(detailUrl);
@@ -4140,7 +4165,7 @@ private void adjustControlSizesForOrientation() {
         if (!cloudSyncInFlight.compareAndSet(false, true)) return;
         cloudSyncExecutor.execute(() -> {
             try {
-                SyncManager.getInstance(getApplicationContext()).forceSyncAll();
+                SyncEngine.getInstance(getApplicationContext()).processQueue();
             } catch (Exception e) {
                 Log.d(TAG, "Cloud sync skipped: " + e.getMessage());
             } finally {
@@ -4204,6 +4229,7 @@ private void adjustControlSizesForOrientation() {
         super.onSaveInstanceState(outState);
         outState.putLong("exoPlayerPosition", exoPlayerPosition); outState.putBoolean("wasExoPlayerPlaying", wasExoPlayerPlaying);
         outState.putInt("currentServerIndex", currentServerIndex); if (animeItem != null) outState.putSerializable("animeItem", animeItem);
+        outState.putBoolean(ContinueWatchingManager.EXTRA_REPLAY_FROM_START, replayFromStartRequested);
     }
 
     @Override protected void onRestoreInstanceState(Bundle savedInstanceState) {

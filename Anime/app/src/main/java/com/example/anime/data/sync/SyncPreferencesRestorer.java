@@ -49,17 +49,19 @@ public class SyncPreferencesRestorer {
     static void restoreFromRoom(Context context, LocalPersistenceManager localPersistenceManager) {
         if (context == null || localPersistenceManager == null) return;
         try {
+            List<WatchedEpisodeEntity> watchedEpisodes = localPersistenceManager.getWatchedEpisodes();
             restoreFavorites(context, localPersistenceManager.getFavorites());
             restoreWatchHistory(context, localPersistenceManager.getWatchHistory());
             restoreCompleted(context, localPersistenceManager.getCompletedHistory());
             restoreContinueWatching(context,
                     localPersistenceManager.getContinueWatching(),
-                    localPersistenceManager.getWatchHistory());
-            restoreWatchedEpisodes(context, localPersistenceManager.getWatchedEpisodes());
+                localPersistenceManager.getWatchHistory(),
+                watchedEpisodes);
+            restoreWatchedEpisodes(context, watchedEpisodes);
             restoreProgress(context,
                     localPersistenceManager.getWatchHistory(),
                     localPersistenceManager.getContinueWatching(),
-                    localPersistenceManager.getWatchedEpisodes());
+                watchedEpisodes);
             Log.d(TAG, "SharedPreferences restored from Room after cloud sync");
         } catch (Exception e) {
             Log.e(TAG, "Failed to restore SharedPreferences from Room", e);
@@ -129,7 +131,8 @@ public class SyncPreferencesRestorer {
 
     private static void restoreContinueWatching(Context context,
                                                 List<ContinueWatchingEntity> entries,
-                                                List<WatchHistoryEntity> history) {
+                                                List<WatchHistoryEntity> history,
+                                                List<WatchedEpisodeEntity> watchedEpisodes) {
         Set<String> completedAnimeIds = new HashSet<>();
         if (history != null) {
             for (WatchHistoryEntity item : history) {
@@ -139,10 +142,13 @@ public class SyncPreferencesRestorer {
             }
         }
 
+        Set<String> watchedEpisodeUrls = collectWatchedEpisodeUrls(context, watchedEpisodes);
+
         // Leer SP existente para preservar entradas que Room aún no tiene (race condition)
         SharedPreferences cwPrefs = context.getSharedPreferences(PREFS_CONTINUE, Context.MODE_PRIVATE);
         String existingRaw = cwPrefs.getString(KEY_CONTINUE, "");
         Set<String> roomEpisodeUrls = new HashSet<>();
+        Set<String> appendedEpisodeUrls = new HashSet<>();
 
         StringBuilder raw = new StringBuilder();
         if (entries != null && !entries.isEmpty()) {
@@ -153,7 +159,10 @@ public class SyncPreferencesRestorer {
                 if (completedAnimeIds.contains(item.getAnimeId())) continue;
                 String cleanEpUrl = WatchedManager.cleanUrl(item.getEpisodeUrl());
                 if (cleanEpUrl.isEmpty()) continue;
+                if (isWatchedEpisode(watchedEpisodeUrls, cleanEpUrl)) continue;
                 roomEpisodeUrls.add(cleanEpUrl);
+                String normalizedEpUrl = WatchedManager.normalize(cleanEpUrl);
+                if (!appendedEpisodeUrls.add(normalizedEpUrl)) continue;
                 if (raw.length() > 0) raw.append("||");
                 String url = item.getEpisodeUrl();
                 if (!isEmpty(item.getFuente())) {
@@ -175,6 +184,11 @@ public class SyncPreferencesRestorer {
                 String url = urlRaw.contains("@@") ? urlRaw.substring(0, urlRaw.indexOf("@@")) : urlRaw;
                 String clean = WatchedManager.cleanUrl(url);
                 if (clean.isEmpty() || roomEpisodeUrls.contains(clean)) continue;
+                if (isWatchedEpisode(watchedEpisodeUrls, clean)) continue;
+                String existingAnimeId = LocalPersistenceManager.normalizeUrlToId(WatchedManager.getAnimeBaseUrl(clean));
+                if (!isEmpty(existingAnimeId) && completedAnimeIds.contains(existingAnimeId)) continue;
+                String normalizedExistingUrl = WatchedManager.normalize(clean);
+                if (!appendedEpisodeUrls.add(normalizedExistingUrl)) continue;
                 if (raw.length() > 0) raw.append("||");
                 raw.append(entry);
             }
@@ -190,7 +204,7 @@ public class SyncPreferencesRestorer {
                 if (item == null || isEmpty(item.getEpisodeUrl())) continue;
                 if (item.isHasNewEpisode()) {
                     String clean = WatchedManager.cleanUrl(item.getEpisodeUrl());
-                    if (!clean.isEmpty()) {
+                    if (!clean.isEmpty() && !isWatchedEpisode(watchedEpisodeUrls, clean)) {
                         newEpisodeUrls.add(clean);
                     }
                 }
@@ -253,18 +267,47 @@ public class SyncPreferencesRestorer {
         if (editor == null || isEmpty(url) || progressMs <= 0L) return;
         String clean = WatchedManager.cleanUrl(url);
         if (clean.isEmpty()) return;
-        long safeProgressMs = Math.max(progressMs, readExistingProgress(prefs, clean));
-        editor.putLong(PREFIX_PROGRESS_MS + clean, safeProgressMs);
+        editor.putLong(PREFIX_PROGRESS_MS + clean, progressMs);
         String identity = normalizeEpisodeIdentity(clean);
         if (!identity.isEmpty()) {
-            long safeIdentityProgressMs = Math.max(safeProgressMs, readExistingProgress(prefs, identity));
-            editor.putLong(PREFIX_PROGRESS_MS + identity, safeIdentityProgressMs);
+            editor.putLong(PREFIX_PROGRESS_MS + identity, progressMs);
         }
     }
 
-    private static long readExistingProgress(SharedPreferences prefs, String cleanUrl) {
-        if (prefs == null || isEmpty(cleanUrl)) return 0L;
-        return prefs.getLong(PREFIX_PROGRESS_MS + cleanUrl, 0L);
+    private static Set<String> collectWatchedEpisodeUrls(Context context,
+                                                         List<WatchedEpisodeEntity> watchedEpisodes) {
+        Set<String> watched = new HashSet<>();
+        if (watchedEpisodes != null) {
+            for (WatchedEpisodeEntity episode : watchedEpisodes) {
+                if (episode == null || isEmpty(episode.getEpisodeUrl())) continue;
+                String clean = WatchedManager.cleanUrl(episode.getEpisodeUrl());
+                if (clean.isEmpty()) continue;
+                watched.add(clean);
+                watched.add(WatchedManager.normalize(clean));
+            }
+        }
+        try {
+            Set<String> existing = context.getSharedPreferences(PREFS_WATCHED_EPISODES, Context.MODE_PRIVATE)
+                    .getStringSet(KEY_WATCHED_URLS, new HashSet<>());
+            if (existing != null) {
+                for (String url : existing) {
+                    if (isEmpty(url)) continue;
+                    String clean = WatchedManager.cleanUrl(url);
+                    if (clean.isEmpty()) continue;
+                    watched.add(clean);
+                    watched.add(WatchedManager.normalize(clean));
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return watched;
+    }
+
+    private static boolean isWatchedEpisode(Set<String> watchedEpisodeUrls, String cleanUrl) {
+        if (watchedEpisodeUrls == null || isEmpty(cleanUrl)) return false;
+        String normalized = WatchedManager.normalize(cleanUrl);
+        return watchedEpisodeUrls.contains(cleanUrl)
+                || watchedEpisodeUrls.contains(normalized);
     }
 
 
