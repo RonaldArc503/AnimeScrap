@@ -42,6 +42,7 @@ public final class ContinueWatchingTracker {
     /** Minimum interval between full tracker runs (milliseconds). */
     private static final long TRACKER_COOLDOWN_MS = 30_000L;
     private static volatile long lastTrackerRunMs = 0L;
+    private static volatile boolean playbackSessionActive = false;
 
     private static final ExecutorService TRACKER_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "CW-Tracker");
@@ -52,18 +53,41 @@ public final class ContinueWatchingTracker {
     private ContinueWatchingTracker() {}
 
     /**
+     * Toggles tracker pause while playback UI is active.
+     */
+    public static void setPlaybackSessionActive(boolean active) {
+        playbackSessionActive = active;
+        Log.d(TAG, active
+                ? "Playback session active: pausing background tracker"
+                : "Playback session ended: background tracker resumed");
+    }
+
+    public static boolean isPlaybackSessionActive() {
+        return playbackSessionActive;
+    }
+
+    /**
      * Run the full tracking scan. Safe to call from any thread.
      * Posts results to the main thread via the provided callback.
      * Cooldown: ignores calls within 30s of the last full run.
      */
     public static void runTracking(Context context, Runnable onComplete) {
         if (context == null) return;
+        if (playbackSessionActive) {
+            Log.d(TAG, "Tracking skipped: playback session is active");
+            if (onComplete != null) {
+                new Handler(Looper.getMainLooper()).post(onComplete);
+            }
+            return;
+        }
         long now = System.currentTimeMillis();
         if (now - lastTrackerRunMs < TRACKER_COOLDOWN_MS) return;
         lastTrackerRunMs = now;
         TRACKER_EXECUTOR.execute(() -> {
             try {
+                if (playbackSessionActive) return;
                 scanWatchedForNextEpisodes(context);
+                if (playbackSessionActive) return;
                 checkPendingEpisodes(context);
             } catch (Exception e) {
                 Log.w(TAG, "Tracking error: " + e.getMessage());
@@ -84,6 +108,7 @@ public final class ContinueWatchingTracker {
     // ─────────────────────────────────────────────────────────────
 
     private static void scanWatchedForNextEpisodes(Context ctx) {
+        if (playbackSessionActive) return;
         Set<String> watchedUrls = WatchedManager.getWatchedUrls(ctx);
         if (watchedUrls.isEmpty()) {
             Log.d(TAG, "No watched episodes found");
@@ -114,6 +139,7 @@ public final class ContinueWatchingTracker {
 
         int processed = 0;
         for (Map.Entry<String, String> entry : maxWatchedUrlByAnime.entrySet()) {
+            if (playbackSessionActive) return;
             if (processed >= SCAN_BATCH_SIZE) break;
 
             String baseUrl = entry.getKey();
@@ -135,6 +161,7 @@ public final class ContinueWatchingTracker {
 
             // Check if the episode actually exists on the server
             boolean exists = NextEpisodeValidator.checkEpisodeExists(cleanNextUrl);
+            if (playbackSessionActive) return;
             if (!exists) {
                 // Save as pending for future monitoring
                 String titulo = baseUrl.replaceFirst("https?://", "").replaceFirst("\\..*", "");
@@ -186,6 +213,7 @@ public final class ContinueWatchingTracker {
             final AnimeItem finalItem = item;
             final String logLabel = metaTitulo;
             new Handler(Looper.getMainLooper()).post(() -> {
+                if (playbackSessionActive) return;
                 HomeFragment.markNewEpisodeFlag(ctx, cleanNextUrl);
                 HomeFragment.saveToHistory(ctx, finalItem);
                 Log.d(TAG, "Auto-added: " + logLabel + " - " + episodeLabel);
@@ -201,7 +229,9 @@ public final class ContinueWatchingTracker {
     // ─────────────────────────────────────────────────────────────
 
     private static void checkPendingEpisodes(Context ctx) {
+        if (playbackSessionActive) return;
         NextEpisodeValidator.checkPendingNextEpisodes(ctx, TRACKER_EXECUTOR, newItem -> {
+            if (playbackSessionActive) return;
             // This callback runs on the main thread
             String cleanUrl = WatchedManager.cleanUrl(newItem.getDetailUrl());
             if (cleanUrl.isEmpty()) return;

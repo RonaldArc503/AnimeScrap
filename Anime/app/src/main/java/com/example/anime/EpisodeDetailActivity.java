@@ -41,6 +41,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.bumptech.glide.Glide;
 import com.example.anime.AnimeDetailActivity;
+import com.example.anime.ContinueWatchingTracker;
 import com.example.anime.ContinueWatchingManager;
 import com.example.anime.HomeFragment;
 import com.example.anime.MainActivity;
@@ -1152,7 +1153,16 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 cancelExoLongBufferingCheck();
                 Log.e(TAG, "ExoPlayer error: " + error.getMessage());
                 isPlaying = false;
-                runOnUiThread(() -> { if (!isLatinoYTSource()) onServerLoadFailed(); else fallbackToWebView(); });
+                final boolean shouldFallbackWebView = shouldFallbackToWebViewOnExoError(error);
+                runOnUiThread(() -> {
+                    if (shouldFallbackWebView) {
+                        Log.w(TAG, "ExoPlayer auth-like error. Falling back to WebView for current server.");
+                        fallbackToWebView();
+                        return;
+                    }
+                    if (!isLatinoYTSource()) onServerLoadFailed();
+                    else fallbackToWebView();
+                });
             }
             @Override public void onIsPlayingChanged(boolean isPlayingNow) {
                 isPlaying = isPlayingNow;
@@ -1161,6 +1171,44 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 runOnUiThread(() -> { setPlayPauseIcon(isPlayingNow); updateTimeDisplay(); });
             }
         });
+    }
+
+    private boolean shouldFallbackToWebViewOnExoError(@Nullable androidx.media3.common.PlaybackException error) {
+        if (error == null) return false;
+
+        int responseCode = extractHttpResponseCode(error);
+        if (responseCode != 401 && responseCode != 403 && responseCode != 429) {
+            return false;
+        }
+
+        if (isLatinoYTSource()) return true;
+        if (isCurrentEpisodeAv1Playback()) return true;
+
+        String currentUrl = "";
+        if (currentServerIndex >= 0 && currentServerIndex < serverList.size()) {
+            Server current = serverList.get(currentServerIndex);
+            if (current != null && current.getEmbedUrl() != null) {
+                currentUrl = current.getEmbedUrl().toLowerCase();
+            }
+        }
+
+        return currentUrl.contains("zilla-networks")
+                || currentUrl.contains("player.zilla")
+                || currentUrl.contains("mp4upload")
+                || currentUrl.contains("streamwish")
+                || currentUrl.contains("filemoon")
+                || currentUrl.contains("voe.");
+    }
+
+    private int extractHttpResponseCode(@Nullable Throwable throwable) {
+        Throwable cursor = throwable;
+        while (cursor != null) {
+            if (cursor instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
+                return ((androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) cursor).responseCode;
+            }
+            cursor = cursor.getCause();
+        }
+        return -1;
     }
 
     private void stopExoStallMonitor() {
@@ -1600,6 +1648,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     nextEpisodeCountdownHandler.removeCallbacksAndMessages(null);
     hideNextEpisodeOverlay();
     exoPlayerPosition = 0; wasExoPlayerPlaying = false;
+    lastKnownWebCurrentTimeSec = 0f; lastWebPlaybackProgressAt = 0L;
     currentServerIndex = -1; isPlaying = false;
     pageLoadedSuccessfully = false; autoNextTriggered = false;
     finalEpisodeReturnTriggered = false;
@@ -3572,11 +3621,27 @@ private void adjustControlSizesForOrientation() {
         headers.put("User-Agent", USER_AGENT); headers.put("Accept", "*/*"); headers.put("Accept-Language", "es-419,es;q=0.9,en;q=0.8");
         String referer = "https://jkanime.net/"; String origin = "https://jkanime.net";
         try {
+            if (animeItem != null && animeItem.getDetailUrl() != null && !animeItem.getDetailUrl().isEmpty()) {
+                Uri detailUri = Uri.parse(animeItem.getDetailUrl());
+                String host = detailUri.getHost();
+                String scheme = detailUri.getScheme() == null ? "https" : detailUri.getScheme();
+                if (host != null && !host.isEmpty()) {
+                    origin = scheme + "://" + host;
+                    referer = origin + "/";
+                }
+            }
+        } catch (Exception ignored) {}
+        try {
             if (videoUrl != null) {
                 String lower = videoUrl.toLowerCase();
                 if (lower.contains("latinoyt.com") || lower.contains("burstcloud")) { referer = "https://latinoyt.com/"; origin = "https://latinoyt.com"; }
                 else if (lower.contains("animev1.com")) { referer = "https://animev1.com/"; origin = "https://animev1.com"; }
+                else if (lower.contains("animeav1.com") || lower.contains("zilla-networks") || lower.contains("player.zilla")) {
+                    referer = "https://animeav1.com/";
+                    origin = "https://animeav1.com";
+                }
                 else if (lower.contains("pixeldrain.com")) { referer = "https://pixeldrain.com/"; origin = "https://pixeldrain.com"; }
+                else if (lower.contains("mp4upload")) { referer = "https://www.mp4upload.com/"; origin = "https://www.mp4upload.com"; }
                 else if (lower.contains("filemoon") || lower.contains("f75s.com")) { referer = "https://filemoon.sx/"; origin = "https://filemoon.sx"; }
                 else if (lower.contains("streamwish") || lower.contains("sfastwish")) { referer = "https://streamwish.com/"; origin = "https://streamwish.com"; }
                 else if (lower.contains("voe.")) { referer = "https://voe.sx/"; origin = "https://voe.sx"; }
@@ -3584,6 +3649,17 @@ private void adjustControlSizesForOrientation() {
             }
         } catch (Exception ignored) {}
         headers.put("Referer", referer); headers.put("Origin", origin);
+
+        try {
+            if (videoUrl != null) {
+                String cookie = android.webkit.CookieManager.getInstance().getCookie(videoUrl);
+                if (cookie != null && !cookie.trim().isEmpty()) {
+                    headers.put("Cookie", cookie);
+                }
+            }
+        } catch (Exception e) {
+            Log.d(TAG, "No se pudo adjuntar cookie para ExoPlayer: " + e.getMessage());
+        }
         return headers;
     }
 
@@ -4185,6 +4261,7 @@ private void adjustControlSizesForOrientation() {
 
     @Override protected void onStop() {
         super.onStop();
+        ContinueWatchingTracker.setPlaybackSessionActive(false);
         if (exoPlayer != null) {
             exoPlayerPosition = exoPlayer.getCurrentPosition();
             wasExoPlayerPlaying = exoPlayer.isPlaying();
@@ -4199,6 +4276,7 @@ private void adjustControlSizesForOrientation() {
 
     @Override protected void onStart() {
         super.onStart();
+        ContinueWatchingTracker.setPlaybackSessionActive(true);
         if (exoPlayer == null && wasExoPlayerPlaying && currentServerIndex >= 0 && currentServerIndex < serverList.size()) {
             String videoUrl = getCurrentServerDirectUrl();
             if (videoUrl != null) {
@@ -4231,6 +4309,7 @@ private void adjustControlSizesForOrientation() {
     }
 
     @Override protected void onDestroy() {
+        ContinueWatchingTracker.setPlaybackSessionActive(false);
         stopTimeUpdater(); progressSaveHandler.removeCallbacks(progressSaver);
         stopExoStallMonitor();
         webViewEndHandler.removeCallbacksAndMessages(null); nextEpisodeCountdownHandler.removeCallbacksAndMessages(null);
