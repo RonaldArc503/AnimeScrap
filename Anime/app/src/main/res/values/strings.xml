@@ -70,4 +70,12 @@
     <string name="no_servers_for_language">No hay servidores disponibles en este idioma</string>
     <string name="btn_close">Cerrar</string>
     <string name="btn_apply">Aplicar</string>
+
+    <!-- No internet screen -->
+    <string name="no_internet_icon_desc">Sin conexión a internet</string>
+    <string name="no_internet_code">404</string>
+    <string name="no_internet_title">Sin conexión a Internet</string>
+    <string name="no_internet_subtitle">No pudimos cargar el contenido.\nRevisa tu conexión e inténtalo de nuevo.</string>
+    <string name="no_internet_retry">Reintentar</string>
+    <string name="no_internet_still_offline">Aún no hay conexión a internet.</string>
 </resources>

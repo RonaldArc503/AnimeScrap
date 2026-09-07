@@ -47,6 +47,157 @@ public final class JikanApiClient {
         return dispatcher;
     }
 
+    public static class JikanSeasonAnime {
+        public String title = "";
+        public String titleEnglish = "";
+        public String titleJapanese = "";
+        public List<String> allTitles = new ArrayList<>();
+        public String posterUrl = "";
+        public String bannerUrl = "";
+        public String synopsis = "";
+        public List<String> genres = new ArrayList<>();
+        public double score = 0.0;
+        public int members = 0;
+
+        public String getBestImageUrl() {
+            if (bannerUrl != null && !bannerUrl.isEmpty()) return bannerUrl;
+            return posterUrl != null ? posterUrl : "";
+        }
+    }
+
+    public static List<JikanSeasonAnime> fetchCurrentSeasonPopular(int limit) throws IOException {
+        int safeLimit = Math.max(1, Math.min(limit, 25));
+
+        // Jikan CDN tiene pre-cacheados los endpoints de temporada actual en su URL base exacta.
+        // Agregar query parameters fuerza un bypass de cache hacia MyAnimeList que devuelve HTTP 504.
+        Request request = new Request.Builder()
+                .url(SEASON_NOW_URL)
+                .get()
+                .header("Accept", "application/json")
+                .header("Accept-Language", "es-419,es;q=0.9,en-US;q=0.8,en;q=0.7")
+                .header("User-Agent", USER_AGENT)
+                .build();
+
+        try (Response response = HumanRequestExecutor.executeOkHttp(JIKAN_CLIENT, request)) {
+            if (!response.isSuccessful()) {
+                throw new IOException("Jikan HTTP " + response.code());
+            }
+
+            String body = response.body() != null ? response.body().string() : "";
+            if (body.trim().isEmpty()) {
+                return new ArrayList<>();
+            }
+
+            JsonObject root = JsonParser.parseString(body).getAsJsonObject();
+            JsonArray data = root.has("data") && root.get("data").isJsonArray()
+                    ? root.getAsJsonArray("data")
+                    : new JsonArray();
+
+            List<JikanSeasonAnime> list = new ArrayList<>();
+
+            for (int i = 0; i < data.size(); i++) {
+                if (!data.get(i).isJsonObject()) continue;
+                JsonObject item = data.get(i).getAsJsonObject();
+
+                JikanSeasonAnime anime = new JikanSeasonAnime();
+                anime.title = readString(item, "title");
+                anime.titleEnglish = readString(item, "title_english");
+                anime.titleJapanese = readString(item, "title_japanese");
+
+                if (item.has("titles") && item.get("titles").isJsonArray()) {
+                    JsonArray titlesArr = item.getAsJsonArray("titles");
+                    for (int t = 0; t < titlesArr.size(); t++) {
+                        if (titlesArr.get(t).isJsonObject()) {
+                            String tStr = readString(titlesArr.get(t).getAsJsonObject(), "title");
+                            if (!tStr.isEmpty() && !anime.allTitles.contains(tStr)) {
+                                anime.allTitles.add(tStr);
+                            }
+                        }
+                    }
+                }
+                if (!anime.title.isEmpty() && !anime.allTitles.contains(anime.title)) {
+                    anime.allTitles.add(anime.title);
+                }
+                if (!anime.titleEnglish.isEmpty() && !anime.allTitles.contains(anime.titleEnglish)) {
+                    anime.allTitles.add(anime.titleEnglish);
+                }
+
+                // Poster
+                if (item.has("images") && item.get("images").isJsonObject()) {
+                    JsonObject images = item.getAsJsonObject("images");
+                    if (images.has("jpg") && images.get("jpg").isJsonObject()) {
+                        JsonObject jpg = images.getAsJsonObject("jpg");
+                        anime.posterUrl = firstNonEmpty(
+                                readString(jpg, "large_image_url"),
+                                readString(jpg, "image_url")
+                        );
+                    }
+                    if (anime.posterUrl.isEmpty() && images.has("webp") && images.get("webp").isJsonObject()) {
+                        JsonObject webp = images.getAsJsonObject("webp");
+                        anime.posterUrl = firstNonEmpty(
+                                readString(webp, "large_image_url"),
+                                readString(webp, "image_url")
+                        );
+                    }
+                }
+
+                // Banner from trailer if available
+                if (item.has("trailer") && item.get("trailer").isJsonObject()) {
+                    JsonObject trailer = item.getAsJsonObject("trailer");
+                    if (trailer.has("images") && trailer.get("images").isJsonObject()) {
+                        JsonObject tImages = trailer.getAsJsonObject("images");
+                        anime.bannerUrl = firstNonEmpty(
+                                readString(tImages, "maximum_image_url"),
+                                readString(tImages, "large_image_url")
+                        );
+                    }
+                }
+
+                // Synopsis
+                String syn = readString(item, "synopsis");
+                if (syn.contains("[Written by MAL Rewrite]")) {
+                    syn = syn.replace("[Written by MAL Rewrite]", "").trim();
+                }
+                anime.synopsis = syn;
+
+                // Genres
+                if (item.has("genres") && item.get("genres").isJsonArray()) {
+                    JsonArray gArr = item.getAsJsonArray("genres");
+                    for (int g = 0; g < gArr.size(); g++) {
+                        if (gArr.get(g).isJsonObject()) {
+                            String gName = readString(gArr.get(g).getAsJsonObject(), "name");
+                            if (!gName.isEmpty()) anime.genres.add(gName);
+                        }
+                    }
+                }
+
+                // Score & members
+                if (item.has("score") && !item.get("score").isJsonNull()) {
+                    try {
+                        anime.score = item.get("score").getAsDouble();
+                    } catch (Exception ignored) {}
+                }
+                if (item.has("members") && !item.get("members").isJsonNull()) {
+                    try {
+                        anime.members = item.get("members").getAsInt();
+                    } catch (Exception ignored) {}
+                }
+
+                if (!anime.title.isEmpty() && !anime.posterUrl.isEmpty()) {
+                    list.add(anime);
+                }
+            }
+
+            // Ordenar por popularidad (miembros) descendente
+            list.sort((a, b) -> Integer.compare(b.members, a.members));
+
+            if (list.size() > safeLimit) {
+                return new ArrayList<>(list.subList(0, safeLimit));
+            }
+            return list;
+        }
+    }
+
     public static List<String> fetchTopAnimeTitles(int limit) throws IOException {
         return fetchTopAnimeTitles(limit, 1);
     }
@@ -82,11 +233,16 @@ public final class JikanApiClient {
             throw new IOException("Invalid Jikan URL");
         }
 
-        HttpUrl.Builder builder = baseUrl.newBuilder()
-                .addQueryParameter("limit", String.valueOf(safeLimit))
-                .addQueryParameter("page", String.valueOf(safePage))
-                .addQueryParameter("sfw", sfwOnly ? "true" : "false");
-        HttpUrl url = builder.build();
+        HttpUrl url;
+        if (SEASON_NOW_URL.equals(endpoint)) {
+            url = baseUrl;
+        } else {
+            url = baseUrl.newBuilder()
+                    .addQueryParameter("limit", String.valueOf(safeLimit))
+                    .addQueryParameter("page", String.valueOf(safePage))
+                    .addQueryParameter("sfw", sfwOnly ? "true" : "false")
+                    .build();
+        }
 
         Request request = new Request.Builder()
                 .url(url)

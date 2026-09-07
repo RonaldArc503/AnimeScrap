@@ -19,6 +19,7 @@ import com.example.anime.MainActivity;
 import com.example.anime.R;
 import com.example.anime.auth.FirebaseAuthService;
 import com.example.anime.data.sync.SyncManager;
+import com.example.anime.utils.NetworkUtils;
 
 public class SplashActivity extends AppCompatActivity {
 
@@ -33,6 +34,12 @@ public class SplashActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        if (!NetworkUtils.isInternetAvailable(this)) {
+            navigateToNoInternet();
+            return;
+        }
+
         getWindow().getDecorView().setSystemUiVisibility(
             View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
             | View.SYSTEM_UI_FLAG_FULLSCREEN
@@ -222,6 +229,11 @@ public class SplashActivity extends AppCompatActivity {
     }
 
     private void checkAuthAndExit(View... views) {
+        if (!NetworkUtils.isInternetAvailable(this)) {
+            navigateToNoInternet();
+            return;
+        }
+
         FirebaseAuthService authService = FirebaseAuthService.getInstance(this);
         boolean loggedIn = authService.isLoggedIn();
 
@@ -263,6 +275,14 @@ public class SplashActivity extends AppCompatActivity {
 
     private void navigateToLogin() {
         startActivity(new Intent(this, LoginActivity.class));
+        overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
+        finish();
+    }
+
+    private void navigateToNoInternet() {
+        Intent intent = new Intent(this, NoInternetActivity.class);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        startActivity(intent);
         overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
         finish();
     }

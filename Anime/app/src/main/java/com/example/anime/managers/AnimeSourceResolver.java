@@ -5,6 +5,7 @@ import androidx.annotation.Nullable;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.network.AnimeAV1Scraper;
 import com.example.anime.network.JKAnimeScraper;
+import com.example.anime.network.JikanApiClient;
 import com.example.anime.utils.SearchFuzzyMatcher;
 
 import java.util.ArrayList;
@@ -69,6 +70,102 @@ public class AnimeSourceResolver {
 
         queryCache.put(cacheKey, null);
         return null;
+    }
+
+    @Nullable
+    public AnimeItem resolveJikanToAnimeAV1(JikanApiClient.JikanSeasonAnime jikan) {
+        if (jikan == null) return null;
+
+        List<String> queriesToTry = new ArrayList<>();
+        if (jikan.title != null && !jikan.title.trim().isEmpty()) {
+            queriesToTry.add(jikan.title.trim());
+        }
+        if (jikan.titleEnglish != null && !jikan.titleEnglish.trim().isEmpty() && !queriesToTry.contains(jikan.titleEnglish.trim())) {
+            queriesToTry.add(jikan.titleEnglish.trim());
+        }
+        if (jikan.allTitles != null) {
+            for (String alt : jikan.allTitles) {
+                if (alt != null && !alt.trim().isEmpty() && !queriesToTry.contains(alt.trim())) {
+                    queriesToTry.add(alt.trim());
+                }
+            }
+        }
+
+        // Si el título tiene ':' o '-', extraer el prefijo para búsqueda más flexible en AnimeAV1
+        if (jikan.title != null) {
+            if (jikan.title.contains(":")) {
+                String prefix = jikan.title.substring(0, jikan.title.indexOf(':')).trim();
+                if (prefix.length() >= 3 && !queriesToTry.contains(prefix)) {
+                    queriesToTry.add(prefix);
+                }
+            }
+            if (jikan.title.contains("-")) {
+                String prefix = jikan.title.substring(0, jikan.title.indexOf('-')).trim();
+                if (prefix.length() >= 3 && !queriesToTry.contains(prefix)) {
+                    queriesToTry.add(prefix);
+                }
+            }
+        }
+
+        AnimeItem matched = null;
+        for (String q : queriesToTry) {
+            List<AnimeItem> av1Results = searchSafelyAv1(q);
+            matched = findBestMatch(jikan.title, av1Results, "animeav1");
+            if (matched == null && jikan.titleEnglish != null && !jikan.titleEnglish.isEmpty()) {
+                matched = findBestMatch(jikan.titleEnglish, av1Results, "animeav1");
+            }
+            if (matched != null) break;
+        }
+
+        if (matched == null) {
+            return null;
+        }
+
+        AnimeItem item = cloneItem(matched);
+        if (item == null) return null;
+
+        // Metadatos y calidad de Jikan
+        String jikanImg = jikan.getBestImageUrl();
+        if (jikanImg != null && !jikanImg.trim().isEmpty()) {
+            item.setImagenUrl(jikanImg.trim());
+        } else if (matched.getImagenUrl() != null && !matched.getImagenUrl().trim().isEmpty()) {
+            item.setImagenUrl(matched.getImagenUrl().trim());
+        }
+
+        // Sanitizar: nunca usar URLs de dominios muertos (pandrama.online o animev1.com)
+        if (item.getImagenUrl() != null && (item.getImagenUrl().contains("pandrama.online") || item.getImagenUrl().contains("animev1.com"))) {
+            if (matched.getImagenUrl() != null && !matched.getImagenUrl().contains("pandrama.online") && !matched.getImagenUrl().contains("animev1.com")) {
+                item.setImagenUrl(matched.getImagenUrl().trim());
+            } else {
+                item.setImagenUrl("");
+            }
+        }
+        if (jikan.synopsis != null && !jikan.synopsis.trim().isEmpty()) {
+            item.setSinopsis(jikan.synopsis.trim());
+        }
+        if (jikan.title != null && !jikan.title.trim().isEmpty()) {
+            item.setTitulo(jikan.title.trim());
+        }
+
+        // Badge: "★ 8.7 • ACCIÓN" o primer género
+        StringBuilder badge = new StringBuilder();
+        if (jikan.score > 0) {
+            badge.append(String.format(Locale.US, "★ %.1f", jikan.score));
+        }
+        if (jikan.genres != null && !jikan.genres.isEmpty()) {
+            if (badge.length() > 0) badge.append(" • ");
+            badge.append(jikan.genres.get(0).toUpperCase(Locale.ROOT));
+            if (jikan.genres.size() > 1 && badge.length() < 22) {
+                badge.append(" / ").append(jikan.genres.get(1).toUpperCase(Locale.ROOT));
+            }
+        }
+        if (badge.length() > 0) {
+            item.setEpisodio(badge.toString());
+        }
+
+        item.setAnime(true);
+        item.setFuente("animeav1");
+        return item;
     }
 
     private List<AnimeItem> searchSafelyAv1(String query) {

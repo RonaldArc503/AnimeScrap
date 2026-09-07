@@ -38,6 +38,11 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".activities.NoInternetActivity"
+            android:exported="false"
+            android:theme="@style/Theme.SplashActivity" />
+
         <!-- Login Activity: autenticación con Firebase -->
         <activity
             android:name=".activities.LoginActivity"

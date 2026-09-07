@@ -3,6 +3,7 @@ package com.example.anime.adapters;
 import android.content.Context;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
+import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -77,56 +78,18 @@ public class CarouselBannerAdapter extends RecyclerView.Adapter<CarouselBannerAd
         // Índice real usando módulo para el infinite scroll
         int realIndex = position % animeList.size();
         AnimeItem anime = animeList.get(realIndex);
+        Log.d("CarouselBanner", "Binding banner [" + realIndex + "] title=" + anime.getTitulo() + " img=" + anime.getImagenUrl());
 
         // ── Imagen ──────────────────────────────────────────────
-        // Reduce zoom and align image to the left using a MATRIX scale
-        holder.ivBanner.setScaleType(ImageView.ScaleType.MATRIX);
+        holder.ivBanner.setScaleType(ImageView.ScaleType.CENTER_CROP);
 
         Glide.with(context)
                 .load(anime.getImagenUrl())
+                .centerCrop()
                 .transition(DrawableTransitionOptions.withCrossFade(300))
                 .placeholder(R.color.background_dark)
                 .error(R.color.background_dark)
-                .into(new com.bumptech.glide.request.target.CustomTarget<android.graphics.drawable.Drawable>() {
-                    @Override
-                    public void onResourceReady(@NonNull android.graphics.drawable.Drawable resource,
-                                                @Nullable com.bumptech.glide.request.transition.Transition<? super android.graphics.drawable.Drawable> transition) {
-                        holder.ivBanner.setImageDrawable(resource);
-                        holder.ivBanner.post(() -> {
-                            if (resource.getIntrinsicWidth() <= 0) return;
-                            float vW = holder.ivBanner.getWidth();
-                            float vH = holder.ivBanner.getHeight();
-                            float dW = resource.getIntrinsicWidth();
-                            float dH = resource.getIntrinsicHeight();
-
-                            // Escala para cubrir exactamente el alto del contenedor
-                            float scaleByHeight = vH / dH;
-                            // Escala para cubrir exactamente el ancho del contenedor
-                            float scaleByWidth  = vW / dW;
-
-                            // Usar la escala por alto si la imagen es más ancha que el contenedor (banners panorámicos)
-
-                            // Esto garantiza que no quede espacio arriba/abajo
-                            float scale = (dW / dH > vW / vH) ? scaleByHeight : scaleByWidth;
-                            float density = context.getResources().getDisplayMetrics().density; 
-                            // Alinear al borde izquierdo, centrar verticalmente
-                            float tx = -(450 * density); 
-                            float ty = (vH - dH * scale) / 2f;
-                            // Asegurar que no quede espacio arriba
-                            if (ty > 0) ty = 0f;
-
-                            android.graphics.Matrix matrix = new android.graphics.Matrix();
-                            matrix.setScale(scale, scale);
-                            matrix.postTranslate(tx, ty);
-                            holder.ivBanner.setImageMatrix(matrix);
-                        });
-                    }
-
-                    @Override
-                    public void onLoadCleared(@Nullable android.graphics.drawable.Drawable placeholder) {
-                        holder.ivBanner.setImageDrawable(placeholder);
-                    }
-                });
+                .into(holder.ivBanner);
 
         // ── Título ──────────────────────────────────────────────
         String title = anime.getTitulo() != null ? anime.getTitulo() : "";
