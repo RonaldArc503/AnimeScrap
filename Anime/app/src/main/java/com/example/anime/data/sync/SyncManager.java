@@ -134,8 +134,8 @@ public class SyncManager {
             syncStatusLiveData.postValue(SyncStatus.SUCCESS);
             SyncMigrationHelper.migrateIfNeeded(context);
             SyncPreferencesRestorer.restoreFromRoom(context, localPersistenceManager);
-            // After login sync, run the tracker to detect any new episodes
-            com.example.anime.ContinueWatchingTracker.runTracking(context);
+            // Do not start a complete watched-episode/network scan while Home is rendering.
+            // The tracker still runs from catalog refreshes and periodic work.
             notifySyncComplete();
             if (onComplete != null) {
                 onComplete.run();

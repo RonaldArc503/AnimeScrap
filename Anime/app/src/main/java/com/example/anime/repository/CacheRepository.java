@@ -1,13 +1,22 @@
 package com.example.anime.repository;
 
 import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
+
+import com.bumptech.glide.Glide;
 
 import com.example.anime.database.AppDatabase;
 import com.example.anime.database.entities.CachedAnimeDetail;
 import com.example.anime.database.entities.CachedEpisodeList;
 import com.example.anime.database.entities.CachedSchedule;
 import com.example.anime.database.entities.CachedSearchResult;
+import com.example.anime.network.TrustAllOkHttpClient;
+import com.example.anime.utils.LocalJsonCacheManager;
+import com.example.anime.utils.UnifiedCacheManager;
+
+import java.io.File;
 
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
@@ -21,12 +30,14 @@ public class CacheRepository {
     private static final String TAG = "CacheRepository";
 
     private final AppDatabase database;
+    private final Context context;
     private final ExecutorService ioExecutor;
 
     private static volatile CacheRepository INSTANCE;
 
     private CacheRepository(Context context) {
-        this.database = AppDatabase.getInstance(context.getApplicationContext());
+        this.context = context.getApplicationContext();
+        this.database = AppDatabase.getInstance(this.context);
         this.ioExecutor = Executors.newSingleThreadExecutor();
     }
 
@@ -258,6 +269,38 @@ public class CacheRepository {
         } catch (Exception e) {
             Log.e(TAG, "Error clearing all cache: " + e.getMessage());
         }
+    }
+
+    /**
+     * Clears only regenerable cache layers. User Room tables, playback progress,
+     * favorites, watched episodes and sync queue are intentionally excluded.
+     * Call from a worker thread; Glide memory cleanup is posted to the main thread.
+     */
+    public void clearAllCacheLayers() {
+        clearAllCache();
+        LocalJsonCacheManager.getInstance(context).clearAll();
+        UnifiedCacheManager.getInstance(context).clearAllMemoryCache();
+        TrustAllOkHttpClient.clearHttpCache();
+        try { Glide.get(context).clearDiskCache(); } catch (Exception e) {
+            Log.w(TAG, "Glide disk cache clear failed: " + e.getMessage());
+        }
+        new Handler(Looper.getMainLooper()).post(() -> {
+            try { Glide.get(context).clearMemory(); } catch (Exception ignored) { }
+        });
+    }
+
+    /** Lightweight internal cache diagnostic; it never reads user-data tables. */
+    public String getCacheDiagnostics() {
+        return getCacheStats() + ", diskBytes=" + directorySize(context.getCacheDir());
+    }
+
+    private static long directorySize(File directory) {
+        if (directory == null || !directory.exists()) return 0L;
+        if (directory.isFile()) return directory.length();
+        long total = 0L;
+        File[] children = directory.listFiles();
+        if (children != null) for (File child : children) total += directorySize(child);
+        return total;
     }
 
     public void clearExpiredCache() {

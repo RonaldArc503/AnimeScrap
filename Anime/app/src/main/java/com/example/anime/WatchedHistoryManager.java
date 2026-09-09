@@ -91,8 +91,6 @@ public class WatchedHistoryManager {
             merged = merged.subList(0, MAX_HISTORY);
         }
 
-        save(ctx, merged);
-
         // BRIDGE: Guardar también en Room para que SyncManager sincronice a Firestore
         bridgeToRoom(ctx, item, safeProgress, cleanUrl);
     }
@@ -119,7 +117,8 @@ public class WatchedHistoryManager {
                 historyEntity.setLastEpisodeNumber(epNumber);
             }
             historyEntity.setLastEpisodeUrl(cleanUrl);
-            LocalPersistenceManager.getInstance(ctx).saveProgress(historyEntity);
+            LocalPersistenceManager persistence = LocalPersistenceManager.getInstance(ctx);
+            persistence.executeAsync(() -> persistence.saveProgress(historyEntity));
             android.util.Log.d("WatchedHistoryManager", "Bridge to Room: " + cleanUrl);
         } catch (Exception e) {
             android.util.Log.w("WatchedHistoryManager", "Bridge to Room failed: " + e.getMessage());

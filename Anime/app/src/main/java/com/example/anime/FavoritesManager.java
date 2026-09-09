@@ -27,15 +27,8 @@ public class FavoritesManager {
 
     /** Agrega un anime a favoritos (ignora duplicados por URL). */
     public static void addFavorite(Context ctx, AnimeItem item) {
-        List<AnimeItem> list = getFavorites(ctx);
         String url = item.getDetailUrl();
         if (url == null || url.isEmpty()) return;
-        for (AnimeItem f : list) {
-            if (url.equals(f.getDetailUrl())) return; // ya existe
-        }
-        list.add(item);
-        save(ctx, list);
-
         // BRIDGE: Guardar también en Room para que SyncManager pueda sincronizar
         try {
             String animeId = LocalPersistenceManager.normalizeUrlToId(url);
@@ -47,7 +40,8 @@ public class FavoritesManager {
                     item.getEpisodio(),
                     item.getSinopsis()
             );
-            LocalPersistenceManager.getInstance(ctx).addFavorite(entity);
+            LocalPersistenceManager persistence = LocalPersistenceManager.getInstance(ctx);
+            persistence.executeAsync(() -> persistence.addFavorite(entity));
         } catch (Exception e) {
             android.util.Log.w("FavoritesManager", "Bridge to Room failed: " + e.getMessage());
         }
@@ -57,14 +51,11 @@ public class FavoritesManager {
     public static void removeFavorite(Context ctx, AnimeItem item) {
         String url = item.getDetailUrl();
         if (url == null) return;
-        List<AnimeItem> list = getFavorites(ctx);
-        list.removeIf(f -> url.equals(f.getDetailUrl()));
-        save(ctx, list);
-
         // BRIDGE: Eliminar también de Room
         try {
             String animeId = LocalPersistenceManager.normalizeUrlToId(url);
-            LocalPersistenceManager.getInstance(ctx).removeFavorite(animeId);
+            LocalPersistenceManager persistence = LocalPersistenceManager.getInstance(ctx);
+            persistence.executeAsync(() -> persistence.removeFavorite(animeId));
         } catch (Exception e) {
             android.util.Log.w("FavoritesManager", "Bridge remove from Room failed: " + e.getMessage());
         }

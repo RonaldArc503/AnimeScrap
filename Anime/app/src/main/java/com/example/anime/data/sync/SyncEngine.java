@@ -22,7 +22,9 @@ import com.google.firebase.firestore.DocumentSnapshot;
 import com.google.firebase.firestore.QuerySnapshot;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -98,8 +100,11 @@ public class SyncEngine {
     }
 
     public void enqueueOperation(SyncOperation operation) {
-        syncQueue.deleteByEntity(operation.getDataType(), operation.getAction(), operation.getEntityId());
-        Log.d(TAG, "Enqueuing: " + operation.getAction() + " " + operation.getDataType() + ":" + operation.getEntityId());
+        if (operation == null || operation.getEntityId() == null || operation.getEntityId().trim().isEmpty()) {
+            Log.w(TAG, "Ignoring sync operation without an entity id");
+            return;
+        }
+        syncQueue.deleteByDataTypeAndEntity(operation.getDataType(), operation.getEntityId());
         syncQueue.enqueue(operation);
         if (networkObserver.isConnected()) {
             processQueueDelayed();
@@ -107,8 +112,17 @@ public class SyncEngine {
     }
 
     public void enqueueOperations(List<SyncOperation> operations) {
-        Log.d(TAG, "Enqueuing " + operations.size() + " operations");
-        syncQueue.enqueueAll(operations);
+        if (operations == null || operations.isEmpty()) return;
+        int accepted = 0;
+        for (SyncOperation operation : operations) {
+            if (operation == null || operation.getEntityId() == null || operation.getEntityId().trim().isEmpty()) {
+                continue;
+            }
+            syncQueue.deleteByDataTypeAndEntity(operation.getDataType(), operation.getEntityId());
+            syncQueue.enqueue(operation);
+            accepted++;
+        }
+        Log.d(TAG, "Enqueued " + accepted + " coalesced operations");
         if (networkObserver.isConnected()) {
             processQueueDelayed();
         }
@@ -122,9 +136,12 @@ public class SyncEngine {
         }
 
         executor.execute(() -> {
+            long startedAt = System.currentTimeMillis();
             try {
                 int processed = 0;
                 int fatalErrors = 0;
+                int discarded = 0;
+                Map<String, Integer> processedByType = new HashMap<>();
                 while (running.get() && networkObserver.isConnected() && fatalErrors < 5) {
                     List<SyncOperation> operations = syncQueue.getReady(System.currentTimeMillis());
                     if (operations.isEmpty()) break;
@@ -134,23 +151,32 @@ public class SyncEngine {
                         if (success) {
                             syncQueue.dequeue(op);
                             processed++;
+                            increment(processedByType, op.getDataType());
                         } else {
                             if (isFatalError(op.getLastError())) {
                                 Log.e(TAG, "Fatal error, removing permanently: " + op.getId()
                                         + " error=" + op.getLastError());
                                 syncQueue.dequeue(op);
                                 fatalErrors++;
+                                discarded++;
                             } else if (op.shouldRetry()) {
                                 long nextRetry = op.computeNextRetry();
                                 syncQueue.markFailed(op.getId(), op.getLastError(), nextRetry);
                             } else {
                                 Log.w(TAG, "Operation exhausted retries, removing: " + op.getId());
                                 syncQueue.dequeue(op);
+                                discarded++;
                             }
                         }
                     }
                 }
-                if (processed > 0) Log.d(TAG, "Processed " + processed + " operations");
+                if (processed > 0 || discarded > 0) {
+                    Log.d(TAG, "Sync queue summary: uploaded=" + processed
+                            + " byType=" + processedByType
+                            + ", discarded=" + discarded
+                            + ", remaining=" + syncQueue.count()
+                            + ", durationMs=" + (System.currentTimeMillis() - startedAt));
+                }
                 if (fatalErrors >= 5) {
                     Log.e(TAG, "Too many fatal errors (" + fatalErrors + "), stopping queue processing");
                 }
@@ -319,42 +345,58 @@ public class SyncEngine {
     public void syncOnLogin(Runnable onComplete) {
         Log.d(TAG, "Starting sync on login...");
         executor.execute(() -> {
+            long startedAt = System.currentTimeMillis();
+            SyncRunStats stats = new SyncRunStats();
+            stats.pendingAtStart = queueSummary();
             try {
-                downloadAndMergeAll();
+                downloadAndMergeAll(stats);
+                stats.pendingAfterMerge = queueSummary();
                 uploadLocalChanges();
+                Log.d(TAG, "Login sync summary: pendingStart=" + stats.pendingAtStart
+                        + ", downloaded=" + stats.downloaded
+                        + ", roomApplied=" + stats.roomApplied
+                        + ", queuedFromMerge=" + stats.queuedFromMerge
+                        + ", pendingAfterMerge=" + stats.pendingAfterMerge
+                        + ", durationMs=" + (System.currentTimeMillis() - startedAt));
+            } catch (Exception e) {
+                Log.e(TAG, "Error during login sync", e);
+            } finally {
+                // The Splash/Login flow must always be released. A transient sync
+                // failure is recoverable (the queue will retry it) and must not
+                // leave the user trapped after a cold restart.
                 if (onComplete != null) {
                     onComplete.run();
                 }
-            } catch (Exception e) {
-                Log.e(TAG, "Error during login sync", e);
             }
         });
     }
 
-    private void downloadAndMergeAll() {
+    private void downloadAndMergeAll(SyncRunStats stats) {
         try {
-            downloadAndMergeFavorites();
-            downloadAndMergeWatchHistory();
-            downloadAndMergeWatchedEpisodes();
-            downloadAndMergeContinueWatching();
+            downloadAndMergeFavorites(stats);
+            downloadAndMergeWatchHistory(stats);
+            downloadAndMergeWatchedEpisodes(stats);
+            downloadAndMergeContinueWatching(stats);
             Log.d(TAG, "Download and merge completed");
         } catch (Exception e) {
             Log.e(TAG, "Error during download and merge", e);
         }
     }
 
-    private void downloadAndMergeFavorites() {
+    private void downloadAndMergeFavorites(SyncRunStats stats) {
         try {
             List<FavoriteAnime> cloudFavorites = Tasks.await(firestoreService.loadFavorites());
             if (cloudFavorites == null || cloudFavorites.isEmpty()) return;
 
             appDatabase.runInTransaction(() -> {
                 for (FavoriteAnime cloudFav : cloudFavorites) {
+                    stats.downloaded++;
                     FavoriteAnimeEntity localFav = appDatabase.favoriteAnimeDao().getById(cloudFav.getAnimeId());
                     ConflictResolver.MergeResult<FavoriteAnimeEntity> result =
                             ConflictResolver.resolveFavorite(localFav, cloudFav.toEntity());
                     if (result.cloudWins) {
                         appDatabase.favoriteAnimeDao().insert(result.resolved);
+                        stats.roomApplied++;
                     }
                 }
             });
@@ -363,13 +405,14 @@ public class SyncEngine {
         }
     }
 
-    private void downloadAndMergeWatchHistory() {
+    private void downloadAndMergeWatchHistory(SyncRunStats stats) {
         try {
             List<WatchHistoryEntry> cloudHistory = Tasks.await(firestoreService.loadWatchHistory());
             if (cloudHistory == null || cloudHistory.isEmpty()) return;
 
             appDatabase.runInTransaction(() -> {
                 for (WatchHistoryEntry cloudEntry : cloudHistory) {
+                    stats.downloaded++;
                     WatchHistoryEntity localEntry = appDatabase.watchHistoryDao().getById(cloudEntry.getAnimeId());
                     ConflictResolver.MergeResult<WatchHistoryEntity> result =
                             ConflictResolver.resolveWatchHistory(localEntry, cloudEntry.toEntity());
@@ -379,10 +422,11 @@ public class SyncEngine {
                         } else {
                             appDatabase.watchHistoryDao().insert(result.resolved);
                         }
-                    } else if (result.localWins) {
-                        enqueueIfNotExists(SyncOperation.TYPE_HISTORY,
+                        stats.roomApplied++;
+                    } else if (result.localWins && !isSameHistoryState(localEntry, cloudEntry.toEntity())) {
+                        if (enqueueIfNotExists(SyncOperation.TYPE_HISTORY,
                                 SyncOperation.ACTION_SET,
-                                result.resolved.getAnimeId());
+                                result.resolved.getAnimeId())) stats.queuedFromMerge++;
                     }
                 }
             });
@@ -391,22 +435,23 @@ public class SyncEngine {
         }
     }
 
-    private void downloadAndMergeContinueWatching() {
+    private void downloadAndMergeContinueWatching(SyncRunStats stats) {
         try {
             List<ContinueWatchingEntry> cloudCW = Tasks.await(firestoreService.loadContinueWatching());
             if (cloudCW == null || cloudCW.isEmpty()) return;
 
             appDatabase.runInTransaction(() -> {
                 for (ContinueWatchingEntry cloudEntry : cloudCW) {
+                    stats.downloaded++;
                     ContinueWatchingEntity localEntry = appDatabase.continueWatchingDao().getById(cloudEntry.getAnimeId());
                     WatchHistoryEntity localHistory = appDatabase.watchHistoryDao().getById(cloudEntry.getAnimeId());
                     String cloudEpisodeUrl = WatchedManager.cleanUrl(cloudEntry.getEpisodeUrl());
 
                     if (!cloudEpisodeUrl.isEmpty() && appDatabase.watchedEpisodeDao().isWatched(cloudEpisodeUrl)) {
                         appDatabase.continueWatchingDao().deleteById(cloudEntry.getAnimeId());
-                        enqueueIfNotExists(SyncOperation.TYPE_CONTINUE,
+                        if (enqueueIfNotExists(SyncOperation.TYPE_CONTINUE,
                                 SyncOperation.ACTION_DELETE,
-                                cloudEntry.getAnimeId());
+                                cloudEntry.getAnimeId())) stats.queuedFromMerge++;
                         continue;
                     }
 
@@ -414,18 +459,18 @@ public class SyncEngine {
                         String localEpisodeUrl = WatchedManager.cleanUrl(localEntry.getEpisodeUrl());
                         if (!localEpisodeUrl.isEmpty() && appDatabase.watchedEpisodeDao().isWatched(localEpisodeUrl)) {
                             appDatabase.continueWatchingDao().deleteById(cloudEntry.getAnimeId());
-                            enqueueIfNotExists(SyncOperation.TYPE_CONTINUE,
+                            if (enqueueIfNotExists(SyncOperation.TYPE_CONTINUE,
                                     SyncOperation.ACTION_DELETE,
-                                    cloudEntry.getAnimeId());
+                                    cloudEntry.getAnimeId())) stats.queuedFromMerge++;
                             continue;
                         }
                     }
 
                     if (localHistory != null && localHistory.isCompleted()) {
                         appDatabase.continueWatchingDao().deleteById(cloudEntry.getAnimeId());
-                        enqueueIfNotExists(SyncOperation.TYPE_CONTINUE,
+                        if (enqueueIfNotExists(SyncOperation.TYPE_CONTINUE,
                                 SyncOperation.ACTION_DELETE,
-                                cloudEntry.getAnimeId());
+                                cloudEntry.getAnimeId())) stats.queuedFromMerge++;
                         continue;
                     }
                     ConflictResolver.MergeResult<ContinueWatchingEntity> result =
@@ -436,10 +481,11 @@ public class SyncEngine {
                         } else {
                             appDatabase.continueWatchingDao().insert(result.resolved);
                         }
+                        stats.roomApplied++;
                     } else if (result.localWins) {
-                        enqueueIfNotExists(SyncOperation.TYPE_CONTINUE,
+                        if (enqueueIfNotExists(SyncOperation.TYPE_CONTINUE,
                                 SyncOperation.ACTION_SET,
-                                result.resolved.getAnimeId());
+                                result.resolved.getAnimeId())) stats.queuedFromMerge++;
                     }
                 }
             });
@@ -448,22 +494,24 @@ public class SyncEngine {
         }
     }
 
-    private void downloadAndMergeWatchedEpisodes() {
+    private void downloadAndMergeWatchedEpisodes(SyncRunStats stats) {
         try {
             List<WatchedEpisode> cloudWatched = Tasks.await(firestoreService.loadWatchedEpisodes());
             if (cloudWatched == null || cloudWatched.isEmpty()) return;
 
             appDatabase.runInTransaction(() -> {
                 for (WatchedEpisode cloudEp : cloudWatched) {
+                    stats.downloaded++;
                     WatchedEpisodeEntity localEp = appDatabase.watchedEpisodeDao().getByUrl(cloudEp.getEpisodeUrl());
                     ConflictResolver.MergeResult<WatchedEpisodeEntity> result =
                             ConflictResolver.resolveWatchedEpisode(localEp, cloudEp.toEntity());
                     if (result.cloudWins) {
                         appDatabase.watchedEpisodeDao().insert(result.resolved);
-                    } else if (result.localWins) {
-                        enqueueIfNotExists(SyncOperation.TYPE_WATCHED,
+                        stats.roomApplied++;
+                    } else if (result.localWins && !isSameWatchedState(localEp, cloudEp.toEntity())) {
+                        if (enqueueIfNotExists(SyncOperation.TYPE_WATCHED,
                                 SyncOperation.ACTION_SET,
-                                result.resolved.getEpisodeUrl());
+                                result.resolved.getEpisodeUrl())) stats.queuedFromMerge++;
                     }
                 }
             });
@@ -488,10 +536,55 @@ public class SyncEngine {
         return false;
     }
 
-    private void enqueueIfNotExists(String dataType, String action, String entityId) {
+    private boolean enqueueIfNotExists(String dataType, String action, String entityId) {
+        if (entityId == null || entityId.trim().isEmpty()) return false;
         if (syncQueue.countByEntity(dataType, action, entityId) == 0) {
+            syncQueue.deleteByDataTypeAndEntity(dataType, entityId);
             syncQueue.enqueue(new SyncOperation(dataType, action, entityId, null, 0));
+            return true;
         }
+        return false;
+    }
+
+    private String queueSummary() {
+        return "{favorite=" + syncQueue.countByType(SyncOperation.TYPE_FAVORITE)
+                + ", history=" + syncQueue.countByType(SyncOperation.TYPE_HISTORY)
+                + ", watched=" + syncQueue.countByType(SyncOperation.TYPE_WATCHED)
+                + ", continue=" + syncQueue.countByType(SyncOperation.TYPE_CONTINUE)
+                + ", total=" + syncQueue.count() + "}";
+    }
+
+    private static void increment(Map<String, Integer> counts, String type) {
+        Integer value = counts.get(type);
+        counts.put(type, value == null ? 1 : value + 1);
+    }
+
+    /** A conflict tie is not a local mutation and must not be uploaded again. */
+    private static boolean isSameHistoryState(WatchHistoryEntity local, WatchHistoryEntity cloud) {
+        return local != null && cloud != null
+                && local.isCompleted() == cloud.isCompleted()
+                && local.getEpisodeNumber() == cloud.getEpisodeNumber()
+                && local.getProgressMs() == cloud.getProgressMs()
+                && local.getProgressPercent() == cloud.getProgressPercent()
+                && local.getWatchedAt() == cloud.getWatchedAt()
+                && local.getVersion() == cloud.getVersion();
+    }
+
+    private static boolean isSameWatchedState(WatchedEpisodeEntity local, WatchedEpisodeEntity cloud) {
+        return local != null && cloud != null
+                && local.isCompleted() == cloud.isCompleted()
+                && local.getProgressMs() == cloud.getProgressMs()
+                && local.getProgressPercent() == cloud.getProgressPercent()
+                && local.getWatchedAt() == cloud.getWatchedAt()
+                && local.getVersion() == cloud.getVersion();
+    }
+
+    private static final class SyncRunStats {
+        String pendingAtStart;
+        String pendingAfterMerge;
+        int downloaded;
+        int roomApplied;
+        int queuedFromMerge;
     }
 
     public void forceSyncAll() {

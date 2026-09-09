@@ -27,6 +27,8 @@ import com.example.anime.adapters.FavoritesAdapter;
 import com.example.anime.adapters.WatchedHistoryAdapter;
 import com.example.anime.auth.FirebaseAuthService;
 import com.example.anime.data.local.LocalPersistenceManager;
+import com.example.anime.data.local.entity.FavoriteAnimeEntity;
+import com.example.anime.data.local.entity.WatchHistoryEntity;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.models.User;
 import com.example.anime.repository.CacheRepository;
@@ -319,6 +321,17 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
 
     /** Carga favoritos e historial y actualiza la UI. */
     private void loadData() {
+        if (isAdded()) {
+            Context context = requireContext().getApplicationContext();
+            LocalPersistenceManager.getInstance(context).executeAsync(() -> {
+                LocalPersistenceManager persistence = LocalPersistenceManager.getInstance(context);
+                List<FavoriteAnimeEntity> roomFavorites = persistence.getFavorites();
+                List<WatchHistoryEntity> roomHistory = persistence.getWatchHistory();
+                if (getActivity() == null) return;
+                getActivity().runOnUiThread(() -> applyRoomUserData(roomFavorites, roomHistory));
+            });
+            return;
+        }
         // ─── Favoritos ───
         favoritesList.clear();
         favoritesList.addAll(FavoritesManager.getFavorites(requireContext()));
@@ -345,6 +358,37 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         tvStatFinished.setText(String.valueOf(finishedCount));
         emptyFinished.setVisibility(finishedCount == 0 ? View.VISIBLE : View.GONE);
         rvFinished.setVisibility(finishedCount == 0 ? View.GONE : View.VISIBLE);
+    }
+
+    /** Applies Room data after its background query; no database work happens on UI. */
+    private void applyRoomUserData(List<FavoriteAnimeEntity> roomFavorites,
+                                   List<WatchHistoryEntity> roomHistory) {
+        if (!isAdded()) return;
+        favoritesList.clear();
+        for (FavoriteAnimeEntity entry : roomFavorites) {
+            AnimeItem item = new AnimeItem(entry.getTitulo(), entry.getEpisodio(),
+                    entry.getImagenUrl(), entry.getDetailUrl(), 0);
+            item.setSinopsis(entry.getSinopsis());
+            item.setAnime(true);
+            favoritesList.add(item);
+        }
+        favoritesAdapter.notifyDataSetChanged();
+        tvStatFavorites.setText(String.valueOf(favoritesList.size()));
+        emptyFavorites.setVisibility(favoritesList.isEmpty() ? View.VISIBLE : View.GONE);
+        rvFavorites.setVisibility(favoritesList.isEmpty() ? View.GONE : View.VISIBLE);
+
+        watchedHistoryList.clear();
+        for (WatchHistoryEntity entry : roomHistory) {
+            String episodeUrl = entry.getLastEpisodeUrl();
+            if (episodeUrl == null || episodeUrl.trim().isEmpty()) episodeUrl = entry.getDetailUrl();
+            watchedHistoryList.add(new WatchedHistoryManager.WatchedEntry(entry.getTitulo(),
+                    "Episodio " + entry.getEpisodeNumber(), entry.getImagenUrl(), episodeUrl,
+                    entry.getFuente(), entry.getProgressMs(), entry.getWatchedAt()));
+        }
+        watchedHistoryAdapter.notifyDataSetChanged();
+        tvStatWatched.setText(String.valueOf(watchedHistoryList.size()));
+        emptyHistory.setVisibility(watchedHistoryList.isEmpty() ? View.VISIBLE : View.GONE);
+        rvHistoryProfile.setVisibility(watchedHistoryList.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
     private void resetProfileDataViews() {

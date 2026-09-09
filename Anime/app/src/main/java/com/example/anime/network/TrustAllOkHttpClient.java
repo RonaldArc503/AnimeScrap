@@ -53,6 +53,16 @@ public final class TrustAllOkHttpClient {
         return INSTANCE;
     }
 
+    /** Evicts only HTTP cache entries; pooled connections remain usable. */
+    public static void clearHttpCache() {
+        try {
+            OkHttpClient client = INSTANCE;
+            if (client != null && client.cache() != null) client.cache().evictAll();
+        } catch (Exception e) {
+            Log.w(TAG, "Could not clear OkHttp cache: " + e.getMessage());
+        }
+    }
+
     private static OkHttpClient createClient(Context ctx) {
         try {
             // TrustManager that accepts ALL certificates (including expired / self-signed)

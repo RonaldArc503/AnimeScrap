@@ -4,6 +4,8 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.util.Log;
 
+import com.example.anime.data.local.LocalPersistenceManager;
+
 /**
  * Maneja restauración precisa de posiciones de reproducción
  * Sincroniza con ProgressManager y proporciona mejor precisión
@@ -23,6 +25,11 @@ public class PositionRestorer {
      */
     public static void savePosition(Context ctx, String episodeUrl, long positionMs, long durationMs) {
         if (episodeUrl == null || episodeUrl.isEmpty() || durationMs <= 0) return;
+        if (ctx != null) {
+            long safePosition = Math.max(0L, Math.min(positionMs, durationMs));
+            LocalPersistenceManager.getInstance(ctx).saveEpisodeProgress(episodeUrl, safePosition, durationMs);
+            return;
+        }
         
         // Validar rango
         positionMs = Math.max(0, Math.min(positionMs, durationMs));
@@ -44,6 +51,8 @@ public class PositionRestorer {
      */
     public static long restorePosition(Context ctx, String episodeUrl) {
         if (episodeUrl == null || episodeUrl.isEmpty()) return 0;
+        long roomPosition = LocalPersistenceManager.getInstance(ctx).getEpisodeProgressMs(episodeUrl);
+        if (roomPosition > 0L) return roomPosition;
         
         SharedPreferences prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         String data = prefs.getString(episodeUrl, null);
@@ -83,6 +92,10 @@ public class PositionRestorer {
      */
     public static void clearPosition(Context ctx, String episodeUrl) {
         if (episodeUrl == null || episodeUrl.isEmpty()) return;
+        if (ctx != null) {
+            LocalPersistenceManager.getInstance(ctx).clearEpisodeProgress(episodeUrl);
+            return;
+        }
         
         SharedPreferences prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         prefs.edit().remove(episodeUrl).apply();
@@ -97,6 +110,8 @@ public class PositionRestorer {
      */
     public static int getProgressPercent(Context ctx, String episodeUrl) {
         if (episodeUrl == null || episodeUrl.isEmpty()) return -1;
+        int roomPercent = LocalPersistenceManager.getInstance(ctx).getEpisodeProgressPercent(episodeUrl);
+        if (roomPercent >= 0) return roomPercent;
         
         SharedPreferences prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         String data = prefs.getString(episodeUrl, null);

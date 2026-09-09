@@ -3,7 +3,6 @@ package com.example.anime.adapters;
 import android.content.Context;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
-import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -41,9 +40,6 @@ public class CarouselBannerAdapter extends RecyclerView.Adapter<CarouselBannerAd
     private final List<AnimeItem> animeList;
     private final OnBannerClickListener listener;
 
-    // Página activa para pintar dots correctamente
-    private int currentPosition = 0;
-
     public interface OnBannerClickListener {
         void onBannerClick(AnimeItem anime);
         // onWatchNowClick eliminado — ya no hay botón Ver Ahora
@@ -54,13 +50,6 @@ public class CarouselBannerAdapter extends RecyclerView.Adapter<CarouselBannerAd
         this.context   = context;
         this.animeList = animeList;
         this.listener  = listener;
-    }
-
-    /** Llamar desde el PageChangeCallback del ViewPager2 para actualizar dots. */
-    public void setCurrentPosition(int position) {
-        if (this.currentPosition == position) return;
-        this.currentPosition = position;
-        notifyDataSetChanged();
     }
 
     @NonNull
@@ -78,8 +67,6 @@ public class CarouselBannerAdapter extends RecyclerView.Adapter<CarouselBannerAd
         // Índice real usando módulo para el infinite scroll
         int realIndex = position % animeList.size();
         AnimeItem anime = animeList.get(realIndex);
-        Log.d("CarouselBanner", "Binding banner [" + realIndex + "] title=" + anime.getTitulo() + " img=" + anime.getImagenUrl());
-
         // ── Imagen ──────────────────────────────────────────────
         holder.ivBanner.setScaleType(ImageView.ScaleType.CENTER_CROP);
 

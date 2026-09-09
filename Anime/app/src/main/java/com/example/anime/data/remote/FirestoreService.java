@@ -214,8 +214,6 @@ public class FirestoreService {
                 .collection("items")
                 .document(entry.getAnimeId())
                 .set(entry, SetOptions.merge())
-                .addOnSuccessListener(unused ->
-                        Log.d(TAG, "Watch history saved for: " + entry.getAnimeId()))
                 .addOnFailureListener(e ->
                         Log.e(TAG, "Failed to save watch history: " + e.getMessage()));
     }
@@ -398,8 +396,6 @@ public class FirestoreService {
                 .collection("items")
                 .document(normalizeUrlToId(episode.getEpisodeUrl()))
                 .set(episode, SetOptions.merge())
-                .addOnSuccessListener(unused ->
-                        Log.d(TAG, "Watched episode saved: " + normalizeUrlToId(episode.getEpisodeUrl())))
                 .addOnFailureListener(e ->
                         Log.e(TAG, "Failed to save watched episode: " + e.getMessage()));
     }
@@ -434,9 +430,18 @@ public class FirestoreService {
                     if (task.isSuccessful()) {
                         QuerySnapshot snap = task.getResult();
                         if (snap != null) {
+                            int skippedLegacy = 0;
                             for (DocumentSnapshot doc : snap.getDocuments()) {
-                                WatchedEpisode ep = doc.toObject(WatchedEpisode.class);
-                                if (ep != null) result.add(ep);
+                                WatchedEpisode ep = toValidWatchedEpisode(doc);
+                                if (ep != null) {
+                                    result.add(ep);
+                                } else {
+                                    skippedLegacy++;
+                                }
+                            }
+                            if (skippedLegacy > 0) {
+                                Log.w(TAG, "Skipped " + skippedLegacy
+                                        + " legacy/invalid watched episode documents; they were not modified");
                             }
                         }
                     }
@@ -459,9 +464,18 @@ public class FirestoreService {
                     if (task.isSuccessful()) {
                         QuerySnapshot snap = task.getResult();
                         if (snap != null) {
+                            int skippedLegacy = 0;
                             for (DocumentSnapshot doc : snap.getDocuments()) {
-                                WatchedEpisode ep = doc.toObject(WatchedEpisode.class);
-                                if (ep != null) result.add(ep);
+                                WatchedEpisode ep = toValidWatchedEpisode(doc);
+                                if (ep != null) {
+                                    result.add(ep);
+                                } else {
+                                    skippedLegacy++;
+                                }
+                            }
+                            if (skippedLegacy > 0) {
+                                Log.w(TAG, "Skipped " + skippedLegacy
+                                        + " legacy/invalid watched episode documents; they were not modified");
                             }
                         }
                     }
@@ -493,12 +507,33 @@ public class FirestoreService {
                 .document(WatchedEpisode.SUBCOLLECTION)
                 .collection("items");
         for (WatchedEpisode ep : episodes) {
-            String docId = ep.getEpisodeUrl() != null ? ep.getEpisodeUrl() : String.valueOf(System.currentTimeMillis());
+            if (!isValidWatchedEpisode(ep)) continue;
+            String docId = normalizeUrlToId(ep.getEpisodeUrl());
             batch.set(ref.document(docId), ep, SetOptions.merge());
         }
         return batch.commit()
                 .addOnSuccessListener(aVoid -> Log.d(TAG, "Batch de watched episodes guardado: " + episodes.size() + " items"))
                 .addOnFailureListener(e -> Log.e(TAG, "Error al guardar batch de watched episodes", e));
+    }
+
+    /**
+     * Firestore's bean mapper creates a default WatchedEpisode even when a legacy
+     * document has unrelated compact fields (a..l). Validate before exposing it to
+     * the merge so it cannot become a new local record or sync operation.
+     */
+    @Nullable
+    private WatchedEpisode toValidWatchedEpisode(DocumentSnapshot doc) {
+        if (doc == null || !doc.exists()) return null;
+        Map<String, Object> data = doc.getData();
+        if (data == null || !data.containsKey("episodeUrl")) return null;
+        WatchedEpisode episode = doc.toObject(WatchedEpisode.class);
+        return isValidWatchedEpisode(episode) ? episode : null;
+    }
+
+    private boolean isValidWatchedEpisode(WatchedEpisode episode) {
+        if (episode == null || episode.getEpisodeUrl() == null) return false;
+        String url = episode.getEpisodeUrl().trim();
+        return !url.isEmpty() && (url.startsWith("http://") || url.startsWith("https://"));
     }
 
     // ============================================================

@@ -1,6 +1,7 @@
 package com.example.anime.data.local;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.util.Log;
 
 import com.example.anime.WatchedManager;
@@ -14,7 +15,13 @@ import com.example.anime.data.sync.SyncOperation;
 
 import java.util.List;
 import java.util.Map;
+import java.util.ArrayList;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 /**
  * Fachada unificada para toda la persistencia local a través de Room.
@@ -30,10 +37,13 @@ public class LocalPersistenceManager {
     private static final String TAG = "LocalPersistenceManager";
     private static final long CONTINUE_SYNC_MIN_INTERVAL_MS = 30_000L;
     private static final long CONTINUE_SYNC_MIN_PROGRESS_DELTA_MS = 15_000L;
+    private static final String PREFS_MIGRATION = "local_persistence_migration";
+    private static final String KEY_LEGACY_MIGRATION_V1 = "legacy_user_data_to_room_v1";
     private static volatile LocalPersistenceManager INSTANCE;
 
     private final AppDatabase database;
     private final Context context;
+    private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
     private final Map<String, Long> lastContinueSyncAtMs = new ConcurrentHashMap<>();
     private final Map<String, Long> lastContinueSyncProgressMs = new ConcurrentHashMap<>();
     private final Map<String, Integer> lastContinueSyncEpisode = new ConcurrentHashMap<>();
@@ -68,6 +78,237 @@ public class LocalPersistenceManager {
 
     public AppDatabase getDatabase() {
         return database;
+    }
+
+    /**
+     * Runs persistence work away from the main thread. New UI consumers should use this
+     * entry point rather than relying on Room's temporary main-thread compatibility mode.
+     */
+    public void executeAsync(Runnable work) {
+        if (work != null) ioExecutor.execute(work);
+    }
+
+    /** Callback used by incremental asynchronous readers. */
+    public interface ResultCallback<T> {
+        void onResult(T value);
+    }
+
+    public void getFavoritesAsync(ResultCallback<List<FavoriteAnimeEntity>> callback) {
+        executeAsync(() -> {
+            List<FavoriteAnimeEntity> result = database.favoriteAnimeDao().getAll();
+            if (callback != null) callback.onResult(result);
+        });
+    }
+
+    public void getWatchHistoryAsync(ResultCallback<List<WatchHistoryEntity>> callback) {
+        executeAsync(() -> {
+            List<WatchHistoryEntity> result = database.watchHistoryDao().getAll();
+            if (callback != null) callback.onResult(result);
+        });
+    }
+
+    /** Lightweight diagnostic for support/debug screens; call through executeAsync. */
+    public String getDiagnostics() {
+        return "userDbVersion=8"
+                + ", favorites=" + database.favoriteAnimeDao().count()
+                + ", history=" + database.watchHistoryDao().getAll().size()
+                + ", continue=" + database.continueWatchingDao().count()
+                + ", watched=" + database.watchedEpisodeDao().count()
+                + ", syncPending=" + database.syncQueue().count()
+                + ", syncFailed=" + database.syncQueue().countFailed()
+                + ", lastSyncError=" + String.valueOf(database.syncQueue().getLastError());
+    }
+
+    /**
+     * Imports only legacy user data. Preferences remain untouched as a read-only
+     * compatibility fallback. The completion marker is written only after the Room
+     * transaction succeeds, so retrying after interruption is safe.
+     */
+    public void migrateLegacyUserDataAsync() {
+        executeAsync(this::migrateLegacyUserDataIfNeeded);
+    }
+
+    void migrateLegacyUserDataIfNeeded() {
+        SharedPreferences marker = context.getSharedPreferences(PREFS_MIGRATION, Context.MODE_PRIVATE);
+        if (marker.getBoolean(KEY_LEGACY_MIGRATION_V1, false)) return;
+
+        final List<FavoriteAnimeEntity> favorites = readLegacyFavorites();
+        final List<WatchHistoryEntity> history = readLegacyHistory();
+        final List<ContinueWatchingEntity> continueWatching = readLegacyContinueWatching();
+        final Map<String, long[]> standaloneProgress = readLegacyStandaloneProgress();
+
+        try {
+            database.runInTransaction(() -> {
+                for (FavoriteAnimeEntity item : favorites) {
+                    if (item == null || !isValidUrl(item.getDetailUrl())) continue;
+                    FavoriteAnimeEntity existing = database.favoriteAnimeDao().getById(item.getAnimeId());
+                    if (existing == null) database.favoriteAnimeDao().insert(item);
+                }
+                for (WatchHistoryEntity item : history) {
+                    if (item == null || !isValidUrl(item.getDetailUrl())) continue;
+                    WatchHistoryEntity existing = database.watchHistoryDao().getById(item.getAnimeId());
+                    if (existing == null || existing.getUpdatedAt() < item.getUpdatedAt()) {
+                        database.watchHistoryDao().insert(item);
+                    }
+                }
+                for (ContinueWatchingEntity item : continueWatching) {
+                    if (item == null || !isValidUrl(item.getEpisodeUrl())) continue;
+                    ContinueWatchingEntity existing = database.continueWatchingDao().getById(item.getAnimeId());
+                    if (existing == null || existing.getUpdatedAt() < item.getUpdatedAt()) {
+                        database.continueWatchingDao().insert(item);
+                    }
+                }
+                for (Map.Entry<String, long[]> item : standaloneProgress.entrySet()) {
+                    String episodeUrl = item.getKey();
+                    String animeUrl = WatchedManager.getAnimeBaseUrl(episodeUrl);
+                    if (!isValidUrl(episodeUrl) || !isValidUrl(animeUrl)) continue;
+                    long[] values = item.getValue();
+                    WatchHistoryEntity existing = database.watchHistoryDao().getById(normalizeUrlToId(animeUrl));
+                    if (existing == null) {
+                        existing = new WatchHistoryEntity(normalizeUrlToId(animeUrl), "", "", animeUrl, "");
+                    }
+                    if (existing.getLastEpisodeUrl() == null || existing.getLastEpisodeUrl().isEmpty()
+                            || episodeUrl.equals(WatchedManager.cleanUrl(existing.getLastEpisodeUrl()))) {
+                        existing.setLastEpisodeUrl(episodeUrl);
+                        existing.setEpisodeNumber(WatchedManager.extractEpisodeNumber(episodeUrl));
+                        existing.setLastEpisodeNumber(existing.getEpisodeNumber());
+                        existing.setProgressMs(Math.max(existing.getProgressMs(), values[0]));
+                        existing.setDurationMs(Math.max(existing.getDurationMs(), values[1]));
+                        if (existing.getDurationMs() > 0L) {
+                            existing.setProgressPercent((int) Math.min(100L,
+                                    (existing.getProgressMs() * 100L) / existing.getDurationMs()));
+                        }
+                        existing.setUpdatedAt(System.currentTimeMillis());
+                        database.watchHistoryDao().insert(existing);
+                    }
+                }
+            });
+            marker.edit().putBoolean(KEY_LEGACY_MIGRATION_V1, true).apply();
+            Log.i(TAG, "Legacy user data migrated to Room: favorites=" + favorites.size()
+                    + ", history=" + history.size() + ", continue=" + continueWatching.size());
+        } catch (Exception e) {
+            // Do not mark completion: the next launch can safely retry the import.
+            Log.w(TAG, "Legacy migration will retry: " + e.getMessage());
+        }
+    }
+
+    private List<FavoriteAnimeEntity> readLegacyFavorites() {
+        List<FavoriteAnimeEntity> result = new ArrayList<>();
+        String raw = context.getSharedPreferences("anime_favorites", Context.MODE_PRIVATE)
+                .getString("favorites_list", "[]");
+        try {
+            JSONObject wrapper = new JSONObject(raw);
+            if (wrapper.has("data")) raw = wrapper.getJSONArray("data").toString();
+        } catch (Exception ignored) { }
+        try {
+            JSONArray items = new JSONArray(raw);
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject item = items.optJSONObject(i);
+                if (item == null) continue;
+                String url = WatchedManager.cleanUrl(item.optString("detailUrl", ""));
+                if (!isValidUrl(url)) continue;
+                result.add(new FavoriteAnimeEntity(normalizeUrlToId(url), item.optString("titulo", ""),
+                        item.optString("imagenUrl", ""), url, item.optString("episodio", ""),
+                        item.optString("sinopsis", "")));
+            }
+        } catch (Exception e) { Log.w(TAG, "Invalid legacy favorites ignored"); }
+        return result;
+    }
+
+    private List<WatchHistoryEntity> readLegacyHistory() {
+        List<WatchHistoryEntity> result = new ArrayList<>();
+        String raw = context.getSharedPreferences("watched_history", Context.MODE_PRIVATE)
+                .getString("watched_history_json", "[]");
+        try {
+            JSONObject wrapper = new JSONObject(raw);
+            if (wrapper.has("data")) raw = wrapper.getJSONArray("data").toString();
+        } catch (Exception ignored) { }
+        try {
+            JSONArray items = new JSONArray(raw);
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject item = items.optJSONObject(i);
+                if (item == null) continue;
+                String episodeUrl = WatchedManager.cleanUrl(item.optString("detailUrl", ""));
+                String animeUrl = WatchedManager.getAnimeBaseUrl(episodeUrl);
+                if (!isValidUrl(episodeUrl) || !isValidUrl(animeUrl)) continue;
+                WatchHistoryEntity entry = new WatchHistoryEntity(normalizeUrlToId(animeUrl),
+                        item.optString("titulo", ""), item.optString("imagenUrl", ""), animeUrl,
+                        item.optString("fuente", ""));
+                entry.setLastEpisodeUrl(episodeUrl);
+                entry.setEpisodeNumber(WatchedManager.extractEpisodeNumber(episodeUrl));
+                entry.setLastEpisodeNumber(entry.getEpisodeNumber());
+                entry.setProgressMs(Math.max(0L, item.optLong("progressMs", 0L)));
+                long watchedAt = item.optLong("watchedAt", System.currentTimeMillis());
+                entry.setWatchedAt(watchedAt);
+                entry.setUpdatedAt(watchedAt);
+                result.add(entry);
+            }
+        } catch (Exception e) { Log.w(TAG, "Invalid legacy history ignored"); }
+        return result;
+    }
+
+    private List<ContinueWatchingEntity> readLegacyContinueWatching() {
+        List<ContinueWatchingEntity> result = new ArrayList<>();
+        SharedPreferences historyPrefs = context.getSharedPreferences("watch_history", Context.MODE_PRIVATE);
+        SharedPreferences progressPrefs = context.getSharedPreferences("video_progress", Context.MODE_PRIVATE);
+        String raw = historyPrefs.getString("history_urls", "");
+        if (raw == null || raw.trim().isEmpty()) return result;
+        for (String encoded : raw.split("\\|\\|")) {
+            String[] parts = encoded.split("\\|", 4);
+            if (parts.length < 4) continue;
+            String urlWithSource = parts[3];
+            int sourceSeparator = urlWithSource.indexOf("@@");
+            String episodeUrl = WatchedManager.cleanUrl(sourceSeparator >= 0
+                    ? urlWithSource.substring(0, sourceSeparator) : urlWithSource);
+            String animeUrl = WatchedManager.getAnimeBaseUrl(episodeUrl);
+            if (!isValidUrl(episodeUrl) || !isValidUrl(animeUrl)) continue;
+            ContinueWatchingEntity entry = new ContinueWatchingEntity(normalizeUrlToId(animeUrl),
+                    parts[0], parts[2], animeUrl, sourceSeparator >= 0 ? urlWithSource.substring(sourceSeparator + 2) : "");
+            entry.setEpisodeUrl(episodeUrl);
+            entry.setEpisodeNumber(WatchedManager.extractEpisodeNumber(episodeUrl));
+            entry.setProgressMs(readLegacyProgress(progressPrefs, episodeUrl));
+            entry.setDurationMs(progressPrefs.getLong("duration_ms_" + episodeUrl, 0L));
+            entry.setLastWatchedAt(System.currentTimeMillis());
+            entry.setUpdatedAt(entry.getLastWatchedAt());
+            result.add(entry);
+        }
+        return result;
+    }
+
+    private static long readLegacyProgress(SharedPreferences prefs, String episodeUrl) {
+        long progress = prefs.getLong("progress_ms_" + episodeUrl, 0L);
+        if (progress > 0L) return progress;
+        float seconds = prefs.getFloat("progress_sec_" + episodeUrl, 0f);
+        return seconds > 0f ? (long) (seconds * 1000f) : 0L;
+    }
+
+    /** Imports the two old per-episode formats without overwriting newer Room data. */
+    private Map<String, long[]> readLegacyStandaloneProgress() {
+        Map<String, long[]> result = new ConcurrentHashMap<>();
+        readProgressPairs(context.getSharedPreferences("episode_progress", Context.MODE_PRIVATE), result, false);
+        readProgressPairs(context.getSharedPreferences("episode_position", Context.MODE_PRIVATE), result, true);
+        return result;
+    }
+
+    private static void readProgressPairs(SharedPreferences prefs, Map<String, long[]> output,
+                                          boolean positionFormat) {
+        for (Map.Entry<String, ?> pair : prefs.getAll().entrySet()) {
+            String url = WatchedManager.cleanUrl(pair.getKey());
+            if (!isValidUrl(url) || !(pair.getValue() instanceof String)) continue;
+            try {
+                String[] parts = ((String) pair.getValue()).split(positionFormat ? ":" : ",");
+                if (parts.length < 2) continue;
+                long progress = Math.max(0L, Long.parseLong(parts[0]));
+                long duration = Math.max(0L, Long.parseLong(parts[1]));
+                if (duration <= 0L) continue;
+                long[] old = output.get(url);
+                if (old == null || progress > old[0]) output.put(url, new long[]{progress, duration});
+            } catch (Exception ignored) { }
+        }
+    }
+
+    private static boolean isValidUrl(String value) {
+        return value != null && (value.startsWith("https://") || value.startsWith("http://"));
     }
 
     // ============================================================
@@ -168,6 +409,79 @@ public class LocalPersistenceManager {
     public long getProgressMs(String animeId) {
         WatchHistoryEntity entry = database.watchHistoryDao().getById(animeId);
         return entry != null ? entry.getProgressMs() : 0L;
+    }
+
+    /**
+     * Compatibility entry point for old per-episode progress callers. Room keeps the
+     * canonical progress in the current history/continue-watching record for its anime.
+     */
+    public void saveEpisodeProgress(String episodeUrl, long progressMs, long durationMs) {
+        String cleanEpisodeUrl = WatchedManager.cleanUrl(episodeUrl);
+        String animeUrl = WatchedManager.getAnimeBaseUrl(cleanEpisodeUrl);
+        if (!isValidUrl(cleanEpisodeUrl) || !isValidUrl(animeUrl)) return;
+        String animeId = normalizeUrlToId(animeUrl);
+        long safeProgress = Math.max(0L, progressMs);
+        long safeDuration = Math.max(0L, durationMs);
+        long now = System.currentTimeMillis();
+        database.runInTransaction(() -> {
+            WatchHistoryEntity history = database.watchHistoryDao().getById(animeId);
+            if (history == null) {
+                history = new WatchHistoryEntity(animeId, "", "", animeUrl, "");
+                database.watchHistoryDao().insert(history);
+            }
+            history.setLastEpisodeUrl(cleanEpisodeUrl);
+            history.setEpisodeNumber(WatchedManager.extractEpisodeNumber(cleanEpisodeUrl));
+            history.setLastEpisodeNumber(history.getEpisodeNumber());
+            history.setProgressMs(safeProgress);
+            history.setDurationMs(safeDuration);
+            history.setProgressPercent(safeDuration > 0L
+                    ? (int) Math.min(100L, (safeProgress * 100L) / safeDuration) : 0);
+            history.setWatchedAt(now);
+            history.setUpdatedAt(now);
+            database.watchHistoryDao().insert(history);
+
+            ContinueWatchingEntity current = database.continueWatchingDao().getById(animeId);
+            if (current != null && cleanEpisodeUrl.equals(WatchedManager.cleanUrl(current.getEpisodeUrl()))) {
+                current.setProgressMs(safeProgress);
+                current.setDurationMs(safeDuration);
+                current.setProgressPercent(history.getProgressPercent());
+                current.setLastWatchedAt(now);
+                current.setUpdatedAt(now);
+                database.continueWatchingDao().update(current);
+            }
+        });
+    }
+
+    public long getEpisodeProgressMs(String episodeUrl) {
+        String cleanEpisodeUrl = WatchedManager.cleanUrl(episodeUrl);
+        String animeUrl = WatchedManager.getAnimeBaseUrl(cleanEpisodeUrl);
+        if (!isValidUrl(cleanEpisodeUrl) || !isValidUrl(animeUrl)) return 0L;
+        String animeId = normalizeUrlToId(animeUrl);
+        ContinueWatchingEntity current = database.continueWatchingDao().getById(animeId);
+        if (current != null && cleanEpisodeUrl.equals(WatchedManager.cleanUrl(current.getEpisodeUrl()))) {
+            return current.getProgressMs();
+        }
+        WatchHistoryEntity history = database.watchHistoryDao().getById(animeId);
+        return history != null && cleanEpisodeUrl.equals(WatchedManager.cleanUrl(history.getLastEpisodeUrl()))
+                ? history.getProgressMs() : 0L;
+    }
+
+    public int getEpisodeProgressPercent(String episodeUrl) {
+        String cleanEpisodeUrl = WatchedManager.cleanUrl(episodeUrl);
+        String animeUrl = WatchedManager.getAnimeBaseUrl(cleanEpisodeUrl);
+        if (!isValidUrl(cleanEpisodeUrl) || !isValidUrl(animeUrl)) return -1;
+        String animeId = normalizeUrlToId(animeUrl);
+        ContinueWatchingEntity current = database.continueWatchingDao().getById(animeId);
+        if (current != null && cleanEpisodeUrl.equals(WatchedManager.cleanUrl(current.getEpisodeUrl()))
+                && current.getDurationMs() > 0L) return current.getProgressPercent();
+        WatchHistoryEntity history = database.watchHistoryDao().getById(animeId);
+        if (history != null && cleanEpisodeUrl.equals(WatchedManager.cleanUrl(history.getLastEpisodeUrl()))
+                && history.getDurationMs() > 0L) return history.getProgressPercent();
+        return -1;
+    }
+
+    public void clearEpisodeProgress(String episodeUrl) {
+        saveEpisodeProgress(episodeUrl, 0L, 0L);
     }
 
     public List<WatchHistoryEntity> getWatchHistory() {

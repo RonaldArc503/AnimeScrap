@@ -17,6 +17,7 @@ import androidx.lifecycle.ProcessLifecycleOwner;
 import com.example.anime.data.sync.SyncEngine;
 import com.example.anime.data.sync.SyncWorker;
 import com.example.anime.repository.CacheRepository;
+import com.example.anime.data.local.LocalPersistenceManager;
 import com.google.firebase.database.DatabaseException;
 import com.google.firebase.database.FirebaseDatabase;
 import com.google.firebase.firestore.FirebaseFirestore;
@@ -53,6 +54,9 @@ public class AnimeApp extends Application {
         SyncEngine.getInstance(this).init();
         schedulePeriodicSync();
         observeAppLifecycle();
+        // One-time, idempotent import. Legacy preferences are deliberately retained
+        // as a read-only compatibility fallback until a later removal phase.
+        LocalPersistenceManager.getInstance(this).migrateLegacyUserDataAsync();
         clearExpiredPersistentCache();
     }
 

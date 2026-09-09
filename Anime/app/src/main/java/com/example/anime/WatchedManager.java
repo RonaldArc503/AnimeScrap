@@ -63,7 +63,8 @@ public class WatchedManager {
                     progressMs > 0 && epNumber > 0 // completed guess
             );
             entity.setWatchedAt(System.currentTimeMillis());
-            LocalPersistenceManager.getInstance(ctx).markEpisodeWatched(entity);
+            LocalPersistenceManager persistence = LocalPersistenceManager.getInstance(ctx);
+            persistence.executeAsync(() -> persistence.markEpisodeWatched(entity));
             android.util.Log.d("WatchedManager", "Bridge to Room: " + cleanUrl);
         } catch (Exception e) {
             android.util.Log.w("WatchedManager", "Bridge to Room failed: " + e.getMessage());

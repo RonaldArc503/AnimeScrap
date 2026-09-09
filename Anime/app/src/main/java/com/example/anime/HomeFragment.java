@@ -177,6 +177,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     private final Handler        pendingCheckHandler = new Handler(Looper.getMainLooper());
     private long lastWatchedScanMs = 0L;
     private volatile boolean homeTrackingActive = false;
+    private int secondaryModulesGeneration = 0;
 
     // Géneros de AnimeAV1 y AnimeV1
     private static final String[][] V1_GENEROS = {
@@ -243,20 +244,6 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
             anime -> openAnimeDetail(anime)   // always open anime detail
         );
         vpCarousel.setAdapter(carouselAdapter);
-
-        // PageChangeCallback para actualizar los dots del adapter
-        vpCarousel.registerOnPageChangeCallback(new ViewPager2.OnPageChangeCallback() {
-            @Override public void onPageSelected(int position) {
-                super.onPageSelected(position);
-                if (carouselAdapter != null && !carouselItems.isEmpty()) {
-                    vpCarousel.post(() -> {
-                        if (carouselAdapter != null && !carouselItems.isEmpty()) {
-                            carouselAdapter.setCurrentPosition(position % carouselItems.size());
-                        }
-                    });
-                }
-            }
-        });
 
         // Contenedor de géneros
         genreContainer = view.findViewById(R.id.genreContainer);
@@ -364,13 +351,36 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         if (genreContainer != null) {
             genreContainer.removeAllViews();
         }
-        loadMostPopular(forceRefresh); // Priorizar "Más popular" en el arranque
-        loadSmartRecommendations(forceRefresh);
-        loadCurrentSeasonModule(forceRefresh);
-        loadMostSearchedSeasonModule(forceRefresh);
         boolean freshRecentCache = !forceRefresh && loadCachedRecents();
         loadRecentEpisodes(forceRefresh, freshRecentCache);
-        loadAnimeAV1Generos(forceRefresh);   // AnimeAV1 — Romance, Acción, etc. (Horizontal)
+        scheduleSecondaryModules(forceRefresh);
+    }
+
+    /**
+     * Construir todas las secciones anidadas de una vez bloqueaba el primer layout
+     * de Home. Se conserva el orden, pero se entrega una sección por turno del loop
+     * de UI para que el carrusel y los datos locales puedan dibujarse primero.
+     */
+    private void scheduleSecondaryModules(boolean forceRefresh) {
+        final int generation = ++secondaryModulesGeneration;
+        final List<Runnable> modules = new ArrayList<>();
+        modules.add(() -> loadMostPopular(forceRefresh));
+        modules.add(() -> loadSmartRecommendations(forceRefresh));
+        modules.add(() -> loadCurrentSeasonModule(forceRefresh));
+        modules.add(() -> loadMostSearchedSeasonModule(forceRefresh));
+        for (String[] genero : AV1_GENEROS) {
+            final String nombre = genero[0];
+            final String slug = genero[1];
+            modules.add(() -> addAV1GeneroSection(nombre, slug, forceRefresh));
+        }
+        renderNextSecondaryModule(modules, 0, generation);
+    }
+
+    private void renderNextSecondaryModule(List<Runnable> modules, int index, int generation) {
+        if (!isAdded() || genreContainer == null || generation != secondaryModulesGeneration
+                || index >= modules.size()) return;
+        modules.get(index).run();
+        mainHandler.post(() -> renderNextSecondaryModule(modules, index + 1, generation));
     }
 
     @FunctionalInterface
@@ -518,8 +528,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
 
         CacheSnapshot cacheSnapshot = getGenreCacheSnapshot(cacheKey, ttlMs, forceRefresh, true);
         if (cacheSnapshot != null && cacheSnapshot.items != null) {
-            binding.sectionItems.addAll(cacheSnapshot.items);
-            binding.adapter.notifyDataSetChanged();
+            replaceAdapterItems(binding.sectionItems, binding.adapter, cacheSnapshot.items);
             binding.section.setVisibility(cacheSnapshot.items.isEmpty() ? View.GONE : View.VISIBLE);
         }
 
@@ -533,12 +542,10 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
             try {
                 List<AnimeItem> items = loader.load();
                 List<AnimeItem> normalized = normalizeHomeModuleItems(items);
+                putGenreCache(cacheKey, normalized, ttlMs);
                 mainHandler.post(() -> {
                     if (!isAdded()) return;
-                    putGenreCache(cacheKey, normalized, ttlMs);
-                    binding.sectionItems.clear();
-                    binding.sectionItems.addAll(normalized);
-                    binding.adapter.notifyDataSetChanged();
+                    replaceAdapterItems(binding.sectionItems, binding.adapter, normalized);
                     binding.section.setVisibility(normalized.isEmpty() ? View.GONE : View.VISIBLE);
                 });
             } catch (Exception e) {
@@ -668,6 +675,26 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         }
     }
 
+    /**
+     * Initial cache population does not need a full adapter invalidation. Network
+     * refreshes retain the existing adapter and only fall back to a full refresh
+     * when its visible items actually need replacement.
+     */
+    private void replaceAdapterItems(List<AnimeItem> target, RecyclerView.Adapter<?> adapter,
+                                     List<AnimeItem> incoming) {
+        int oldSize = target.size();
+        List<AnimeItem> safeIncoming = incoming == null ? java.util.Collections.emptyList() : incoming;
+        target.clear();
+        target.addAll(safeIncoming);
+        if (oldSize == 0) {
+            if (!safeIncoming.isEmpty()) adapter.notifyItemRangeInserted(0, safeIncoming.size());
+        } else if (safeIncoming.isEmpty()) {
+            adapter.notifyItemRangeRemoved(0, oldSize);
+        } else {
+            adapter.notifyDataSetChanged();
+        }
+    }
+
     private AnimeItem copyAnimeItem(AnimeItem source) {
         AnimeItem copy = new AnimeItem(
                 source.getTitulo(),
@@ -771,8 +798,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         String cacheKey = "animeav1:" + slug;
         CacheSnapshot cacheSnapshot = getGenreCacheSnapshot(cacheKey, HOME_GENRE_CACHE_TTL_MS, forceRefresh, true);
         if (cacheSnapshot != null && cacheSnapshot.items != null) {
-            sectionList.addAll(cacheSnapshot.items);
-            sectionAdapter.notifyDataSetChanged();
+            replaceAdapterItems(sectionList, sectionAdapter, cacheSnapshot.items);
             section.setVisibility(cacheSnapshot.items.isEmpty() ? View.GONE : View.VISIBLE);
             Log.d("HomeFragment", "AV1 cache hit " + slug + " -> " + cacheSnapshot.items.size() + " fresh=" + cacheSnapshot.fresh);
         }
@@ -788,11 +814,10 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                     item.setFuente("animeav1");
                     item.setDublado(true);
                 }
+                putGenreCache(cacheKey, items, HOME_GENRE_CACHE_TTL_MS);
                 mainHandler.post(() -> {
                     if (!isAdded()) return;
-                    putGenreCache(cacheKey, items, HOME_GENRE_CACHE_TTL_MS);
-                    sectionList.addAll(items);
-                    sectionAdapter.notifyDataSetChanged();
+                    replaceAdapterItems(sectionList, sectionAdapter, items);
                     section.setVisibility(items.isEmpty() ? View.GONE : View.VISIBLE);
                 });
             } catch (Exception e) {
@@ -890,8 +915,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         String cacheKey = "animev1:" + slug;
         CacheSnapshot cacheSnapshot = getGenreCacheSnapshot(cacheKey, HOME_GENRE_CACHE_TTL_MS, forceRefresh, true);
         if (cacheSnapshot != null && cacheSnapshot.items != null) {
-            sectionList.addAll(cacheSnapshot.items);
-            sectionAdapter.notifyDataSetChanged();
+            replaceAdapterItems(sectionList, sectionAdapter, cacheSnapshot.items);
             section.setVisibility(cacheSnapshot.items.isEmpty() ? View.GONE : View.VISIBLE);
             Log.d("HomeFragment", "V1 cache hit " + slug + " -> " + cacheSnapshot.items.size() + " fresh=" + cacheSnapshot.fresh);
         }
@@ -904,11 +928,10 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
             try {
                 List<AnimeItem> items = AnimeV1Scraper.fetchByGenreSlug(slug, 1, 16);
                 for (AnimeItem item : items) item.setFuente("animev1");
+                putGenreCache(cacheKey, items, HOME_GENRE_CACHE_TTL_MS);
                 mainHandler.post(() -> {
                     if (!isAdded()) return;
-                    putGenreCache(cacheKey, items, HOME_GENRE_CACHE_TTL_MS);
-                    sectionList.addAll(items);
-                    sectionAdapter.notifyDataSetChanged();
+                    replaceAdapterItems(sectionList, sectionAdapter, items);
                     section.setVisibility(items.isEmpty() ? View.GONE : View.VISIBLE);
                 });
             } catch (Exception e) {
@@ -1616,7 +1639,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                     && readNewEpisodeUrls(context).contains(normalizeEpisodeUrlForFlag(cleanUrl))) {
                 entity.setHasNewEpisode(true);
             }
-            lpm.saveContinueWatching(entity);
+            lpm.executeAsync(() -> lpm.saveContinueWatching(entity));
             android.util.Log.d("HomeFragment", "Bridge ContinueWatching to Room: " + cleanUrl);
         } catch (Exception e) {
             android.util.Log.w("HomeFragment", "Bridge ContinueWatching to Room failed: " + e.getMessage());
@@ -1628,7 +1651,9 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
             String animeBaseUrl = getAnimeBaseUrl(cleanUrl);
             if (animeBaseUrl.isEmpty()) return;
             String animeId = com.example.anime.data.local.LocalPersistenceManager.normalizeUrlToId(animeBaseUrl);
-            com.example.anime.data.local.LocalPersistenceManager.getInstance(context).removeContinueWatching(animeId);
+            com.example.anime.data.local.LocalPersistenceManager lpm =
+                    com.example.anime.data.local.LocalPersistenceManager.getInstance(context);
+            lpm.executeAsync(() -> lpm.removeContinueWatching(animeId));
             android.util.Log.d("HomeFragment", "Bridge remove ContinueWatching from Room: " + cleanUrl);
         } catch (Exception e) {
             android.util.Log.w("HomeFragment", "Bridge remove ContinueWatching from Room failed: " + e.getMessage());

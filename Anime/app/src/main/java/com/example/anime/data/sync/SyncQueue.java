@@ -41,6 +41,13 @@ public interface SyncQueue {
     @Query("DELETE FROM sync_queue WHERE dataType = :dataType AND action = :action AND entityId = :entityId")
     void deleteByEntity(String dataType, String action, String entityId);
 
+    /**
+     * Only the newest desired state for an entity is useful. Keeping a previous SET
+     * together with a later DELETE (or the inverse) causes avoidable cloud writes.
+     */
+    @Query("DELETE FROM sync_queue WHERE dataType = :dataType AND entityId = :entityId")
+    void deleteByDataTypeAndEntity(String dataType, String entityId);
+
     @Query("SELECT COUNT(*) FROM sync_queue WHERE dataType = :dataType")
     int countByType(String dataType);
 
@@ -49,6 +56,9 @@ public interface SyncQueue {
 
     @Query("SELECT COUNT(*) FROM sync_queue WHERE retryCount > 0")
     int countFailed();
+
+    @Query("SELECT lastError FROM sync_queue WHERE lastError IS NOT NULL AND lastError != '' ORDER BY createdAt DESC LIMIT 1")
+    String getLastError();
 
     @Query("DELETE FROM sync_queue")
     void clear();
