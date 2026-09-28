@@ -82,6 +82,10 @@ public class PlayerActivity extends AppCompatActivity {
             // JKAnime
             "jkanime.net", "jkplayers.com", "jkdesa.com", "jkdesu.com",
 
+            // AnimeAV1 & CDNs
+            "animeav1.com", "uns.bio", "upnshare.com", "byselapuix.com", "n1mwq.org", "jamesbornmain.com",
+            "zilla-networks.com", "player.zilla-networks.com", "pixeldrain.com",
+
             // Streamwish y CDNs
             "sfastwish.com", "streamwish.com", "wishembed.com", "strwish.com",
             "awish.pro", "dwish.pro", "flaswish.com", "hlswish.com",
@@ -378,6 +382,16 @@ public class PlayerActivity extends AppCompatActivity {
                                           boolean isUserGesture, android.os.Message resultMsg) {
                 Log.d(TAG, "Popup bloqueado (isDialog=" + isDialog + ", isUserGesture=" + isUserGesture + ")");
                 return false;
+            }
+
+            @androidx.annotation.Nullable
+            @Override
+            public Bitmap getDefaultVideoPoster() {
+                try {
+                    return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
+                } catch (Throwable t) {
+                    return super.getDefaultVideoPoster();
+                }
             }
         });
 

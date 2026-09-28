@@ -30,6 +30,8 @@ public class WebPlayerController {
 
     private static final Set<String> ALLOWED_DOMAINS = new HashSet<>(Arrays.asList(
             "jkanime.net", "jkplayers.com", "jkdesa.com", "jkdesu.com",
+            "animeav1.com", "uns.bio", "upnshare.com", "byselapuix.com", "n1mwq.org", "jamesbornmain.com",
+            "zilla-networks.com", "player.zilla-networks.com", "pixeldrain.com",
             "sfastwish.com", "streamwish.com", "wishembed.com", "strwish.com",
             "strwishs.com", "wishfast.top", "embedwish.com", "awish.pro",
             "voe.sx", "voe.to", "voe.la", "voe.pm", "voe.de",

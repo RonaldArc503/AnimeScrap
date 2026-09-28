@@ -77,6 +77,8 @@ public class WebPlayerController {
 
     private static final Set<String> ALLOWED_DOMAINS = new HashSet<>(Arrays.asList(
             "jkanime.net", "jkplayers.com", "jkdesa.com", "jkdesu.com",
+            "animeav1.com", "uns.bio", "upnshare.com", "byselapuix.com", "n1mwq.org", "jamesbornmain.com",
+            "zilla-networks.com", "player.zilla-networks.com", "pixeldrain.com",
             "sfastwish.com", "streamwish.com", "wishembed.com", "strwish.com",
             "voe.sx", "voe.to", "voe.la",
             "vidhide.com", "vidhidepro.com",
@@ -555,6 +557,13 @@ public class WebPlayerController {
                     "  document.querySelectorAll('video').forEach(v => { v.style.width='100%'; v.style.height='100%'; });" +
                     "  var style = document.createElement('style');" +
                     "  style.textContent = 'video { object-fit: contain !important; }';" +
+                    "  document.head.appendChild(style);" +
+                    "} catch(e){}";
+        } else if (embedUrl.contains("mp4upload")) {
+            return "try { " +
+                    "  var ad = document.getElementById('overlayads'); if (ad) ad.remove();" +
+                    "  var style = document.createElement('style');" +
+                    "  style.textContent = '#overlayads { display: none !important; pointer-events: none !important; } video { width: 100% !important; height: 100% !important; object-fit: contain !important; }';" +
                     "  document.head.appendChild(style);" +
                     "} catch(e){}";
         }

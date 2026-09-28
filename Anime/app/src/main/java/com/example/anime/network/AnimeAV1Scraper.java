@@ -244,7 +244,10 @@ public class AnimeAV1Scraper implements AnimeSource {
         Log.d(TAG, "Total related: " + relatedList.size());
 
         List<Episode> episodes = new ArrayList<>();
-        Element episodesContainer = doc.selectFirst("#episodes-list");
+        parseEpisodesFromSvelteKitScript(doc.html(), animeUrl, detail.getPoster(), episodes);
+
+        if (episodes.isEmpty()) {
+            Element episodesContainer = doc.selectFirst("#episodes-list");
         if (episodesContainer != null) {
             Elements episodeLinks = episodesContainer.select("a[href*='/media/']");
             for (Element epLink : episodeLinks) {
@@ -260,6 +263,8 @@ public class AnimeAV1Scraper implements AnimeSource {
                 episodes.add(ep);
             }
         }
+
+        } // close if episodesContainer
 
         if (episodes.isEmpty()) {
             Elements allLinks = doc.select("a[href*='/media/']");
@@ -418,15 +423,21 @@ public class AnimeAV1Scraper implements AnimeSource {
             Log.d(TAG, "parseServersImproved: found " + lang + " array, length=" + arrayContent.length());
 
             Pattern serverObjPattern = Pattern.compile(
-                    "\"?server\"?\\s*:\\s*\"([^\"]+)\"\\s*[,:]\\s*\"?url\"?\\s*:\\s*\"([^\"]+)\"",
+                    "(?:\"?server\"?\\s*:\\s*\"([^\"]+)\"\\s*[,:]\\s*\"?url\"?\\s*:\\s*\"([^\"]+)\")|" +
+                    "(?:\"?url\"?\\s*:\\s*\"([^\"]+)\"\\s*[,:]\\s*\"?server\"?\\s*:\\s*\"([^\"]+)\")",
                     Pattern.CASE_INSENSITIVE);
             Matcher serverMatcher = serverObjPattern.matcher(arrayContent);
 
             int count = 0;
             while (serverMatcher.find()) {
-                String serverName = serverMatcher.group(1);
-                String url = normalizeServerUrl(serverMatcher.group(2));
+                String serverName = serverMatcher.group(1) != null ? serverMatcher.group(1) : serverMatcher.group(4);
+                String rawUrl = serverMatcher.group(2) != null ? serverMatcher.group(2) : serverMatcher.group(3);
+                String url = normalizeServerUrl(rawUrl);
                 if (url == null || url.isEmpty()) continue;
+
+                if (serverName == null || serverName.trim().isEmpty() || "Servidor".equalsIgnoreCase(serverName.trim())) {
+                    serverName = getServerName(url);
+                }
 
                 String displayName = "DUB".equalsIgnoreCase(lang)
                         ? serverName + " (Espanol Latino)"
@@ -590,15 +601,20 @@ public class AnimeAV1Scraper implements AnimeSource {
         }
     }
 
-    private static String getServerName(String url) {
+    public static String getServerName(String url) {
         if (url == null) return "Servidor";
         String lower = url.toLowerCase();
-        if (lower.contains("zilla-networks") || lower.contains("player.zilla")) return "Zilla Player";
-        if (lower.contains("pixeldrain")) return "PixelDrain";
-        if (lower.contains("mega.nz")) return "Mega";
+        if (lower.contains("zilla-networks") || lower.contains("player.zilla") || lower.contains(".m3u8")) return "Zilla Player";
+        if (lower.contains("voe") || lower.contains("jamesbornmain")) return "Voe";
         if (lower.contains("mp4upload")) return "MP4Upload";
+        if (lower.contains("pixeldrain") || lower.contains("pdrain")) return "PixelDrain";
+        if (lower.contains("uns.bio") || lower.contains("upnshare")) return "UPNShare";
+        if (lower.contains("mega.nz") || lower.contains("mega.io") || lower.contains("mega.co")) return "Mega";
+        if (lower.contains("byselapuix") || lower.contains("byse")) return "Byse";
         if (lower.contains("streamtape")) return "StreamTape";
         if (lower.contains("dood")) return "DoodStream";
+        if (lower.contains("streamwish") || lower.contains("wishembed")) return "Streamwish";
+        if (lower.contains("filemoon") || lower.contains("moonplayer")) return "Filemoon";
         return "Servidor";
     }
 
@@ -700,16 +716,24 @@ public class AnimeAV1Scraper implements AnimeSource {
         return sorted;
     }
 
-    private static int getServerPriority(Server server) {
-        String url = server != null && server.getEmbedUrl() != null
-                ? server.getEmbedUrl().toLowerCase()
-                : "";
-        if (url.contains("pixeldrain")) return 0;
-        if (url.contains("streamwish") || url.contains("wishembed")) return 1;
-        if (url.contains("filemoon") || url.contains("moonplayer")) return 2;
-        if (url.contains("streamtape")) return 3;
-        if (url.contains("mp4upload")) return 4;
-        if (url.contains("mega.nz")) return 5;
+    public static int getServerPriority(Server server) {
+        if (server == null) return Integer.MAX_VALUE;
+        String name = server.getNombre() == null ? "" : server.getNombre().toLowerCase();
+        String url = server.getEmbedUrl() == null ? "" : server.getEmbedUrl().toLowerCase();
+
+        // 0: HLS / Zilla
+        if (name.contains("hls") || url.contains(".m3u8") || url.contains("zilla-networks") || url.contains("player.zilla")) return 0;
+        // 1: VOE (secundario - reproducción fluida)
+        if (name.contains("voe") || url.contains("voe") || url.contains("jamesbornmain")) return 1;
+        // 2: Mp4Upload (tercero)
+        if (name.contains("mp4upload") || url.contains("mp4upload")) return 2;
+        // 3: PixelDrain
+        if (name.contains("pixel") || name.contains("pdrain") || url.contains("pixeldrain")) return 3;
+        // 4: UPNShare
+        if (name.contains("upnshare") || url.contains("upnshare") || url.contains("uns.bio")) return 4;
+        // 5: Mega
+        if (name.contains("mega") || url.contains("mega.nz") || url.contains("mega.co") || url.contains("mega.io")) return 5;
+        // 10: Otros (Byse, etc.)
         return 10;
     }
 
@@ -794,6 +818,45 @@ public class AnimeAV1Scraper implements AnimeSource {
         return maxPage;
     }
 
+    
+    private static void parseEpisodesFromSvelteKitScript(String html, String animeUrl, String posterUrl, List<Episode> episodes) {
+        if (html == null || html.isEmpty()) return;
+        try {
+            Pattern episodesPattern = Pattern.compile(
+                    "\"?episodes\"?\\s*:\\s*\\[(.*?)\\]",
+                    Pattern.CASE_INSENSITIVE);
+            Matcher m = episodesPattern.matcher(html);
+            if (!m.find()) return;
+
+            String arrayContent = m.group(1);
+            Pattern itemPattern = Pattern.compile(
+                    "\\{[^}]*?\"?number\"?\\s*:\\s*(\\d+)[^}]*?\\}",
+                    Pattern.CASE_INSENSITIVE);
+            Matcher itemMatcher = itemPattern.matcher(arrayContent);
+
+            String baseUrl = animeUrl != null ? animeUrl.trim().replaceAll("/+$", "") : "";
+            Set<Integer> seen = new HashSet<>();
+
+            while (itemMatcher.find()) {
+                int epNum = Integer.parseInt(itemMatcher.group(1));
+                if (seen.contains(epNum)) continue;
+                seen.add(epNum);
+
+                Episode ep = new Episode();
+                ep.setEpisodeNumber(String.valueOf(epNum));
+                ep.setEpisodeNumberInt(epNum);
+                ep.setTitle("Episodio " + epNum);
+                ep.setDetailUrl(baseUrl + "/" + epNum);
+                if (posterUrl != null && !posterUrl.isEmpty()) {
+                    ep.setThumbnail(posterUrl);
+                }
+                episodes.add(ep);
+            }
+            Log.d(TAG, "parseEpisodesFromSvelteKitScript: found " + episodes.size() + " episodes from script");
+        } catch (Exception e) {
+            Log.w(TAG, "Error parsing episodes from script: " + e.getMessage());
+        }
+    }
     private static org.jsoup.Connection connect(String url) {
         return HumanRequestExecutor.buildConnection(url, USER_AGENT, TIMEOUT_MS, BASE_URL);
     }

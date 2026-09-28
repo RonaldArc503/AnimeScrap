@@ -15,6 +15,7 @@ import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
 
 import okhttp3.Cache;
+import okhttp3.ConnectionPool;
 import okhttp3.OkHttpClient;
 
 /**
@@ -24,7 +25,7 @@ import okhttp3.OkHttpClient;
  *  - Follows redirects across HTTP↔HTTPS (common in video CDN chains)
  *
  * Usage in EpisodeDetailActivity → playWithExoPlayer():
- *   OkHttpClient httpClient = TrustAllOkHttpClient.build(context);
+ *   OkHttpClient httpClient = TrustAllOkHttpClient.buildMediaClient(context);
  *   OkHttpDataSource.Factory dsFactory =
  *       new OkHttpDataSource.Factory(httpClient)
  *           .setDefaultRequestProperties(buildExoHeaders(videoUrl));
@@ -40,6 +41,7 @@ public final class TrustAllOkHttpClient {
     // Singleton — one client shared across all ExoPlayer instances avoids
     // repeated SSL handshake overhead (OkHttp connection pool is reused).
     private static volatile OkHttpClient INSTANCE;
+    private static volatile OkHttpClient MEDIA_INSTANCE;
 
     private TrustAllOkHttpClient() {}
 
@@ -51,6 +53,16 @@ public final class TrustAllOkHttpClient {
             INSTANCE = createClient(ctx);
         }
         return INSTANCE;
+    }
+
+    /** Returns a cached permissive OkHttpClient WITHOUT disk cache, optimized for video streaming. Thread-safe. */
+    public static OkHttpClient buildMediaClient(Context ctx) {
+        if (MEDIA_INSTANCE != null) return MEDIA_INSTANCE;
+        synchronized (TrustAllOkHttpClient.class) {
+            if (MEDIA_INSTANCE != null) return MEDIA_INSTANCE;
+            MEDIA_INSTANCE = createMediaClient(ctx);
+        }
+        return MEDIA_INSTANCE;
     }
 
     /** Evicts only HTTP cache entries; pooled connections remain usable. */
@@ -88,8 +100,8 @@ public final class TrustAllOkHttpClient {
                     .sslSocketFactory(sslContext.getSocketFactory(), trustAll)
                     .hostnameVerifier(trustAllHosts)
                     // Stall-fast timeouts: match SERVER_TIMEOUT_BASE_MS logic
-                    .connectTimeout(8, TimeUnit.SECONDS)
-                    .readTimeout(20, TimeUnit.SECONDS)
+                    .connectTimeout(15, TimeUnit.SECONDS)
+                    .readTimeout(30, TimeUnit.SECONDS)
                     .writeTimeout(10, TimeUnit.SECONDS)
                     // Follow HTTP → HTTPS redirects (CDN chains require this)
                     .followRedirects(true)
@@ -105,12 +117,52 @@ public final class TrustAllOkHttpClient {
             File cacheDir = new File(ctx.getCacheDir(), "okhttp");
             int cacheSize = 20 * 1024 * 1024;
             return new OkHttpClient.Builder()
-                    .connectTimeout(8, TimeUnit.SECONDS)
-                    .readTimeout(20, TimeUnit.SECONDS)
+                    .connectTimeout(15, TimeUnit.SECONDS)
+                    .readTimeout(30, TimeUnit.SECONDS)
                     .followRedirects(true)
                     .followSslRedirects(true)
                     .retryOnConnectionFailure(true)
                     .cache(new Cache(cacheDir, cacheSize))
+                    .build();
+        }
+    }
+
+    private static OkHttpClient createMediaClient(Context ctx) {
+        try {
+            X509TrustManager trustAll = new X509TrustManager() {
+                @Override
+                public void checkClientTrusted(X509Certificate[] chain, String authType) {}
+                @Override
+                public void checkServerTrusted(X509Certificate[] chain, String authType) {}
+                @Override
+                public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
+            };
+
+            SSLContext sslContext = SSLContext.getInstance("TLS");
+            sslContext.init(null, new TrustManager[]{trustAll}, new SecureRandom());
+
+            HostnameVerifier trustAllHosts = (hostname, session) -> true;
+
+            return new OkHttpClient.Builder()
+                    .sslSocketFactory(sslContext.getSocketFactory(), trustAll)
+                    .hostnameVerifier(trustAllHosts)
+                    .connectTimeout(15, TimeUnit.SECONDS)
+                    .readTimeout(30, TimeUnit.SECONDS)
+                    .writeTimeout(10, TimeUnit.SECONDS)
+                    .connectionPool(new ConnectionPool(16, 5, TimeUnit.MINUTES))
+                    .followRedirects(true)
+                    .followSslRedirects(true)
+                    .retryOnConnectionFailure(true)
+                    .build();
+
+        } catch (Exception e) {
+            Log.e(TAG, "Failed to build media OkHttpClient, falling back to default", e);
+            return new OkHttpClient.Builder()
+                    .connectTimeout(15, TimeUnit.SECONDS)
+                    .readTimeout(30, TimeUnit.SECONDS)
+                    .followRedirects(true)
+                    .followSslRedirects(true)
+                    .retryOnConnectionFailure(true)
                     .build();
         }
     }

@@ -13,11 +13,19 @@ public class Mp4UploadVideoExtractor {
     private static final int TIMEOUT_MS = 15000;
 
     public static String extractVideoUrl(String mp4uploadUrl) throws Exception {
-        List<String> urls = extractAllVideoUrls(mp4uploadUrl);
+        return extractVideoUrl(mp4uploadUrl, null);
+    }
+
+    public static String extractVideoUrl(String mp4uploadUrl, String referer) throws Exception {
+        List<String> urls = extractAllVideoUrls(mp4uploadUrl, referer);
         return !urls.isEmpty() ? urls.get(0) : null;
     }
 
     public static List<String> extractAllVideoUrls(String mp4uploadUrl) throws Exception {
+        return extractAllVideoUrls(mp4uploadUrl, null);
+    }
+
+    public static List<String> extractAllVideoUrls(String mp4uploadUrl, String referer) throws Exception {
         List<String> allUrls = new ArrayList<>();
         try {
             Log.d(TAG, "Extracting video URLs from mp4upload: " + mp4uploadUrl);
@@ -33,10 +41,15 @@ public class Mp4UploadVideoExtractor {
                 }
             }
             final String finalFetchUrl = fetchUrl;
+            final String finalReferer = (referer != null && !referer.trim().isEmpty())
+                    ? referer.trim()
+                    : ((mp4uploadUrl != null && mp4uploadUrl.toLowerCase().contains("animeav1"))
+                            ? "https://animeav1.com/"
+                            : "https://jkanime.net/");
 
             Document doc = HumanRequestExecutor.executeJsoup(finalFetchUrl, () ->
                     HumanRequestExecutor.buildConnection(finalFetchUrl, USER_AGENT, TIMEOUT_MS, finalFetchUrl)
-                            .header("Referer", "https://jkanime.net/"))
+                            .header("Referer", finalReferer))
                     .parse();
 
             String html = doc.html();
