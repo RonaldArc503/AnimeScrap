@@ -40,8 +40,8 @@ public class AnimeAdapter extends RecyclerView.Adapter<AnimeAdapter.AnimeViewHol
 
     // Cached Glide options — avoid allocating per-bind
     private static final RequestOptions GLIDE_OPTIONS = new RequestOptions()
-            .placeholder(R.drawable.ic_launcher_foreground)
-            .error(R.drawable.ic_launcher_foreground)
+            .placeholder(R.drawable.bg_poster_placeholder)
+            .error(R.drawable.bg_poster_placeholder)
             .diskCacheStrategy(DiskCacheStrategy.ALL)
             .transform(new CenterCrop(), new RoundedCorners(12));
 
@@ -113,7 +113,7 @@ public class AnimeAdapter extends RecyclerView.Adapter<AnimeAdapter.AnimeViewHol
                     .into(holder.ivThumbnail);
         } else {
             Glide.with(holder.ivThumbnail).clear(holder.ivThumbnail);
-            holder.ivThumbnail.setImageResource(R.drawable.ic_launcher_foreground);
+            holder.ivThumbnail.setImageResource(R.drawable.bg_poster_placeholder);
         }
 
         // Click en el item → abrir detalle

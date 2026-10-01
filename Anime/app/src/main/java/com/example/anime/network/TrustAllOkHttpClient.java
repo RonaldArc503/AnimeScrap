@@ -77,52 +77,27 @@ public final class TrustAllOkHttpClient {
 
     private static OkHttpClient createClient(Context ctx) {
         try {
-            // TrustManager that accepts ALL certificates (including expired / self-signed)
-            X509TrustManager trustAll = new X509TrustManager() {
-                @Override
-                public void checkClientTrusted(X509Certificate[] chain, String authType) {}
-                @Override
-                public void checkServerTrusted(X509Certificate[] chain, String authType) {}
-                @Override
-                public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
-            };
-
-            SSLContext sslContext = SSLContext.getInstance("TLS");
-            sslContext.init(null, new TrustManager[]{trustAll}, new SecureRandom());
-
-            // HostnameVerifier that passes every hostname
-            HostnameVerifier trustAllHosts = (hostname, session) -> true;
-
             File cacheDir = new File(ctx.getCacheDir(), "okhttp");
             int cacheSize = 20 * 1024 * 1024;
 
             return new OkHttpClient.Builder()
-                    .sslSocketFactory(sslContext.getSocketFactory(), trustAll)
-                    .hostnameVerifier(trustAllHosts)
-                    // Stall-fast timeouts: match SERVER_TIMEOUT_BASE_MS logic
                     .connectTimeout(15, TimeUnit.SECONDS)
                     .readTimeout(30, TimeUnit.SECONDS)
                     .writeTimeout(10, TimeUnit.SECONDS)
-                    // Follow HTTP → HTTPS redirects (CDN chains require this)
                     .followRedirects(true)
                     .followSslRedirects(true)
-                    // Retry once on connection failures (flaky CDN nodes)
                     .retryOnConnectionFailure(true)
-                    // Disk cache for repeated requests (scrapers, images, etc.)
                     .cache(new Cache(cacheDir, cacheSize))
                     .build();
 
         } catch (Exception e) {
-            Log.e(TAG, "Failed to build permissive OkHttpClient, falling back to default", e);
-            File cacheDir = new File(ctx.getCacheDir(), "okhttp");
-            int cacheSize = 20 * 1024 * 1024;
+            Log.e(TAG, "Failed to build standard OkHttpClient, falling back to default", e);
             return new OkHttpClient.Builder()
                     .connectTimeout(15, TimeUnit.SECONDS)
                     .readTimeout(30, TimeUnit.SECONDS)
                     .followRedirects(true)
                     .followSslRedirects(true)
                     .retryOnConnectionFailure(true)
-                    .cache(new Cache(cacheDir, cacheSize))
                     .build();
         }
     }

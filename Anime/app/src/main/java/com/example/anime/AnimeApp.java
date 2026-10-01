@@ -18,8 +18,6 @@ import com.example.anime.data.sync.SyncEngine;
 import com.example.anime.data.sync.SyncWorker;
 import com.example.anime.repository.CacheRepository;
 import com.example.anime.data.local.LocalPersistenceManager;
-import com.google.firebase.database.DatabaseException;
-import com.google.firebase.database.FirebaseDatabase;
 import com.google.firebase.firestore.FirebaseFirestore;
 
 import java.io.File;
@@ -28,12 +26,10 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
-import com.example.anime.utils.LocalJsonCacheManager;
-
 /**
  * App-level bootstrap:
  * - installs HTTP response cache
- * - enables Firebase Realtime offline persistence
+ * - configures Cloud Firestore
  * - trims expired Room cache entries in background
  */
 public class AnimeApp extends Application {
@@ -41,15 +37,13 @@ public class AnimeApp extends Application {
     private static final String TAG = "AnimeApp";
     private static final long HTTP_CACHE_SIZE = 20L * 1024 * 1024; // 20 MB
 
-    private static final ExecutorService APP_IO = Executors.newSingleThreadExecutor();
+    public static final ExecutorService APP_IO = Executors.newFixedThreadPool(4);
     private static final ScheduledExecutorService APP_SCHEDULER = Executors.newSingleThreadScheduledExecutor();
-    private static volatile boolean firebasePersistenceConfigured = false;
 
     @Override
     public void onCreate() {
         super.onCreate();
         installHttpCache();
-        configureFirebasePersistence();
         configureFirestore();
         SyncEngine.getInstance(this).init();
         schedulePeriodicSync();
@@ -80,7 +74,6 @@ public class AnimeApp extends Application {
     private void configureFirestore() {
         try {
             FirebaseFirestore firestore = FirebaseFirestore.getInstance();
-            // Firestore ya tiene persistencia offline habilitada por defecto en Android
             Log.i(TAG, "Firestore configured successfully");
         } catch (Exception e) {
             Log.w(TAG, "Firestore configuration error: " + e.getMessage());
@@ -130,23 +123,6 @@ public class AnimeApp extends Application {
             }
         } catch (Exception e) {
             Log.w(TAG, "HttpResponseCache install skipped: " + e.getMessage());
-        }
-    }
-
-    private void configureFirebasePersistence() {
-        if (firebasePersistenceConfigured) return;
-        synchronized (AnimeApp.class) {
-            if (firebasePersistenceConfigured) return;
-            try {
-                FirebaseDatabase.getInstance().setPersistenceEnabled(true);
-                firebasePersistenceConfigured = true;
-                Log.i(TAG, "Firebase Realtime persistence enabled");
-            } catch (DatabaseException e) {
-                // Happens if Firebase was initialized before this point.
-                Log.w(TAG, "Firebase persistence not configured: " + e.getMessage());
-            } catch (Exception e) {
-                Log.w(TAG, "Unexpected Firebase persistence error: " + e.getMessage());
-            }
         }
     }
 

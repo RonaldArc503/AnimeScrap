@@ -16,7 +16,6 @@
 
     <application
         android:name=".AnimeApp"
-        android:attributionTags="AnimeApp"
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
@@ -58,16 +57,6 @@
             android:name="com.example.anime.activities.EpisodeDetailActivity"
             android:parentActivityName=".AnimeDetailActivity"
             android:configChanges="orientation|screenSize|keyboardHidden" />
-
-        <!-- Reproductor de video: ExoPlayer + WebView fallback -->
-        <activity
-            android:name=".PlayerActivity"
-            android:configChanges="orientation|screenSize|keyboardHidden"
-            android:parentActivityName="com.example.anime.activities.EpisodeDetailActivity" />
-
-        <activity
-            android:name=".SearchActivity"
-            android:parentActivityName=".MainActivity" />
 
         <activity
             android:name=".AnimeDetailActivity"

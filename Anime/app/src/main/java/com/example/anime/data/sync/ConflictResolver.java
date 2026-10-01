@@ -109,14 +109,25 @@ public class ConflictResolver {
         if (local == null) return new MergeResult<>(cloud, false, true);
         if (cloud == null) return new MergeResult<>(local, true, false);
 
-        // Elegir el dispositivo con lastWatchedAt más reciente (progreso más actual)
+        // Elegir el dispositivo con progreso más avanzado o más reciente
         boolean useCloud;
-        if (cloud.getLastWatchedAt() > local.getLastWatchedAt()) {
+        if (cloud.getEpisodeNumber() > local.getEpisodeNumber()) {
             useCloud = true;
-        } else if (local.getLastWatchedAt() > cloud.getLastWatchedAt()) {
+        } else if (local.getEpisodeNumber() > cloud.getEpisodeNumber()) {
             useCloud = false;
         } else {
-            useCloud = cloud.getEpisodeNumber() >= local.getEpisodeNumber();
+            // Mismo episodio
+            boolean cloudHasProgress = cloud.getProgressMs() >= 15_000L;
+            boolean localHasProgress = local.getProgressMs() >= 15_000L;
+            if (cloudHasProgress && !localHasProgress) {
+                useCloud = true;
+            } else if (localHasProgress && !cloudHasProgress) {
+                useCloud = false;
+            } else if (cloud.getProgressMs() != local.getProgressMs()) {
+                useCloud = cloud.getProgressMs() > local.getProgressMs();
+            } else {
+                useCloud = cloud.getLastWatchedAt() >= local.getLastWatchedAt();
+            }
         }
 
         MergeResult<ContinueWatchingEntity> result;

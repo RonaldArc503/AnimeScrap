@@ -50,7 +50,7 @@ public class ScheduleParser {
         Set<String> seen = new HashSet<>();
 
         // Detectar bloques por día usando selectores comunes
-        Elements dayBlocks = main.select("div.horario-dia, div.horario__day, div.day, div.schedule-day, .weekday, .dia");
+        Elements dayBlocks = main.select("div.box.semana, div.semana, div.horario-dia, div.horario__day, div.day, div.schedule-day, .weekday, .dia");
 
         if (dayBlocks.isEmpty()) {
             Log.d(TAG, "No dayBlocks from class-based selectors, trying header-based detection");
@@ -98,7 +98,7 @@ public class ScheduleParser {
 
             List<AnimeSchedule> list = new ArrayList<>();
 
-            Elements items = block.select("div.horario-item, div.horario__item, div.anime, div.card, li, article, .anime-item, .schedule-item");
+            Elements items = block.select(".box.img, .boxx, div.horario-item, div.horario__item, div.anime, div.card, li, article, .anime-item, .schedule-item");
 
             if (items.isEmpty()) {
                 for (Element a : block.select("a[href]")) {
@@ -112,27 +112,64 @@ public class ScheduleParser {
                 Element linkEl = item.tagName().equals("a") ? item : item.selectFirst("a[href]");
                 if (linkEl == null) continue;
                 String detailUrl = linkEl.absUrl("href");
-                if (detailUrl == null || detailUrl.isEmpty()) continue;
+                if (detailUrl == null || detailUrl.isEmpty()) {
+                    detailUrl = linkEl.attr("href").trim();
+                }
+                if (detailUrl.isEmpty()) continue;
+                if (detailUrl.startsWith("/")) {
+                    detailUrl = "https://jkanime.net" + detailUrl;
+                }
 
                 if (!detailUrl.contains("jkanime.net") && !detailUrl.startsWith("http")) continue;
 
-                Element titleEl = item.selectFirst("h3, h4, h5, .title, .anime-title, .card-title, a[title]");
-                String title = titleEl != null ? titleEl.text().trim() : linkEl.attr("title").trim();
-                if (title == null || title.isEmpty()) title = linkEl.text().trim();
+                Element imgEl = item.selectFirst("img");
+
+                // Título: jerarquía robusta
+                String title = "";
+                if (item.hasAttr("title") && !item.attr("title").trim().isEmpty()) {
+                    title = item.attr("title").trim();
+                }
+                if (title.isEmpty() && imgEl != null && imgEl.hasAttr("title") && !imgEl.attr("title").trim().isEmpty()) {
+                    title = imgEl.attr("title").trim();
+                }
+                if (title.isEmpty() && imgEl != null && imgEl.hasAttr("alt") && !imgEl.attr("alt").trim().isEmpty()) {
+                    title = imgEl.attr("alt").trim();
+                }
+                if (title.isEmpty() && linkEl.hasAttr("title") && !linkEl.attr("title").trim().isEmpty()) {
+                    title = linkEl.attr("title").trim();
+                }
+                if (title.isEmpty()) {
+                    Element titleEl = item.selectFirst("h3, h4, h5, .title, .anime-title, .card-title");
+                    if (titleEl != null && !titleEl.text().trim().isEmpty()) {
+                        title = titleEl.text().trim();
+                    }
+                }
+                if (title.isEmpty() && !linkEl.text().trim().isEmpty()) {
+                    String linkText = linkEl.text().trim();
+                    if (!linkText.equalsIgnoreCase("concluido") && !linkText.equalsIgnoreCase("finalizado") && !linkText.equalsIgnoreCase("estreno")) {
+                        title = linkText;
+                    }
+                }
+                if (title.isEmpty()) {
+                    title = extractTitleFromUrl(detailUrl);
+                }
                 if (title == null || title.isEmpty()) continue;
 
-                Element imgEl = item.selectFirst("img");
-                String imageUrl = imgEl != null ? imgEl.absUrl("src") : "";
-                if ((imageUrl == null || imageUrl.isEmpty()) && imgEl != null) {
-                    imageUrl = imgEl.attr("data-src").trim();
+                String imageUrl = "";
+                if (imgEl != null) {
+                    imageUrl = imgEl.absUrl("src");
+                    if (imageUrl == null || imageUrl.isEmpty()) {
+                        imageUrl = imgEl.attr("src").trim();
+                    }
+                    if (imageUrl.isEmpty()) {
+                        imageUrl = imgEl.absUrl("data-src");
+                    }
+                    if (imageUrl.isEmpty()) {
+                        imageUrl = imgEl.attr("data-src").trim();
+                    }
                 }
 
-                if (!isDescendant(block, linkEl)) {
-                    Log.d(TAG, "Skipping item not descendant of block: " + detailUrl);
-                    continue;
-                }
-
-                String key = (detailUrl + "|" + title).toLowerCase();
+                String key = detailUrl.toLowerCase().trim();
                 if (seen.contains(key)) continue;
                 seen.add(key);
 
@@ -151,17 +188,32 @@ public class ScheduleParser {
         int totalAnimes = grouped.values().stream().mapToInt(List::size).sum();
         Log.d(TAG, "Total animes detected: " + totalAnimes);
 
-        // Validaciones finales
         if (grouped.size() == 1) {
             Log.w(TAG, "Warning: Only one day detected - likely the parser captured 'episodios recientes' or a wrong container");
         }
-        for (Map.Entry<String, List<AnimeSchedule>> e : grouped.entrySet()) {
-            if (totalAnimes > 0 && e.getValue().size() == totalAnimes) {
-                Log.w(TAG, "Warning: Day '" + e.getKey() + "' contains all detected animes. Verify selectors/fallbacks.");
-            }
-        }
 
         return grouped;
+    }
+
+    private static String extractTitleFromUrl(String url) {
+        if (url == null || url.isEmpty()) return "";
+        try {
+            String clean = url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
+            int lastSlash = clean.lastIndexOf('/');
+            if (lastSlash != -1 && lastSlash < clean.length() - 1) {
+                String slug = clean.substring(lastSlash + 1);
+                String[] words = slug.split("-");
+                StringBuilder sb = new StringBuilder();
+                for (String w : words) {
+                    if (w.isEmpty()) continue;
+                    sb.append(Character.toUpperCase(w.charAt(0)));
+                    if (w.length() > 1) sb.append(w.substring(1));
+                    sb.append(" ");
+                }
+                return sb.toString().trim();
+            }
+        } catch (Exception ignored) {}
+        return "";
     }
 
     private static boolean isIgnoredHeader(String text) {
@@ -169,7 +221,9 @@ public class ScheduleParser {
         String t = text.toLowerCase();
         return t.contains("reciente") || t.contains("recientes") || t.contains("último") ||
                 t.contains("últimos") || t.contains("episodios recientes") || t.contains("recomend") ||
-                t.contains("banner") || t.contains("destacado");
+                t.contains("banner") || t.contains("destacado") || t.contains("filtro") ||
+                t.contains("buscar") || t.contains("iniciar sesión") || t.contains("registrarse") ||
+                t.contains("horario temporada");
     }
 
     private static boolean isDescendant(Element ancestor, Element child) {

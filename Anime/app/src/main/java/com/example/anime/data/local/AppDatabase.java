@@ -80,7 +80,6 @@ public abstract class AppDatabase extends RoomDatabase {
                             DB_NAME
                     )
                     .addMigrations(MIGRATION_7_8)
-                    .allowMainThreadQueries()
                     .build();
                 }
             }

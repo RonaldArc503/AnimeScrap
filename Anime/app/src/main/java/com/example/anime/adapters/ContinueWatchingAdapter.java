@@ -44,8 +44,8 @@ public class ContinueWatchingAdapter extends RecyclerView.Adapter<ContinueWatchi
     private static final long ESTIMATED_DURATION_MS = 24L * 60L * 1000L;
 
     private static final RequestOptions GLIDE_OPTIONS = new RequestOptions()
-            .placeholder(R.drawable.ic_launcher_foreground)
-            .error(R.drawable.ic_launcher_foreground)
+            .placeholder(R.drawable.bg_poster_placeholder)
+            .error(R.drawable.bg_poster_placeholder)
             .diskCacheStrategy(DiskCacheStrategy.ALL)
             .transform(new CenterCrop());
 
@@ -105,19 +105,31 @@ public class ContinueWatchingAdapter extends RecyclerView.Adapter<ContinueWatchi
                     .apply(GLIDE_OPTIONS)
                     .into(holder.ivThumbnail);
         } else {
-            holder.ivThumbnail.setImageResource(R.drawable.ic_launcher_foreground);
+            holder.ivThumbnail.setImageResource(R.drawable.bg_poster_placeholder);
         }
 
-        // Progreso — leer con la misma lógica que EpisodeDetailActivity
-        // IMPORTANTE: limpiar la URL antes de buscar la clave
-        long progressMs = ContinueWatchingManager.getSavedProgressMs(context, item.getDetailUrl());
+        // Progreso: leer primero del modelo AnimeItem (Room/Cloud), luego fallback
+        long progressMs = item.getProgressMs();
+        if (progressMs <= 0L) {
+            progressMs = ContinueWatchingManager.getSavedProgressMs(context, item.getDetailUrl());
+        }
 
-        if (progressMs > 5000) {
+        long actualDurationMs = item.getDurationMs();
+        if (actualDurationMs <= 0L) {
+            actualDurationMs = ContinueWatchingManager.getSavedDurationMs(context, item.getDetailUrl());
+        }
+        long effectiveDuration = actualDurationMs > 0L ? actualDurationMs : ESTIMATED_DURATION_MS;
+
+        if (progressMs > 1000L) {
             holder.tvTime.setVisibility(View.VISIBLE);
-            holder.tvTime.setText(ContinueWatchingManager.formatTime(progressMs));
-            // Usar duración real si está guardada, sino estimar 24min
-            long actualDurationMs = ContinueWatchingManager.getSavedDurationMs(context, item.getDetailUrl());
-            long effectiveDuration = actualDurationMs > 0 ? actualDurationMs : ESTIMATED_DURATION_MS;
+            String currentStr = ContinueWatchingManager.formatTime(progressMs);
+            String totalStr = ContinueWatchingManager.formatTime(effectiveDuration);
+            int percent = (int) Math.min(100L, (progressMs * 100L) / effectiveDuration);
+            if (percent > 0) {
+                holder.tvTime.setText(currentStr + " / " + totalStr + " (" + percent + "%)");
+            } else {
+                holder.tvTime.setText(currentStr + " / " + totalStr);
+            }
             float ratio = Math.min(1f, (float) progressMs / effectiveDuration);
             setProgressBarWidth(holder.viewProgressFill, ratio);
         } else {
@@ -258,15 +270,29 @@ public class ContinueWatchingAdapter extends RecyclerView.Adapter<ContinueWatchi
 
     private void setProgressBarWidth(View fillView, float ratio) {
         if (fillView == null) return;
-        fillView.post(() -> {
-            ViewGroup parent = (ViewGroup) fillView.getParent();
-            if (parent == null) return;
+        ViewGroup parent = (ViewGroup) fillView.getParent();
+        if (parent != null && parent.getWidth() > 0) {
             int total = parent.getWidth();
-            if (total <= 0) return;
             ViewGroup.LayoutParams lp = fillView.getLayoutParams();
-            lp.width = (int)(total * ratio);
-            fillView.setLayoutParams(lp);
-        });
+            int newWidth = ratio > 0f ? Math.max(4, (int)(total * ratio)) : 0;
+            if (lp.width != newWidth) {
+                lp.width = newWidth;
+                fillView.setLayoutParams(lp);
+            }
+        } else {
+            fillView.post(() -> {
+                ViewGroup p = (ViewGroup) fillView.getParent();
+                if (p == null) return;
+                int total = p.getWidth();
+                if (total <= 0) return;
+                ViewGroup.LayoutParams lp = fillView.getLayoutParams();
+                int newWidth = ratio > 0f ? Math.max(4, (int)(total * ratio)) : 0;
+                if (lp.width != newWidth) {
+                    lp.width = newWidth;
+                    fillView.setLayoutParams(lp);
+                }
+            });
+        }
     }
 
     private String formatTime(long ms) {

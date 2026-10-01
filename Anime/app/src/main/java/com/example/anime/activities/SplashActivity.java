@@ -251,14 +251,19 @@ public class SplashActivity extends AppCompatActivity {
 
         if (loggedIn) {
             // Si el usuario ya está logueado, sincronizar datos y luego navegar a Home
-            // syncOnLogin descargará datos de Firestore → Room → restaurará SharedPreferences
-            // y ejecutará el callback cuando todo esté completo
-            SyncManager.getInstance(this).syncOnLogin(() -> {
-                handler.post(() -> {
-                    if (isFinishing() || isDestroyed()) return;
-                    navigateToHome();
-                });
-            });
+            // Con timeout de seguridad para evitar que la app quede congelada en Splash
+            final java.util.concurrent.atomic.AtomicBoolean navigated = new java.util.concurrent.atomic.AtomicBoolean(false);
+            Runnable goToHome = () -> {
+                if (navigated.compareAndSet(false, true)) {
+                    handler.post(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        navigateToHome();
+                    });
+                }
+            };
+            // Fallback timeout de 3.5 segundos máximo en Splash
+            handler.postDelayed(goToHome, 3500L);
+            SyncManager.getInstance(this).syncOnLogin(goToHome);
         } else {
             handler.postDelayed(() -> {
                 if (isFinishing() || isDestroyed()) return;

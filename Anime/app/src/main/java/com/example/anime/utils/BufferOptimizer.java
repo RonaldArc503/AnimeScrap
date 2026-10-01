@@ -41,22 +41,6 @@ public class BufferOptimizer {
                 .build();
     }
     
-    /**
-     * Apply memory-optimized buffer settings
-     * Critical for preventing GC stutters on devices with limited memory
-     */
-    public static void optimizeBuffersForDevice(ExoPlayer player) {
-        try {
-            Log.d(TAG, "Buffer optimization applied: " +
-                    "Min=" + MIN_BUFFER_MS + "ms, " +
-                    "Max=" + MAX_BUFFER_MS + "ms, " +
-                    "Start=" + BUFFER_FOR_PLAYBACK_MS + "ms, " +
-                    "Rebuffer=" + BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS + "ms");
-        } catch (Exception e) {
-            Log.e(TAG, "Error optimizing buffers: " + e.getMessage());
-        }
-    }
-    
     /** Logs the active buffer strategy for quick diagnostics in Logcat. */
     public static void logBufferStrategy() {
         Log.d(TAG, "═══ BUFFER STRATEGY ═══");

@@ -2400,8 +2400,10 @@ private void adjustControlSizesForOrientation() {
                     long savedMs = getSavedProgressMs();
                     double savedTime = savedMs / 1000.0;
                     view.postDelayed(() -> {
-                        if (savedMs > 0) view.evaluateJavascript("try{var handled=false;if(typeof videojs!=='undefined'){var vjs=videojs.getAllPlayers?videojs.getAllPlayers():(videojs.players?Object.values(videojs.players):[]);if(vjs&&vjs.length>0){vjs.forEach(function(p){try{if(p&&!p.isDisposed()){p.currentTime(" + savedTime + ");p.muted(true);p.volume(0);var pr=p.play();if(pr&&pr.catch)pr.catch(function(){});handled=true;}}catch(e){}});}}if(!handled){var v=document.querySelector('video');if(v){v.currentTime=" + savedTime + ";v.muted=true;var p=v.play();if(p&&p.catch){p.catch(function(){});}}}}catch(e){}", null);
-                        else view.evaluateJavascript("try{if(typeof videojs!=='undefined'){var vjs=videojs.getAllPlayers?videojs.getAllPlayers():(videojs.players?Object.values(videojs.players):[]);vjs.forEach(function(p){try{if(p&&!p.isDisposed()){p.muted(true);p.volume(0);var pr=p.play();if(pr&&pr.catch)pr.catch(function(){});}}catch(e){}});}document.querySelectorAll('video').forEach(function(v){v.muted=true;var p=v.play();if(p&&p.catch){p.catch(function(){});}});}catch(e){}", null);
+                        if (savedMs > 0) {
+                            view.evaluateJavascript("try{var handled=false;if(typeof videojs!=='undefined'){var vjs=videojs.getAllPlayers?videojs.getAllPlayers():(videojs.players?Object.values(videojs.players):[]);if(vjs&&vjs.length>0){vjs.forEach(function(p){try{if(p&&!p.isDisposed()){p.currentTime(" + savedTime + ");p.muted(true);p.volume(0);var pr=p.play();if(pr&&pr.catch)pr.catch(function(){});handled=true;}}catch(e){}});}}if(!handled){var v=document.querySelector('video');if(v){v.currentTime=" + savedTime + ";v.muted=true;var p=v.play();if(p&&p.catch){p.catch(function(){});}}}}catch(e){}", null);
+                            if (savedMs >= 5000) showResumeFeedback(savedMs);
+                        } else view.evaluateJavascript("try{if(typeof videojs!=='undefined'){var vjs=videojs.getAllPlayers?videojs.getAllPlayers():(videojs.players?Object.values(videojs.players):[]);vjs.forEach(function(p){try{if(p&&!p.isDisposed()){p.muted(true);p.volume(0);var pr=p.play();if(pr&&pr.catch)pr.catch(function(){});}}catch(e){}});}document.querySelectorAll('video').forEach(function(v){v.muted=true;var p=v.play();if(p&&p.catch){p.catch(function(){});}});}catch(e){}", null);
                     }, 1500);
                 }
                 pageLoadedSuccessfully = true;
@@ -3017,6 +3019,19 @@ private void adjustControlSizesForOrientation() {
         serverAdapter.notifyDataSetChanged();
         tvServersLabel.setText(getString(R.string.servers_available) + " (" + serverList.size() + ")");
 
+        // 1. REGLA DE MEMORIA POR EPISODIO:
+        // Si este episodio específico ya reprodujo exitosamente un servidor anteriormente (ej. Servidor 2 porque el 1 falló),
+        // reproducir directamente ese servidor exitoso sin intentar el que falló.
+        int savedServerIndex = getSavedSuccessfulServerIndex();
+        if (savedServerIndex >= 0 && savedServerIndex < serverList.size()) {
+            Log.d(TAG, "applyEpisodeData: Usando servidor exitoso guardado para este episodio (pos=" + savedServerIndex + ") -> " + serverList.get(savedServerIndex).getNombre());
+            currentServerIndex = savedServerIndex;
+            playServer(currentServerIndex);
+            prefetchNextEpisode();
+            return;
+        }
+
+        // 2. Si no hay servidor guardado previo para este episodio:
         // Regla principal AV1: iniciar siempre por HLS (mas estable),
         // priorizando coincidencia de idioma cuando exista.
         if (isCurrentEpisodeAv1Playback()) {
@@ -3029,12 +3044,13 @@ private void adjustControlSizesForOrientation() {
             }
         }
 
-        // Buscar servidor segÃƒÂºn preferencia de idioma
+        // Buscar servidor según preferencia de idioma
         if (isCurrentEpisodeAv1Playback() && languageManager != null) {
             int preferredIndex = languageManager.findBestServerIndex(serverList);
             if (preferredIndex > 0) {
                 currentServerIndex = preferredIndex;
                 playServer(currentServerIndex);
+                prefetchNextEpisode();
                 return;
             }
             if (preferredIndex == 0 && languageManager.isSpanish()
@@ -3042,23 +3058,13 @@ private void adjustControlSizesForOrientation() {
                     && "es".equals(serverList.get(0).getLanguage().getCode())) {
                 currentServerIndex = 0;
                 playServer(currentServerIndex);
+                prefetchNextEpisode();
                 return;
             }
         }
 
-        if (isCurrentEpisodeAv1Playback()) {
-            autoPlayBestServer();
-            prefetchNextEpisode();
-            return;
-        }
-
-        // Fallback normal
-        if (currentServerIndex < 0 || currentServerIndex >= serverList.size()) 
-            currentServerIndex = getSavedSuccessfulServerIndex();
-        if (currentServerIndex >= 0 && currentServerIndex < serverList.size()) 
-            playServer(currentServerIndex);
-        else 
-            autoPlayBestServer();
+        // Fallback: seleccionar el mejor servidor automáticamente
+        autoPlayBestServer();
         prefetchNextEpisode();
     }
 
@@ -3339,6 +3345,14 @@ private void adjustControlSizesForOrientation() {
     private void autoPlayBestServer() {
         if (serverList.isEmpty()) return;
 
+        // Verificar si existe servidor exitoso guardado para este episodio que no haya fallado aún
+        int savedIndex = getSavedSuccessfulServerIndex();
+        if (savedIndex >= 0 && savedIndex < serverList.size() && !attemptedAutoServerIndexes.contains(savedIndex)) {
+            Log.d(TAG, "autoPlayBestServer: usando servidor guardado exitoso (pos=" + savedIndex + ") -> " + serverList.get(savedIndex).getNombre());
+            playServer(savedIndex);
+            return;
+        }
+
         // Para AnimeAV1: priorizar primero el idioma preferido del usuario
         if (isCurrentEpisodeAv1Playback()) {
             String langCode = languageManager != null ? languageManager.getCurrentLanguage() : "es";
@@ -3346,6 +3360,7 @@ private void adjustControlSizesForOrientation() {
             int bestLangPriority = Integer.MAX_VALUE;
 
             for (int i = 0; i < serverList.size(); i++) {
+                if (attemptedAutoServerIndexes.contains(i)) continue;
                 Server s = serverList.get(i);
                 if (PlayerLanguageManager.serverMatchesLanguage(s, langCode)) {
                     int p = getAv1ServerPriority(s);
@@ -3363,29 +3378,41 @@ private void adjustControlSizesForOrientation() {
             }
 
             // Si no hay servidores en el idioma preferido, seleccionar el mejor de cualquier idioma
-            int bestOverallIndex = 0;
+            int bestOverallIndex = -1;
             int bestOverallPriority = Integer.MAX_VALUE;
             for (int i = 0; i < serverList.size(); i++) {
+                if (attemptedAutoServerIndexes.contains(i)) continue;
                 int p = getAv1ServerPriority(serverList.get(i));
                 if (p < bestOverallPriority) {
                     bestOverallPriority = p;
                     bestOverallIndex = i;
                 }
             }
-            Log.d(TAG, "autoPlayBestServer AV1: sin servidores en idioma " + langCode + ", usando pos=" + bestOverallIndex + " -> " + serverList.get(bestOverallIndex).getNombre());
-            playServer(bestOverallIndex);
+            if (bestOverallIndex >= 0) {
+                Log.d(TAG, "autoPlayBestServer AV1: sin servidores en idioma " + langCode + ", usando pos=" + bestOverallIndex + " -> " + serverList.get(bestOverallIndex).getNombre());
+                playServer(bestOverallIndex);
+                return;
+            }
+            playServer(0);
             return;
         }
 
         // Para LatinoYT
         if (isLatinoYTSource()) {
-            int preferredIndex = findPreferredLatinoServerIndex(null);
+            int preferredIndex = findPreferredLatinoServerIndex(attemptedAutoServerIndexes);
             playServer(preferredIndex >= 0 ? preferredIndex : 0);
             return;
         }
 
         // Para otras fuentes
-        playServer(0);
+        int fallbackIndex = 0;
+        for (int i = 0; i < serverList.size(); i++) {
+            if (!attemptedAutoServerIndexes.contains(i)) {
+                fallbackIndex = i;
+                break;
+            }
+        }
+        playServer(fallbackIndex);
     }
 
     private int findPreferredLatinoServerIndex(Set<Integer> excludedIndexes) {
@@ -3422,37 +3449,6 @@ private void adjustControlSizesForOrientation() {
             tvCurrentServer.setTextColor(getColor(R.color.error)); loadingOverlay.setVisibility(View.VISIBLE); progressPlayer.setVisibility(View.GONE); return;
         }
         if (position == 0) serverRetryCount = 0;
-
-        // Si es AnimeAV1 y la posición es 0 (auto-play), priorizar idioma preferido y luego orden general
-        if (isCurrentEpisodeAv1Playback() && position == 0 && serverList.size() > 0) {
-            String langCode = languageManager != null ? languageManager.getCurrentLanguage() : "es";
-            int bestLangIndex = -1;
-            int bestLangPriority = Integer.MAX_VALUE;
-            for (int i = 0; i < serverList.size(); i++) {
-                Server s = serverList.get(i);
-                if (PlayerLanguageManager.serverMatchesLanguage(s, langCode)) {
-                    int p = getAv1ServerPriority(s);
-                    if (p < bestLangPriority) {
-                        bestLangPriority = p;
-                        bestLangIndex = i;
-                    }
-                }
-            }
-            if (bestLangIndex >= 0) {
-                position = bestLangIndex;
-            } else {
-                int bestOverallIndex = 0;
-                int bestOverallPriority = Integer.MAX_VALUE;
-                for (int i = 0; i < serverList.size(); i++) {
-                    int p = getAv1ServerPriority(serverList.get(i));
-                    if (p < bestOverallPriority) {
-                        bestOverallPriority = p;
-                        bestOverallIndex = i;
-                    }
-                }
-                position = bestOverallIndex;
-            }
-        }
 
         Server server = serverList.get(position);
         final int requestedPosition = position;
@@ -3802,6 +3798,10 @@ private void adjustControlSizesForOrientation() {
                 .setSeekForwardIncrementMs(10000)
                 .build();
 
+        if (audioOptimizer != null) {
+            audioOptimizer.optimizeExoPlayerAudio(exoPlayer);
+        }
+
         audioTrackHelper = new AudioTrackHelper(exoPlayer, exoTrackSelector, languageManager);
         audioTrackHelper.configurePreferredLanguage(preferredLang);
         audioTrackHelper.setTrackChangeListener(tracks -> {
@@ -3850,6 +3850,9 @@ private void adjustControlSizesForOrientation() {
         if (targetPositionMs > 500) {  // Only seek if > 500ms to avoid micro-seeking
             Log.d(TAG, "Restoring playback position: " + targetPositionMs + "ms");
             exoPlayer.seekTo(targetPositionMs);
+            if (targetPositionMs >= 5000) {
+                showResumeFeedback(targetPositionMs);
+            }
         }
         exoPlayer.setPlayWhenReady(true);
 
@@ -3859,7 +3862,6 @@ private void adjustControlSizesForOrientation() {
         loadingOverlay.setVisibility(View.VISIBLE);
         mainHandler.removeCallbacks(revealPlaybackRunnable);
         mainHandler.postDelayed(revealPlaybackRunnable, PLAYBACK_REVEAL_DELAY_MS);
-        saveSuccessfulServerPreference();
         serverAdapter.setActive(currentServerIndex);
 
         String serverName = serverList.get(currentServerIndex).getNombre();
@@ -3871,6 +3873,16 @@ private void adjustControlSizesForOrientation() {
         syncPlayPauseIconFromCurrentPlayer();
         mainHandler.postDelayed(this::syncPlayPauseIconFromCurrentPlayer, getPlayPauseSyncDelayMs());
         startProgressAutoSave();
+    }
+
+    private void showResumeFeedback(long positionMs) {
+        if (isFinishing() || isDestroyed()) return;
+        mainHandler.post(() -> {
+            try {
+                String formatted = ContinueWatchingManager.formatTime(positionMs);
+                Toast.makeText(this, "▶ Reanudando en " + formatted, Toast.LENGTH_SHORT).show();
+            } catch (Exception ignored) {}
+        });
     }
 
     private Map<String, String> buildExoPlayerHeaders(String videoUrl) {
@@ -4183,6 +4195,16 @@ private void adjustControlSizesForOrientation() {
                 cwEntity.setEpisodeNumber(currentEpisodeNumber);
                 cwEntity.setProgressMs(progressMs);
                 cwEntity.setLastWatchedAt(System.currentTimeMillis());
+                long durationMs = getVideoDurationMs();
+                if (durationMs <= 0L) {
+                    durationMs = ContinueWatchingManager.getSavedDurationMs(this, cleanEpisodeUrl);
+                }
+                if (durationMs > 0L) {
+                    historyEntity.setDurationMs(durationMs);
+                    cwEntity.setDurationMs(durationMs);
+                    cwEntity.setProgressPercent((int) Math.min(100L, (progressMs * 100L) / durationMs));
+                    ContinueWatchingManager.saveDurationMs(this, cleanEpisodeUrl, durationMs);
+                }
                 // Si el episodio tiene flag de nuevo, preservarlo para que llegue a cloud
                 if (animeItem.isNewEpisode()) {
                     cwEntity.setHasNewEpisode(true);
@@ -4198,6 +4220,9 @@ private void adjustControlSizesForOrientation() {
                     } else {
                         localPersistenceManager.saveContinueWatching(cwEntity);
                     }
+                    try {
+                        com.example.anime.data.sync.SyncEngine.getInstance(getApplicationContext()).processQueue();
+                    } catch (Exception ignored) {}
                 });
 
                 Log.d(TAG, "Progress snapshot queued for Room: " + cleanEpisodeUrl + " ms=" + progressMs);
@@ -4213,18 +4238,22 @@ private void adjustControlSizesForOrientation() {
         progressSaver = new Runnable() {
             @Override
             public void run() {
-                // Solo guardar si hay reproducciÃƒÂ³n real, no en pausa
+                // Solo guardar si hay reproducción real, no en pausa
                 if (isPlaying) {
                     if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
                         long currentMs = (long) (lastKnownWebCurrentTimeSec * 1000f);
                         if (shouldPersistProgress(currentMs)) {
                             saveProgressMsForUrl(currentMs, animeItem != null ? animeItem.getDetailUrl() : null);
+                            saveProgressToLocalPersistence(animeItem != null ? animeItem.getDetailUrl() : null);
                         } else if (!webJsEvalInFlight && (System.currentTimeMillis() - lastWebPlaybackProgressAt) >= WEB_PROGRESS_SAVE_MIN_INTERVAL_MS) {
                             saveWebViewProgress(animeItem != null ? animeItem.getDetailUrl() : null);
                         }
                     } else if (exoPlayer != null) {
                         long pos = exoPlayer.getCurrentPosition();
-                        if (shouldPersistProgress(pos)) saveProgressMs(pos);
+                        if (shouldPersistProgress(pos)) {
+                            saveProgressMs(pos);
+                            saveProgressToLocalPersistence(animeItem != null ? animeItem.getDetailUrl() : null);
+                        }
                     }
                 }
                 progressSaveHandler.postDelayed(this, autoSaveIntervalMs);
@@ -4233,8 +4262,17 @@ private void adjustControlSizesForOrientation() {
         progressSaveHandler.postDelayed(progressSaver, autoSaveIntervalMs); 
     }
 
-    private String getSuccessfulServerUrlKey() { if (animeItem == null || animeItem.getDetailUrl() == null) return null; return PREF_KEY_SUCCESS_SERVER_URL_PREFIX + animeItem.getDetailUrl(); }
-    private String getSuccessfulServerNameKey() { if (animeItem == null || animeItem.getDetailUrl() == null) return null; return PREF_KEY_SUCCESS_SERVER_NAME_PREFIX + animeItem.getDetailUrl(); }
+    private String getSuccessfulServerUrlKey() {
+        if (animeItem == null || animeItem.getDetailUrl() == null) return null;
+        String cleanUrl = WatchedManager.cleanUrl(animeItem.getDetailUrl());
+        return PREF_KEY_SUCCESS_SERVER_URL_PREFIX + (!cleanUrl.isEmpty() ? cleanUrl : animeItem.getDetailUrl());
+    }
+
+    private String getSuccessfulServerNameKey() {
+        if (animeItem == null || animeItem.getDetailUrl() == null) return null;
+        String cleanUrl = WatchedManager.cleanUrl(animeItem.getDetailUrl());
+        return PREF_KEY_SUCCESS_SERVER_NAME_PREFIX + (!cleanUrl.isEmpty() ? cleanUrl : animeItem.getDetailUrl());
+    }
 
     private String normalizeServerUrl(String url) {
         if (url == null) return "";
@@ -4247,23 +4285,78 @@ private void adjustControlSizesForOrientation() {
 
     private void saveSuccessfulServerPreference() {
         if (animeItem == null || currentServerIndex < 0 || currentServerIndex >= serverList.size()) return;
-        String urlKey = getSuccessfulServerUrlKey(); String nameKey = getSuccessfulServerNameKey();
+        String urlKey = getSuccessfulServerUrlKey();
+        String nameKey = getSuccessfulServerNameKey();
         if (urlKey == null || nameKey == null) return;
         Server server = serverList.get(currentServerIndex);
         String embedUrl = server.getEmbedUrl() == null ? "" : server.getEmbedUrl();
         String name = server.getNombre() == null ? "" : server.getNombre();
-        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit().putString(urlKey, embedUrl).putString(nameKey, name).apply();
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+                .putString(urlKey, embedUrl)
+                .putString(nameKey, name)
+                .apply();
+        Log.d(TAG, "saveSuccessfulServerPreference: Servidor exitoso guardado para episodio [" + animeItem.getDetailUrl() + "] -> pos=" + currentServerIndex + ", nombre=" + name + ", embedUrl=" + embedUrl);
+    }
+
+    private void clearSuccessfulServerPreference() {
+        if (animeItem == null) return;
+        String urlKey = getSuccessfulServerUrlKey();
+        String nameKey = getSuccessfulServerNameKey();
+        android.content.SharedPreferences.Editor editor = getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit();
+        if (urlKey != null) editor.remove(urlKey);
+        if (nameKey != null) editor.remove(nameKey);
+        if (animeItem.getDetailUrl() != null) {
+            editor.remove(PREF_KEY_SUCCESS_SERVER_URL_PREFIX + animeItem.getDetailUrl());
+            editor.remove(PREF_KEY_SUCCESS_SERVER_NAME_PREFIX + animeItem.getDetailUrl());
+        }
+        editor.apply();
+        Log.d(TAG, "clearSuccessfulServerPreference: Servidor exitoso limpiado para episodio [" + animeItem.getDetailUrl() + "]");
     }
 
     private int getSavedSuccessfulServerIndex() {
         if (animeItem == null || serverList.isEmpty()) return -1;
-        String urlKey = getSuccessfulServerUrlKey(); String nameKey = getSuccessfulServerNameKey();
+        String urlKey = getSuccessfulServerUrlKey();
+        String nameKey = getSuccessfulServerNameKey();
         if (urlKey == null || nameKey == null) return -1;
         android.content.SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        String savedUrl = prefs.getString(urlKey, ""); String savedName = prefs.getString(nameKey, "");
+        String savedUrl = prefs.getString(urlKey, "");
+        String savedName = prefs.getString(nameKey, "");
+        if (savedUrl.isEmpty() && (savedName == null || savedName.trim().isEmpty()) && animeItem.getDetailUrl() != null) {
+            savedUrl = prefs.getString(PREF_KEY_SUCCESS_SERVER_URL_PREFIX + animeItem.getDetailUrl(), "");
+            savedName = prefs.getString(PREF_KEY_SUCCESS_SERVER_NAME_PREFIX + animeItem.getDetailUrl(), "");
+        }
+        if (savedUrl.isEmpty() && (savedName == null || savedName.trim().isEmpty())) {
+            return -1;
+        }
+
+        // 1. Comparación por URL normalizada
         String normalizedSavedUrl = normalizeServerUrl(savedUrl);
-        if (!normalizedSavedUrl.isEmpty()) { for (int i = 0; i < serverList.size(); i++) { String embed = serverList.get(i).getEmbedUrl(); if (normalizedSavedUrl.equals(normalizeServerUrl(embed))) return i; } }
-        if (savedName != null && !savedName.trim().isEmpty()) { for (int i = 0; i < serverList.size(); i++) { String name = serverList.get(i).getNombre(); if (name != null && name.equalsIgnoreCase(savedName)) return i; } }
+        if (!normalizedSavedUrl.isEmpty()) {
+            for (int i = 0; i < serverList.size(); i++) {
+                String embed = serverList.get(i).getEmbedUrl();
+                if (normalizedSavedUrl.equals(normalizeServerUrl(embed))) return i;
+            }
+        }
+
+        // 2. Comparación por nombre exacto
+        if (savedName != null && !savedName.trim().isEmpty()) {
+            for (int i = 0; i < serverList.size(); i++) {
+                String name = serverList.get(i).getNombre();
+                if (name != null && name.equalsIgnoreCase(savedName)) return i;
+            }
+
+            // 3. Comparación por nombre base (ej. "Mp4Upload" en "Mp4Upload (Japones Subtitulado)")
+            String baseSavedName = savedName.split("\\(")[0].trim().toLowerCase();
+            if (!baseSavedName.isEmpty()) {
+                for (int i = 0; i < serverList.size(); i++) {
+                    String name = serverList.get(i).getNombre();
+                    if (name != null) {
+                        String baseName = name.split("\\(")[0].trim().toLowerCase();
+                        if (baseSavedName.equals(baseName)) return i;
+                    }
+                }
+            }
+        }
         return -1;
     }
 
@@ -4329,11 +4422,17 @@ private void adjustControlSizesForOrientation() {
 
     private void clearProgressForUrl(String detailUrl) {
         if (detailUrl == null || detailUrl.trim().isEmpty()) return;
-        String msKey = getProgressMsKey(detailUrl);
-        String secKey = getProgressSecKey(detailUrl);
+        String cleanUrl = WatchedManager.cleanUrl(detailUrl);
+        String msKey = getProgressMsKey(!cleanUrl.isEmpty() ? cleanUrl : detailUrl);
+        String secKey = getProgressSecKey(!cleanUrl.isEmpty() ? cleanUrl : detailUrl);
         if (msKey == null || secKey == null) return;
         android.content.SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        prefs.edit().remove(msKey).remove(secKey).remove(detailUrl).remove(PREF_KEY_SUCCESS_SERVER_URL_PREFIX + detailUrl).remove(PREF_KEY_SUCCESS_SERVER_NAME_PREFIX + detailUrl).apply();
+        prefs.edit().remove(msKey).remove(secKey).remove(detailUrl)
+                .remove(PREF_KEY_SUCCESS_SERVER_URL_PREFIX + detailUrl)
+                .remove(PREF_KEY_SUCCESS_SERVER_NAME_PREFIX + detailUrl)
+                .remove(PREF_KEY_SUCCESS_SERVER_URL_PREFIX + cleanUrl)
+                .remove(PREF_KEY_SUCCESS_SERVER_NAME_PREFIX + cleanUrl)
+                .apply();
         syncCloudPlaybackProgress(true);
         Log.d(TAG, "Progress cleared for: " + detailUrl);
     }
@@ -4368,7 +4467,28 @@ private void adjustControlSizesForOrientation() {
         float seconds = secKey != null ? prefs.getFloat(secKey, 0f) : 0f;
         if (seconds <= 0f) seconds = prefs.getFloat(PREF_KEY_PROGRESS_SEC_PREFIX + detailUrl, 0f);
         if (seconds <= 0f) seconds = prefs.getFloat(detailUrl, 0f);
-        return seconds > 0f ? (long)(seconds * 1000f) : 0L;
+        if (seconds > 0f) return (long)(seconds * 1000f);
+
+        // Fallback al animeItem si viene con progreso (ej. de ContinueWatching de cloud)
+        if (animeItem != null && animeItem.getProgressMs() > 0L) {
+            String currentEp = WatchedManager.cleanUrl(animeItem.getDetailUrl());
+            if (currentEp.equals(detailUrl)) {
+                return animeItem.getProgressMs();
+            }
+        }
+
+        // Fallback a LocalPersistenceManager (Room/Memoria sincronizado con la nube)
+        try {
+            if (localPersistenceManager != null) {
+                long roomMs = localPersistenceManager.getEpisodeProgressMs(detailUrl);
+                if (roomMs > 0L) {
+                    if (msKey != null) prefs.edit().putLong(msKey, roomMs).apply();
+                    return roomMs;
+                }
+            }
+        } catch (Exception ignored) {}
+
+        return 0L;
     }
 
     private void persistProgressAndFinish() {
@@ -4443,11 +4563,8 @@ private void adjustControlSizesForOrientation() {
     }
 
     private void syncCloudPlaybackProgress(boolean force) {
-        // Non-force syncs are handled by SyncManager's internal debounce.
-        // We only force-sync on explicit triggers (pause/destroy/back).
-        if (!force) return;
         long now = System.currentTimeMillis();
-        if ((now - lastCloudProgressSyncAt) < CLOUD_PROGRESS_SYNC_MIN_INTERVAL_MS) return;
+        if (!force && (now - lastCloudProgressSyncAt) < CLOUD_PROGRESS_SYNC_MIN_INTERVAL_MS) return;
         lastCloudProgressSyncAt = now;
         if (!cloudSyncInFlight.compareAndSet(false, true)) return;
         cloudSyncExecutor.execute(() -> {
@@ -4699,7 +4816,11 @@ private void adjustControlSizesForOrientation() {
 
     public void onServerLoadFailed() {
         if (currentServerIndex < 0 || isPlaying) return;
-        cancelTimeout(); serverAdapter.setError(currentServerIndex);
+        cancelTimeout();
+        serverAdapter.setError(currentServerIndex);
+        if (getSavedSuccessfulServerIndex() == currentServerIndex) {
+            clearSuccessfulServerPreference();
+        }
         Toast.makeText(this, String.format(getString(R.string.server_failed), serverList.get(currentServerIndex).getNombre()), Toast.LENGTH_SHORT).show();
         tryNextServer();
     }

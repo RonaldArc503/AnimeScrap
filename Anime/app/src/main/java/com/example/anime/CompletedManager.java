@@ -68,7 +68,8 @@ public class CompletedManager {
             }
             entity.setLastEpisodeUrl(WatchedManager.cleanUrl(item.getDetailUrl()));
             entity.setWatchedAt(System.currentTimeMillis());
-            LocalPersistenceManager.getInstance(ctx).markAnimeCompleted(entity);
+            LocalPersistenceManager persistence = LocalPersistenceManager.getInstance(ctx);
+            persistence.executeAsync(() -> persistence.markAnimeCompleted(entity));
             android.util.Log.d("CompletedManager", "Bridge completed to Room: " + baseUrl);
         } catch (Exception e) {
             android.util.Log.w("CompletedManager", "Bridge to Room failed: " + e.getMessage());

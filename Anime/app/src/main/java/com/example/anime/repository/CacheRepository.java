@@ -7,7 +7,7 @@ import android.util.Log;
 
 import com.bumptech.glide.Glide;
 
-import com.example.anime.database.AppDatabase;
+import com.example.anime.database.CacheDatabase;
 import com.example.anime.database.entities.CachedAnimeDetail;
 import com.example.anime.database.entities.CachedEpisodeList;
 import com.example.anime.database.entities.CachedSchedule;
@@ -29,7 +29,7 @@ public class CacheRepository {
 
     private static final String TAG = "CacheRepository";
 
-    private final AppDatabase database;
+    private final CacheDatabase database;
     private final Context context;
     private final ExecutorService ioExecutor;
 
@@ -37,7 +37,7 @@ public class CacheRepository {
 
     private CacheRepository(Context context) {
         this.context = context.getApplicationContext();
-        this.database = AppDatabase.getInstance(this.context);
+        this.database = CacheDatabase.getInstance(this.context);
         this.ioExecutor = Executors.newSingleThreadExecutor();
     }
 

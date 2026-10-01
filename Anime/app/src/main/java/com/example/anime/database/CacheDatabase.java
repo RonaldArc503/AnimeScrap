@@ -27,11 +27,11 @@ import com.example.anime.database.dao.CachedScheduleDao;
     version = 2,
     exportSchema = false
 )
-public abstract class AppDatabase extends RoomDatabase {
+public abstract class CacheDatabase extends RoomDatabase {
     
     public static final String DATABASE_NAME = "anime_app_db";
     
-    private static volatile AppDatabase INSTANCE;
+    private static volatile CacheDatabase INSTANCE;
 
     static final Migration MIGRATION_1_2 = new Migration(1, 2) {
         @Override
@@ -50,16 +50,16 @@ public abstract class AppDatabase extends RoomDatabase {
     public abstract CachedScheduleDao cachedScheduleDao();
     
     /**
-     * Get singleton instance of AppDatabase
+     * Get singleton instance of CacheDatabase
      * Thread-safe implementation using double-checked locking
      */
-    public static AppDatabase getInstance(Context context) {
+    public static CacheDatabase getInstance(Context context) {
         if (INSTANCE == null) {
-            synchronized (AppDatabase.class) {
+            synchronized (CacheDatabase.class) {
                 if (INSTANCE == null) {
                     INSTANCE = Room.databaseBuilder(
                             context.getApplicationContext(),
-                            AppDatabase.class,
+                            CacheDatabase.class,
                             DATABASE_NAME
                         )
                         .addMigrations(MIGRATION_1_2)

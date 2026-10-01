@@ -185,6 +185,16 @@ public final class ContinueWatchingManager {
         secDirect = prefs.getFloat(detailUrl, 0f);
         if (secDirect > 0) return (long) (secDirect * 1000f);
 
+        // Fallback a LocalPersistenceManager (Room/Memoria sincronizado con la nube)
+        try {
+            long roomMs = LocalPersistenceManager.getInstance(context).getEpisodeProgressMs(cleanUrl.isEmpty() ? detailUrl : cleanUrl);
+            if (roomMs > 0L) {
+                String saveKey = (identity != null && !identity.isEmpty()) ? PREFIX_MS + identity : PREFIX_MS + cleanUrl;
+                prefs.edit().putLong(saveKey, roomMs).apply();
+                return roomMs;
+            }
+        } catch (Exception ignored) {}
+
         return 0L;
     }
 
@@ -205,6 +215,19 @@ public final class ContinueWatchingManager {
                 .apply();
     }
 
+    public static void saveProgressMs(Context context, String detailUrl, long progressMs) {
+        if (context == null || detailUrl == null || detailUrl.trim().isEmpty() || progressMs <= 0) return;
+        String clean = WatchedManager.cleanUrl(detailUrl);
+        if (clean.isEmpty()) return;
+        String identity = normalizeEpisodeIdentity(clean);
+        SharedPreferences.Editor editor = context.getSharedPreferences(PREFS_PROGRESS, Context.MODE_PRIVATE).edit();
+        if (identity != null && !identity.isEmpty()) {
+            editor.putLong(PREFIX_MS + identity, progressMs);
+        }
+        editor.putLong(PREFIX_MS + clean, progressMs);
+        editor.apply();
+    }
+
     /**
      * Lee la duración real guardada del episodio. Retorna 0 si no hay duración guardada.
      */
@@ -212,8 +235,17 @@ public final class ContinueWatchingManager {
         if (context == null || detailUrl == null || detailUrl.trim().isEmpty()) return 0L;
         String clean = WatchedManager.cleanUrl(detailUrl);
         if (clean.isEmpty()) return 0L;
-        return context.getSharedPreferences(PREFS_PROGRESS, Context.MODE_PRIVATE)
+        long spDuration = context.getSharedPreferences(PREFS_PROGRESS, Context.MODE_PRIVATE)
                 .getLong(PREFIX_DURATION + clean, 0L);
+        if (spDuration > 0L) return spDuration;
+        try {
+            long roomDuration = LocalPersistenceManager.getInstance(context).getEpisodeDurationMs(clean);
+            if (roomDuration > 0L) {
+                saveDurationMs(context, clean, roomDuration);
+                return roomDuration;
+            }
+        } catch (Exception ignored) {}
+        return 0L;
     }
 
     public static void clearSavedProgress(Context context, String detailUrl) {
@@ -265,6 +297,7 @@ public final class ContinueWatchingManager {
         if (cleanUrl.isEmpty()) return;
 
         item.setDetailUrl(cleanUrl);
+        item.setLastWatchedAt(System.currentTimeMillis());
         boolean replayFromStart = WatchedManager.isWatched(context, cleanUrl);
 
         HomeFragment.clearNewEpisodeFlag(context, cleanUrl);

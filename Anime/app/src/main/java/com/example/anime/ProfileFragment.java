@@ -267,6 +267,8 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
 
     private void handleLogout() {
         if (!isAdded()) return;
+        final Context appContext = requireContext().getApplicationContext();
+        final androidx.fragment.app.FragmentActivity hostActivity = getActivity();
 
         new MaterialAlertDialogBuilder(requireContext())
                 .setTitle("Cerrar sesion")
@@ -277,14 +279,12 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
                     showLoggedOutState();
                     resetProfileDataViews();
 
-                    new Thread(() -> {
-                        Context ctx = requireContext();
-
+                    AnimeApp.APP_IO.execute(() -> {
                         // 1. Room: user data tables
-                        LocalPersistenceManager.getInstance(ctx).clearAllUserData();
+                        LocalPersistenceManager.getInstance(appContext).clearAllUserData();
 
                         // 2. Room: network cache tables
-                        CacheRepository.getInstance(ctx).clearAllCache();
+                        CacheRepository.getInstance(appContext).clearAllCache();
 
                         // 3. SharedPreferences: all user-specific prefs
                         String[] prefNames = {
@@ -295,26 +295,25 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
                             "anime_settings"
                         };
                         for (String name : prefNames) {
-                            ctx.getSharedPreferences(name, Context.MODE_PRIVATE)
+                            appContext.getSharedPreferences(name, Context.MODE_PRIVATE)
                                 .edit().clear().apply();
                         }
 
                         // 4. In-memory cache
                         try {
-                            UnifiedCacheManager.getInstance(ctx).clearAllMemoryCache();
+                            UnifiedCacheManager.getInstance(appContext).clearAllMemoryCache();
                         } catch (Exception ignored) {}
 
                         new Handler(Looper.getMainLooper()).post(() -> {
-                            if (!isAdded()) return;
-                            Toast.makeText(ctx, "Sesion cerrada", Toast.LENGTH_SHORT).show();
-                            Intent intent = new Intent(ctx, LoginActivity.class);
+                            Toast.makeText(appContext, "Sesion cerrada", Toast.LENGTH_SHORT).show();
+                            Intent intent = new Intent(appContext, LoginActivity.class);
                             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
-                            startActivity(intent);
-                            if (getActivity() != null) {
-                                getActivity().finish();
+                            appContext.startActivity(intent);
+                            if (hostActivity != null && !hostActivity.isFinishing()) {
+                                hostActivity.finish();
                             }
                         });
-                    }).start();
+                    });
                 })
                 .show();
     }

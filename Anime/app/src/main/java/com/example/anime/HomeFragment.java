@@ -325,6 +325,12 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
             JKAnimeScraper.clearDetailCache();
             clearHomeCaches();
             errorView.setVisibility(View.GONE);
+            try {
+                com.example.anime.data.sync.SyncEngine.getInstance(requireContext())
+                        .syncContinueWatchingFromCloud(() -> {
+                            if (isAdded()) mainHandler.post(this::loadContinueWatching);
+                        });
+            } catch (Exception ignored) {}
             loadContent(true);
             mainHandler.postDelayed(() -> swipeRefresh.setRefreshing(false), 3000);
         });
@@ -1168,6 +1174,18 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         }
 
         List<AnimeItem> nextList = new ArrayList<>(pendingByAnime.values());
+        nextList.sort((a, b) -> {
+            if (a.isNewEpisode() && !b.isNewEpisode()) {
+                if (a.getLastWatchedAt() >= b.getLastWatchedAt() || (System.currentTimeMillis() - a.getLastWatchedAt()) < 86_400_000L) {
+                    return -1;
+                }
+            } else if (!a.isNewEpisode() && b.isNewEpisode()) {
+                if (b.getLastWatchedAt() >= a.getLastWatchedAt() || (System.currentTimeMillis() - b.getLastWatchedAt()) < 86_400_000L) {
+                    return 1;
+                }
+            }
+            return Long.compare(b.getLastWatchedAt(), a.getLastWatchedAt());
+        });
 
         int prewarmQueued = 0;
         for (AnimeItem item : nextList) {
@@ -1244,7 +1262,9 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         String rightFuente = right.getFuente() != null ? right.getFuente().trim() : "";
         if (!leftFuente.equals(rightFuente)) return false;
 
-        return left.isNewEpisode() == right.isNewEpisode();
+        if (left.isNewEpisode() != right.isNewEpisode()) return false;
+        if (Math.abs(left.getProgressMs() - right.getProgressMs()) > 2000L) return false;
+        return left.getDurationMs() == right.getDurationMs();
     }
 
     private void restoreSharedPreferencesFromRoom(java.util.LinkedHashMap<String, AnimeItem> pendingByAnime) {
@@ -1310,8 +1330,17 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                 if (entity.getFuente() != null && !entity.getFuente().isEmpty()) {
                     item.setFuente(entity.getFuente());
                 }
+                item.setProgressMs(entity.getProgressMs());
+                item.setDurationMs(entity.getDurationMs());
+                item.setLastWatchedAt(entity.getLastWatchedAt());
                 item.setNewEpisode(entity.isHasNewEpisode()
                         || newEpisodeUrls.contains(normalizeEpisodeUrlForFlag(episodeUrl)));
+                if (entity.getProgressMs() > 0) {
+                    ContinueWatchingManager.saveProgressMs(requireContext(), episodeUrl, entity.getProgressMs());
+                }
+                if (entity.getDurationMs() > 0) {
+                    ContinueWatchingManager.saveDurationMs(requireContext(), episodeUrl, entity.getDurationMs());
+                }
                 addSequentialContinueCandidate(pendingByAnime, item);
             }
         } catch (Exception e) {
@@ -1360,9 +1389,36 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         }
 
         int existingEpisode = WatchedManager.extractEpisodeNumber(existing.getDetailUrl());
-        if (existingEpisode <= 0 || episodeNumber < existingEpisode) {
+        boolean shouldReplace = false;
+        if (isNew && !existing.isNewEpisode()) {
+            shouldReplace = true;
+        } else if (!isNew && existing.isNewEpisode()) {
+            shouldReplace = (episodeNumber > existingEpisode);
+        } else if (episodeNumber > existingEpisode) {
+            shouldReplace = true;
+        } else if (episodeNumber == existingEpisode) {
+            if (item.getProgressMs() > existing.getProgressMs()) {
+                shouldReplace = true;
+            } else if (item.getLastWatchedAt() > existing.getLastWatchedAt()) {
+                shouldReplace = true;
+            }
+        } else if (item.getLastWatchedAt() > 0 && existing.getLastWatchedAt() > 0
+                && item.getLastWatchedAt() > existing.getLastWatchedAt()) {
+            shouldReplace = true;
+        }
+
+        if (shouldReplace) {
             item.setDetailUrl(cleanUrl);
-            item.setNewEpisode(isNew);
+            item.setNewEpisode(isNew || existing.isNewEpisode());
+            if (item.getLastWatchedAt() <= 0) {
+                item.setLastWatchedAt(existing.getLastWatchedAt());
+            }
+            if (item.getProgressMs() <= 0 && episodeNumber == existingEpisode) {
+                item.setProgressMs(existing.getProgressMs());
+            }
+            if (item.getDurationMs() <= 0) {
+                item.setDurationMs(existing.getDurationMs());
+            }
             pendingByAnime.put(animeBase, item);
         }
     }
@@ -1564,7 +1620,6 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                         + urlWithFuente;
 
         List<String> entries = new ArrayList<>();
-        boolean hasLowerUnwatched = false;
         if (!raw.isEmpty()) {
             for (String e : raw.split("\\|\\|")) {
                 if (e.trim().isEmpty()) continue;
@@ -1577,33 +1632,19 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                             : existingUrlRaw;
                     existingUrl = WatchedManager.cleanUrl(existingUrl);
                     String existingBaseUrl = getAnimeBaseUrl(existingUrl);
-                    int existingEpisodeNumber = WatchedManager.extractEpisodeNumber(existingUrl);
-                    int newEpisodeNumber = WatchedManager.extractEpisodeNumber(cleanDetailUrl);
-                    if (animeBaseUrl.equals(existingBaseUrl)
-                            && existingEpisodeNumber > 0
-                            && newEpisodeNumber > 0
-                            && existingEpisodeNumber < newEpisodeNumber
-                            && !WatchedManager.isWatched(context, existingUrl)) {
-                        hasLowerUnwatched = true;
-                        continue;
-                    }
                     if (!existingUrl.equals(cleanDetailUrl)
-                            && !animeBaseUrl.equals(existingBaseUrl))
+                            && !animeBaseUrl.equals(existingBaseUrl)) {
                         entries.add(e);
+                    }
                 }
             }
         }
-        if (!hasLowerUnwatched) {
-            entries.add(newEntry);
-        }
+        entries.add(newEntry);
         while (entries.size() > MAX_HISTORY) entries.remove(0);
         prefs.edit().putString(KEY_HISTORY, String.join("||", entries)).commit();
 
-        // BRIDGE: Guardar en Room como ContinueWatchingEntity (only if we added the new entry)
-        if (!hasLowerUnwatched) {
-            bridgeContinueWatchingToRoom(context, item, cleanDetailUrl, animeBaseUrl);
-        }
-
+        // BRIDGE: Guardar en Room como ContinueWatchingEntity
+        bridgeContinueWatchingToRoom(context, item, cleanDetailUrl, animeBaseUrl);
     }
 
     /**
@@ -1632,9 +1673,15 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
             if (item.isNewEpisode()) {
                 entity.setHasNewEpisode(true);
             }
-            long progressMs = ContinueWatchingManager.getSavedProgressMs(context, cleanUrl);
+            long progressMs = item.getProgressMs() > 0 ? item.getProgressMs() : ContinueWatchingManager.getSavedProgressMs(context, cleanUrl);
             entity.setProgressMs(progressMs);
-            entity.setLastWatchedAt(System.currentTimeMillis());
+            long durationMs = item.getDurationMs() > 0 ? item.getDurationMs() : ContinueWatchingManager.getSavedDurationMs(context, cleanUrl);
+            entity.setDurationMs(durationMs);
+            if (durationMs > 0 && progressMs > 0) {
+                entity.setProgressPercent((int) Math.min(100L, (progressMs * 100L) / durationMs));
+            }
+            long lastWatched = item.getLastWatchedAt() > 0 ? item.getLastWatchedAt() : System.currentTimeMillis();
+            entity.setLastWatchedAt(lastWatched);
             if (!entity.isHasNewEpisode()
                     && readNewEpisodeUrls(context).contains(normalizeEpisodeUrlForFlag(cleanUrl))) {
                 entity.setHasNewEpisode(true);
@@ -1798,11 +1845,31 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
             adapterRecent.notifyDataSetChanged();
             sectionRecent.setVisibility(View.VISIBLE);
             setRecentLoading(false);
+            preloadRecentImages(cached);
             boolean fresh = isCacheFresh(savedAt, HOME_RECENT_CACHE_TTL_MS);
             Log.d("HomeFragment", "Recent cache hit (disk): " + listRecent.size() + " fresh=" + fresh);
             return fresh;
         }
         return false;
+    }
+
+    private void preloadRecentImages(List<AnimeItem> items) {
+        if (items == null || items.isEmpty() || getContext() == null) return;
+        Context appContext = requireContext().getApplicationContext();
+        bgExecutor.execute(() -> {
+            int preloaded = 0;
+            for (AnimeItem item : items) {
+                if (item == null || item.getImagenUrl() == null || item.getImagenUrl().isEmpty()) continue;
+                try {
+                    com.bumptech.glide.Glide.with(appContext)
+                            .load(item.getImagenUrl())
+                            .diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL)
+                            .preload(180, 260);
+                    preloaded++;
+                    if (preloaded >= 20) break;
+                } catch (Exception ignored) {}
+            }
+        });
     }
 
     private void saveRecentCache(List<AnimeItem> items) {
@@ -1865,6 +1932,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                     if (count > 0) listRecent.addAll(items.subList(0, count));
                     adapterRecent.notifyDataSetChanged();
                     sectionRecent.setVisibility(items.isEmpty() ? View.GONE : View.VISIBLE);
+                    preloadRecentImages(items);
 
                     if (!items.isEmpty() && isAdded()) {
                         syncRecentEpisodesToContinueWatching(items);
@@ -2330,12 +2398,30 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         }
     };
 
+    private final com.example.anime.data.sync.SyncEngine.OnSyncCompleteListener syncEngineCompleteListener = () -> {
+        if (isAdded() && !isDetached() && homeTrackingActive && !ContinueWatchingTracker.isPlaybackSessionActive()) {
+            mainHandler.post(() -> {
+                loadContinueWatching();
+                lastWatchedScanMs = 0L;
+                checkPendingEpisodesAvailability();
+            });
+        }
+    };
+
     @Override
     public void onResume() {
         super.onResume();
         homeTrackingActive = true;
         com.example.anime.data.sync.SyncManager.getInstance(requireContext())
                 .addSyncCompleteListener(syncCompleteListener);
+        com.example.anime.data.sync.SyncEngine.getInstance(requireContext())
+                .addSyncCompleteListener(syncEngineCompleteListener);
+        try {
+            com.example.anime.data.sync.SyncEngine.getInstance(requireContext())
+                    .syncContinueWatchingFromCloud(() -> {
+                        if (isAdded()) mainHandler.post(this::loadContinueWatching);
+                    });
+        } catch (Exception ignored) {}
         loadContinueWatching();
         lastWatchedScanMs = 0L;
         checkPendingEpisodesAvailability();
@@ -2347,6 +2433,8 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         homeTrackingActive = false;
         com.example.anime.data.sync.SyncManager.getInstance(requireContext())
                 .removeSyncCompleteListener(syncCompleteListener);
+        com.example.anime.data.sync.SyncEngine.getInstance(requireContext())
+                .removeSyncCompleteListener(syncEngineCompleteListener);
         pendingCheckHandler.removeCallbacksAndMessages(null);
     }
 
