@@ -14,6 +14,10 @@
         android:title="Calendario" />
 
     <item
+        android:id="@+id/nav_manga"
+        android:icon="@drawable/ic_manga"
+        android:title="Mangas" />
+    <item
         android:id="@+id/nav_profile"
         android:icon="@drawable/ic_me"
         android:title="Perfil" />

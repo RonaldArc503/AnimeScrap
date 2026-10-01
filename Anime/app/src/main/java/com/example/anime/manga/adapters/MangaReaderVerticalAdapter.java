@@ -1,0 +1,111 @@
+package com.example.anime.manga.adapters;
+
+import android.graphics.drawable.Drawable;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.ImageView;
+import android.widget.ProgressBar;
+import android.widget.TextView;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.recyclerview.widget.RecyclerView;
+
+import com.bumptech.glide.Glide;
+import com.bumptech.glide.load.DataSource;
+import com.bumptech.glide.load.engine.DiskCacheStrategy;
+import com.bumptech.glide.load.engine.GlideException;
+import com.bumptech.glide.request.RequestListener;
+import com.bumptech.glide.request.target.Target;
+import com.example.anime.R;
+
+import java.util.ArrayList;
+import java.util.List;
+
+public class MangaReaderVerticalAdapter extends RecyclerView.Adapter<MangaReaderVerticalAdapter.ViewHolder> {
+
+    private final List<String> pageUrls = new ArrayList<>();
+    private final OnReaderPageClickListener listener;
+
+    public interface OnReaderPageClickListener {
+        void onPageClick();
+    }
+
+    public MangaReaderVerticalAdapter(OnReaderPageClickListener listener) {
+        this.listener = listener;
+    }
+
+    public void setPages(List<String> pages) {
+        pageUrls.clear();
+        if (pages != null) {
+            pageUrls.addAll(pages);
+        }
+        notifyDataSetChanged();
+    }
+
+    @NonNull
+    @Override
+    public ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+        View view = LayoutInflater.from(parent.getContext()).inflate(R.layout.item_manga_reader_page, parent, false);
+        return new ViewHolder(view);
+    }
+
+    @Override
+    public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
+        String url = pageUrls.get(position);
+        holder.tvPageNumber.setText(String.valueOf(position + 1));
+        holder.pbLoading.setVisibility(View.VISIBLE);
+
+        Glide.with(holder.itemView.getContext())
+                .load(url)
+                .diskCacheStrategy(DiskCacheStrategy.ALL)
+                .listener(new RequestListener<Drawable>() {
+                    @Override
+                    public boolean onLoadFailed(@Nullable GlideException e, Object model, Target<Drawable> target, boolean isFirstResource) {
+                        holder.pbLoading.setVisibility(View.GONE);
+                        return false;
+                    }
+
+                    @Override
+                    public boolean onResourceReady(Drawable resource, Object model, Target<Drawable> target, DataSource dataSource, boolean isFirstResource) {
+                        holder.pbLoading.setVisibility(View.GONE);
+                        return false;
+                    }
+                })
+                .into(holder.ivPage);
+
+        // Pre-carga de las siguientes 2 páginas
+        if (position + 1 < pageUrls.size()) {
+            Glide.with(holder.itemView.getContext()).load(pageUrls.get(position + 1)).diskCacheStrategy(DiskCacheStrategy.ALL).preload();
+        }
+        if (position + 2 < pageUrls.size()) {
+            Glide.with(holder.itemView.getContext()).load(pageUrls.get(position + 2)).diskCacheStrategy(DiskCacheStrategy.ALL).preload();
+        }
+
+        holder.itemView.setOnClickListener(v -> {
+            if (listener != null) listener.onPageClick();
+        });
+        holder.ivPage.setOnClickListener(v -> {
+            if (listener != null) listener.onPageClick();
+        });
+    }
+
+    @Override
+    public int getItemCount() {
+        return pageUrls.size();
+    }
+
+    static class ViewHolder extends RecyclerView.ViewHolder {
+        ImageView ivPage;
+        ProgressBar pbLoading;
+        TextView tvPageNumber;
+
+        ViewHolder(@NonNull View itemView) {
+            super(itemView);
+            ivPage = itemView.findViewById(R.id.ivReaderPage);
+            pbLoading = itemView.findViewById(R.id.pbPageLoading);
+            tvPageNumber = itemView.findViewById(R.id.tvPageNumberOverlay);
+        }
+    }
+}

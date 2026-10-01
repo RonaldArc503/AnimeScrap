@@ -1,0 +1,260 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/layoutReaderRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#000000">
+
+    <!-- Lector Vertical (Cascada / Webtoon) -->
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/rvReaderVertical"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="visible" />
+
+    <!-- Lector Horizontal (Paginado) -->
+    <androidx.viewpager2.widget.ViewPager2
+        android:id="@+id/vpReaderHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone" />
+
+    <!-- Barra de Carga de Páginas -->
+    <ProgressBar
+        android:id="@+id/pbChapterPagesLoading"
+        android:layout_width="50dp"
+        android:layout_height="50dp"
+        android:layout_gravity="center"
+        android:indeterminateTint="@color/purple_primary" />
+
+    <!-- Vista de Error y Reintento -->
+    <LinearLayout
+        android:id="@+id/layoutReaderError"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:orientation="vertical"
+        android:gravity="center"
+        android:padding="20dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/tvReaderErrorMessage"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:textColor="@color/text_primary"
+            android:textSize="14sp"
+            android:gravity="center"
+            android:text="Error al cargar las páginas del capítulo" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnReaderRetry"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="Reintentar"
+            app:backgroundTint="@color/purple_primary"
+            app:cornerRadius="8dp" />
+
+    </LinearLayout>
+
+    <!-- Overlay de Controles Superior -->
+    <LinearLayout
+        android:id="@+id/layoutTopControls"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:background="#F20D0D1A"
+        android:clickable="true"
+        android:focusable="true"
+        android:paddingTop="36dp"
+        android:paddingBottom="12dp"
+        android:paddingStart="12dp"
+        android:paddingEnd="14dp">
+
+        <ImageButton
+            android:id="@+id/btnReaderBack"
+            android:layout_width="42dp"
+            android:layout_height="42dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:src="@drawable/ic_arrow_back"
+            app:tint="@color/text_primary"
+            android:contentDescription="Cerrar Lector" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:layout_marginStart="8dp">
+
+            <TextView
+                android:id="@+id/tvReaderMangaTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp"
+                android:maxLines="1"
+                android:ellipsize="end"
+                tools:text="Solo Leveling" />
+
+            <TextView
+                android:id="@+id/tvReaderChapterTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textColor="@color/text_primary"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                android:maxLines="1"
+                android:ellipsize="end"
+                tools:text="Capítulo 45" />
+
+        </LinearLayout>
+
+        <!-- Selector de Modo de Lectura -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnToggleReaderMode"
+            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+            android:layout_width="wrap_content"
+            android:layout_height="38dp"
+            android:text="Webtoon"
+            android:textColor="@color/purple_200"
+            android:textSize="11sp"
+            android:textStyle="bold"
+            app:strokeColor="@color/purple_primary"
+            app:cornerRadius="8dp"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="0dp" />
+
+    </LinearLayout>
+
+    <!-- Overlay de Controles Inferior -->
+    <LinearLayout
+        android:id="@+id/layoutBottomControls"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:orientation="vertical"
+        android:background="#F40D0D1A"
+        android:clickable="true"
+        android:focusable="true"
+        android:paddingTop="14dp"
+        android:paddingBottom="48dp"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp">
+
+        <!-- Fila 1: Control de Brillo personalizado in-app -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:layout_marginBottom="8dp">
+
+            <ImageView
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:src="@drawable/ic_brightness"
+                app:tint="@color/text_secondary"
+                android:contentDescription="Brillo" />
+
+            <SeekBar
+                android:id="@+id/sbBrightness"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:max="100"
+                android:progress="70"
+                android:progressTint="@color/purple_primary"
+                android:thumbTint="@color/purple_primary" />
+
+        </LinearLayout>
+
+        <!-- Fila 2: Slider de Páginas con indicador -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:layout_marginBottom="10dp">
+
+            <SeekBar
+                android:id="@+id/sbPageSlider"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:progressTint="@color/purple_primary"
+                android:thumbTint="@color/purple_primary" />
+
+            <TextView
+                android:id="@+id/tvPageIndicator"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:textColor="@color/text_primary"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                tools:text="1 / 34" />
+
+        </LinearLayout>
+
+        <!-- Fila 3: Navegación de capítulos -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnPrevChapter"
+                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:text="◀ Ant."
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp"
+                app:strokeColor="@color/divider"
+                app:cornerRadius="8dp"
+                android:paddingHorizontal="14dp"
+                android:paddingVertical="0dp" />
+
+            <View
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1" />
+
+            <TextView
+                android:id="@+id/tvQualityInfo"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Calidad Optimizada"
+                android:textColor="@color/badge_info_text"
+                android:textSize="11sp" />
+
+            <View
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnNextChapter"
+                style="@style/Widget.MaterialComponents.Button.UnelevatedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:text="Sig. ▶"
+                android:textColor="@color/text_primary"
+                android:textSize="12sp"
+                app:backgroundTint="@color/purple_primary"
+                app:cornerRadius="8dp"
+                android:paddingHorizontal="14dp"
+                android:paddingVertical="0dp" />
+
+        </LinearLayout>
+
+    </LinearLayout>
+
+</FrameLayout>

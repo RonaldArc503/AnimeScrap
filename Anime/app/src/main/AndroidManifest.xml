@@ -71,6 +71,21 @@
             android:parentActivityName=".MainActivity"
             android:theme="@style/Theme.Anime" />
 
+        <!-- Módulo de Mangas (MangaDex) -->
+        <activity
+            android:name=".manga.ui.MangaSearchActivity"
+            android:parentActivityName=".MainActivity"
+            android:windowSoftInputMode="stateVisible|adjustResize" />
+
+        <activity
+            android:name=".manga.ui.MangaDetailActivity"
+            android:parentActivityName=".MainActivity" />
+
+        <activity
+            android:name=".manga.ui.MangaReaderActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
+            android:theme="@style/Theme.Anime" />
+
     </application>
 
 </manifest>

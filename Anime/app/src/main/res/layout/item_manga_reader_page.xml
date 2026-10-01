@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="#000000">
+
+    <ProgressBar
+        android:id="@+id/pbPageLoading"
+        android:layout_width="32dp"
+        android:layout_height="32dp"
+        android:layout_gravity="center"
+        android:layout_margin="60dp"
+        android:indeterminateTint="@color/purple_primary" />
+
+    <ImageView
+        android:id="@+id/ivReaderPage"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:adjustViewBounds="true"
+        android:scaleType="fitCenter"
+        android:contentDescription="Página de manga"
+        tools:minHeight="400dp" />
+
+    <!-- Número sutil de página en la esquina inferior derecha -->
+    <TextView
+        android:id="@+id/tvPageNumberOverlay"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|end"
+        android:layout_margin="6dp"
+        android:textColor="#55FFFFFF"
+        android:textSize="9sp"
+        tools:text="1" />
+
+</FrameLayout>

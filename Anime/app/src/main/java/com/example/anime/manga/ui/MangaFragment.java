@@ -1,0 +1,236 @@
+package com.example.anime.manga.ui;
+
+import android.content.Intent;
+import android.os.Bundle;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.ImageButton;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.Toast;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.fragment.app.Fragment;
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
+import androidx.viewpager2.widget.ViewPager2;
+
+import com.example.anime.R;
+import com.example.anime.manga.adapters.ContinueReadingAdapter;
+import com.example.anime.manga.adapters.MangaBannerAdapter;
+import com.example.anime.manga.adapters.MangaCardAdapter;
+import com.example.anime.manga.managers.MangaProgressManager;
+import com.example.anime.manga.models.MangaItem;
+import com.example.anime.manga.models.MangaProgress;
+import com.example.anime.manga.network.MangaDexRepository;
+
+import java.util.List;
+
+public class MangaFragment extends Fragment implements
+        MangaCardAdapter.OnMangaClickListener,
+        MangaBannerAdapter.OnBannerClickListener,
+        ContinueReadingAdapter.OnContinueClickListener {
+
+    private SwipeRefreshLayout swipeRefresh;
+    private ProgressBar pbLoading;
+    private ImageButton btnSearch;
+
+    // Continuar leyendo
+    private LinearLayout layoutContinueReading;
+    private RecyclerView rvContinueReading;
+    private ContinueReadingAdapter continueAdapter;
+    private MangaProgressManager progressManager;
+
+    // Banner destacado
+    private ViewPager2 vpBanner;
+    private MangaBannerAdapter bannerAdapter;
+
+    // Carruseles
+    private MangaCardAdapter popularAdapter;
+    private MangaCardAdapter ongoingAdapter;
+    private MangaCardAdapter topRatedAdapter;
+    private MangaCardAdapter recentAdapter;
+
+    private MangaDexRepository repository;
+
+    @Nullable
+    @Override
+    public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container, @Nullable Bundle savedInstanceState) {
+        return inflater.inflate(R.layout.fragment_manga, container, false);
+    }
+
+    @Override
+    public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
+        super.onViewCreated(view, savedInstanceState);
+
+        repository = MangaDexRepository.getInstance();
+        progressManager = MangaProgressManager.getInstance(requireContext());
+
+        swipeRefresh = view.findViewById(R.id.swipeRefreshManga);
+        pbLoading = view.findViewById(R.id.pbMangaLoading);
+        btnSearch = view.findViewById(R.id.btnOpenMangaSearch);
+        layoutContinueReading = view.findViewById(R.id.layoutContinueReading);
+        rvContinueReading = view.findViewById(R.id.rvContinueReading);
+        vpBanner = view.findViewById(R.id.vpMangaBanner);
+
+        RecyclerView rvPopular = view.findViewById(R.id.rvPopularManga);
+        RecyclerView rvOngoing = view.findViewById(R.id.rvOngoingManga);
+        RecyclerView rvTopRated = view.findViewById(R.id.rvTopRatedManga);
+        RecyclerView rvRecent = view.findViewById(R.id.rvRecentManga);
+
+        // Configuración de layouts horizontales
+        setupHorizontalRecycler(rvContinueReading);
+        setupHorizontalRecycler(rvPopular);
+        setupHorizontalRecycler(rvOngoing);
+        setupHorizontalRecycler(rvTopRated);
+        setupHorizontalRecycler(rvRecent);
+
+        // Adapters
+        continueAdapter = new ContinueReadingAdapter(this);
+        rvContinueReading.setAdapter(continueAdapter);
+
+        bannerAdapter = new MangaBannerAdapter(this);
+        vpBanner.setAdapter(bannerAdapter);
+
+        popularAdapter = new MangaCardAdapter(this);
+        rvPopular.setAdapter(popularAdapter);
+
+        ongoingAdapter = new MangaCardAdapter(this);
+        rvOngoing.setAdapter(ongoingAdapter);
+
+        topRatedAdapter = new MangaCardAdapter(this);
+        rvTopRated.setAdapter(topRatedAdapter);
+
+        recentAdapter = new MangaCardAdapter(this);
+        rvRecent.setAdapter(recentAdapter);
+
+        // Botón buscar
+        btnSearch.setOnClickListener(v -> {
+            Intent intent = new Intent(requireContext(), MangaSearchActivity.class);
+            startActivity(intent);
+        });
+
+        swipeRefresh.setOnRefreshListener(this::loadAllCarousels);
+
+        loadAllCarousels();
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        updateContinueReading();
+    }
+
+    private void setupHorizontalRecycler(RecyclerView rv) {
+        rv.setLayoutManager(new LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false));
+        rv.setHasFixedSize(true);
+    }
+
+    private void updateContinueReading() {
+        if (progressManager == null) return;
+        List<MangaProgress> list = progressManager.getAllProgress();
+        if (list != null && !list.isEmpty()) {
+            layoutContinueReading.setVisibility(View.VISIBLE);
+            continueAdapter.setItems(list);
+        } else {
+            layoutContinueReading.setVisibility(View.GONE);
+        }
+    }
+
+    private void loadAllCarousels() {
+        if (!swipeRefresh.isRefreshing()) {
+            pbLoading.setVisibility(View.VISIBLE);
+        }
+
+        updateContinueReading();
+
+        // 1. Populares (también llena el banner con el top 5)
+        repository.getPopularManga(15, 0, new MangaDexRepository.Callback<List<MangaItem>>() {
+            @Override
+            public void onSuccess(List<MangaItem> result) {
+                popularAdapter.setItems(result);
+                if (result != null && result.size() >= 3) {
+                    bannerAdapter.setItems(result.subList(0, Math.min(5, result.size())));
+                }
+                finishLoading();
+            }
+
+            @Override
+            public void onError(Exception error) {
+                finishLoading();
+            }
+        });
+
+        // 2. En emisión
+        repository.getOngoingManga(15, 0, new MangaDexRepository.Callback<List<MangaItem>>() {
+            @Override
+            public void onSuccess(List<MangaItem> result) {
+                ongoingAdapter.setItems(result);
+            }
+
+            @Override
+            public void onError(Exception error) {
+            }
+        });
+
+        // 3. Mejor valorados
+        repository.getTopRatedManga(15, 0, new MangaDexRepository.Callback<List<MangaItem>>() {
+            @Override
+            public void onSuccess(List<MangaItem> result) {
+                topRatedAdapter.setItems(result);
+            }
+
+            @Override
+            public void onError(Exception error) {
+            }
+        });
+
+        // 4. Recién añadidos
+        repository.getRecentManga(15, 0, new MangaDexRepository.Callback<List<MangaItem>>() {
+            @Override
+            public void onSuccess(List<MangaItem> result) {
+                recentAdapter.setItems(result);
+            }
+
+            @Override
+            public void onError(Exception error) {
+            }
+        });
+    }
+
+    private void finishLoading() {
+        if (swipeRefresh != null) swipeRefresh.setRefreshing(false);
+        if (pbLoading != null) pbLoading.setVisibility(View.GONE);
+    }
+
+    @Override
+    public void onMangaClick(MangaItem item) {
+        if (item == null || item.getId() == null) return;
+        Intent intent = new Intent(requireContext(), MangaDetailActivity.class);
+        intent.putExtra("manga_id", item.getId());
+        intent.putExtra("manga_title", item.getTitle());
+        intent.putExtra("manga_cover", item.getCoverUrl());
+        startActivity(intent);
+    }
+
+    @Override
+    public void onBannerClick(MangaItem item) {
+        onMangaClick(item);
+    }
+
+    @Override
+    public void onContinueClick(MangaProgress progress) {
+        if (progress == null) return;
+        Intent intent = new Intent(requireContext(), MangaReaderActivity.class);
+        intent.putExtra("manga_id", progress.getMangaId());
+        intent.putExtra("manga_title", progress.getMangaTitle());
+        intent.putExtra("manga_cover", progress.getCoverUrl());
+        intent.putExtra("chapter_id", progress.getChapterId());
+        intent.putExtra("chapter_number", progress.getChapterNumber());
+        intent.putExtra("initial_page", progress.getCurrentPage());
+        startActivity(intent);
+    }
+}
