@@ -39,7 +39,20 @@
                 android:layout_height="?attr/actionBarSize"
                 app:layout_collapseMode="pin"
                 app:navigationIcon="@drawable/ic_arrow_back"
-                app:titleTextColor="@color/text_primary" />
+                app:titleTextColor="@color/text_primary">
+
+                <ImageButton
+                    android:id="@+id/btnMangaFavorite"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:layout_gravity="end|center_vertical"
+                    android:layout_marginEnd="12dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:src="@drawable/ic_favorite_border"
+                    app:tint="@color/text_primary"
+                    android:contentDescription="Favorito" />
+
+            </androidx.appcompat.widget.Toolbar>
 
         </com.google.android.material.appbar.CollapsingToolbarLayout>
 
@@ -132,20 +145,45 @@
 
             </LinearLayout>
 
-            <!-- Botón Principal: Empezar / Continuar Lectura -->
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnStartReading"
+            <!-- Fila Principal de Acciones: Empezar / Continuar Lectura + Favorito -->
+            <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="50dp"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
                 android:layout_marginStart="16dp"
                 android:layout_marginEnd="16dp"
-                android:layout_marginTop="16dp"
-                android:text="📖 EMPEZAR A LEER"
-                android:textColor="@color/text_primary"
-                android:textSize="14sp"
-                android:textStyle="bold"
-                app:backgroundTint="@color/purple_primary"
-                app:cornerRadius="12dp" />
+                android:layout_marginTop="16dp">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnStartReading"
+                    android:layout_width="0dp"
+                    android:layout_height="50dp"
+                    android:layout_weight="1"
+                    android:text="📖 EMPEZAR A LEER"
+                    android:textColor="@color/text_primary"
+                    android:textSize="14sp"
+                    android:textStyle="bold"
+                    app:backgroundTint="@color/purple_primary"
+                    app:cornerRadius="12dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnActionFavorite"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="54dp"
+                    android:layout_height="50dp"
+                    android:layout_marginStart="10dp"
+                    app:icon="@drawable/ic_favorite_border"
+                    app:iconGravity="textStart"
+                    app:iconPadding="0dp"
+                    app:iconTint="@color/purple_200"
+                    app:strokeColor="@color/purple_primary"
+                    app:strokeWidth="1.5dp"
+                    app:cornerRadius="12dp"
+                    android:paddingHorizontal="0dp"
+                    android:paddingVertical="0dp" />
+
+            </LinearLayout>
 
             <!-- Sinopsis -->
             <TextView

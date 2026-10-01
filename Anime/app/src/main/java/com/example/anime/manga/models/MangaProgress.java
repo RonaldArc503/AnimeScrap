@@ -1,20 +1,40 @@
 package com.example.anime.manga.models;
 
+import com.google.firebase.firestore.IgnoreExtraProperties;
+import com.google.gson.annotations.SerializedName;
 import java.io.Serializable;
 
 /**
  * Modelo para rastrear el progreso de lectura de un manga.
  */
+@IgnoreExtraProperties
 public class MangaProgress implements Serializable {
 
+    @SerializedName("mangaId")
     private String mangaId;
+
+    @SerializedName("mangaTitle")
     private String mangaTitle;
+
+    @SerializedName("coverUrl")
     private String coverUrl;
+
+    @SerializedName("chapterId")
     private String chapterId;
+
+    @SerializedName("chapterNumber")
     private String chapterNumber;
+
+    @SerializedName("chapterTitle")
     private String chapterTitle;
+
+    @SerializedName("currentPage")
     private int currentPage = 1;
+
+    @SerializedName("totalPages")
     private int totalPages = 1;
+
+    @SerializedName("lastReadTimestamp")
     private long lastReadTimestamp;
 
     public MangaProgress() {

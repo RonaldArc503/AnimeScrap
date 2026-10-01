@@ -22,11 +22,14 @@ import com.example.anime.R;
 import com.example.anime.manga.adapters.ContinueReadingAdapter;
 import com.example.anime.manga.adapters.MangaBannerAdapter;
 import com.example.anime.manga.adapters.MangaCardAdapter;
+import com.example.anime.manga.managers.MangaFavoritesManager;
 import com.example.anime.manga.managers.MangaProgressManager;
+import com.example.anime.manga.models.MangaFavorite;
 import com.example.anime.manga.models.MangaItem;
 import com.example.anime.manga.models.MangaProgress;
 import com.example.anime.manga.network.MangaDexRepository;
 
+import java.util.ArrayList;
 import java.util.List;
 
 public class MangaFragment extends Fragment implements
@@ -43,6 +46,12 @@ public class MangaFragment extends Fragment implements
     private RecyclerView rvContinueReading;
     private ContinueReadingAdapter continueAdapter;
     private MangaProgressManager progressManager;
+
+    // Favoritos
+    private LinearLayout layoutMangaFavorites;
+    private RecyclerView rvMangaFavorites;
+    private MangaCardAdapter favoritesAdapter;
+    private MangaFavoritesManager favoritesManager;
 
     // Banner destacado
     private ViewPager2 vpBanner;
@@ -68,12 +77,15 @@ public class MangaFragment extends Fragment implements
 
         repository = MangaDexRepository.getInstance();
         progressManager = MangaProgressManager.getInstance(requireContext());
+        favoritesManager = MangaFavoritesManager.getInstance(requireContext());
 
         swipeRefresh = view.findViewById(R.id.swipeRefreshManga);
         pbLoading = view.findViewById(R.id.pbMangaLoading);
         btnSearch = view.findViewById(R.id.btnOpenMangaSearch);
         layoutContinueReading = view.findViewById(R.id.layoutContinueReading);
         rvContinueReading = view.findViewById(R.id.rvContinueReading);
+        layoutMangaFavorites = view.findViewById(R.id.layoutMangaFavorites);
+        rvMangaFavorites = view.findViewById(R.id.rvMangaFavorites);
         vpBanner = view.findViewById(R.id.vpMangaBanner);
 
         RecyclerView rvPopular = view.findViewById(R.id.rvPopularManga);
@@ -83,6 +95,7 @@ public class MangaFragment extends Fragment implements
 
         // Configuración de layouts horizontales
         setupHorizontalRecycler(rvContinueReading);
+        setupHorizontalRecycler(rvMangaFavorites);
         setupHorizontalRecycler(rvPopular);
         setupHorizontalRecycler(rvOngoing);
         setupHorizontalRecycler(rvTopRated);
@@ -91,6 +104,9 @@ public class MangaFragment extends Fragment implements
         // Adapters
         continueAdapter = new ContinueReadingAdapter(this);
         rvContinueReading.setAdapter(continueAdapter);
+
+        favoritesAdapter = new MangaCardAdapter(this);
+        rvMangaFavorites.setAdapter(favoritesAdapter);
 
         bannerAdapter = new MangaBannerAdapter(this);
         vpBanner.setAdapter(bannerAdapter);
@@ -122,15 +138,22 @@ public class MangaFragment extends Fragment implements
     public void onResume() {
         super.onResume();
         updateContinueReading();
+        updateFavorites();
+        if (progressManager != null) {
+            progressManager.syncFromFirestore(this::updateContinueReading);
+        }
+        if (favoritesManager != null) {
+            favoritesManager.syncFromFirestore(this::updateFavorites);
+        }
     }
 
     private void setupHorizontalRecycler(RecyclerView rv) {
         rv.setLayoutManager(new LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false));
-        rv.setHasFixedSize(true);
+        rv.setHasFixedSize(false);
     }
 
     private void updateContinueReading() {
-        if (progressManager == null) return;
+        if (progressManager == null || !isAdded()) return;
         List<MangaProgress> list = progressManager.getAllProgress();
         if (list != null && !list.isEmpty()) {
             layoutContinueReading.setVisibility(View.VISIBLE);
@@ -140,12 +163,35 @@ public class MangaFragment extends Fragment implements
         }
     }
 
+    private void updateFavorites() {
+        if (favoritesManager == null || !isAdded()) return;
+        List<MangaFavorite> favs = favoritesManager.getAllFavorites();
+        if (favs != null && !favs.isEmpty()) {
+            List<MangaItem> items = new ArrayList<>();
+            for (MangaFavorite f : favs) {
+                items.add(f.toMangaItem());
+            }
+            layoutMangaFavorites.setVisibility(View.VISIBLE);
+            favoritesAdapter.setItems(items);
+        } else {
+            layoutMangaFavorites.setVisibility(View.GONE);
+        }
+    }
+
     private void loadAllCarousels() {
         if (!swipeRefresh.isRefreshing()) {
             pbLoading.setVisibility(View.VISIBLE);
         }
 
         updateContinueReading();
+        updateFavorites();
+
+        if (progressManager != null) {
+            progressManager.syncFromFirestore(this::updateContinueReading);
+        }
+        if (favoritesManager != null) {
+            favoritesManager.syncFromFirestore(this::updateFavorites);
+        }
 
         // 1. Populares (también llena el banner con el top 5)
         repository.getPopularManga(15, 0, new MangaDexRepository.Callback<List<MangaItem>>() {

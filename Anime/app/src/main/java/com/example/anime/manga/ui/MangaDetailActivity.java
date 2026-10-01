@@ -9,6 +9,9 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.widget.ImageButton;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.Toolbar;
@@ -20,9 +23,11 @@ import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.engine.DiskCacheStrategy;
 import com.example.anime.R;
 import com.example.anime.manga.adapters.MangaChapterAdapter;
+import com.example.anime.manga.managers.MangaFavoritesManager;
 import com.example.anime.manga.managers.MangaProgressManager;
 import com.example.anime.manga.models.MangaChapter;
 import com.example.anime.manga.models.MangaDetail;
+import com.example.anime.manga.models.MangaFavorite;
 import com.example.anime.manga.models.MangaProgress;
 import com.example.anime.manga.network.MangaDexRepository;
 import com.google.android.material.button.MaterialButton;
@@ -35,6 +40,8 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
     private String mangaId;
     private String mangaTitle;
     private String mangaCover;
+    private String mangaStatus = "";
+    private String mangaYear = "";
 
     private ImageView ivHeroCover;
     private ImageView ivSmallPoster;
@@ -45,6 +52,8 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
     private TextView tvSynopsis;
     private TextView tvSynopsisToggle;
     private MaterialButton btnStartReading;
+    private ImageButton btnMangaFavorite;
+    private MaterialButton btnActionFavorite;
     private TextView tvChaptersHeader;
     private TextView tvChaptersEmpty;
     private ProgressBar pbChaptersLoading;
@@ -55,6 +64,7 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
 
     private MangaDexRepository repository;
     private MangaProgressManager progressManager;
+    private MangaFavoritesManager favoritesManager;
     private boolean isSynopsisExpanded = false;
 
     @Override
@@ -64,6 +74,7 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
 
         repository = MangaDexRepository.getInstance();
         progressManager = MangaProgressManager.getInstance(this);
+        favoritesManager = MangaFavoritesManager.getInstance(this);
 
         mangaId = getIntent().getStringExtra("manga_id");
         mangaTitle = getIntent().getStringExtra("manga_title");
@@ -97,6 +108,8 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
         tvSynopsis = findViewById(R.id.tvDetailSynopsis);
         tvSynopsisToggle = findViewById(R.id.tvSynopsisToggle);
         btnStartReading = findViewById(R.id.btnStartReading);
+        btnMangaFavorite = findViewById(R.id.btnMangaFavorite);
+        btnActionFavorite = findViewById(R.id.btnActionFavorite);
         tvChaptersHeader = findViewById(R.id.tvChaptersHeader);
         tvChaptersEmpty = findViewById(R.id.tvChaptersEmpty);
         pbChaptersLoading = findViewById(R.id.pbChaptersLoading);
@@ -110,8 +123,15 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
         loadCoverImages(mangaCover);
 
         tvSynopsisToggle.setOnClickListener(v -> toggleSynopsis());
-
         btnStartReading.setOnClickListener(v -> onMainReadingAction());
+
+        if (btnMangaFavorite != null) {
+            btnMangaFavorite.setOnClickListener(v -> toggleFavorite());
+        }
+        if (btnActionFavorite != null) {
+            btnActionFavorite.setOnClickListener(v -> toggleFavorite());
+        }
+        updateFavoriteUi();
     }
 
     @Override
@@ -119,6 +139,7 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
         super.onResume();
         updateReadingButton();
         updateChaptersReadStatus();
+        updateFavoriteUi();
     }
 
     private void loadCoverImages(String url) {
@@ -210,6 +231,9 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
             tvAuthor.setVisibility(View.VISIBLE);
         }
 
+        mangaStatus = detail.getStatus();
+        mangaYear = detail.getYear();
+
         String statusStr = "ongoing".equalsIgnoreCase(detail.getStatus()) ? "EN EMISIÓN" : "FINALIZADO";
         if (detail.getYear() != null && !detail.getYear().isEmpty()) {
             statusStr += " • " + detail.getYear();
@@ -224,6 +248,8 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
         String desc = detail.getDescription();
         if (desc == null || desc.isEmpty()) desc = "Sin descripción disponible.";
         tvSynopsis.setText(desc);
+
+        updateFavoriteUi();
     }
 
     private void updateChaptersReadStatus() {
@@ -289,6 +315,47 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
         }
 
         openReader(chapter.getId(), chapter.getChapterNumber(), 1);
+    }
+
+    private void toggleFavorite() {
+        if (mangaId == null || favoritesManager == null) return;
+        boolean isFav = favoritesManager.isFavorite(mangaId);
+        if (isFav) {
+            favoritesManager.removeFavorite(mangaId);
+            Toast.makeText(this, "Eliminado de Favoritos", Toast.LENGTH_SHORT).show();
+        } else {
+            MangaFavorite favorite = new MangaFavorite(
+                    mangaId,
+                    mangaTitle != null ? mangaTitle : "Manga",
+                    mangaCover != null ? mangaCover : "",
+                    mangaStatus != null ? mangaStatus : "",
+                    mangaYear != null ? mangaYear : ""
+            );
+            favoritesManager.addFavorite(favorite);
+            Toast.makeText(this, "Añadido a Favoritos", Toast.LENGTH_SHORT).show();
+        }
+        updateFavoriteUi();
+    }
+
+    private void updateFavoriteUi() {
+        if (favoritesManager == null || mangaId == null) return;
+        boolean isFav = favoritesManager.isFavorite(mangaId);
+        int iconRes = isFav ? R.drawable.ic_favorite : R.drawable.ic_favorite_border;
+        int tintColor = isFav ? Color.parseColor("#E91E63") : Color.WHITE;
+
+        if (btnMangaFavorite != null) {
+            btnMangaFavorite.setImageResource(iconRes);
+            btnMangaFavorite.setImageTintList(ColorStateList.valueOf(tintColor));
+        }
+        if (btnActionFavorite != null) {
+            btnActionFavorite.setIconResource(iconRes);
+            btnActionFavorite.setIconTint(ColorStateList.valueOf(tintColor));
+            if (isFav) {
+                btnActionFavorite.setStrokeColor(ColorStateList.valueOf(Color.parseColor("#E91E63")));
+            } else {
+                btnActionFavorite.setStrokeColor(ColorStateList.valueOf(Color.parseColor("#BB86FC")));
+            }
+        }
     }
 
     private void openReader(String chapterId, String chapterNumber, int initialPage) {
