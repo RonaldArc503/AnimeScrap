@@ -345,7 +345,11 @@ public class MangaReaderActivity extends AppCompatActivity {
                 pbLoading.setVisibility(View.GONE);
                 pageUrls.clear();
                 if (result != null && !result.getPageUrls().isEmpty()) {
-                    pageUrls.addAll(result.getPageUrls());
+                    for (String url : result.getPageUrls()) {
+                        if (url != null && !url.trim().isEmpty() && !pageUrls.contains(url.trim())) {
+                            pageUrls.add(url.trim());
+                        }
+                    }
                     totalPages = pageUrls.size();
 
                     verticalAdapter.setPages(pageUrls);

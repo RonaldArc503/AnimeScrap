@@ -39,7 +39,11 @@ public class MangaReaderVerticalAdapter extends RecyclerView.Adapter<MangaReader
     public void setPages(List<String> pages) {
         pageUrls.clear();
         if (pages != null) {
-            pageUrls.addAll(pages);
+            for (String p : pages) {
+                if (p != null && !pageUrls.contains(p)) {
+                    pageUrls.add(p);
+                }
+            }
         }
         notifyDataSetChanged();
     }

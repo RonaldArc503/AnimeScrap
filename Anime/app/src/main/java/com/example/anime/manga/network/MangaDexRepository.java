@@ -26,8 +26,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -271,23 +274,15 @@ public class MangaDexRepository {
                 if (body == null) throw new IOException("Respuesta vacía");
 
                 ChapterListResponseDto dto = gson.fromJson(body.charStream(), ChapterListResponseDto.class);
-                List<MangaChapter> chapters = new ArrayList<>();
+                List<MangaChapter> rawChapters = new ArrayList<>();
                 if (dto != null && dto.data != null) {
                     for (ChapterDto chDto : dto.data) {
-                        chapters.add(mapToChapter(chDto));
+                        rawChapters.add(mapToChapter(chDto));
                     }
                 }
 
-                // Ordenar capítulos numéricamente
-                Collections.sort(chapters, (c1, c2) -> {
-                    try {
-                        double n1 = Double.parseDouble(c1.getChapterNumber());
-                        double n2 = Double.parseDouble(c2.getChapterNumber());
-                        return Double.compare(n1, n2);
-                    } catch (Exception ignored) {
-                        return c1.getChapterNumber().compareToIgnoreCase(c2.getChapterNumber());
-                    }
-                });
+                // Filtrar duplicados para dejar estrictamente una versión por número (1, 2, 3, 4...)
+                List<MangaChapter> chapters = deduplicateChapters(rawChapters);
 
                 chapterCache.put(cacheKey, new CacheEntry<>(chapters));
                 postSuccess(callback, chapters);
@@ -299,7 +294,78 @@ public class MangaDexRepository {
     }
 
     /**
-     * Páginas de un capítulo listas para el reader
+     * Filtra capítulos repetidos (ej. varios 1, 1, 1) y garantiza orden limpio 1, 2, 3, 4...
+     */
+    private List<MangaChapter> deduplicateChapters(List<MangaChapter> rawList) {
+        if (rawList == null || rawList.isEmpty()) return new ArrayList<>();
+
+        Map<String, MangaChapter> uniqueMap = new LinkedHashMap<>();
+        List<MangaChapter> withoutNumber = new ArrayList<>();
+
+        for (MangaChapter newCh : rawList) {
+            String num = newCh.getChapterNumber();
+            if (num == null || num.trim().isEmpty() || "-".equals(num.trim())) {
+                withoutNumber.add(newCh);
+                continue;
+            }
+
+            String key = normalizeChapterNumber(num);
+
+            if (!uniqueMap.containsKey(key)) {
+                uniqueMap.put(key, newCh);
+            } else {
+                MangaChapter existing = uniqueMap.get(key);
+                if (existing != null) {
+                    // Si el existente es externo y el nuevo es scan interno, preferir el interno
+                    if (existing.isExternal() && !newCh.isExternal()) {
+                        uniqueMap.put(key, newCh);
+                    } else if (!existing.isExternal() && !newCh.isExternal()) {
+                        // Si ambos son internos, preferir el que tenga más páginas o título descriptivo
+                        if (newCh.getPagesCount() > existing.getPagesCount()) {
+                            uniqueMap.put(key, newCh);
+                        } else if (newCh.getPagesCount() == existing.getPagesCount()
+                                && (existing.getTitle() == null || existing.getTitle().isEmpty())
+                                && (newCh.getTitle() != null && !newCh.getTitle().isEmpty())) {
+                            uniqueMap.put(key, newCh);
+                        }
+                    }
+                }
+            }
+        }
+
+        List<MangaChapter> deduplicated = new ArrayList<>(uniqueMap.values());
+
+        // Ordenar numéricamente (1, 2, 3, 4...)
+        Collections.sort(deduplicated, (c1, c2) -> {
+            try {
+                double n1 = Double.parseDouble(c1.getChapterNumber().trim());
+                double n2 = Double.parseDouble(c2.getChapterNumber().trim());
+                return Double.compare(n1, n2);
+            } catch (Exception ignored) {
+                return c1.getChapterNumber().compareToIgnoreCase(c2.getChapterNumber());
+            }
+        });
+
+        deduplicated.addAll(withoutNumber);
+        return deduplicated;
+    }
+
+    private String normalizeChapterNumber(String num) {
+        if (num == null) return "";
+        String trimmed = num.trim();
+        try {
+            double d = Double.parseDouble(trimmed);
+            if (d == (long) d) {
+                return String.valueOf((long) d);
+            }
+            return String.valueOf(d);
+        } catch (Exception e) {
+            return trimmed;
+        }
+    }
+
+    /**
+     * Páginas de un capítulo listas para el reader (sin duplicados)
      */
     public void getChapterPages(String chapterId, boolean forceOriginalQuality, Callback<MangaPageList> callback) {
         executor.execute(() -> {
@@ -325,8 +391,11 @@ public class MangaDexRepository {
 
                 List<String> pageUrls = new ArrayList<>();
                 if (files != null) {
+                    Set<String> seen = new HashSet<>();
                     for (String file : files) {
-                        pageUrls.add(baseUrl + "/" + qualityPath + "/" + hash + "/" + file);
+                        if (file != null && !file.trim().isEmpty() && seen.add(file.trim())) {
+                            pageUrls.add(baseUrl + "/" + qualityPath + "/" + hash + "/" + file.trim());
+                        }
                     }
                 }
 
