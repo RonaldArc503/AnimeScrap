@@ -1,5 +1,6 @@
 package com.example.anime.manga.models;
 
+import androidx.annotation.Keep;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.List;
@@ -7,6 +8,7 @@ import java.util.List;
 /**
  * Modelo detallado con metadatos completos de un Manga.
  */
+@Keep
 public class MangaDetail implements Serializable {
 
     private String id;

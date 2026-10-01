@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -51,10 +52,13 @@ public class MangaProgressManager {
     private final SharedPreferences prefs;
     private final Gson gson;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Map<String, MangaProgress> memoryCache = new LinkedHashMap<>();
+    private final Map<String, Set<String>> readChaptersCache = new HashMap<>();
 
     private MangaProgressManager(Context context) {
         this.prefs = context.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         this.gson = GsonInstance.getInstance();
+        loadLocalCache();
     }
 
     public static MangaProgressManager getInstance(Context context) {
@@ -68,45 +72,85 @@ public class MangaProgressManager {
         return instance;
     }
 
+    private synchronized void loadLocalCache() {
+        memoryCache.clear();
+        String json = prefs.getString(KEY_PROGRESS_LIST, null);
+        if (json != null && !json.trim().isEmpty()) {
+            try {
+                // Deserialización directa por Array (100% inmune a optimizaciones de R8 sobre TypeToken)
+                MangaProgress[] array = gson.fromJson(json, MangaProgress[].class);
+                if (array != null) {
+                    for (MangaProgress item : array) {
+                        if (item != null && item.getMangaId() != null && !item.getMangaId().isEmpty()) {
+                            memoryCache.put(item.getMangaId(), item);
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "Fallback parsing manga progress", e);
+                try {
+                    Type listType = new TypeToken<List<MangaProgress>>() {}.getType();
+                    List<MangaProgress> list = gson.fromJson(json, listType);
+                    if (list != null) {
+                        for (MangaProgress item : list) {
+                            if (item != null && item.getMangaId() != null && !item.getMangaId().isEmpty()) {
+                                memoryCache.put(item.getMangaId(), item);
+                            }
+                        }
+                    }
+                } catch (Exception ex) {
+                    Log.e(TAG, "Error deserializando progreso de manga", ex);
+                }
+            }
+        }
+    }
+
+    private synchronized void persistLocalCache() {
+        try {
+            List<MangaProgress> list = new ArrayList<>(memoryCache.values());
+            String json = gson.toJson(list);
+            prefs.edit().putString(KEY_PROGRESS_LIST, json).apply();
+        } catch (Exception e) {
+            Log.e(TAG, "Error guardando progreso local", e);
+        }
+    }
+
     /**
      * Guarda o actualiza el progreso de lectura de un manga (Local + Cloud Firestore).
      */
     public synchronized void saveProgress(MangaProgress progress) {
         if (progress == null || progress.getMangaId() == null || progress.getMangaId().isEmpty()) return;
 
-        List<MangaProgress> list = getAllProgress();
-
-        // Eliminar existente si ya está en la lista para moverlo a la primera posición
-        for (int i = 0; i < list.size(); i++) {
-            MangaProgress existing = list.get(i);
-            if (progress.getMangaId().equals(existing.getMangaId())) {
-                // Conservar portada o título si el nuevo viene vacío
-                if ((progress.getCoverUrl() == null || progress.getCoverUrl().isEmpty())
-                        && existing.getCoverUrl() != null && !existing.getCoverUrl().isEmpty()) {
-                    progress.setCoverUrl(existing.getCoverUrl());
-                }
-                if ((progress.getMangaTitle() == null || progress.getMangaTitle().equals("Manga") || progress.getMangaTitle().isEmpty())
-                        && existing.getMangaTitle() != null && !existing.getMangaTitle().isEmpty()) {
-                    progress.setMangaTitle(existing.getMangaTitle());
-                }
-                list.remove(i);
-                break;
+        MangaProgress existing = memoryCache.get(progress.getMangaId());
+        if (existing != null) {
+            if ((progress.getCoverUrl() == null || progress.getCoverUrl().isEmpty())
+                    && existing.getCoverUrl() != null && !existing.getCoverUrl().isEmpty()) {
+                progress.setCoverUrl(existing.getCoverUrl());
             }
+            if ((progress.getMangaTitle() == null || progress.getMangaTitle().equals("Manga") || progress.getMangaTitle().isEmpty())
+                    && existing.getMangaTitle() != null && !existing.getMangaTitle().isEmpty()) {
+                progress.setMangaTitle(existing.getMangaTitle());
+            }
+            memoryCache.remove(progress.getMangaId());
         }
 
         progress.setLastReadTimestamp(System.currentTimeMillis());
-        list.add(0, progress);
 
-        // Limitar tamaño máximo
-        if (list.size() > MAX_PROGRESS_ITEMS) {
-            list = new ArrayList<>(list.subList(0, MAX_PROGRESS_ITEMS));
+        // Colocar al frente como el más reciente
+        Map<String, MangaProgress> updated = new LinkedHashMap<>();
+        updated.put(progress.getMangaId(), progress);
+        for (Map.Entry<String, MangaProgress> entry : memoryCache.entrySet()) {
+            if (updated.size() >= MAX_PROGRESS_ITEMS) break;
+            updated.put(entry.getKey(), entry.getValue());
         }
+        memoryCache.clear();
+        memoryCache.putAll(updated);
 
-        String json = gson.toJson(list);
-        prefs.edit().putString(KEY_PROGRESS_LIST, json).apply();
+        persistLocalCache();
 
-        // Si se llegó a la última página o más del 85%, marcar capítulo como leído
-        if (progress.getCurrentPage() >= progress.getTotalPages() && progress.getTotalPages() > 0) {
+        // Si se llegó a la última página o más del 80%, marcar capítulo como leído
+        if (progress.getTotalPages() > 0 && (progress.getCurrentPage() >= progress.getTotalPages()
+                || (progress.getTotalPages() > 3 && progress.getCurrentPage() >= (progress.getTotalPages() - 1)))) {
             markChapterRead(progress.getMangaId(), progress.getChapterId(), progress.getChapterNumber());
         }
 
@@ -119,30 +163,14 @@ public class MangaProgressManager {
      */
     public synchronized MangaProgress getProgress(String mangaId) {
         if (mangaId == null) return null;
-        List<MangaProgress> list = getAllProgress();
-        for (MangaProgress item : list) {
-            if (mangaId.equals(item.getMangaId())) {
-                return item;
-            }
-        }
-        return null;
+        return memoryCache.get(mangaId);
     }
 
     /**
      * Obtiene todos los progresos recientes ordenados por fecha
      */
     public synchronized List<MangaProgress> getAllProgress() {
-        String json = prefs.getString(KEY_PROGRESS_LIST, null);
-        if (json == null || json.isEmpty()) {
-            return new ArrayList<>();
-        }
-        try {
-            Type listType = new TypeToken<List<MangaProgress>>() {}.getType();
-            List<MangaProgress> list = gson.fromJson(json, listType);
-            return list != null ? list : new ArrayList<>();
-        } catch (Exception e) {
-            return new ArrayList<>();
-        }
+        return new ArrayList<>(memoryCache.values());
     }
 
     /**
@@ -150,17 +178,8 @@ public class MangaProgressManager {
      */
     public synchronized void removeProgress(String mangaId) {
         if (mangaId == null) return;
-        List<MangaProgress> list = getAllProgress();
-        boolean removed = false;
-        for (int i = 0; i < list.size(); i++) {
-            if (mangaId.equals(list.get(i).getMangaId())) {
-                list.remove(i);
-                removed = true;
-                break;
-            }
-        }
-        if (removed) {
-            prefs.edit().putString(KEY_PROGRESS_LIST, gson.toJson(list)).apply();
+        if (memoryCache.remove(mangaId) != null) {
+            persistLocalCache();
         }
 
         FirebaseUser user = FirebaseAuth.getInstance().getCurrentUser();
@@ -180,10 +199,16 @@ public class MangaProgressManager {
     public synchronized void markChapterRead(String mangaId, String chapterId, String chapterNumber) {
         if (mangaId == null || chapterId == null || chapterId.isEmpty()) return;
 
-        String key = PREF_READ_CHAPTERS_PREFIX + mangaId;
-        Set<String> set = new HashSet<>(prefs.getStringSet(key, new HashSet<>()));
+        Set<String> set = readChaptersCache.get(mangaId);
+        if (set == null) {
+            String key = PREF_READ_CHAPTERS_PREFIX + mangaId;
+            set = new HashSet<>(prefs.getStringSet(key, new HashSet<>()));
+            readChaptersCache.put(mangaId, set);
+        }
         set.add(chapterId);
-        prefs.edit().putStringSet(key, set).apply();
+
+        String key = PREF_READ_CHAPTERS_PREFIX + mangaId;
+        prefs.edit().putStringSet(key, new HashSet<>(set)).apply();
 
         // Sincronizar en Firestore
         syncReadChapterToCloud(mangaId, chapterId, chapterNumber);
@@ -198,8 +223,12 @@ public class MangaProgressManager {
      */
     public synchronized boolean isChapterRead(String mangaId, String chapterId) {
         if (mangaId == null || chapterId == null) return false;
-        String key = PREF_READ_CHAPTERS_PREFIX + mangaId;
-        Set<String> set = prefs.getStringSet(key, Collections.emptySet());
+        Set<String> set = readChaptersCache.get(mangaId);
+        if (set == null) {
+            String key = PREF_READ_CHAPTERS_PREFIX + mangaId;
+            set = new HashSet<>(prefs.getStringSet(key, Collections.emptySet()));
+            readChaptersCache.put(mangaId, set);
+        }
         return set.contains(chapterId);
     }
 
@@ -208,9 +237,13 @@ public class MangaProgressManager {
      */
     public synchronized int getReadChaptersCount(String mangaId) {
         if (mangaId == null) return 0;
-        String key = PREF_READ_CHAPTERS_PREFIX + mangaId;
-        Set<String> set = prefs.getStringSet(key, Collections.emptySet());
-        return set != null ? set.size() : 0;
+        Set<String> set = readChaptersCache.get(mangaId);
+        if (set == null) {
+            String key = PREF_READ_CHAPTERS_PREFIX + mangaId;
+            set = new HashSet<>(prefs.getStringSet(key, Collections.emptySet()));
+            readChaptersCache.put(mangaId, set);
+        }
+        return set.size();
     }
 
     // ─── Sincronización en la Nube (Cloud Firestore) ───
@@ -272,26 +305,30 @@ public class MangaProgressManager {
                     .addOnSuccessListener(querySnapshot -> {
                         if (querySnapshot != null && !querySnapshot.isEmpty()) {
                             synchronized (MangaProgressManager.this) {
-                                List<MangaProgress> localList = getAllProgress();
-                                Map<String, MangaProgress> mergedMap = new HashMap<>();
-
-                                for (MangaProgress lp : localList) {
-                                    if (lp.getMangaId() != null) mergedMap.put(lp.getMangaId(), lp);
-                                }
-
+                                boolean modified = false;
                                 for (DocumentSnapshot doc : querySnapshot.getDocuments()) {
-                                    MangaProgress cp = doc.toObject(MangaProgress.class);
-                                    if (cp != null && cp.getMangaId() != null) {
-                                        MangaProgress lp = mergedMap.get(cp.getMangaId());
-                                        if (lp == null || cp.getLastReadTimestamp() > lp.getLastReadTimestamp()) {
-                                            mergedMap.put(cp.getMangaId(), cp);
+                                    try {
+                                        MangaProgress cp = doc.toObject(MangaProgress.class);
+                                        if (cp != null && cp.getMangaId() != null && !cp.getMangaId().isEmpty()) {
+                                            MangaProgress lp = memoryCache.get(cp.getMangaId());
+                                            if (lp == null || cp.getLastReadTimestamp() > lp.getLastReadTimestamp()) {
+                                                memoryCache.put(cp.getMangaId(), cp);
+                                                modified = true;
+                                            }
                                         }
+                                    } catch (Exception ex) {
+                                        Log.w(TAG, "Error deserializando progreso desde Firestore", ex);
                                     }
                                 }
-
-                                List<MangaProgress> finalList = new ArrayList<>(mergedMap.values());
-                                Collections.sort(finalList, (a, b) -> Long.compare(b.getLastReadTimestamp(), a.getLastReadTimestamp()));
-                                prefs.edit().putString(KEY_PROGRESS_LIST, gson.toJson(finalList)).apply();
+                                if (modified) {
+                                    List<MangaProgress> sorted = new ArrayList<>(memoryCache.values());
+                                    Collections.sort(sorted, (a, b) -> Long.compare(b.getLastReadTimestamp(), a.getLastReadTimestamp()));
+                                    memoryCache.clear();
+                                    for (MangaProgress p : sorted) {
+                                        memoryCache.put(p.getMangaId(), p);
+                                    }
+                                    persistLocalCache();
+                                }
                             }
                         }
 
@@ -303,13 +340,20 @@ public class MangaProgressManager {
                                     if (chSnapshot != null && !chSnapshot.isEmpty()) {
                                         synchronized (MangaProgressManager.this) {
                                             for (DocumentSnapshot doc : chSnapshot.getDocuments()) {
-                                                String mId = doc.getString("mangaId");
-                                                String cId = doc.getString("chapterId");
-                                                if (mId != null && cId != null) {
-                                                    String key = PREF_READ_CHAPTERS_PREFIX + mId;
-                                                    Set<String> set = new HashSet<>(prefs.getStringSet(key, new HashSet<>()));
-                                                    set.add(cId);
-                                                    prefs.edit().putStringSet(key, set).apply();
+                                                try {
+                                                    String mId = doc.getString("mangaId");
+                                                    String cId = doc.getString("chapterId");
+                                                    if (mId != null && cId != null && !mId.isEmpty() && !cId.isEmpty()) {
+                                                        Set<String> set = readChaptersCache.computeIfAbsent(mId, k -> {
+                                                            String key = PREF_READ_CHAPTERS_PREFIX + mId;
+                                                            return new HashSet<>(prefs.getStringSet(key, new HashSet<>()));
+                                                        });
+                                                        set.add(cId);
+                                                        String key = PREF_READ_CHAPTERS_PREFIX + mId;
+                                                        prefs.edit().putStringSet(key, new HashSet<>(set)).apply();
+                                                    }
+                                                } catch (Exception ex) {
+                                                    Log.w(TAG, "Error procesando capítulo leído de Firestore", ex);
                                                 }
                                             }
                                         }

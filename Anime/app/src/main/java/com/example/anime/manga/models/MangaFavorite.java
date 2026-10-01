@@ -1,10 +1,12 @@
 package com.example.anime.manga.models;
 
+import androidx.annotation.Keep;
 import com.google.firebase.firestore.IgnoreExtraProperties;
 import com.google.gson.annotations.SerializedName;
 
 import java.io.Serializable;
 
+@Keep
 @IgnoreExtraProperties
 public class MangaFavorite implements Serializable {
 

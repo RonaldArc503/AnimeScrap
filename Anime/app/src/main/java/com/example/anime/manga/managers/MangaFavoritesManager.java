@@ -60,19 +60,30 @@ public class MangaFavoritesManager {
     private synchronized void loadLocalCache() {
         memoryCache.clear();
         String json = prefs.getString(KEY_FAVORITES_LIST, null);
-        if (json != null && !json.isEmpty()) {
+        if (json != null && !json.trim().isEmpty()) {
             try {
-                Type listType = new TypeToken<List<MangaFavorite>>() {}.getType();
-                List<MangaFavorite> list = gson.fromJson(json, listType);
-                if (list != null) {
-                    for (MangaFavorite item : list) {
+                MangaFavorite[] array = gson.fromJson(json, MangaFavorite[].class);
+                if (array != null) {
+                    for (MangaFavorite item : array) {
                         if (item != null && item.getMangaId() != null && !item.getMangaId().isEmpty()) {
                             memoryCache.put(item.getMangaId(), item);
                         }
                     }
                 }
             } catch (Exception e) {
-                Log.w(TAG, "Error deserializando favoritos locales", e);
+                try {
+                    Type listType = new TypeToken<List<MangaFavorite>>() {}.getType();
+                    List<MangaFavorite> list = gson.fromJson(json, listType);
+                    if (list != null) {
+                        for (MangaFavorite item : list) {
+                            if (item != null && item.getMangaId() != null && !item.getMangaId().isEmpty()) {
+                                memoryCache.put(item.getMangaId(), item);
+                            }
+                        }
+                    }
+                } catch (Exception ex) {
+                    Log.w(TAG, "Error deserializando favoritos locales", ex);
+                }
             }
         }
     }

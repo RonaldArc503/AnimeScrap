@@ -1,10 +1,12 @@
 package com.example.anime.manga.models;
 
+import androidx.annotation.Keep;
 import java.io.Serializable;
 
 /**
  * Modelo de dominio para un capítulo de Manga.
  */
+@Keep
 public class MangaChapter implements Serializable {
 
     private String id;

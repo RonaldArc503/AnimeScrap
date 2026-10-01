@@ -118,11 +118,18 @@ public class ChapterSelectionAdapter extends RecyclerView.Adapter<ChapterSelecti
             if (isCurrent) {
                 root.setBackgroundColor(Color.parseColor("#2A1945"));
                 tvNumber.setTextColor(Color.parseColor("#BB86FC"));
+                tvBadge.setText("Leyendo");
                 tvBadge.setVisibility(View.VISIBLE);
                 ivCheck.setVisibility(View.VISIBLE);
+            } else if (item.isRead()) {
+                root.setBackgroundResource(android.R.color.transparent);
+                tvNumber.setTextColor(Color.parseColor("#B0B0B0"));
+                tvBadge.setText("✓ Leído");
+                tvBadge.setVisibility(View.VISIBLE);
+                ivCheck.setVisibility(View.GONE);
             } else {
                 root.setBackgroundResource(android.R.color.transparent);
-                tvNumber.setTextColor(item.isRead() ? Color.parseColor("#9E9E9E") : Color.parseColor("#FFFFFF"));
+                tvNumber.setTextColor(Color.parseColor("#FFFFFF"));
                 tvBadge.setVisibility(View.GONE);
                 ivCheck.setVisibility(View.GONE);
             }

@@ -1,5 +1,7 @@
 package com.example.anime.manga.models;
 
+import androidx.annotation.Keep;
+import com.google.firebase.firestore.Exclude;
 import com.google.firebase.firestore.IgnoreExtraProperties;
 import com.google.gson.annotations.SerializedName;
 import java.io.Serializable;
@@ -7,6 +9,7 @@ import java.io.Serializable;
 /**
  * Modelo para rastrear el progreso de lectura de un manga.
  */
+@Keep
 @IgnoreExtraProperties
 public class MangaProgress implements Serializable {
 
@@ -125,9 +128,14 @@ public class MangaProgress implements Serializable {
         this.lastReadTimestamp = lastReadTimestamp;
     }
 
+    @Exclude
     public int getProgressPercent() {
         if (totalPages <= 0) return 0;
         int pct = (int) Math.round(((double) currentPage / totalPages) * 100);
         return Math.min(Math.max(pct, 0), 100);
+    }
+
+    public void setProgressPercent(int progressPercent) {
+        // Compatibilidad con Firestore si el campo ya fue persistido
     }
 }

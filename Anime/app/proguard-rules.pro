@@ -24,16 +24,23 @@
     @com.google.gson.annotations.SerializedName <fields>;
 }
 
-# Gson TypeToken reads its generic type from the class Signature at runtime.
-# R8 removed it from the anonymous TypeToken used for the Home carousel,
-# causing release builds to crash while opening Home.
+# Gson TypeToken rules: Preserve generic signatures and TypeToken subclasses WITHOUT allowoptimization
 -keepattributes Signature
--keep,allowobfuscation,allowoptimization class * extends com.google.gson.reflect.TypeToken
+-keep class com.google.gson.reflect.TypeToken { *; }
+-keep class * extends com.google.gson.reflect.TypeToken
+-keepclassmembers class * extends com.google.gson.reflect.TypeToken { *; }
 
-# Firestore maps these cloud payloads through JavaBean reflection. Their class,
-# getter and setter names must remain stable so release builds keep the same
-# document schema as debug builds (for example, episodeUrl instead of a/b/c).
+# Keep Manga models, adapters and managers completely
+-keep class com.example.anime.manga.models.** { *; }
+-keepclassmembers class com.example.anime.manga.models.** { *; }
+-keep class com.example.anime.manga.adapters.** { *; }
+-keepclassmembers class com.example.anime.manga.adapters.** { *; }
+-keep class com.example.anime.manga.managers.** { *; }
+-keepclassmembers class com.example.anime.manga.managers.** { *; }
+
+# Firestore maps these cloud payloads through JavaBean reflection.
 -keep class com.example.anime.data.models.** { *; }
+-keepclassmembers class com.example.anime.data.models.** { *; }
 
 # Keep line numbers for crash debugging
 -keepattributes SourceFile,LineNumberTable
