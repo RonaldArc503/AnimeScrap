@@ -53,43 +53,24 @@
             android:layout_height="match_parent"
             android:visibility="gone" />
 
+        <!-- Overlay para capturar toques deterministas del reproductor -->
+        <View
+            android:id="@+id/playerTouchOverlay"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@android:color/transparent"
+            android:clickable="true"
+            android:focusable="true"
+            android:elevation="5dp" />
+
         <!-- ===== CONTROLES PERSONALIZADOS ===== -->
         <include
-    android:id="@+id/customControlsContainer"
-    layout="@layout/custom_player_controls"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent" 
-    android:visibility="gone"
-    android:elevation="10dp" />
-
-        <!-- Botón regresar estilo Crunchyroll (top-start del player) -->
-        <ImageButton
-            android:id="@+id/btnPlayerBack"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:layout_gravity="top|start"
-            android:layout_margin="8dp"
-            android:padding="6dp"
-            android:src="@drawable/ic_arrow_back"
-            android:background="#55000000"
-            android:tint="@color/white"
-            android:contentDescription="Regresar"
+            android:id="@+id/customControlsContainer"
+            layout="@layout/custom_player_controls"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" 
             android:visibility="gone"
-            android:elevation="11dp" />
-
-        <LinearLayout
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="top|end"
-            android:layout_marginTop="8dp"
-            android:layout_marginEnd="8dp"
-            android:orientation="horizontal"
-            android:id="@+id/layoutPlayerEpisodeNav"
-            android:elevation="11dp">
-
-
-
-        </LinearLayout>
+            android:elevation="10dp" />
 
         <!-- Overlay de carga -->
         <LinearLayout

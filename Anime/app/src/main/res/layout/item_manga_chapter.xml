@@ -74,6 +74,21 @@
 
         </LinearLayout>
 
+        <!-- Badge de Idioma [ES] / [EN] -->
+        <TextView
+            android:id="@+id/tvLangBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="ES"
+            android:textColor="#C084FC"
+            android:textSize="10sp"
+            android:textStyle="bold"
+            android:background="@drawable/bg_badge_lang_es"
+            android:paddingHorizontal="6dp"
+            android:paddingVertical="3dp"
+            android:layout_marginEnd="6dp"
+            tools:text="ES" />
+
         <!-- Estado leído / externo -->
         <TextView
             android:id="@+id/tvReadBadge"
@@ -86,6 +101,7 @@
             android:background="@color/surface_dark"
             android:paddingHorizontal="6dp"
             android:paddingVertical="3dp"
+            android:layout_marginEnd="6dp"
             android:visibility="gone"
             tools:visibility="visible" />
 

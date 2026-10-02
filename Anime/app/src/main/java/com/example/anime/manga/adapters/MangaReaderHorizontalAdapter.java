@@ -2,6 +2,7 @@ package com.example.anime.manga.adapters;
 
 import android.graphics.drawable.Drawable;
 import android.view.LayoutInflater;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageView;
@@ -26,13 +27,15 @@ import java.util.List;
 public class MangaReaderHorizontalAdapter extends RecyclerView.Adapter<MangaReaderHorizontalAdapter.ViewHolder> {
 
     private final List<String> pageUrls = new ArrayList<>();
-    private final OnReaderPageClickListener listener;
+    private final OnHorizontalPageTapListener listener;
 
-    public interface OnReaderPageClickListener {
-        void onPageClick();
+    public interface OnHorizontalPageTapListener {
+        void onLeftTap();
+        void onCenterTap();
+        void onRightTap();
     }
 
-    public MangaReaderHorizontalAdapter(OnReaderPageClickListener listener) {
+    public MangaReaderHorizontalAdapter(OnHorizontalPageTapListener listener) {
         this.listener = listener;
     }
 
@@ -87,11 +90,27 @@ public class MangaReaderHorizontalAdapter extends RecyclerView.Adapter<MangaRead
             Glide.with(holder.itemView.getContext()).load(pageUrls.get(position - 1)).diskCacheStrategy(DiskCacheStrategy.ALL).preload();
         }
 
-        holder.itemView.setOnClickListener(v -> {
-            if (listener != null) listener.onPageClick();
+        holder.ivPage.setClickable(false);
+        holder.itemView.setOnTouchListener((v, event) -> {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_UP) {
+                holder.lastTouchX = event.getX();
+            }
+            return false;
         });
-        holder.ivPage.setOnClickListener(v -> {
-            if (listener != null) listener.onPageClick();
+
+        holder.itemView.setOnClickListener(v -> {
+            float width = v.getWidth();
+            if (width <= 0) return;
+            if (listener != null) {
+                if (holder.lastTouchX < width * 0.30f) {
+                    listener.onLeftTap();
+                } else if (holder.lastTouchX > width * 0.70f) {
+                    listener.onRightTap();
+                } else {
+                    listener.onCenterTap();
+                }
+            }
         });
     }
 
@@ -104,6 +123,7 @@ public class MangaReaderHorizontalAdapter extends RecyclerView.Adapter<MangaRead
         ImageView ivPage;
         ProgressBar pbLoading;
         TextView tvPageNumber;
+        float lastTouchX = 0f;
 
         ViewHolder(@NonNull View itemView) {
             super(itemView);

@@ -504,6 +504,23 @@ public class MangaDexRepository {
             detail.setTags(tagNames);
         }
 
+        List<String> altTitlesList = new ArrayList<>();
+        if (dto.attributes != null && dto.attributes.altTitles != null) {
+            for (Map<String, String> altMap : dto.attributes.altTitles) {
+                if (altMap != null) {
+                    for (String val : altMap.values()) {
+                        if (val != null && !val.trim().isEmpty() && !altTitlesList.contains(val.trim())) {
+                            altTitlesList.add(val.trim());
+                        }
+                    }
+                }
+            }
+        }
+        detail.setAllAltTitles(altTitlesList);
+        if (!altTitlesList.isEmpty()) {
+            detail.setAltTitle(altTitlesList.get(0));
+        }
+
         return detail;
     }
 

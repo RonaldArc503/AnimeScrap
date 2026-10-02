@@ -71,6 +71,7 @@ public class ChapterSelectionAdapter extends RecyclerView.Adapter<ChapterSelecti
     static class ViewHolder extends RecyclerView.ViewHolder {
         private final View root;
         private final TextView tvNumber;
+        private final TextView tvLangBadge;
         private final TextView tvTitle;
         private final TextView tvMeta;
         private final TextView tvBadge;
@@ -80,6 +81,7 @@ public class ChapterSelectionAdapter extends RecyclerView.Adapter<ChapterSelecti
             super(itemView);
             root = itemView.findViewById(R.id.layoutChapterItemRoot);
             tvNumber = itemView.findViewById(R.id.tvSelectChapterNumber);
+            tvLangBadge = itemView.findViewById(R.id.tvSelectLangBadge);
             tvTitle = itemView.findViewById(R.id.tvSelectChapterTitle);
             tvMeta = itemView.findViewById(R.id.tvSelectChapterMeta);
             tvBadge = itemView.findViewById(R.id.tvCurrentBadge);
@@ -91,6 +93,18 @@ public class ChapterSelectionAdapter extends RecyclerView.Adapter<ChapterSelecti
 
             String chNum = item.getChapterNumber();
             tvNumber.setText("Capítulo " + (chNum != null && !chNum.isEmpty() ? chNum : "-"));
+
+            if (tvLangBadge != null) {
+                if (item.isFallbackEnglish() || "en".equalsIgnoreCase(item.getTranslatedLanguage())) {
+                    tvLangBadge.setText("EN");
+                    tvLangBadge.setTextColor(Color.parseColor("#FAB20D"));
+                    tvLangBadge.setBackgroundResource(R.drawable.bg_badge_lang_en);
+                } else {
+                    tvLangBadge.setText("ES");
+                    tvLangBadge.setTextColor(Color.parseColor("#C084FC"));
+                    tvLangBadge.setBackgroundResource(R.drawable.bg_badge_lang_es);
+                }
+            }
 
             String title = item.getTitle();
             if (title != null && !title.trim().isEmpty()) {

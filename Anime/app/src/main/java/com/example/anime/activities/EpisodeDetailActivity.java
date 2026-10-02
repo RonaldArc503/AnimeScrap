@@ -243,6 +243,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     // Controles personalizados
     private View customControlsContainer;
+    private View playerTouchOverlay;
     private ImageButton btnPlayerBack;
     private ImageButton btnPlayerPrevEpisode;
     private ImageButton btnPlayerNextEpisode;
@@ -333,6 +334,16 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private long lastExoLongBufferingAtMs = 0L;
 
     private GestureDetector gestureDetector;
+    private float touchDownX = 0f;
+    private float touchDownY = 0f;
+    private long touchDownTime = 0L;
+    private boolean isPotentialTap = false;
+    private long lastTapTime = 0L;
+    private float lastTapX = 0f;
+    private float lastTapY = 0f;
+    private final Runnable singleTapRunnable = () -> {
+        toggleControls();
+    };
     private boolean isFullscreenMode = false;
     private boolean autoEnterFullscreenPending = true;
 
@@ -411,7 +422,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             "cdn.jkanime.net", "static.jkanime.net", "img.jkanime.net",
             "playmudos.com",
             "animev1.com",
-            "animeav1.com", // Ã¢â€ Â AGREGADO: permitir animeav1
+            "animeav1.com", // AGREGADO: permitir animeav1
             "uns.bio", "upnshare.com", "byselapuix.com", "n1mwq.org", "jamesbornmain.com", "zilla-networks.com", "player.zilla-networks.com", "pixeldrain.com",
             
             "latinoyt.com", "burstcloud.co", "burstcloud.net",
@@ -419,6 +430,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
             "strwishs.com", "wishfast.top", "embedwish.com", "awish.pro",
             "dwish.pro", "flaswish.com", "hlswish.com",
             "voe.sx", "voe.to", "voe.la", "voe.pm", "voe.de", "voex.net",
+            "jeremyparticipantanything.com", "reputationscauseracially.com", "kennethwillsonslowly.com",
+            "robertwholesalecarrier.com", "donaldthereforefrequently.com", "albertislandsconsequences.com",
+            "tuktuk.online", "20demcar.com", "yugote.com",
             "vidhide.com", "vidhidepro.com", "vidhideplus.com",
             "filemoon.sx", "filemoon.to", "filemoon.in", "filemoon.link", "moonplayer.com",
             "f75s.com", "f75.xyz",
@@ -441,6 +455,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private static final Set<String> BLOCKED_AD_DOMAINS = new HashSet<>(Arrays.asList(
             "doubleclick.net", "googlesyndication.com", "googleadservices.com",
             "adservice.google.com", "pagead2.googlesyndication.com",
+            "imasdk.googleapis.com", "phruk.org", "ads-twitter.com",
             "popads.net", "popcash.net", "propellerads.com",
             "adsterra.com", "exoclick.com", "juicyads.com",
             "clickadu.com", "onclkds.com", "adcash.com",
@@ -468,11 +483,12 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 lower.contains("alwingulla") || lower.contains("admaven") || lower.contains("ad-maven") ||
                 lower.contains("doubleclick") || lower.contains("googlesyndication") ||
                 lower.contains("googleadservices") || lower.contains("vast.xml") ||
+                lower.contains("imasdk.googleapis.com") || lower.contains("ima3.js") || lower.contains("phruk.org") ||
                 lower.contains("delivery-node") || lower.contains("m2pub") || lower.contains("exdynsrv") ||
                 lower.contains("popmyads") || lower.contains("clckr") || lower.contains("adsco.re") ||
-                lower.contains("prebid") || lower.contains("adservice") ||
-                lower.contains("/ad/") || lower.contains("/ads/") || lower.contains("ads.js") ||
-                lower.contains("ad.js");
+                lower.contains("prebid") || lower.contains("adservice.google") ||
+                lower.contains("/ads.js") || lower.contains("/ad.js") || lower.contains("/advert") ||
+                lower.contains("banner.js");
     }
 
     private boolean isJKAnimeNativePlayer() {
@@ -644,6 +660,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             });
         }
 
+        playerTouchOverlay = findViewById(R.id.playerTouchOverlay);
         customControlsContainer = findViewById(R.id.customControlsContainer);
         btnPlayPause = findViewById(R.id.btnPlayPause);
         btnPlayerBack = findViewById(R.id.btnPlayerBack);
@@ -1795,10 +1812,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
             btnLanguage.setContentDescription("Cambiar idioma de audio");
         }
 
-        btnPlayPause.setOnClickListener(v -> togglePlayPause());
-        if (btnSkipOpening != null) btnSkipOpening.setOnClickListener(v -> { seekBy(87000); Toast.makeText(this, "Opening saltado OP", Toast.LENGTH_SHORT).show(); });
-        btnRewind.setOnClickListener(v -> seekBy(-10000));
-        btnForward.setOnClickListener(v -> seekBy(10000));
+        btnPlayPause.setOnClickListener(v -> { togglePlayPause(); startControlsTimer(); });
+        if (btnSkipOpening != null) btnSkipOpening.setOnClickListener(v -> { seekBy(87000); Toast.makeText(this, "Opening saltado OP", Toast.LENGTH_SHORT).show(); startControlsTimer(); });
+        btnRewind.setOnClickListener(v -> { seekBy(-10000); startControlsTimer(); });
+        btnForward.setOnClickListener(v -> { seekBy(10000); startControlsTimer(); });
 
         seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
@@ -1815,20 +1832,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
         hideControlsRunnable = () -> {
             if (!isPlaying) return;
-            if (customControlsContainer != null) runOnUiThread(() -> {
-                customControlsContainer.setVisibility(View.GONE);
-                if (btnPlayerBack != null) btnPlayerBack.setVisibility(View.GONE);
-                if (btnPlayerPrevEpisode != null) btnPlayerPrevEpisode.setVisibility(View.GONE);
-                if (btnPlayerNextEpisode != null) btnPlayerNextEpisode.setVisibility(View.GONE);
-                controlsVisible = false;
-            });
+            hidePlayerControlsImmediate();
         };
 
-        customControlsContainer.setVisibility(View.GONE);
-        if (btnPlayerBack != null) btnPlayerBack.setVisibility(View.GONE);
-        if (btnPlayerPrevEpisode != null) btnPlayerPrevEpisode.setVisibility(View.GONE);
-        if (btnPlayerNextEpisode != null) btnPlayerNextEpisode.setVisibility(View.GONE);
-        controlsVisible = false;
+        hidePlayerControlsImmediate();
     }
 }
 
@@ -1896,59 +1903,111 @@ private void adjustControlSizesForOrientation() {
 }
 
     private void setupGestureDetector() {
-        gestureDetector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
-            @Override public boolean onDown(MotionEvent e) {
-                return true;
-            }
-            @Override public boolean onDoubleTap(MotionEvent e) {
-                float x = e.getX(); int width = playerContainer.getWidth();
-                if (x < width / 3f) {
-                    hidePlayerControlsImmediate();
-                    seekBy(-10000, false);
-                    showSeekFeedback(false);
-                }
-                else if (x > 2 * width / 3f) {
-                    hidePlayerControlsImmediate();
-                    seekBy(10000, false);
-                    showSeekFeedback(true);
-                }
-                else togglePlayPause();
-                return true;
-            }
-            @Override public boolean onSingleTapConfirmed(MotionEvent e) {
-                toggleControls();
-                if (!isPlaying && webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
-                    dispatchCenterTap();
-                }
-                return true;
-            }
-        });
-        gestureDetector.setIsLongpressEnabled(false);
-
         View.OnTouchListener touchListener = (v, event) -> {
-            if (event.getPointerCount() > 1) {
-                return true; // Bloquear zoom de dos dedos
+            int pointerCount = event.getPointerCount();
+            if (pointerCount > 1) {
+                isPotentialTap = false;
+                mainHandler.removeCallbacks(singleTapRunnable);
+                return true; // Bloqueo total de zoom con dos dedos en WebView y player
             }
-            gestureDetector.onTouchEvent(event);
-            if (event.getAction() == MotionEvent.ACTION_UP) v.performClick();
+
+            int action = event.getActionMasked();
+            float x = event.getX();
+            float y = event.getY();
+
+            switch (action) {
+                case MotionEvent.ACTION_DOWN:
+                    touchDownX = x;
+                    touchDownY = y;
+                    touchDownTime = android.os.SystemClock.uptimeMillis();
+                    isPotentialTap = true;
+                    return true;
+
+                case MotionEvent.ACTION_MOVE:
+                    if (isPotentialTap) {
+                        float dx = Math.abs(x - touchDownX);
+                        float dy = Math.abs(y - touchDownY);
+                        if (dx > dpToPx(24) || dy > dpToPx(24)) {
+                            isPotentialTap = false;
+                        }
+                    }
+                    return true;
+
+                case MotionEvent.ACTION_UP:
+                    if (isPotentialTap) {
+                        long now = android.os.SystemClock.uptimeMillis();
+                        long duration = now - touchDownTime;
+                        float dx = Math.abs(x - touchDownX);
+                        float dy = Math.abs(y - touchDownY);
+
+                        if (duration < 500 && dx <= dpToPx(24) && dy <= dpToPx(24)) {
+                            boolean isDoubleTap = (now - lastTapTime) < 350
+                                    && Math.abs(x - lastTapX) <= dpToPx(45)
+                                    && Math.abs(y - lastTapY) <= dpToPx(45);
+
+                            if (isDoubleTap) {
+                                mainHandler.removeCallbacks(singleTapRunnable);
+                                lastTapTime = 0L;
+                                int width = playerContainer != null ? playerContainer.getWidth() : 0;
+                                if (width > 0 && x < width / 3f) {
+                                    hidePlayerControlsImmediate();
+                                    seekBy(-10000, false);
+                                    showSeekFeedback(false);
+                                } else if (width > 0 && x > 2 * width / 3f) {
+                                    hidePlayerControlsImmediate();
+                                    seekBy(10000, false);
+                                    showSeekFeedback(true);
+                                } else {
+                                    togglePlayPause();
+                                }
+                            } else {
+                                lastTapTime = now;
+                                lastTapX = x;
+                                lastTapY = y;
+                                mainHandler.removeCallbacks(singleTapRunnable);
+                                mainHandler.postDelayed(singleTapRunnable, 250);
+                            }
+                        }
+                    }
+                    isPotentialTap = false;
+                    return true;
+
+                case MotionEvent.ACTION_CANCEL:
+                    isPotentialTap = false;
+                    return true;
+            }
             return true;
         };
+
+        if (playerTouchOverlay != null) {
+            playerTouchOverlay.setOnTouchListener(touchListener);
+            playerTouchOverlay.setClickable(true);
+            playerTouchOverlay.setFocusable(true);
+        }
         playerContainer.setOnTouchListener(touchListener);
-        playerContainer.setClickable(true); playerContainer.setFocusable(true);
+        playerContainer.setClickable(true);
+        playerContainer.setFocusable(true);
+
         if (exoPlayerView != null) {
             exoPlayerView.setOnTouchListener(touchListener);
             exoPlayerView.setClickable(true);
             exoPlayerView.setFocusable(true);
         }
-        if (customControlsContainer != null) {
-            customControlsContainer.setOnTouchListener(touchListener);
-            customControlsContainer.setClickable(true);
-            customControlsContainer.setFocusable(true);
-        }
+
         if (webViewPlayer != null) {
             webViewPlayer.setOnTouchListener(touchListener);
             webViewPlayer.setClickable(true);
             webViewPlayer.setFocusable(true);
+        }
+
+        if (customControlsContainer != null) {
+            customControlsContainer.setOnClickListener(v -> toggleControls());
+            customControlsContainer.setOnTouchListener((v, event) -> {
+                if (event.getPointerCount() > 1) {
+                    return true; // Bloquea multitouch zoom sobre los controles
+                }
+                return false; // Permite clicks normales en botones y fondo
+            });
         }
     }
 
@@ -2088,37 +2147,40 @@ private void adjustControlSizesForOrientation() {
 
     private void toggleControls() {
         if (customControlsContainer == null) return;
-        boolean isLandscape = getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
-        if (controlsVisible) {
-            customControlsContainer.setVisibility(View.GONE);
-            if (btnPlayerBack != null) btnPlayerBack.setVisibility(View.GONE);
-            if (btnPlayerPrevEpisode != null) btnPlayerPrevEpisode.setVisibility(View.GONE);
-            if (btnPlayerNextEpisode != null) btnPlayerNextEpisode.setVisibility(View.GONE);
-            controlsVisible = false;
+        boolean isCurrentlyVisible = controlsVisible && customControlsContainer.getVisibility() == View.VISIBLE;
+        if (isCurrentlyVisible) {
+            hidePlayerControlsImmediate();
         } else {
-            customControlsContainer.setVisibility(View.VISIBLE);
-            updateTimeDisplayForCurrentPlayer();
-            if (btnPlayerBack != null) btnPlayerBack.setVisibility(isLandscape ? View.VISIBLE : View.GONE);
-            if (btnPlayerPrevEpisode != null) btnPlayerPrevEpisode.setVisibility(isLandscape ? View.VISIBLE : View.GONE);
-            if (btnPlayerNextEpisode != null) btnPlayerNextEpisode.setVisibility(shouldShowPlayerNextEpisodeButton() ? View.VISIBLE : View.GONE);
-            controlsVisible = true;
-            controlsHandler.removeCallbacks(hideControlsRunnable);
-            if (isPlaying) controlsHandler.postDelayed(hideControlsRunnable, 3000);
+            showControlsTemporarily();
         }
     }
 
     private void showControlsTemporarily() {
         if (customControlsContainer == null) return;
-        boolean isLandscape = getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
         runOnUiThread(() -> {
             customControlsContainer.setVisibility(View.VISIBLE);
+            customControlsContainer.bringToFront();
             updateTimeDisplayForCurrentPlayer();
-            if (btnPlayerBack != null) btnPlayerBack.setVisibility(isLandscape ? View.VISIBLE : View.GONE);
-            if (btnPlayerPrevEpisode != null) btnPlayerPrevEpisode.setVisibility(isLandscape ? View.VISIBLE : View.GONE);
-            if (btnPlayerNextEpisode != null) btnPlayerNextEpisode.setVisibility(shouldShowPlayerNextEpisodeButton() ? View.VISIBLE : View.GONE);
+            if (btnPlayerBack != null) {
+                btnPlayerBack.setVisibility(View.VISIBLE);
+                btnPlayerBack.bringToFront();
+            }
+            if (btnPlayerPrevEpisode != null) {
+                btnPlayerPrevEpisode.setVisibility(currentEpisodeNumber > 1 ? View.VISIBLE : View.GONE);
+                btnPlayerPrevEpisode.bringToFront();
+            }
+            if (btnPlayerNextEpisode != null) {
+                btnPlayerNextEpisode.setVisibility(shouldShowPlayerNextEpisodeButton() ? View.VISIBLE : View.GONE);
+                btnPlayerNextEpisode.bringToFront();
+            }
+            if (playerContainer != null) {
+                playerContainer.bringChildToFront(customControlsContainer);
+                playerContainer.requestLayout();
+                playerContainer.invalidate();
+            }
             controlsVisible = true;
             controlsHandler.removeCallbacks(hideControlsRunnable);
-            if (isPlaying) controlsHandler.postDelayed(hideControlsRunnable, 3000);
+            controlsHandler.postDelayed(hideControlsRunnable, 3500);
         });
     }
 
@@ -2179,7 +2241,7 @@ private void adjustControlSizesForOrientation() {
         });
     }
 
-    private void startControlsTimer() { controlsHandler.removeCallbacks(hideControlsRunnable); if (isPlaying) controlsHandler.postDelayed(hideControlsRunnable, 3000); }
+    private void startControlsTimer() { controlsHandler.removeCallbacks(hideControlsRunnable); controlsHandler.postDelayed(hideControlsRunnable, 3500); }
 
     private void showNextEpisodeOverlay(int secondsRemaining) {
         if (nextEpisodeOverlayShown || currentEpisodeNumber <= 0 || animeBaseUrl.isEmpty()) return;
@@ -2418,20 +2480,16 @@ private void adjustControlSizesForOrientation() {
 
         webViewPlayer.setWebChromeClient(new WebChromeClient() {
             @Override public void onShowCustomView(View view, CustomViewCallback callback) {
-                if (customView != null) { callback.onCustomViewHidden(); return; }
-                customView = view; customViewCallback = callback;
-                toolbar.setVisibility(View.GONE); scrollContent.setVisibility(View.GONE);
-                FrameLayout dv = (FrameLayout) getWindow().getDecorView();
-                dv.addView(customView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-                webViewPlayer.setVisibility(View.GONE);
+                Log.d(TAG, "Suppressed HTML5 onShowCustomView - using native fullscreen and custom controls");
+                if (callback != null) {
+                    try { callback.onCustomViewHidden(); } catch (Exception ignored) {}
+                }
             }
             @Override public void onHideCustomView() {
-                if (customView == null) return;
-                toolbar.setVisibility(View.VISIBLE); scrollContent.setVisibility(View.VISIBLE);
-                ((FrameLayout) getWindow().getDecorView()).removeView(customView);
-                customView = null;
-                if (customViewCallback != null) { customViewCallback.onCustomViewHidden(); customViewCallback = null; }
-                webViewPlayer.setVisibility(View.VISIBLE);
+                if (customViewCallback != null) {
+                    try { customViewCallback.onCustomViewHidden(); } catch (Exception ignored) {}
+                    customViewCallback = null;
+                }
             }
             @Override public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, android.os.Message resultMsg) { return false; }
             @Override public boolean onJsConfirm(WebView view, String url, String message, JsResult result) { result.confirm(); return true; }
@@ -2456,7 +2514,13 @@ private void adjustControlSizesForOrientation() {
                 injectByseEmbedMode(view);
                 injectServerSpecificStyles(view, url);
                 view.evaluateJavascript(
-                        "(function(){try{window.open=function(){return null;};document.addEventListener('click',function(e){var a=e.target&&e.target.closest?e.target.closest('a'):null;if(!a) return;var h=(a.getAttribute('href')||'').toLowerCase();if(!h) return;if(h.startsWith('javascript:')||h.includes('ad')||h.includes('popup')||h.includes('click')||h.includes('track')||h.includes('redirect')){e.preventDefault();e.stopPropagation();}},true);var m=document.querySelector('meta[name=viewport]');if(!m){m=document.createElement('meta');m.name='viewport';document.head.appendChild(m);}m.content='width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no';document.documentElement.style.touchAction='manipulation';document.body.style.touchAction='manipulation';document.addEventListener('gesturestart',function(e){e.preventDefault();});}catch(e){}})();", null);
+                        "(function(){try{window.open=function(){return null;};document.addEventListener('click',function(e){var a=e.target&&e.target.closest?e.target.closest('a'):null;if(!a) return;var h=(a.getAttribute('href')||'').toLowerCase();if(!h) return;if(h.startsWith('javascript:')||h.includes('ad')||h.includes('popup')||h.includes('click')||h.includes('track')||h.includes('redirect')){e.preventDefault();e.stopPropagation();}},true);var m=document.querySelector('meta[name=viewport]');if(!m){m=document.createElement('meta');m.name='viewport';document.head.appendChild(m);}m.content='width=device-width,initial-scale=1.0,maximum-scale=1.0,minimum-scale=1.0,user-scalable=no';document.documentElement.style.touchAction='none';document.body.style.touchAction='none';document.addEventListener('gesturestart',function(e){e.preventDefault();});document.addEventListener('gesturechange',function(e){e.preventDefault();});document.addEventListener('gestureend',function(e){e.preventDefault();});try{Element.prototype.requestFullscreen=function(){return Promise.reject(new Error('native'));};Element.prototype.webkitRequestFullscreen=function(){return Promise.reject(new Error('native'));};Document.prototype.requestFullscreen=function(){return Promise.reject(new Error('native'));};Document.prototype.webkitRequestFullscreen=function(){return Promise.reject(new Error('native'));};}catch(e){}}catch(e){}})();", null);
+                view.evaluateJavascript("(function(){if(document.querySelector('video, iframe, media-player'))return 'ok';var t=(document.body?document.body.innerText:'').toLowerCase();if(t.indexOf('404 not found')>=0||t.indexOf('file not found')>=0||t.indexOf('file deleted')>=0||t.indexOf('archivo no encontrado')>=0||t.indexOf('video not found')>=0||t.indexOf('has been deleted')>=0||t.indexOf('file was deleted')>=0){return 'dead';}return 'ok';})()", r -> {
+                    if (r != null && r.contains("dead")) {
+                        Log.w(TAG, "Server page content indicates dead/deleted file, switching server");
+                        runOnUiThread(EpisodeDetailActivity.this::onServerLoadFailed);
+                    }
+                });
                 if (animeItem != null) {
                     long savedMs = getSavedProgressMs();
                     double savedTime = savedMs / 1000.0;
@@ -2496,6 +2560,16 @@ private void adjustControlSizesForOrientation() {
                     onServerLoadFailed();
                 }
             }
+            @Override public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse errorResponse) {
+                super.onReceivedHttpError(view, request, errorResponse);
+                if (request != null && request.isForMainFrame()) {
+                    int code = errorResponse != null ? errorResponse.getStatusCode() : 0;
+                    if (code == 404 || code == 410) {
+                        Log.w(TAG, "Main frame HTTP error " + code + " on " + request.getUrl());
+                        runOnUiThread(EpisodeDetailActivity.this::onServerLoadFailed);
+                    }
+                }
+            }
 
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 String url = request.getUrl().toString();
@@ -2522,7 +2596,13 @@ private void adjustControlSizesForOrientation() {
                 }
 
                 String h = host.toLowerCase();
-                if (h.contains("filemoon") || h.contains("moonplayer") || h.contains("f75s.com") || h.contains("voe") || h.contains("jamesbornmain") || h.contains("uns.bio") || h.contains("upnshare") || h.contains("byse") || h.contains("n1mwq.org")) {
+                boolean isVoeServer = isCurrentServerVoeLike() || currentPlaybackHost.contains("voe") || currentPlaybackHost.contains("jamesbornmain");
+                if (isVoeServer && (url.contains("/e/") || url.contains("/download/") || url.contains("/hls/") || url.contains(".m3u8") || url.contains(".mp4"))) {
+                    currentPlaybackHost = h;
+                    return false;
+                }
+
+                if (h.contains("filemoon") || h.contains("moonplayer") || h.contains("f75s.com") || h.contains("voe") || h.contains("jamesbornmain") || h.contains("uns.bio") || h.contains("upnshare") || h.contains("byse") || h.contains("byselapuix") || h.contains("n1mwq.org")) {
                     return false;
                 }
 
@@ -2535,13 +2615,17 @@ private void adjustControlSizesForOrientation() {
                 String lower = url.toLowerCase();
                 String host = request.getUrl().getHost();
                 boolean fileMoonLike = isFileMoonLikeHost(host);
-                boolean isVoeOrUpn = host != null && (host.contains("voe") || host.contains("jamesbornmain") || host.contains("uns.bio") || host.contains("upnshare"));
+                boolean isVoeOrUpnOrByse = host != null && (host.contains("voe") || host.contains("jamesbornmain") || host.contains("uns.bio") || host.contains("upnshare") || host.contains("byse") || host.contains("byselapuix"));
 
                 if (lower.startsWith("blob:") || lower.startsWith("data:")) return super.shouldInterceptRequest(view, request);
                 if (lower.contains(".m3u8") || lower.contains(".mp4") || lower.contains(".ts") || lower.contains("/hls") || lower.contains("/video")) return super.shouldInterceptRequest(view, request);
                 if (lower.contains("f75s.com/player") || lower.contains("provider.hlsjs") || lower.contains("jw8_26")) return super.shouldInterceptRequest(view, request);
-                if (isVoeOrUpn && (lower.contains("fingerprint") || lower.contains("datadome") || lower.contains("perimeterx") || lower.contains("engine") || lower.contains("loader") || lower.contains("app.js") || lower.contains("index-") || lower.contains("assets/"))) {
-                    return super.shouldInterceptRequest(view, request);
+
+                // Bloquear SDKs de publicidad de video (Google IMA), rastreadores y popups
+                if (lower.contains("imasdk.googleapis.com") || lower.contains("/ima3.js") ||
+                        lower.contains("phruk.org") || lower.contains("ads-twitter.com") ||
+                        lower.contains("doubleclick.net") || lower.contains("googlesyndication.com")) {
+                    return new WebResourceResponse("application/javascript", "UTF-8", new java.io.ByteArrayInputStream("/* blocked ad */".getBytes()));
                 }
 
                 if (host != null && isAdDomain(host)) {
@@ -2552,10 +2636,8 @@ private void adjustControlSizesForOrientation() {
                     return new WebResourceResponse("application/javascript", "UTF-8", new java.io.ByteArrayInputStream("/* blocked */".getBytes()));
                 }
 
-                if (lower.contains("popunder") || lower.contains("popup") || lower.contains("adservice") ||
-                        lower.contains("redirect") || lower.contains("banner") ||
-                        lower.contains("prebid") || lower.contains("vast")) {
-                    return new WebResourceResponse("application/javascript", "UTF-8", new java.io.ByteArrayInputStream("/* blocked */".getBytes()));
+                if (isVoeOrUpnOrByse && (lower.contains("fingerprint") || lower.contains("datadome") || lower.contains("perimeterx") || lower.contains("engine") || lower.contains("loader") || lower.contains("app.js") || lower.contains("index-") || lower.contains("assets/") || lower.contains("/api/videos/"))) {
+                    return super.shouldInterceptRequest(view, request);
                 }
 
                 if (!isCurrentServerMoonLike() && !fileMoonLike) return super.shouldInterceptRequest(view, request);
@@ -2587,7 +2669,7 @@ private void adjustControlSizesForOrientation() {
                 ? "['doubleclick','googlesyndication','googleadservices','adservice','adsterra','popads','popcash','clickadu','onclk','popunder','casino','bet','slot']"
                 : "['doubleclick','googlesyndication','googleadservices','adservice','adsterra','popads','popcash','clickadu','onclk','popunder','banner','redirect','track','casino','bet','slot']";
 
-        String js = "(function(){try{var bad=" + badKeywords + ";function isBad(u){if(!u)return false;u=(u+'').toLowerCase();for(var i=0;i<bad.length;i++){if(u.indexOf(bad[i])>=0)return true;}return false;}window.open=function(){return null;};try{Object.defineProperty(window,'open',{value:function(){return null;},writable:false,configurable:false});}catch(e){}document.querySelectorAll('a[target=\\\"_blank\\\"]').forEach(function(a){a.removeAttribute('target');});function stopEvt(e){var t=e.target;var a=t&&t.closest?t.closest('a,button,[onclick],[data-href],[data-url]'):null;var href='';var oc='';if(a){href=(a.getAttribute('href')||a.getAttribute('data-href')||a.getAttribute('data-url')||'');oc=(a.getAttribute('onclick')||'');}var cls=((a&&a.className)||'')+'';if(isBad(href)||isBad(oc)||isBad(cls)){e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();return false;}}document.addEventListener('click',stopEvt,true);document.addEventListener('touchstart',stopEvt,true);document.addEventListener('mousedown',stopEvt,true);var sel='iframe[src*=\\\"ad\\\"],iframe[src*=\\\"doubleclick\\\"],iframe[src*=\\\"googlesyndication\\\"],iframe[src*=\\\"pop\\\"],.voe-ad,.ad_container,.ad-container,[class*=\\\"ad-banner\\\"],[class*=\\\"banner-container\\\"],[class*=\\\"adsbox\\\"],[class*=\\\"ad-box\\\"],[id*=\\\"banner\\\"],[id*=\\\"ad-box\\\"],[id*=\\\"ad_container\\\"],[id*=\\\"ad-banner\\\"],[id=\\\"ad\\\"],[id=\\\"ads\\\"],[id=\\\"overlayads\\\"]';function kill(){try{document.querySelectorAll(sel).forEach(function(el){if(el&&el.closest&&(el.closest('.video-js')||el.closest('.jwplayer')||el.closest('media-player')||el.closest('#player')||el.closest('#player-button-container')||el.closest('#player-button')||el.closest('#root'))){return;}if(el&&(!el.querySelector||(!el.querySelector('video')&&!el.querySelector('iframe[src*=\\\"f75s\\\"]')&&!el.querySelector('media-player')))){el.remove();}});}catch(e){}try{document.querySelectorAll('a').forEach(function(a){var h=(a.getAttribute('href')||'');if(isBad(h)){a.removeAttribute('href');a.style.pointerEvents='none';}});}catch(e){}}kill();if(!window.__adblkIv){var __adblkCnt=0;window.__adblkIv=setInterval(function(){kill();__adblkCnt++;if(__adblkCnt>=18){clearInterval(window.__adblkIv);window.__adblkIv=null;}},1200);}if(!window.__adblkObs){window.__adblkObs=new MutationObserver(function(){kill();});window.__adblkObs.observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style','id','onclick','href']});}}catch(e){}})();";
+        String js = "(function(){try{var bad=" + badKeywords + ";function isBad(u){if(!u)return false;u=(u+'').toLowerCase();for(var i=0;i<bad.length;i++){if(u.indexOf(bad[i])>=0)return true;}return false;}window.open=function(){return null;};try{Object.defineProperty(window,'open',{value:function(){return null;},writable:false,configurable:false});}catch(e){}document.querySelectorAll('a[target=\\\"_blank\\\"]').forEach(function(a){a.removeAttribute('target');});function stopEvt(e){var t=e.target;var a=t&&t.closest?t.closest('a,button,[onclick],[data-href],[data-url]'):null;var href='';var oc='';if(a){href=(a.getAttribute('href')||a.getAttribute('data-href')||a.getAttribute('data-url')||'');oc=(a.getAttribute('onclick')||'');}var cls=((a&&a.className)||'')+'';if(isBad(href)||isBad(oc)||isBad(cls)){e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();return false;}}document.addEventListener('click',stopEvt,true);document.addEventListener('touchstart',stopEvt,true);document.addEventListener('mousedown',stopEvt,true);var sel='iframe[src*=\\\"ad\\\"],iframe[src*=\\\"doubleclick\\\"],iframe[src*=\\\"googlesyndication\\\"],iframe[src*=\\\"pop\\\"],.voe-ad,#voe-ad,[class*=\\\"voe-ad\\\"],[id*=\\\"voe-ad\\\"],.ad_container,.ad-container,[class*=\\\"ad-banner\\\"],[class*=\\\"banner-container\\\"],[class*=\\\"adsbox\\\"],[class*=\\\"ad-box\\\"],[id*=\\\"banner\\\"],[id*=\\\"ad-box\\\"],[id*=\\\"ad_container\\\"],[id*=\\\"ad-banner\\\"],[id=\\\"ad\\\"],[id=\\\"ads\\\"],[id=\\\"overlayads\\\"],.jw-ad,.jw-ad-container,.jw-ad-break,.jw-advertising,.jw-plugin-advertising,.jw-ad-ui,.jw-ad-topbar,.jw-skip';function kill(){try{document.querySelectorAll(sel).forEach(function(el){if(el&&(el.tagName==='VIDEO'||el.querySelector('video')||el.querySelector('iframe[src*=\\\"f75s\\\"]')||el.querySelector('media-player'))){return;}try{el.remove();}catch(e){}});}catch(e){}try{if(typeof jwplayer!=='undefined'){try{var jw=jwplayer();if(jw&&typeof jw.pauseAd==='function')jw.pauseAd();if(jw&&typeof jw.skipAd==='function')jw.skipAd();}catch(e){}}}catch(e){}try{document.querySelectorAll('a').forEach(function(a){var h=(a.getAttribute('href')||'');if(isBad(h)){a.removeAttribute('href');a.style.pointerEvents='none';}});}catch(e){}}kill();if(!window.__adblkIv){var __adblkCnt=0;window.__adblkIv=setInterval(function(){kill();__adblkCnt++;if(__adblkCnt>=18){clearInterval(window.__adblkIv);window.__adblkIv=null;}},1200);}if(!window.__adblkObs){window.__adblkObs=new MutationObserver(function(){kill();});window.__adblkObs.observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style','id','onclick','href']});}}catch(e){}})();";
 
         view.evaluateJavascript(js, null);
     }
@@ -2721,14 +2803,21 @@ private void adjustControlSizesForOrientation() {
     private void injectByseEmbedMode(WebView view) {
         if (view == null) return;
         String js = "(function(){try{" +
-                "var p=(location&&location.pathname)?location.pathname:'';if(p.indexOf('/e/')!==0){return;}" +
                 "if(document.documentElement&&!document.documentElement.classList.contains('video-embed-mode')){document.documentElement.classList.add('video-embed-mode');}" +
                 "if(document.body&&!document.body.classList.contains('video-embed-mode')){document.body.classList.add('video-embed-mode');}" +
                 "var st=document.getElementById('__byse_embed_fix');if(!st){st=document.createElement('style');st.id='__byse_embed_fix';document.head.appendChild(st);}" +
-                "st.textContent='html,body,#root{margin:0!important;padding:0!important;width:100%!important;height:100%!important;overflow:hidden!important;background:#000!important;}iframe{width:100%!important;height:100%!important;border:none!important;}.backdrop,.overlay,[class*=\"overlay\"]:not(video):not(iframe),#overlay{pointer-events:none!important;opacity:0!important;}';" +
+                "st.textContent='html,body,#root{margin:0!important;padding:0!important;width:100%!important;height:100%!important;overflow:hidden!important;background:#000!important;}iframe{width:100%!important;height:100%!important;border:none!important;}';" +
                 "function fixIframes(){document.querySelectorAll('iframe').forEach(function(ifr){var a=ifr.getAttribute('allow')||'';if(!a.includes('autoplay')){ifr.setAttribute('allow',(a?a+'; ':'')+'autoplay *; fullscreen *');}});}fixIframes();" +
                 "if(!window.__byseObs){window.__byseObs=new MutationObserver(fixIframes);window.__byseObs.observe(document.documentElement,{childList:true,subtree:true});}" +
-                "function autoByse(){document.querySelectorAll('.backdrop,.overlay,[class*=\"overlay\"],#overlay').forEach(function(o){if(!o.querySelector('video')&&!o.querySelector('iframe')){try{o.remove();}catch(e){}}});document.querySelectorAll('.play,.play-btn,.play-button,[class*=\"play\"],button[title*=\"Play\" i]').forEach(function(b){try{b.click();}catch(e){}});document.querySelectorAll('video').forEach(function(v){try{v.muted=true;v.autoplay=true;var pr=v.play();if(pr&&pr[\"catch\"])pr[\"catch\"](function(){});}catch(e){}});}autoByse();setTimeout(autoByse,400);setTimeout(autoByse,1100);" +
+                "function unlockGateAndPlay(){" +
+                "  var gateBtns=document.querySelectorAll('.captcha-gate__play,.captcha-gate button,button[class*=\"captcha\"],[class*=\"captcha-gate\"] button');" +
+                "  gateBtns.forEach(function(gb){try{gb.click();}catch(e){}try{gb.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}));}catch(e){}});" +
+                "  if(typeof jwplayer!=='undefined'){try{var jw=jwplayer();if(jw&&typeof jw.play==='function'){jw.setMute(false);jw.play(true);}}catch(e){}}" +
+                "  document.querySelectorAll('video').forEach(function(v){try{v.muted=false;v.defaultMuted=false;v.autoplay=true;var pr=v.play();if(pr&&pr.catch)pr.catch(function(){});}catch(e){}});" +
+                "  var pbtns=document.querySelectorAll('.jw-display-icon-display,.jw-display-icon-container,.play,.play-btn,.play-button,[class*=\"play\"],button[title*=\"Play\" i],button[aria-label*=\"Play\" i],.vjs-big-play-button,.dplayer-mobile-play');" +
+                "  pbtns.forEach(function(b){try{b.click();}catch(e){}try{b.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}));}catch(e){}});" +
+                "}" +
+                "unlockGateAndPlay();setTimeout(unlockGateAndPlay,200);setTimeout(unlockGateAndPlay,500);setTimeout(unlockGateAndPlay,1000);setTimeout(unlockGateAndPlay,1800);setTimeout(unlockGateAndPlay,2800);" +
                 "}catch(e){}})();";
         view.evaluateJavascript(js, null);
     }
@@ -2737,7 +2826,11 @@ private void adjustControlSizesForOrientation() {
         if (view == null || embedUrl == null) return;
         String lower = embedUrl.toLowerCase();
         if (lower.contains("voe") || lower.contains("jamesbornmain")) {
-            String js = "try{var style=document.getElementById('voe_clean_css');if(!style){style=document.createElement('style');style.id='voe_clean_css';document.head.appendChild(style);}style.textContent='video{width:100%!important;height:100%!important;object-fit:contain!important;}.spin,.spin *,.spin-hidden,[class*=\"spin\"],img.icon,#jw-loader,#jw-loader *,.guestMode,.guestMode *,.jw-display-icon-container,.jw-display-icon-container *,.jw-display-icon-display,.jw-icon-display,.jw-display,.jw-controls,.jw-controls *,.jw-controlbar,.jw-controlbar *,[class*=\"banner\"],[id*=\"banner\"],.voe-ad,.ad_container,.ad-container,[class*=\"ad-\"],[id*=\"ad-\"],[class*=\"-ad\"],[id*=\"-ad\"],iframe[src*=\"ad\"],iframe[src*=\"pop\"],#overlayads,.overlayads{display:none!important;visibility:hidden!important;opacity:0!important;pointer-events:none!important;width:0!important;height:0!important;z-index:-9999!important;}';}catch(e){}";
+            String js = "try{var style=document.getElementById('voe_clean_css');if(!style){style=document.createElement('style');style.id='voe_clean_css';document.head.appendChild(style);}" +
+                    "style.textContent='video{width:100%!important;height:100%!important;object-fit:contain!important;}.spin,.spin *,.spin-hidden,[class*=\"spin\"],img.icon,#jw-loader,#jw-loader *,.guestMode,.guestMode *,.jw-display-icon-container,.jw-display-icon-container *,.jw-display-icon-display,.jw-icon-display,.jw-display,.jw-controls,.jw-controls *,.jw-controlbar,.jw-controlbar *,[class*=\"banner\"],[id*=\"banner\"],.voe-ad,#voe-ad,[class*=\"voe-ad\"],[id*=\"voe-ad\"],.ad_container,.ad-container,[class*=\"ad-\"],[id*=\"ad-\"],[class*=\"-ad\"],[id*=\"-ad\"],iframe[src*=\"ad\"],iframe[src*=\"pop\"],#overlayads,.overlayads,.jw-ad,.jw-ad-container,.jw-ad-break,.jw-advertising,.jw-plugin-advertising,.jw-ad-ui,.jw-ad-topbar,.jw-skip{display:none!important;visibility:hidden!important;opacity:0!important;pointer-events:none!important;width:0!important;height:0!important;z-index:-9999!important;}';" +
+                    "window.google=window.google||{};window.google.ima={AdDisplayContainer:function(){return{initialize:function(){}};},AdsLoader:function(){return{addEventListener:function(){},requestAds:function(){}};},AdsManagerLoadedEvent:{Type:{ADS_MANAGER_LOADED:'ADS_MANAGER_LOADED'}},AdsRequest:function(){},ViewMode:{NORMAL:'NORMAL',FULLSCREEN:'FULLSCREEN'}};" +
+                    "function killVoeAds(){if(typeof jwplayer!=='undefined'){try{var jw=jwplayer();if(jw){if(typeof jw.pauseAd==='function')jw.pauseAd();if(typeof jw.skipAd==='function')jw.skipAd();}}catch(e){}}document.querySelectorAll('.jw-ad,.jw-ad-container,.jw-ad-break,.jw-advertising,.jw-ad-ui,.jw-skip,.voe-ad,#voe-ad').forEach(function(el){try{el.remove();}catch(e){}});}killVoeAds();if(!window._voeAdIv){window._voeAdIv=setInterval(killVoeAds,1000);}" +
+                    "}catch(e){}";
             view.evaluateJavascript(js, null);
         } else if (lower.contains("mp4upload")) {
             String js = "try{var ad=document.getElementById('overlayads');if(ad)ad.remove();var style=document.getElementById('mp4_clean_css');if(!style){style=document.createElement('style');style.id='mp4_clean_css';document.head.appendChild(style);}style.textContent='#overlayads,.overlayads{display:none!important;pointer-events:none!important;}video{width:100%!important;height:100%!important;object-fit:contain!important;}';}catch(e){}";
@@ -2821,6 +2914,16 @@ private void adjustControlSizesForOrientation() {
             String name = s.getNombre() == null ? "" : s.getNombre().toLowerCase();
             String url = s.getEmbedUrl() == null ? "" : s.getEmbedUrl().toLowerCase();
             return name.contains("moon") || name.contains("descargar") || url.contains("filemoon") || url.contains("moonplayer") || url.contains("f75s.com");
+        } catch (Exception e) { return false; }
+    }
+
+    private boolean isCurrentServerVoeLike() {
+        if (currentServerIndex < 0 || currentServerIndex >= serverList.size()) return false;
+        try {
+            Server s = serverList.get(currentServerIndex);
+            String name = s.getNombre() == null ? "" : s.getNombre().toLowerCase();
+            String url = s.getEmbedUrl() == null ? "" : s.getEmbedUrl().toLowerCase();
+            return name.contains("voe") || url.contains("voe") || url.contains("jamesbornmain");
         } catch (Exception e) { return false; }
     }
 
@@ -3703,9 +3806,10 @@ private void adjustControlSizesForOrientation() {
         webViewPlayer.postDelayed(() -> { if (!isPlaying) simulateUserTapOnWebViewCenter(true); }, 1200);
 
         if (embedUrl.contains("byse")) {
-            webViewPlayer.postDelayed(() -> { if (!isPlaying) dispatchCenterTap(); }, 1600);
-            webViewPlayer.postDelayed(() -> { if (!isPlaying) dispatchCenterTap(); }, 2600);
-            webViewPlayer.postDelayed(() -> { if (!isPlaying) dispatchCenterTap(); }, 3600);
+            webViewPlayer.postDelayed(() -> { if (!isPlaying) dispatchCenterTap(); }, 600);
+            webViewPlayer.postDelayed(() -> { if (!isPlaying) dispatchCenterTap(); }, 1400);
+            webViewPlayer.postDelayed(() -> { if (!isPlaying) dispatchCenterTap(); }, 2400);
+            webViewPlayer.postDelayed(() -> { if (!isPlaying) dispatchCenterTap(); }, 3500);
         }
         if (embedUrl.contains("uns.bio") || embedUrl.contains("upnshare")) {
             webViewPlayer.postDelayed(() -> { if (!isPlaying && webViewPlayer != null) forceWebAutoplayLoop(webViewPlayer); }, 1500);
@@ -4160,26 +4264,7 @@ private void adjustControlSizesForOrientation() {
 
     private void triggerWebVideoFullscreenIfPossible() {
         if (!isFullscreenMode || webViewPlayer == null || webViewPlayer.getVisibility() != View.VISIBLE) return;
-        if (!isProblematicWebFullscreenServer()) return;
-        long now = System.currentTimeMillis();
-        if ((now - lastWebFullscreenTriggerAtMs) < getWebFullscreenTriggerMinIntervalMs()) return;
-        lastWebFullscreenTriggerAtMs = now;
-
-        if (webFullscreenRunnable == null) {
-            webFullscreenRunnable = () -> {
-                if (!isFullscreenMode || webViewPlayer == null || webViewPlayer.getVisibility() != View.VISIBLE) return;
-                if (!tryAcquireWebJsSlot()) return;
-                try {
-                    webViewPlayer.evaluateJavascript("(function(){try{if(location&&location.pathname&&location.pathname.indexOf('/e/')===0){if(document.documentElement&&!document.documentElement.classList.contains('video-embed-mode')){document.documentElement.classList.add('video-embed-mode');}if(document.body&&!document.body.classList.contains('video-embed-mode')){document.body.classList.add('video-embed-mode');}}var exp=document.querySelector('.iconx .expand,.expand');if(exp){try{exp.click();}catch(e){}}var byseFsBtn=document.querySelector('button[aria-label*=\\\"full\\\" i],button[title*=\\\"full\\\" i],[class*=\\\"fullscreen\\\" i]');if(byseFsBtn){try{byseFsBtn.click();}catch(e){}}var v=document.querySelector('video');if(v){try{if(v.muted){v.muted=false;v.defaultMuted=false;v.removeAttribute('muted');}var p=v.play();if(p&&p.catch){p.catch(function(){});}}catch(e){}var fs=v.requestFullscreen||v.webkitRequestFullscreen||v.mozRequestFullScreen||v.msRequestFullscreen;if(fs){try{fs.call(v);}catch(e){}}return 'video';}var ifr=document.querySelector('iframe[src*=\\\"f75s\\\"],iframe[src*=\\\"filemoon\\\"],iframe');if(ifr){var fsi=ifr.requestFullscreen||ifr.webkitRequestFullscreen||ifr.mozRequestFullScreen||ifr.msRequestFullscreen;if(fsi){try{fsi.call(ifr);}catch(e){}}return 'iframe';}var root=document.querySelector('#pembed,.player-embed,#embed_holder,.video-content,#content,body');if(root){var fsr=root.requestFullscreen||root.webkitRequestFullscreen||root.mozRequestFullScreen||root.msRequestFullscreen;if(fsr){try{fsr.call(root);}catch(e){}}return 'root';}return 'none';}catch(e){return 'err';}})();", value -> releaseWebJsSlot());
-                    if (!isPlaying) simulateUserTapOnWebViewCenter(true);
-                } catch (Exception e) {
-                    releaseWebJsSlot();
-                }
-            };
-        }
-
-        mainHandler.removeCallbacks(webFullscreenRunnable);
-        mainHandler.postDelayed(webFullscreenRunnable, 500);
+        applyWebViewFullscreenStyles(true);
     }
 
     private void applyWebViewFullscreenStyles(boolean fullscreen) {
@@ -4807,10 +4892,14 @@ private void adjustControlSizesForOrientation() {
     }
     if (newConfig.orientation == Configuration.ORIENTATION_PORTRAIT) {
         isFullscreenMode = false; 
+        if (playerContainer != null) {
+            playerContainer.getLayoutParams().height = dpToPx(220);
+            playerContainer.requestLayout();
+        }
         applyWebViewFullscreenStyles(false); 
         updateFullscreenButtonIcon();
         
-        // Ocultar botones de navegaciÃƒÂ³n en portrait
+        // Ocultar botones de navegación en portrait
         if (btnPlayerBack != null) btnPlayerBack.setVisibility(View.GONE);
         if (btnPlayerPrevEpisode != null) btnPlayerPrevEpisode.setVisibility(View.GONE);
         if (btnPlayerNextEpisode != null) btnPlayerNextEpisode.setVisibility(View.GONE);
@@ -4873,6 +4962,7 @@ private void adjustControlSizesForOrientation() {
         webViewEndHandler.removeCallbacksAndMessages(null); nextEpisodeCountdownHandler.removeCallbacksAndMessages(null);
         webPlaybackProbeHandler.removeCallbacksAndMessages(null);
         mainHandler.removeCallbacks(revealPlaybackRunnable);
+        mainHandler.removeCallbacks(singleTapRunnable);
         controlsHandler.removeCallbacksAndMessages(null);  // FIX: Limpiar controlsHandler callbacks
         timeHandler.removeCallbacksAndMessages(null);      // FIX: Limpiar timeHandler callbacks
         timeoutHandler.removeCallbacksAndMessages(null);   // FIX: Limpiar timeoutHandler callbacks

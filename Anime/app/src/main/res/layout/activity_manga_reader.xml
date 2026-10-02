@@ -61,6 +61,78 @@
 
     </LinearLayout>
 
+    <!-- Indicador de arrastre para Siguiente Capítulo en Webtoon (abajo) -->
+    <LinearLayout
+        android:id="@+id/layoutWebtoonOverscrollIndicator"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="40dp"
+        android:orientation="horizontal"
+        android:gravity="center"
+        android:background="@drawable/bg_overscroll_pill"
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="10dp"
+        android:visibility="gone"
+        android:elevation="6dp">
+
+        <ImageView
+            android:id="@+id/ivWebtoonOverscrollIcon"
+            android:layout_width="18dp"
+            android:layout_height="18dp"
+            android:src="@drawable/ic_arrow_back"
+            android:rotation="90"
+            app:tint="@color/purple_200"
+            android:contentDescription="Siguiente" />
+
+        <TextView
+            android:id="@+id/tvWebtoonOverscrollText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:textColor="@color/white"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:text="Desliza para siguiente capítulo" />
+
+    </LinearLayout>
+
+    <!-- Indicador de arrastre para Siguiente Capítulo en Paginado (lateral derecho) -->
+    <LinearLayout
+        android:id="@+id/layoutHorizontalOverscrollIndicator"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="end|center_vertical"
+        android:layout_marginEnd="16dp"
+        android:orientation="horizontal"
+        android:gravity="center"
+        android:background="@drawable/bg_overscroll_pill"
+        android:paddingHorizontal="14dp"
+        android:paddingVertical="10dp"
+        android:visibility="gone"
+        android:elevation="6dp">
+
+        <TextView
+            android:id="@+id/tvHorizontalOverscrollText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="6dp"
+            android:textColor="@color/white"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:text="Siguiente capítulo" />
+
+        <ImageView
+            android:id="@+id/ivHorizontalOverscrollIcon"
+            android:layout_width="18dp"
+            android:layout_height="18dp"
+            android:src="@drawable/ic_arrow_back"
+            android:rotation="180"
+            app:tint="@color/purple_200"
+            android:contentDescription="Siguiente" />
+
+    </LinearLayout>
+
     <!-- Overlay de Controles Superior -->
     <LinearLayout
         android:id="@+id/layoutTopControls"

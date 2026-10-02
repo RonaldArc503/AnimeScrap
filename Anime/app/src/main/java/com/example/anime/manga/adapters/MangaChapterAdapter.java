@@ -71,6 +71,16 @@ public class MangaChapterAdapter extends RecyclerView.Adapter<MangaChapterAdapte
         }
         holder.tvScanlation.setText(sub.toString());
 
+        if (item.isFallbackEnglish() || "en".equalsIgnoreCase(item.getTranslatedLanguage())) {
+            holder.tvLangBadge.setText("EN");
+            holder.tvLangBadge.setTextColor(android.graphics.Color.parseColor("#FAB20D"));
+            holder.tvLangBadge.setBackgroundResource(R.drawable.bg_badge_lang_en);
+        } else {
+            holder.tvLangBadge.setText("ES");
+            holder.tvLangBadge.setTextColor(android.graphics.Color.parseColor("#C084FC"));
+            holder.tvLangBadge.setBackgroundResource(R.drawable.bg_badge_lang_es);
+        }
+
         if (item.isRead()) {
             holder.tvReadBadge.setVisibility(View.VISIBLE);
         } else {
@@ -93,6 +103,7 @@ public class MangaChapterAdapter extends RecyclerView.Adapter<MangaChapterAdapte
         TextView tvNumber;
         TextView tvTitle;
         TextView tvScanlation;
+        TextView tvLangBadge;
         TextView tvReadBadge;
         ImageView ivExternalIcon;
 
@@ -101,6 +112,7 @@ public class MangaChapterAdapter extends RecyclerView.Adapter<MangaChapterAdapte
             tvNumber = itemView.findViewById(R.id.tvChapterNumber);
             tvTitle = itemView.findViewById(R.id.tvChapterTitle);
             tvScanlation = itemView.findViewById(R.id.tvChapterScanlation);
+            tvLangBadge = itemView.findViewById(R.id.tvLangBadge);
             tvReadBadge = itemView.findViewById(R.id.tvReadBadge);
             ivExternalIcon = itemView.findViewById(R.id.ivExternalIcon);
         }

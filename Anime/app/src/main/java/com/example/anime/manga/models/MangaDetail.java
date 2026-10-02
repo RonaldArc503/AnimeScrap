@@ -20,6 +20,7 @@ public class MangaDetail implements Serializable {
     private String year;
     private List<String> authors = new ArrayList<>();
     private List<String> tags = new ArrayList<>();
+    private List<String> allAltTitles = new ArrayList<>();
 
     public MangaDetail() {
     }
@@ -94,5 +95,13 @@ public class MangaDetail implements Serializable {
 
     public void setTags(List<String> tags) {
         this.tags = tags != null ? tags : new ArrayList<>();
+    }
+
+    public List<String> getAllAltTitles() {
+        return allAltTitles != null ? allAltTitles : new ArrayList<>();
+    }
+
+    public void setAllAltTitles(List<String> allAltTitles) {
+        this.allAltTitles = allAltTitles != null ? allAltTitles : new ArrayList<>();
     }
 }

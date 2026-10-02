@@ -9,6 +9,9 @@ import java.io.Serializable;
 @Keep
 public class MangaChapter implements Serializable {
 
+    public static final String SOURCE_MANGADEX = "mangadex";
+    public static final String SOURCE_MANHUATOP = "manhuatop";
+
     private String id;
     private String chapterNumber;
     private String title;
@@ -19,6 +22,8 @@ public class MangaChapter implements Serializable {
     private boolean isExternal;
     private String readableAt;
     private boolean isRead = false;
+    private String source = SOURCE_MANGADEX;
+    private boolean isFallbackEnglish = false;
 
     public MangaChapter() {
     }
@@ -101,5 +106,21 @@ public class MangaChapter implements Serializable {
 
     public void setRead(boolean read) {
         isRead = read;
+    }
+
+    public String getSource() {
+        return source != null ? source : SOURCE_MANGADEX;
+    }
+
+    public void setSource(String source) {
+        this.source = source;
+    }
+
+    public boolean isFallbackEnglish() {
+        return isFallbackEnglish;
+    }
+
+    public void setFallbackEnglish(boolean fallbackEnglish) {
+        isFallbackEnglish = fallbackEnglish;
     }
 }

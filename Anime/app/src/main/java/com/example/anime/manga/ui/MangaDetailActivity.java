@@ -63,6 +63,7 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
     private final List<MangaChapter> chapterList = new ArrayList<>();
 
     private MangaDexRepository repository;
+    private com.example.anime.manga.network.HybridMangaRepository hybridRepository;
     private MangaProgressManager progressManager;
     private MangaFavoritesManager favoritesManager;
     private boolean isSynopsisExpanded = false;
@@ -73,6 +74,7 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
         setContentView(R.layout.activity_manga_detail);
 
         repository = MangaDexRepository.getInstance();
+        hybridRepository = com.example.anime.manga.network.HybridMangaRepository.getInstance();
         progressManager = MangaProgressManager.getInstance(this);
         favoritesManager = MangaFavoritesManager.getInstance(this);
 
@@ -170,24 +172,32 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
     }
 
     private void loadData() {
+        // Cargar lista de capítulos inicialmente
+        loadChapters(null);
+
         // Cargar detalles completos
         repository.getMangaDetail(mangaId, new MangaDexRepository.Callback<MangaDetail>() {
             @Override
             public void onSuccess(MangaDetail detail) {
                 bindDetail(detail);
+                if (detail != null && detail.getAllAltTitles() != null && !detail.getAllAltTitles().isEmpty()) {
+                    // Si encontramos títulos alternativos y los capítulos están incompletos, re-sincronizar
+                    loadChapters(detail.getAllAltTitles());
+                }
             }
 
             @Override
             public void onError(Exception error) {
             }
         });
+    }
 
-        // Cargar lista de capítulos
+    private void loadChapters(List<String> altTitles) {
         pbChaptersLoading.setVisibility(View.VISIBLE);
         tvChaptersEmpty.setText("Cargando capítulos...");
         tvChaptersEmpty.setVisibility(View.VISIBLE);
 
-        repository.getChapters(mangaId, new MangaDexRepository.Callback<List<MangaChapter>>() {
+        hybridRepository.getHybridChapters(mangaId, mangaTitle, altTitles, new com.example.anime.manga.network.HybridMangaRepository.Callback<List<MangaChapter>>() {
             @Override
             public void onSuccess(List<MangaChapter> chapters) {
                 pbChaptersLoading.setVisibility(View.GONE);
@@ -200,7 +210,7 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
                     chapterAdapter.setItems(chapterList);
                     updateReadingButton();
                 } else {
-                    tvChaptersEmpty.setText("No hay capítulos disponibles en español para este título.");
+                    tvChaptersEmpty.setText("No hay capítulos disponibles para este título.");
                     tvChaptersEmpty.setVisibility(View.VISIBLE);
                     btnStartReading.setEnabled(false);
                 }
@@ -276,7 +286,18 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
     private void onMainReadingAction() {
         MangaProgress progress = progressManager.getProgress(mangaId);
         if (progress != null) {
-            openReader(progress.getChapterId(), progress.getChapterNumber(), progress.getCurrentPage());
+            String chId = progress.getChapterId();
+            MangaChapter targetCh = null;
+            for (MangaChapter c : chapterList) {
+                if (c.getId() != null && c.getId().equals(chId)) {
+                    targetCh = c;
+                    break;
+                }
+            }
+            openReader(chId, progress.getChapterNumber(), progress.getCurrentPage(),
+                    targetCh != null ? targetCh.getExternalUrl() : null,
+                    targetCh != null ? targetCh.getSource() : MangaChapter.SOURCE_MANGADEX,
+                    targetCh != null && targetCh.isFallbackEnglish());
             return;
         }
 
@@ -284,7 +305,7 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
         if (!chapterList.isEmpty()) {
             for (MangaChapter ch : chapterList) {
                 if (!ch.isExternal()) {
-                    openReader(ch.getId(), ch.getChapterNumber(), 1);
+                    openChapter(ch);
                     return;
                 }
             }
@@ -314,7 +335,8 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
             return;
         }
 
-        openReader(chapter.getId(), chapter.getChapterNumber(), 1);
+        openReader(chapter.getId(), chapter.getChapterNumber(), 1,
+                chapter.getExternalUrl(), chapter.getSource(), chapter.isFallbackEnglish());
     }
 
     private void toggleFavorite() {
@@ -358,7 +380,8 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
         }
     }
 
-    private void openReader(String chapterId, String chapterNumber, int initialPage) {
+    private void openReader(String chapterId, String chapterNumber, int initialPage,
+                            String chapterUrl, String chapterSource, boolean isFallbackEnglish) {
         Intent intent = new Intent(this, MangaReaderActivity.class);
         intent.putExtra("manga_id", mangaId);
         intent.putExtra("manga_title", mangaTitle);
@@ -366,6 +389,9 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
         intent.putExtra("chapter_id", chapterId);
         intent.putExtra("chapter_number", chapterNumber);
         intent.putExtra("initial_page", initialPage);
+        intent.putExtra("chapter_url", chapterUrl);
+        intent.putExtra("chapter_source", chapterSource);
+        intent.putExtra("is_fallback_english", isFallbackEnglish);
         startActivity(intent);
     }
 }

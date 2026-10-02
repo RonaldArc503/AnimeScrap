@@ -34,6 +34,20 @@
                 tools:text="Capítulo 12" />
 
             <TextView
+                android:id="@+id/tvSelectLangBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/bg_badge_lang_es"
+                android:paddingHorizontal="5dp"
+                android:paddingVertical="1dp"
+                android:text="ES"
+                android:textColor="#C084FC"
+                android:textSize="9sp"
+                android:textStyle="bold"
+                tools:text="ES" />
+
+            <TextView
                 android:id="@+id/tvCurrentBadge"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
