@@ -133,6 +133,41 @@
 
     </LinearLayout>
 
+    <!-- Indicador de arrastre para Capítulo Anterior en Paginado (lateral izquierdo) -->
+    <LinearLayout
+        android:id="@+id/layoutHorizontalPrevOverscrollIndicator"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="start|center_vertical"
+        android:layout_marginStart="16dp"
+        android:orientation="horizontal"
+        android:gravity="center"
+        android:background="@drawable/bg_overscroll_pill"
+        android:paddingHorizontal="14dp"
+        android:paddingVertical="10dp"
+        android:visibility="gone"
+        android:elevation="6dp">
+
+        <ImageView
+            android:id="@+id/ivHorizontalPrevOverscrollIcon"
+            android:layout_width="18dp"
+            android:layout_height="18dp"
+            android:src="@drawable/ic_arrow_back"
+            app:tint="@color/purple_200"
+            android:contentDescription="Anterior" />
+
+        <TextView
+            android:id="@+id/tvHorizontalPrevOverscrollText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:textColor="@color/white"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:text="Capítulo anterior" />
+
+    </LinearLayout>
+
     <!-- Overlay de Controles Superior -->
     <LinearLayout
         android:id="@+id/layoutTopControls"

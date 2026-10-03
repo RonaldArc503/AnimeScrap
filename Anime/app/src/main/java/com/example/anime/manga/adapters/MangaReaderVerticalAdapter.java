@@ -19,6 +19,7 @@ import com.bumptech.glide.load.engine.GlideException;
 import com.bumptech.glide.request.RequestListener;
 import com.bumptech.glide.request.target.Target;
 import com.example.anime.R;
+import com.example.anime.manga.ui.views.ZoomableImageView;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -60,6 +61,7 @@ public class MangaReaderVerticalAdapter extends RecyclerView.Adapter<MangaReader
         String url = pageUrls.get(position);
         holder.tvPageNumber.setText(String.valueOf(position + 1));
         holder.pbLoading.setVisibility(View.VISIBLE);
+        holder.ivPage.resetZoom(false);
 
         Glide.with(holder.itemView.getContext())
                 .load(url)
@@ -87,10 +89,10 @@ public class MangaReaderVerticalAdapter extends RecyclerView.Adapter<MangaReader
             Glide.with(holder.itemView.getContext()).load(pageUrls.get(position + 2)).diskCacheStrategy(DiskCacheStrategy.ALL).preload();
         }
 
-        holder.itemView.setOnClickListener(v -> {
+        holder.ivPage.setOnTapListener((x, width) -> {
             if (listener != null) listener.onPageClick();
         });
-        holder.ivPage.setOnClickListener(v -> {
+        holder.itemView.setOnClickListener(v -> {
             if (listener != null) listener.onPageClick();
         });
     }
@@ -101,7 +103,7 @@ public class MangaReaderVerticalAdapter extends RecyclerView.Adapter<MangaReader
     }
 
     static class ViewHolder extends RecyclerView.ViewHolder {
-        ImageView ivPage;
+        ZoomableImageView ivPage;
         ProgressBar pbLoading;
         TextView tvPageNumber;
 

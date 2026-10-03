@@ -13,11 +13,10 @@
         android:layout_gravity="center"
         android:indeterminateTint="@color/purple_primary" />
 
-    <ImageView
+    <com.example.anime.manga.ui.views.ZoomableImageView
         android:id="@+id/ivReaderPage"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:scaleType="fitCenter"
         android:contentDescription="Página de manga" />
 
     <TextView

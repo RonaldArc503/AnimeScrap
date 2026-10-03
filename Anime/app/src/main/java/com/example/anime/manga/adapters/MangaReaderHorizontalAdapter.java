@@ -20,6 +20,7 @@ import com.bumptech.glide.load.engine.GlideException;
 import com.bumptech.glide.request.RequestListener;
 import com.bumptech.glide.request.target.Target;
 import com.example.anime.R;
+import com.example.anime.manga.ui.views.ZoomableImageView;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -63,6 +64,7 @@ public class MangaReaderHorizontalAdapter extends RecyclerView.Adapter<MangaRead
         String url = pageUrls.get(position);
         holder.tvPageNumber.setText((position + 1) + " / " + pageUrls.size());
         holder.pbLoading.setVisibility(View.VISIBLE);
+        holder.ivPage.resetZoom(false);
 
         Glide.with(holder.itemView.getContext())
                 .load(url)
@@ -90,7 +92,23 @@ public class MangaReaderHorizontalAdapter extends RecyclerView.Adapter<MangaRead
             Glide.with(holder.itemView.getContext()).load(pageUrls.get(position - 1)).diskCacheStrategy(DiskCacheStrategy.ALL).preload();
         }
 
-        holder.ivPage.setClickable(false);
+        holder.ivPage.setOnTapListener((x, width) -> {
+            if (holder.ivPage.isZoomed()) {
+                if (listener != null) listener.onCenterTap();
+                return;
+            }
+            if (width <= 0) return;
+            if (listener != null) {
+                if (x < width * 0.30f) {
+                    listener.onLeftTap();
+                } else if (x > width * 0.70f) {
+                    listener.onRightTap();
+                } else {
+                    listener.onCenterTap();
+                }
+            }
+        });
+
         holder.itemView.setOnTouchListener((v, event) -> {
             int action = event.getActionMasked();
             if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_UP) {
@@ -120,7 +138,7 @@ public class MangaReaderHorizontalAdapter extends RecyclerView.Adapter<MangaRead
     }
 
     static class ViewHolder extends RecyclerView.ViewHolder {
-        ImageView ivPage;
+        ZoomableImageView ivPage;
         ProgressBar pbLoading;
         TextView tvPageNumber;
         float lastTouchX = 0f;
