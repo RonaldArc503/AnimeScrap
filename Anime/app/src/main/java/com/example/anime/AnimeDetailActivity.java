@@ -4,6 +4,7 @@ import android.animation.ObjectAnimator;
 import android.content.Intent;
 import android.os.Bundle;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.animation.AccelerateDecelerateInterpolator;
 import android.view.LayoutInflater;
 import android.widget.ImageView;
@@ -64,9 +65,9 @@ public class AnimeDetailActivity extends AppCompatActivity {
     // ─── Views info ───────────────────────────────────────────────
     private TextView tvAnimeTitle, tvAnimeSynopsis, tvSynopsisToggle;
     private TextView tvEpisodeCount, tvStatus, tvDetailError, tvLatinoBadge, tvAudioBadgeDetail;
-    private TextView tvDetailScore, tvDetailStudio;
+    private TextView tvDetailScore;
     private TextView tvPrimaryActionHint;
-    private LinearLayout llGenreTags;
+    private ViewGroup llGenreTags;
     private View viewStatusDot, layoutStats, layoutSynopsisOuter, layoutRelated, layoutPrimaryAction;
     private LinearLayout llRelatedItems;
     private CardView cardPoster;
@@ -150,7 +151,6 @@ public class AnimeDetailActivity extends AppCompatActivity {
         tvEpisodeCount    = findViewById(R.id.tvEpisodeCount);
         tvStatus          = findViewById(R.id.tvStatus);
         tvDetailScore     = findViewById(R.id.tvDetailScore);
-        tvDetailStudio    = findViewById(R.id.tvDetailStudio);
         llGenreTags       = findViewById(R.id.llGenreTags);
         tvDetailError     = findViewById(R.id.tvDetailError);
         tvLatinoBadge     = findViewById(R.id.tvLatinoBadge);
@@ -529,6 +529,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
         prepareEpisodesForDisplay(detail, animePoster, animeFuente);
 
         // ── Título ────────────────────────────────────────────────
+        applyDynamicTitleStyling(animeTitle);
         tvAnimeTitle.setText(animeTitle);
         collapsingToolbar.setTitle(animeTitle);
 
@@ -570,16 +571,11 @@ public class AnimeDetailActivity extends AppCompatActivity {
         if (tvLatinoBadge != null) tvLatinoBadge.setVisibility(View.GONE);
         resolveAudioBadge(detail);
 
-        // ── Metadatos Enriquecidos (AniList: Puntaje, Estudio, Géneros) ──
+        // ── Metadatos Enriquecidos (AniList: Puntaje, Géneros) ──
         if (detail.getScore() != null && !detail.getScore().isEmpty()) {
             if (tvDetailScore != null) tvDetailScore.setText(detail.getScore());
         } else if (tvDetailScore != null) {
             tvDetailScore.setText("⭐ --");
-        }
-        if (detail.getStudio() != null && !detail.getStudio().isEmpty()) {
-            if (tvDetailStudio != null) tvDetailStudio.setText(detail.getStudio());
-        } else if (tvDetailStudio != null) {
-            tvDetailStudio.setText("--");
         }
         if (detail.getStatusText() != null && !detail.getStatusText().isEmpty()) {
             applyStatus(detail.getStatusText());
@@ -1483,7 +1479,6 @@ public class AnimeDetailActivity extends AppCompatActivity {
                     }
                     if (meta.studio != null && !meta.studio.isEmpty()) {
                         detail.setStudio(meta.studio);
-                        if (tvDetailStudio != null) tvDetailStudio.setText(meta.studio);
                         updated = true;
                     }
                     if (meta.status != null && !meta.status.isEmpty()) {
@@ -1507,6 +1502,26 @@ public class AnimeDetailActivity extends AppCompatActivity {
         });
     }
 
+    private void applyDynamicTitleStyling(@Nullable String title) {
+        if (tvAnimeTitle == null) return;
+        if (title == null || title.trim().isEmpty()) {
+            tvAnimeTitle.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 21.0f);
+            tvAnimeTitle.setMaxLines(3);
+            return;
+        }
+
+        int length = title.trim().length();
+        if (length > 75) {
+            tvAnimeTitle.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 17.5f);
+        } else if (length > 48) {
+            tvAnimeTitle.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 19.0f);
+        } else {
+            tvAnimeTitle.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 21.0f);
+        }
+        tvAnimeTitle.setMaxLines(3);
+        tvAnimeTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+    }
+
     private void renderGenreChips(@Nullable List<AniListApiClient.GenreTag> genres) {
         if (llGenreTags == null) return;
         llGenreTags.removeAllViews();
@@ -1515,24 +1530,24 @@ public class AnimeDetailActivity extends AppCompatActivity {
         }
 
         int dp4 = (int) (4 * getResources().getDisplayMetrics().density + 0.5f);
-        int dp6 = (int) (6 * getResources().getDisplayMetrics().density + 0.5f);
-        int dp10 = (int) (10 * getResources().getDisplayMetrics().density + 0.5f);
+        int dp9 = (int) (9 * getResources().getDisplayMetrics().density + 0.5f);
 
-        for (AniListApiClient.GenreTag tag : genres) {
+        int limit = Math.min(genres.size(), 6);
+        for (int i = 0; i < limit; i++) {
+            AniListApiClient.GenreTag tag = genres.get(i);
             if (tag == null || tag.displayName == null || tag.displayName.trim().isEmpty()) continue;
 
             TextView chip = new TextView(this);
             chip.setText(tag.displayName.trim());
-            chip.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11);
+            chip.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11.5f);
             chip.setTextColor(android.graphics.Color.parseColor("#A78BFA"));
             chip.setBackgroundResource(R.drawable.chip_genre_bg);
-            chip.setPadding(dp10, dp4, dp10, dp4);
+            chip.setPadding(dp9, dp4, dp9, dp4);
 
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
+            ViewGroup.MarginLayoutParams lp = new ViewGroup.MarginLayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
             );
-            lp.setMarginEnd(dp6);
             chip.setLayoutParams(lp);
 
             final String genreSlug = (tag.slug != null && !tag.slug.isEmpty())

@@ -123,7 +123,25 @@ public class SeasonAdapter extends RecyclerView.Adapter<SeasonAdapter.VH> {
         ensureExpandedCapacity(position);
 
         Season season = seasons.get(position);
-        holder.tvSeasonTitle.setText(season.getName() == null ? "" : season.getName());
+        boolean isSingleSeason = (seasons.size() <= 1);
+        String rawName = season.getName() != null ? season.getName().trim() : "";
+        boolean isDefaultName = rawName.isEmpty() ||
+                "Episodios".equalsIgnoreCase(rawName) ||
+                "Temporada 1".equalsIgnoreCase(rawName);
+
+        if (isSingleSeason && isDefaultName) {
+            // Si solo hay una temporada y su nombre es genérico ("Episodios"), ocultar para no duplicar con el título de sección
+            if (holder.layoutSeasonHeader != null) holder.layoutSeasonHeader.setVisibility(View.GONE);
+            if (holder.viewSeasonDivider != null) holder.viewSeasonDivider.setVisibility(View.GONE);
+        } else {
+            if (holder.layoutSeasonHeader != null) holder.layoutSeasonHeader.setVisibility(View.VISIBLE);
+            if (holder.viewSeasonDivider != null) holder.viewSeasonDivider.setVisibility(View.VISIBLE);
+            String displayName = !rawName.isEmpty() ? rawName : ("Temporada " + (position + 1));
+            if ("Episodios".equalsIgnoreCase(displayName) && seasons.size() > 1) {
+                displayName = "Temporada " + (position + 1);
+            }
+            holder.tvSeasonTitle.setText(displayName);
+        }
 
         List<Episode> allEpisodes = season.getEpisodes() != null
                 ? season.getEpisodes()
@@ -200,6 +218,8 @@ public class SeasonAdapter extends RecyclerView.Adapter<SeasonAdapter.VH> {
     }
 
     static class VH extends RecyclerView.ViewHolder {
+        final View layoutSeasonHeader;
+        final View viewSeasonDivider;
         final TextView tvSeasonTitle;
         final TextView tvSeasonEpisodeCount;
         final TextView tvShowAll;
@@ -207,6 +227,8 @@ public class SeasonAdapter extends RecyclerView.Adapter<SeasonAdapter.VH> {
 
         VH(@NonNull View itemView) {
             super(itemView);
+            layoutSeasonHeader = itemView.findViewById(R.id.layoutSeasonHeader);
+            viewSeasonDivider = itemView.findViewById(R.id.viewSeasonDivider);
             tvSeasonTitle = itemView.findViewById(R.id.tvSeasonTitle);
             tvSeasonEpisodeCount = itemView.findViewById(R.id.tvSeasonEpisodeCount);
             rvEpisodes = itemView.findViewById(R.id.rvEpisodes);
