@@ -57,6 +57,14 @@ public class AnimeApp extends Application {
     private void observeAppLifecycle() {
         try {
             ProcessLifecycleOwner.get().getLifecycle().addObserver(new LifecycleObserver() {
+                @OnLifecycleEvent(Lifecycle.Event.ON_START)
+                void onAppForeground() {
+                    Log.d(TAG, "App returned to foreground, checking if followed anime tracking is expired...");
+                    if (ContinueWatchingTracker.isSyncExpired()) {
+                        ContinueWatchingTracker.runTracking(AnimeApp.this, false, null);
+                    }
+                }
+
                 @OnLifecycleEvent(Lifecycle.Event.ON_STOP)
                 void onAppBackground() {
                     Log.d(TAG, "App went to background, flushing sync queue...");

@@ -364,12 +364,25 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
                                    List<WatchHistoryEntity> roomHistory) {
         if (!isAdded()) return;
         favoritesList.clear();
-        for (FavoriteAnimeEntity entry : roomFavorites) {
-            AnimeItem item = new AnimeItem(entry.getTitulo(), entry.getEpisodio(),
-                    entry.getImagenUrl(), entry.getDetailUrl(), 0);
-            item.setSinopsis(entry.getSinopsis());
-            item.setAnime(true);
-            favoritesList.add(item);
+        if (roomFavorites != null) {
+            for (FavoriteAnimeEntity entry : roomFavorites) {
+                if (entry == null) continue;
+                AnimeItem item = new AnimeItem(entry.getTitulo(), entry.getEpisodio(),
+                        entry.getImagenUrl(), entry.getDetailUrl(), 0);
+                item.setSinopsis(entry.getSinopsis());
+                item.setAnime(true);
+                boolean exists = false;
+                for (AnimeItem f : favoritesList) {
+                    if (com.example.anime.utils.CanonicalAnimeUtil.isSameAnime(
+                            f.getTitulo(), f.getDetailUrl(), item.getTitulo(), item.getDetailUrl())) {
+                        exists = true;
+                        break;
+                    }
+                }
+                if (!exists) {
+                    favoritesList.add(item);
+                }
+            }
         }
         favoritesAdapter.notifyDataSetChanged();
         tvStatFavorites.setText(String.valueOf(favoritesList.size()));
@@ -377,12 +390,36 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         rvFavorites.setVisibility(favoritesList.isEmpty() ? View.GONE : View.VISIBLE);
 
         watchedHistoryList.clear();
-        for (WatchHistoryEntity entry : roomHistory) {
-            String episodeUrl = entry.getLastEpisodeUrl();
-            if (episodeUrl == null || episodeUrl.trim().isEmpty()) episodeUrl = entry.getDetailUrl();
-            watchedHistoryList.add(new WatchedHistoryManager.WatchedEntry(entry.getTitulo(),
-                    "Episodio " + entry.getEpisodeNumber(), entry.getImagenUrl(), episodeUrl,
-                    entry.getFuente(), entry.getProgressMs(), entry.getWatchedAt()));
+        if (roomHistory != null) {
+            for (WatchHistoryEntity entry : roomHistory) {
+                if (entry == null) continue;
+                String episodeUrl = entry.getLastEpisodeUrl();
+                if (episodeUrl == null || episodeUrl.trim().isEmpty()) episodeUrl = entry.getDetailUrl();
+                WatchedHistoryManager.WatchedEntry newEntry = new WatchedHistoryManager.WatchedEntry(
+                        entry.getTitulo(),
+                        "Episodio " + entry.getEpisodeNumber(),
+                        entry.getImagenUrl(),
+                        episodeUrl,
+                        entry.getFuente(),
+                        entry.getProgressMs(),
+                        entry.getWatchedAt()
+                );
+                boolean exists = false;
+                for (int i = 0; i < watchedHistoryList.size(); i++) {
+                    WatchedHistoryManager.WatchedEntry e = watchedHistoryList.get(i);
+                    if (com.example.anime.utils.CanonicalAnimeUtil.isSameAnime(
+                            e.title, e.detailUrl, newEntry.title, newEntry.detailUrl)) {
+                        exists = true;
+                        if (newEntry.watchedAt > e.watchedAt) {
+                            watchedHistoryList.set(i, newEntry);
+                        }
+                        break;
+                    }
+                }
+                if (!exists) {
+                    watchedHistoryList.add(newEntry);
+                }
+            }
         }
         watchedHistoryAdapter.notifyDataSetChanged();
         tvStatWatched.setText(String.valueOf(watchedHistoryList.size()));
@@ -413,14 +450,16 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
 
     /** Limpia el historial de reproducción. */
     private void clearHistory() {
-        WatchedHistoryManager.clearHistory(requireContext());
+        Context context = requireContext();
+        WatchedHistoryManager.clearHistory(context);
+        LocalPersistenceManager.getInstance(context.getApplicationContext()).clearWatchHistory();
 
         watchedHistoryList.clear();
         if (watchedHistoryAdapter != null) watchedHistoryAdapter.notifyDataSetChanged();
         tvStatWatched.setText("0");
         emptyHistory.setVisibility(View.VISIBLE);
         rvHistoryProfile.setVisibility(View.GONE);
-        Toast.makeText(requireContext(), "Historial limpiado", Toast.LENGTH_SHORT).show();
+        Toast.makeText(context, "Historial limpiado", Toast.LENGTH_SHORT).show();
     }
 
     // ─── FavoritesAdapter.OnFavoriteActionListener ───

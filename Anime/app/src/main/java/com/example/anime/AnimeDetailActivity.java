@@ -27,6 +27,7 @@ import com.example.anime.CompletedManager;
 import com.example.anime.adapters.SeasonAdapter;
 import com.example.anime.data.local.LocalPersistenceManager;
 import com.example.anime.data.sync.SyncManager;
+import com.example.anime.managers.AnimeSourceResolver;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.models.AnimeDetail;
 import com.example.anime.models.Episode;
@@ -73,6 +74,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
     private SeasonAdapter seasonAdapter;
     private List<String> seasonUrls = new ArrayList<>();
     private AnimeItem parentAnimeItem;
+    private AnimeItem currentFavItem;
     private AnimeDetail currentDetail;
     private String currentAnimeTitle = "";
     private String currentAnimePoster = "";
@@ -190,8 +192,9 @@ public class AnimeDetailActivity extends AppCompatActivity {
         tvDetailError.setVisibility(View.GONE);
 
         String fuente = getIntent().getStringExtra("fuente");
-        if (fuente == null) fuente = "jkanime";
-        fetchDetailForUrl(detailUrl, fuente);
+        if (fuente == null) fuente = detectFuente();
+        String preferSource = getIntent().getStringExtra("preferSource");
+        fetchDetailForUrl(detailUrl, fuente, preferSource);
     }
 
     // ═══════════════════════════════════════════════════════════════
@@ -270,19 +273,67 @@ public class AnimeDetailActivity extends AppCompatActivity {
     }
 
     private void fetchDetailForUrl(String url, String fuente) {
-        final String cacheKey = buildDetailCacheKey(url, fuente);
-        final String normalizedUrl = normalizeDetailUrlForCache(url);
-        AnimeDetail cached = getCachedAnimeDetail(cacheKey);
-        if (cached != null) {
-            progress.setVisibility(View.GONE);
-            bindDetail(cached);
-            if (!seasonUrls.isEmpty()) loadAdditionalSeasons(cached);
-            android.util.Log.d("AnimeDetailActivity", "Detail cache hit: " + cacheKey);
-            return;
+        fetchDetailForUrl(url, fuente, null);
+    }
+
+    private void fetchDetailForUrl(String url, String fuente, @Nullable String preferSource) {
+        if (preferSource == null || preferSource.isEmpty()) {
+            final String cacheKey = buildDetailCacheKey(url, fuente);
+            AnimeDetail cached = getCachedAnimeDetail(cacheKey);
+            if (cached != null) {
+                progress.setVisibility(View.GONE);
+                bindDetail(cached);
+                if (!seasonUrls.isEmpty()) loadAdditionalSeasons(cached);
+                android.util.Log.d("AnimeDetailActivity", "Detail cache hit: " + cacheKey);
+                return;
+            }
         }
 
         executor.execute(() -> {
             try {
+                String targetUrl = url;
+                String targetFuente = fuente;
+
+                // ── RESOLUCIÓN INTELIGENTE: Si se prefiere AnimeAV1 (ej. desde el Calendario) ──
+                if ("animeav1".equalsIgnoreCase(preferSource) && parentAnimeItem != null) {
+                    String animeTitle = parentAnimeItem.getTitulo();
+                    if (animeTitle != null && !animeTitle.trim().isEmpty()) {
+                        try {
+                            android.util.Log.d("AnimeDetailActivity", "Resolviendo AnimeAV1 para: " + animeTitle);
+                            AnimeSourceResolver resolver = new AnimeSourceResolver();
+                            AnimeItem av1Match = resolver.resolveAnimeAV1Only(animeTitle);
+                            if (av1Match != null && av1Match.getDetailUrl() != null && av1Match.getDetailUrl().contains("animeav1.com")) {
+                                targetUrl = av1Match.getDetailUrl();
+                                targetFuente = "animeav1";
+                                android.util.Log.d("AnimeDetailActivity", "Match exitoso en AnimeAV1: " + targetUrl);
+                            } else {
+                                android.util.Log.d("AnimeDetailActivity", "No se encontró en AnimeAV1. Usando fallback de JKAnime: " + url);
+                            }
+                        } catch (Exception e) {
+                            android.util.Log.w("AnimeDetailActivity", "Error al resolver en AnimeAV1: " + e.getMessage());
+                        }
+                    }
+                }
+
+                final String cacheKey = buildDetailCacheKey(targetUrl, targetFuente);
+                final String normalizedUrl = normalizeDetailUrlForCache(targetUrl);
+
+                // 1. Revisar caché en memoria
+                AnimeDetail memCached = getCachedAnimeDetail(cacheKey);
+                if (memCached != null) {
+                    final String finalTargetUrl = targetUrl;
+                    final String finalTargetFuente = targetFuente;
+                    runOnUiThread(() -> {
+                        if (isDestroyed() || isFinishing()) return;
+                        progress.setVisibility(View.GONE);
+                        applyResolvedSource(finalTargetUrl, finalTargetFuente);
+                        bindDetail(memCached);
+                        if (!seasonUrls.isEmpty()) loadAdditionalSeasons(memCached);
+                    });
+                    return;
+                }
+
+                // 2. Revisar caché persistente (Room)
                 boolean shouldFetchFromNetwork = true;
                 if (cacheRepository != null) {
                     try {
@@ -292,9 +343,12 @@ public class AnimeDetailActivity extends AppCompatActivity {
                             AnimeDetail diskDetail = GsonInstance.getInstance().fromJson(diskCached.jsonData, AnimeDetail.class);
                             if (diskDetail != null) {
                                 putCachedAnimeDetail(cacheKey, diskDetail);
+                                final String finalTargetUrl = targetUrl;
+                                final String finalTargetFuente = targetFuente;
                                 runOnUiThread(() -> {
                                     if (isDestroyed() || isFinishing()) return;
                                     progress.setVisibility(View.GONE);
+                                    applyResolvedSource(finalTargetUrl, finalTargetFuente);
                                     bindDetail(diskDetail);
                                     if (!seasonUrls.isEmpty()) loadAdditionalSeasons(diskDetail);
                                 });
@@ -312,32 +366,61 @@ public class AnimeDetailActivity extends AppCompatActivity {
                     return;
                 }
 
-                final AnimeDetail detail;
-                if ("animev1".equals(fuente) || (url != null && url.toLowerCase().contains("animev1.com"))) {
-                    detail = AnimeV1Scraper.getAnimeDetail(url);
-                } else if ("animeav1".equals(fuente) || (url != null && url.toLowerCase().contains("animeav1.com"))) {
-                    detail = AnimeAV1Scraper.getAnimeDetail(url);
-                } else {
-                    detail = JKAnimeScraper.getAnimeDetail(url);
+                // 3. Carga desde red con fallback automático
+                AnimeDetail detail = null;
+                String activeFuente = targetFuente;
+                String activeUrl = targetUrl;
+
+                if ("animeav1".equals(activeFuente)) {
+                    try {
+                        detail = AnimeAV1Scraper.getAnimeDetail(activeUrl);
+                    } catch (Exception av1Error) {
+                        android.util.Log.w("AnimeDetailActivity", "AnimeAV1 scraping falló (" + av1Error.getMessage() + "). Fallback a JKAnime...");
+                        detail = null;
+                    }
                 }
 
-                putCachedAnimeDetail(cacheKey, detail);
-                if (cacheRepository != null && detail != null) {
-                    cacheRepository.cacheAnimeDetail(
-                            normalizedUrl,
-                            detail.getTitle() != null ? detail.getTitle() : "",
-                            detail.getPoster() != null ? detail.getPoster() : "",
-                            detail.getDescription() != null ? detail.getDescription() : "",
-                            GsonInstance.getInstance().toJson(detail),
-                            fuente
-                    );
+                // Fallback a JKAnime (o AnimeV1 si correspondía originalmente)
+                if (detail == null) {
+                    activeUrl = url;
+                    if ("animev1".equals(fuente) || (url != null && url.toLowerCase().contains("animev1.com"))) {
+                        activeFuente = "animev1";
+                        detail = AnimeV1Scraper.getAnimeDetail(url);
+                    } else {
+                        activeFuente = "jkanime";
+                        detail = JKAnimeScraper.getAnimeDetail(url);
+                    }
+                }
+
+                final String finalActiveUrl = activeUrl;
+                final String finalActiveFuente = activeFuente;
+                final AnimeDetail finalDetail = detail;
+
+                if (finalDetail != null) {
+                    putCachedAnimeDetail(buildDetailCacheKey(finalActiveUrl, finalActiveFuente), finalDetail);
+                    if (cacheRepository != null) {
+                        cacheRepository.cacheAnimeDetail(
+                                normalizeDetailUrlForCache(finalActiveUrl),
+                                finalDetail.getTitle() != null ? finalDetail.getTitle() : "",
+                                finalDetail.getPoster() != null ? finalDetail.getPoster() : "",
+                                finalDetail.getDescription() != null ? finalDetail.getDescription() : "",
+                                GsonInstance.getInstance().toJson(finalDetail),
+                                finalActiveFuente
+                        );
+                    }
                 }
 
                 runOnUiThread(() -> {
                     if (isDestroyed() || isFinishing()) return;
                     progress.setVisibility(View.GONE);
-                    bindDetail(detail);
-                    if (!seasonUrls.isEmpty()) loadAdditionalSeasons(detail);
+                    applyResolvedSource(finalActiveUrl, finalActiveFuente);
+                    if (finalDetail != null) {
+                        bindDetail(finalDetail);
+                        if (!seasonUrls.isEmpty()) loadAdditionalSeasons(finalDetail);
+                    } else if (currentDetail == null) {
+                        tvDetailError.setText("Error cargando detalle");
+                        tvDetailError.setVisibility(View.VISIBLE);
+                    }
                 });
             } catch (Exception e) {
                 android.util.Log.e("AnimeDetailActivity", "Error fetching detail", e);
@@ -353,6 +436,15 @@ public class AnimeDetailActivity extends AppCompatActivity {
                 });
             }
         });
+    }
+
+    private void applyResolvedSource(String finalUrl, String finalFuente) {
+        detailUrl = finalUrl;
+        currentAnimeFuente = finalFuente;
+        if (parentAnimeItem != null) {
+            parentAnimeItem.setDetailUrl(finalUrl);
+            parentAnimeItem.setFuente(finalFuente);
+        }
     }
 
     private String buildDetailCacheKey(String url, String fuente) {
@@ -492,19 +584,34 @@ public class AnimeDetailActivity extends AppCompatActivity {
         // ── FAB favorito ──────────────────────────────────────────
         final AnimeItem favItem = new AnimeItem(animeTitle, "", animePoster, detailUrl, 0);
         favItem.setFuente(animeFuente);
+        favItem.setAnime(true);
+        currentFavItem = favItem;
         updateFabIcon(favItem);
         fabFavorite.setOnClickListener(v -> {
-            if (FavoritesManager.isFavorite(this, favItem)) {
+            boolean wasFav = FavoritesManager.isFavorite(this, favItem);
+            if (wasFav) {
                 FavoritesManager.removeFavorite(this, favItem);
                 Toast.makeText(this, "Eliminado de favoritos", Toast.LENGTH_SHORT).show();
             } else {
                 FavoritesManager.addFavorite(this, favItem);
-                Toast.makeText(this, "Agregado a favoritos ♥", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "❤️ Agregado a favoritos", Toast.LENGTH_SHORT).show();
             }
-            updateFabIcon(favItem);
-            // Animación del FAB
-            fabFavorite.animate().scaleX(1.3f).scaleY(1.3f).setDuration(120)
-                    .withEndAction(() -> fabFavorite.animate().scaleX(1f).scaleY(1f).setDuration(120).start())
+
+            fabFavorite.animate()
+                    .scaleX(0.7f).scaleY(0.7f)
+                    .setDuration(90)
+                    .withEndAction(() -> {
+                        updateFabIcon(favItem);
+                        fabFavorite.animate()
+                                .scaleX(1.35f).scaleY(1.35f)
+                                .setDuration(180)
+                                .setInterpolator(new android.view.animation.OvershootInterpolator(2.8f))
+                                .withEndAction(() -> fabFavorite.animate()
+                                        .scaleX(1.0f).scaleY(1.0f)
+                                        .setDuration(110)
+                                        .start())
+                                .start();
+                    })
                     .start();
         });
 
@@ -526,9 +633,10 @@ public class AnimeDetailActivity extends AppCompatActivity {
                 ContinueWatchingManager.openEpisode(AnimeDetailActivity.this, epItem);
             },
             // Checker de episodio visto → WatchedManager
-            episodeUrl -> WatchedManager.isWatched(this, episodeUrl),
+            episodeUrl -> WatchedManager.isWatched(this, episodeUrl, animeTitle),
             animeTitle,
-            animePoster
+            animePoster,
+            (episode, markAsWatched) -> handleEpisodeWatchedToggle(episode, markAsWatched)
         );
         rvSeasons.setAdapter(seasonAdapter);
 
@@ -615,6 +723,134 @@ public class AnimeDetailActivity extends AppCompatActivity {
                 || lower.endsWith(".webp");
     }
 
+    private void handleEpisodeWatchedToggle(Episode episode, boolean markAsWatched) {
+        if (episode == null || episode.getDetailUrl() == null || episode.getDetailUrl().trim().isEmpty()) return;
+        String epUrl = WatchedManager.cleanUrl(episode.getDetailUrl());
+        if (epUrl.isEmpty()) return;
+
+        AnimeItem epItem = new AnimeItem(
+                currentAnimeTitle,
+                episode.getTitle() != null && !episode.getTitle().trim().isEmpty()
+                        ? episode.getTitle().trim()
+                        : (episode.getEpisodeNumber() != null && !episode.getEpisodeNumber().trim().isEmpty()
+                            ? "Episodio " + episode.getEpisodeNumber().trim()
+                            : "Episodio"),
+                currentAnimePoster,
+                epUrl,
+                0
+        );
+        epItem.setFuente(parentAnimeItem != null && parentAnimeItem.getFuente() != null
+                ? parentAnimeItem.getFuente() : currentAnimeFuente);
+
+        if (markAsWatched) {
+            // 1. Marcar como visto y limpiar progreso guardado
+            WatchedManager.markWatched(this, epUrl, currentAnimeTitle);
+            ContinueWatchingManager.clearSavedProgress(this, epUrl);
+            WatchedHistoryManager.addWatchedEpisode(this, epItem, 0L);
+
+            // 2. Buscar el siguiente episodio no visto en el anime
+            Episode nextUnwatched = null;
+            if (currentDetail != null && currentDetail.getSeasons() != null) {
+                for (Season s : currentDetail.getSeasons()) {
+                    if (s == null || s.getEpisodes() == null) continue;
+                    for (Episode e : s.getEpisodes()) {
+                        if (e == null || e.getDetailUrl() == null || e.getDetailUrl().trim().isEmpty()) continue;
+                        String cleanEUrl = WatchedManager.cleanUrl(e.getDetailUrl());
+                        if (!WatchedManager.isWatched(this, cleanEUrl, currentAnimeTitle)) {
+                            nextUnwatched = e;
+                            break;
+                        }
+                    }
+                    if (nextUnwatched != null) break;
+                }
+            }
+
+            if (nextUnwatched != null) {
+                String nextCleanUrl = WatchedManager.cleanUrl(nextUnwatched.getDetailUrl());
+                String nextLabel = nextUnwatched.getTitle() != null && !nextUnwatched.getTitle().trim().isEmpty()
+                        ? nextUnwatched.getTitle().trim()
+                        : (nextUnwatched.getEpisodeNumber() != null && !nextUnwatched.getEpisodeNumber().trim().isEmpty()
+                            ? "Episodio " + nextUnwatched.getEpisodeNumber().trim()
+                            : "Episodio");
+                AnimeItem nextItem = new AnimeItem(
+                        currentAnimeTitle,
+                        nextLabel,
+                        currentAnimePoster,
+                        nextCleanUrl,
+                        0
+                );
+                nextItem.setFuente(parentAnimeItem != null && parentAnimeItem.getFuente() != null
+                        ? parentAnimeItem.getFuente() : currentAnimeFuente);
+
+                // Quitar el episodio actual del historial CW y guardar el nuevo siguiente episodio
+                HomeFragment.removeFromHistory(this, epItem);
+                HomeFragment.saveToHistory(this, nextItem);
+            } else {
+                // Si ya no hay episodios pendientes, quitar de Continuar Viendo y marcar completado si corresponde
+                HomeFragment.removeFromHistory(this, epItem);
+                if (currentDetail != null && currentDetail.getSeasons() != null) {
+                    maybeMarkCompleted(currentDetail.getSeasons(), currentAnimeTitle, currentAnimePoster, currentAnimeFuente);
+                }
+            }
+
+            Toast.makeText(this, "✓ Marcado como visto", Toast.LENGTH_SHORT).show();
+        } else {
+            // 1. Desmarcar como visto
+            WatchedManager.unmarkWatched(this, epUrl, currentAnimeTitle);
+            if (detailUrl != null && !detailUrl.isEmpty()) {
+                CompletedManager.removeCompleted(this, detailUrl);
+            }
+
+            // 2. Buscar el primer episodio no visto en orden para reanudar
+            Episode firstUnwatched = null;
+            if (currentDetail != null && currentDetail.getSeasons() != null) {
+                for (Season s : currentDetail.getSeasons()) {
+                    if (s == null || s.getEpisodes() == null) continue;
+                    for (Episode e : s.getEpisodes()) {
+                        if (e == null || e.getDetailUrl() == null || e.getDetailUrl().trim().isEmpty()) continue;
+                        String cleanEUrl = WatchedManager.cleanUrl(e.getDetailUrl());
+                        if (!WatchedManager.isWatched(this, cleanEUrl, currentAnimeTitle)) {
+                            firstUnwatched = e;
+                            break;
+                        }
+                    }
+                    if (firstUnwatched != null) break;
+                }
+            }
+
+            if (firstUnwatched != null) {
+                String unwatchedCleanUrl = WatchedManager.cleanUrl(firstUnwatched.getDetailUrl());
+                String unwatchedLabel = firstUnwatched.getTitle() != null && !firstUnwatched.getTitle().trim().isEmpty()
+                        ? firstUnwatched.getTitle().trim()
+                        : (firstUnwatched.getEpisodeNumber() != null && !firstUnwatched.getEpisodeNumber().trim().isEmpty()
+                            ? "Episodio " + firstUnwatched.getEpisodeNumber().trim()
+                            : "Episodio");
+                AnimeItem resumeItem = new AnimeItem(
+                        currentAnimeTitle,
+                        unwatchedLabel,
+                        currentAnimePoster,
+                        unwatchedCleanUrl,
+                        0
+                );
+                resumeItem.setFuente(parentAnimeItem != null && parentAnimeItem.getFuente() != null
+                        ? parentAnimeItem.getFuente() : currentAnimeFuente);
+                HomeFragment.saveToHistory(this, resumeItem);
+            }
+
+            Toast.makeText(this, "Episodio desmarcado", Toast.LENGTH_SHORT).show();
+        }
+
+        // 3. Refrescar estado visual de los episodios
+        if (seasonAdapter != null) {
+            seasonAdapter.refreshEpisodeStatuses();
+        }
+
+        // 4. Refrescar botón principal de continuar viendo
+        if (currentDetail != null && currentDetail.getSeasons() != null) {
+            refreshPrimaryAction(currentDetail.getSeasons(), currentAnimeTitle, currentAnimePoster, currentAnimeFuente);
+        }
+    }
+
     private void refreshPrimaryAction(List<Season> seasons, String animeTitle, String animePoster, String animeFuente) {
         if (btnPrimaryAction == null || layoutPrimaryAction == null || detailUrl == null || detailUrl.isEmpty()) {
             return;
@@ -682,6 +918,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
 
     private void checkAndAddNextEpisodeToContinueWatching() {
         if (currentDetail == null || currentDetail.getSeasons() == null) return;
+        if (DismissedContinueWatchingManager.isDismissed(this, currentAnimeTitle, detailUrl)) return;
 
         boolean hasWatchedEpisode = false;
 
@@ -709,13 +946,54 @@ public class AnimeDetailActivity extends AppCompatActivity {
                             currentAnimeTitle, episodeLabel,
                             currentAnimePoster, cleanUrl, 0);
                     item.setFuente(currentAnimeFuente);
-                    item.setNewEpisode(true);
 
-                    HomeFragment.markNewEpisodeFlag(this, cleanUrl);
+                    int epNum = WatchedManager.extractEpisodeNumber(cleanUrl);
+                    int totalAvailableEpisodes = 0;
+                    if (currentDetail.getSeasons() != null) {
+                        for (Season s : currentDetail.getSeasons()) {
+                            if (s != null && s.getEpisodes() != null) {
+                                for (Episode e : s.getEpisodes()) {
+                                    int n = WatchedManager.extractEpisodeNumber(e.getDetailUrl());
+                                    if (n > totalAvailableEpisodes) totalAvailableEpisodes = n;
+                                }
+                            }
+                        }
+                    }
+                    String baseAnimeUrl = WatchedManager.getAnimeBaseUrl(cleanUrl);
+                    int maxWatched = WatchedManager.getMaxWatchedEpisodeForAnime(this, baseAnimeUrl);
+                    boolean isAnimeCompleted = CompletedManager.isCompleted(this, baseAnimeUrl);
+                    int previousKnownEpisodes = WatchedManager.getLastKnownEpisodeCount(this, baseAnimeUrl);
+
+                    boolean isNew = false;
+                    if (!isAnimeCompleted && maxWatched > 0) {
+                        if (previousKnownEpisodes > 0) {
+                            if (totalAvailableEpisodes > previousKnownEpisodes
+                                    && maxWatched >= previousKnownEpisodes
+                                    && epNum == totalAvailableEpisodes) {
+                                isNew = true;
+                            }
+                        } else {
+                            if (maxWatched == totalAvailableEpisodes - 1 && epNum == totalAvailableEpisodes) {
+                                isNew = true;
+                            }
+                        }
+                    }
+
+                    if (totalAvailableEpisodes > 0) {
+                        WatchedManager.setLastKnownEpisodeCount(this, baseAnimeUrl, totalAvailableEpisodes);
+                    }
+
+                    item.setNewEpisode(isNew);
+                    if (isNew) {
+                        HomeFragment.markNewEpisodeFlag(this, cleanUrl);
+                    } else {
+                        HomeFragment.clearNewEpisodeFlag(this, cleanUrl);
+                    }
+
                     HomeFragment.saveToHistory(this, item);
 
                     android.util.Log.d("AnimeDetailActivity",
-                            "Auto-added next episode to Continue Watching: " + cleanUrl);
+                            "Auto-added next episode to Continue Watching: " + cleanUrl + " (isNew=" + isNew + ")");
                     return;
                 }
             }
@@ -886,15 +1164,21 @@ public class AnimeDetailActivity extends AppCompatActivity {
     }
 
     private void updateFabIcon(AnimeItem item) {
+        if (fabFavorite == null || item == null) return;
+        boolean isFav = FavoritesManager.isFavorite(this, item);
         fabFavorite.setImageResource(
-                FavoritesManager.isFavorite(this, item)
-                        ? R.drawable.ic_favorite
-                        : R.drawable.ic_favorite_border);
+                isFav ? R.drawable.ic_favorite : R.drawable.ic_favorite_border);
+        int tint = isFav ? android.graphics.Color.parseColor("#FF6584") : android.graphics.Color.WHITE;
+        fabFavorite.setImageTintList(android.content.res.ColorStateList.valueOf(tint));
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+
+        if (currentFavItem != null) {
+            updateFabIcon(currentFavItem);
+        }
 
         // Refrescar badges de "Visto" al volver de un episodio
         if (seasonAdapter != null) {

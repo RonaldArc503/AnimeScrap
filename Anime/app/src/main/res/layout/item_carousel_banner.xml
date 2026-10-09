@@ -76,15 +76,15 @@
             android:maxLines="2"
             android:ellipsize="end"
             android:lineSpacingMultiplier="1.4"
-            android:layout_marginBottom="16dp" />
+            android:layout_marginBottom="4dp" />
 
-        <!-- Indicadores de posición (dots) — alineados a la izquierda -->
+        <!-- Indicadores de posición internos obsoletos (reemplazados por dotsIndicator fijo) -->
         <LinearLayout
             android:id="@+id/dotsContainer"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
-            android:gravity="center_vertical" />
+            android:visibility="gone" />
 
     </LinearLayout>
 

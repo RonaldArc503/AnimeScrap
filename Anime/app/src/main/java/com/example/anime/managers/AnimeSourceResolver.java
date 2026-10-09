@@ -23,7 +23,8 @@ import java.util.Set;
 public class AnimeSourceResolver {
 
     private static final int SOURCE_SEARCH_RESULT_LIMIT = 8;
-    private final Map<String, AnimeItem> queryCache = new HashMap<>();
+    private static final Map<String, AnimeItem> queryCache = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final AnimeItem NULL_SENTINEL = new AnimeItem("", "", "", "", 0);
 
     public List<AnimeItem> resolvePreferAnimeAV1(List<String> titles, int limit) {
         List<AnimeItem> resolved = new ArrayList<>();
@@ -51,12 +52,13 @@ public class AnimeSourceResolver {
         String query = title != null ? title.trim() : "";
         if (query.isEmpty()) return null;
 
-        String cacheKey = normalize(query);
+        String cacheKey = "pref_" + normalize(query);
         if (queryCache.containsKey(cacheKey)) {
-            return cloneItem(queryCache.get(cacheKey));
+            AnimeItem cached = queryCache.get(cacheKey);
+            return (cached == null || cached == NULL_SENTINEL) ? null : cloneItem(cached);
         }
 
-        AnimeItem fromAv1 = findBestMatch(query, searchSafelyAv1(query), "animeav1");
+        AnimeItem fromAv1 = resolveAnimeAV1Only(title);
         if (fromAv1 != null) {
             queryCache.put(cacheKey, cloneItem(fromAv1));
             return fromAv1;
@@ -68,8 +70,116 @@ public class AnimeSourceResolver {
             return fromJk;
         }
 
-        queryCache.put(cacheKey, null);
+        queryCache.put(cacheKey, NULL_SENTINEL);
         return null;
+    }
+
+    /**
+     * Resuelve un anime exclusivamente contra AnimeAV1 con heurísticas de búsqueda flexibles
+     * y sin fallback a JKAnime.
+     */
+    @Nullable
+    public AnimeItem resolveAnimeAV1Only(String title) {
+        String query = title != null ? title.trim() : "";
+        if (query.isEmpty()) return null;
+
+        String cacheKey = "av1_" + normalize(query);
+        if (queryCache.containsKey(cacheKey)) {
+            AnimeItem cached = queryCache.get(cacheKey);
+            return (cached == null || cached == NULL_SENTINEL) ? null : cloneItem(cached);
+        }
+
+        List<String> queriesToTry = new ArrayList<>();
+        queriesToTry.add(query);
+
+        // 1. Quitar notas entre paréntesis como "(2024)", "(TV)", "(Audio Latino)", etc.
+        String noParens = query.replaceAll("\\s*\\([^)]*\\)", "").trim();
+        if (!noParens.isEmpty() && !queriesToTry.contains(noParens)) {
+            queriesToTry.add(noParens);
+        }
+
+        // 2. Probar prefijo antes de ':' o '-' si es lo suficientemente representativo
+        if (query.contains(":")) {
+            String prefix = query.substring(0, query.indexOf(':')).trim();
+            if (prefix.length() >= 3 && !queriesToTry.contains(prefix)) {
+                queriesToTry.add(prefix);
+            }
+        }
+        if (query.contains("-")) {
+            String prefix = query.substring(0, query.indexOf('-')).trim();
+            if (prefix.length() >= 3 && !queriesToTry.contains(prefix)) {
+                queriesToTry.add(prefix);
+            }
+        }
+
+        AnimeItem matched = null;
+        for (String q : queriesToTry) {
+            List<AnimeItem> av1Results = searchSafelyAv1(q);
+            matched = findBestMatch(query, av1Results, "animeav1");
+            if (matched == null && !q.equalsIgnoreCase(query)) {
+                matched = findBestMatch(q, av1Results, "animeav1");
+            }
+            if (matched != null) break;
+        }
+
+        if (matched != null && "animeav1".equalsIgnoreCase(matched.getFuente())
+                && matched.getDetailUrl() != null && matched.getDetailUrl().contains("animeav1.com")) {
+            queryCache.put(cacheKey, cloneItem(matched));
+            return matched;
+        }
+
+        queryCache.put(cacheKey, NULL_SENTINEL);
+        return null;
+    }
+
+    @Nullable
+    public AnimeItem resolveAniListToAnimeAV1(com.example.anime.network.AniListApiClient.AniListMedia media) {
+        if (media == null) return null;
+
+        List<String> queriesToTry = new ArrayList<>();
+        if (media.titleRomaji != null && !media.titleRomaji.trim().isEmpty()) {
+            queriesToTry.add(media.titleRomaji.trim());
+        }
+        if (media.titleEnglish != null && !media.titleEnglish.trim().isEmpty() && !queriesToTry.contains(media.titleEnglish.trim())) {
+            queriesToTry.add(media.titleEnglish.trim());
+        }
+
+        String preferred = media.getPreferredTitle();
+        if (preferred.contains(":")) {
+            String prefix = preferred.substring(0, preferred.indexOf(':')).trim();
+            if (prefix.length() >= 3 && !queriesToTry.contains(prefix)) queriesToTry.add(prefix);
+        }
+        if (preferred.contains("-")) {
+            String prefix = preferred.substring(0, preferred.indexOf('-')).trim();
+            if (prefix.length() >= 3 && !queriesToTry.contains(prefix)) queriesToTry.add(prefix);
+        }
+
+        AnimeItem matched = null;
+        for (String q : queriesToTry) {
+            List<AnimeItem> av1Results = searchSafelyAv1(q);
+            matched = findBestMatch(preferred, av1Results, "animeav1");
+            if (matched != null) break;
+        }
+
+        if (matched == null) {
+            for (String q : queriesToTry) {
+                List<AnimeItem> jkResults = searchSafelyJk(q);
+                matched = findBestMatch(preferred, jkResults, "jkanime");
+                if (matched != null) break;
+            }
+        }
+
+        if (matched == null) return null;
+
+        AnimeItem item = cloneItem(matched);
+        if (item == null) return null;
+
+        item.setImagenUrl(media.getBestCarouselImage());
+        if (media.synopsis != null && !media.synopsis.isEmpty()) {
+            item.setSinopsis(media.synopsis);
+        }
+
+        return item;
     }
 
     @Nullable
@@ -124,12 +234,19 @@ public class AnimeSourceResolver {
         AnimeItem item = cloneItem(matched);
         if (item == null) return null;
 
-        // Metadatos y calidad de Jikan
-        String jikanImg = jikan.getBestImageUrl();
-        if (jikanImg != null && !jikanImg.trim().isEmpty()) {
-            item.setImagenUrl(jikanImg.trim());
-        } else if (matched.getImagenUrl() != null && !matched.getImagenUrl().trim().isEmpty()) {
-            item.setImagenUrl(matched.getImagenUrl().trim());
+        // Priorizar arte oficial en Ultra HD desde AniList GraphQL (1000x1500 / 1080p)
+        com.example.anime.network.AniListApiClient.Artwork art =
+                com.example.anime.network.AniListApiClient.fetchArtwork(jikan.malId, jikan.title);
+        if (art != null && !art.getBestCarouselImage().isEmpty()) {
+            item.setImagenUrl(art.getBestCarouselImage());
+        } else {
+            // Metadatos y calidad de Jikan (fallback)
+            String jikanImg = jikan.getBestImageUrl();
+            if (jikanImg != null && !jikanImg.trim().isEmpty()) {
+                item.setImagenUrl(jikanImg.trim());
+            } else if (matched.getImagenUrl() != null && !matched.getImagenUrl().trim().isEmpty()) {
+                item.setImagenUrl(matched.getImagenUrl().trim());
+            }
         }
 
         // Sanitizar: nunca usar URLs de dominios muertos (pandrama.online o animev1.com)
@@ -208,7 +325,7 @@ public class AnimeSourceResolver {
             }
         }
 
-        if (best == null) return null;
+        if (best == null || bestScore < 40f) return null;
 
         AnimeItem picked = cloneItem(best);
         picked.setAnime(true);

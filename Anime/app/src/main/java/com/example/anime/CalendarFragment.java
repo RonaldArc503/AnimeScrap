@@ -600,7 +600,16 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
         Intent intent = new Intent(requireContext(), AnimeDetailActivity.class);
         intent.putExtra("detailUrl", anime.getDetailUrl());
         intent.putExtra("animeItem", anime);
+        intent.putExtra("preferSource", "animeav1");
         startActivity(intent);
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (animeAdapter != null) {
+            animeAdapter.notifyDataSetChanged();
+        }
     }
 
     @Override

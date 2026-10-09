@@ -102,7 +102,23 @@ public final class ContinueWatchingManager {
             }
         }
 
-        return items;
+        List<AnimeItem> deduplicated = new java.util.ArrayList<>();
+        for (AnimeItem candidate : items) {
+            boolean alreadyPresent = false;
+            for (AnimeItem existing : deduplicated) {
+                if (com.example.anime.utils.CanonicalAnimeUtil.isSameAnime(
+                        existing.getTitulo(), existing.getDetailUrl(),
+                        candidate.getTitulo(), candidate.getDetailUrl())) {
+                    alreadyPresent = true;
+                    break;
+                }
+            }
+            if (!alreadyPresent) {
+                deduplicated.add(candidate);
+            }
+        }
+
+        return deduplicated;
     }
 
     /** Limpia historial de continuar viendo y sus flags de episodios nuevos. */
@@ -298,6 +314,7 @@ public final class ContinueWatchingManager {
 
         item.setDetailUrl(cleanUrl);
         item.setLastWatchedAt(System.currentTimeMillis());
+        DismissedContinueWatchingManager.undismissAnime(context, item.getTitulo(), cleanUrl);
         boolean replayFromStart = WatchedManager.isWatched(context, cleanUrl);
 
         HomeFragment.clearNewEpisodeFlag(context, cleanUrl);
@@ -388,9 +405,10 @@ public final class ContinueWatchingManager {
                 episodeUrl = WatchedManager.cleanUrl(urlRaw);
             }
 
-            if (!getAnimeBaseUrl(episodeUrl).equals(targetBaseUrl)) continue;
+            if (!getAnimeBaseUrl(episodeUrl).equals(targetBaseUrl)
+                    && !com.example.anime.utils.CanonicalAnimeUtil.isSameAnime(title, episodeUrl, null, animeDetailUrl)) continue;
             boolean isEntryNew = newEpisodeUrls.contains(normalizeEpisodeUrlForFlag(episodeUrl));
-            if (WatchedManager.isWatched(context, episodeUrl) && !isEntryNew) continue;
+            if (WatchedManager.isWatched(context, episodeUrl, title) && !isEntryNew) continue;
 
             AnimeItem item = new AnimeItem(title, episode, image, episodeUrl, 0);
             if (fuente.isEmpty()) {

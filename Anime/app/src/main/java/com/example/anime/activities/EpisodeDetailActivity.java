@@ -383,6 +383,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
     @Nullable
     private String resolvedAv1BaseUrlForCurrentJkAnime;
     private boolean av1ResolutionAttemptedForCurrentJkAnime = false;
+    @Nullable
+    private String resolvedJkBaseUrlForCurrentAv1Anime;
+    private boolean jkResolutionAttemptedForCurrentAv1Anime = false;
+    private boolean runtimeFallbackAttempted = false;
     private boolean currentEpisodeUsesAv1Data = false;
 
     private Handler webViewEndHandler = new Handler(Looper.getMainLooper());
@@ -605,6 +609,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         }
 
         if (animeItem != null) {
+            com.example.anime.DismissedContinueWatchingManager.undismissAnime(this, animeItem.getTitulo(), animeItem.getDetailUrl());
             // No guardar en Continuar viendo si ya fue visto
             String tmpCleanUrl = WatchedManager.cleanUrl(animeItem.getDetailUrl());
             if (!WatchedManager.isWatched(this, tmpCleanUrl)) {
@@ -877,9 +882,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
         return getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
     }
     private boolean shouldShowPlayerNextEpisodeButton() {
-        // Debe mantenerse visible en controles (landscape) aunque no haya episodio siguiente.
-        // La disponibilidad se refleja solo con enabled/alpha, no ocultando el botón.
-        return isLandscapeNow();
+        // Se mantiene visible en controles (portrait y landscape) reflejando disponibilidad con enabled/alpha
+        return true;
     }
     private void syncNextEpisodeUi() {
         runOnUiThread(() -> {
@@ -910,7 +914,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
         // 1. Limpiar URL y marcar como visto
         String currentUrl = WatchedManager.cleanUrl(animeItem.getDetailUrl());
-        WatchedManager.markWatched(this, currentUrl);
+        WatchedManager.markWatched(this, currentUrl, animeItem != null ? animeItem.getTitulo() : null);
         WatchedHistoryManager.addWatchedEpisode(
             this,
             animeItem,
@@ -1739,6 +1743,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     exoPlayerPosition = 0; wasExoPlayerPlaying = false;
     lastKnownWebCurrentTimeSec = 0f; lastWebPlaybackProgressAt = 0L;
     currentServerIndex = -1; isPlaying = false;
+    runtimeFallbackAttempted = false;
     pageLoadedSuccessfully = false; autoNextTriggered = false;
     finalEpisodeReturnTriggered = false;
     nextEpisodeOverlayShown = false;
@@ -1757,6 +1762,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     serverAdapter.notifyDataSetChanged();
 
     animeItem = newItem;
+    com.example.anime.DismissedContinueWatchingManager.undismissAnime(this, animeItem.getTitulo(), animeItem.getDetailUrl());
     HomeFragment.saveToHistory(this, animeItem);
     parseEpisodeUrl();
 
@@ -1797,9 +1803,19 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
         // Ã¢Â­Â Configurar visibilidad de botones de navegaciÃƒÂ³n en landscape
         boolean isLandscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
-        if (btnPlayerBack != null) btnPlayerBack.setVisibility(isLandscape ? View.VISIBLE : View.GONE);
-        if (btnPlayerPrevEpisode != null) btnPlayerPrevEpisode.setVisibility(isLandscape ? View.VISIBLE : View.GONE);
-        if (btnPlayerNextEpisode != null) btnPlayerNextEpisode.setVisibility(shouldShowPlayerNextEpisodeButton() ? View.VISIBLE : View.GONE);
+        if (btnPlayerBack != null) btnPlayerBack.setVisibility(View.VISIBLE);
+        if (btnPlayerPrevEpisode != null) {
+            btnPlayerPrevEpisode.setVisibility(View.VISIBLE);
+            boolean hasPrev = currentEpisodeNumber > 1;
+            btnPlayerPrevEpisode.setEnabled(hasPrev);
+            btnPlayerPrevEpisode.setAlpha(hasPrev ? 1.0f : 0.4f);
+        }
+        if (btnPlayerNextEpisode != null) {
+            btnPlayerNextEpisode.setVisibility(View.VISIBLE);
+            boolean showNext = isNextEpisodeKnownAvailable();
+            btnPlayerNextEpisode.setEnabled(showNext);
+            btnPlayerNextEpisode.setAlpha(showNext ? 1.0f : 0.4f);
+        }
 
         // BotÃƒÂ³n de ajustes/idioma
         ImageButton btnSettings = findViewById(R.id.btnSettings);
@@ -2163,15 +2179,18 @@ private void adjustControlSizesForOrientation() {
             updateTimeDisplayForCurrentPlayer();
             if (btnPlayerBack != null) {
                 btnPlayerBack.setVisibility(View.VISIBLE);
-                btnPlayerBack.bringToFront();
             }
             if (btnPlayerPrevEpisode != null) {
-                btnPlayerPrevEpisode.setVisibility(currentEpisodeNumber > 1 ? View.VISIBLE : View.GONE);
-                btnPlayerPrevEpisode.bringToFront();
+                btnPlayerPrevEpisode.setVisibility(View.VISIBLE);
+                boolean hasPrev = currentEpisodeNumber > 1;
+                btnPlayerPrevEpisode.setEnabled(hasPrev);
+                btnPlayerPrevEpisode.setAlpha(hasPrev ? 1.0f : 0.4f);
             }
             if (btnPlayerNextEpisode != null) {
-                btnPlayerNextEpisode.setVisibility(shouldShowPlayerNextEpisodeButton() ? View.VISIBLE : View.GONE);
-                btnPlayerNextEpisode.bringToFront();
+                btnPlayerNextEpisode.setVisibility(View.VISIBLE);
+                boolean showNext = isNextEpisodeKnownAvailable();
+                btnPlayerNextEpisode.setEnabled(showNext);
+                btnPlayerNextEpisode.setAlpha(showNext ? 1.0f : 0.4f);
             }
             if (playerContainer != null) {
                 playerContainer.bringChildToFront(customControlsContainer);
@@ -3275,6 +3294,7 @@ private void adjustControlSizesForOrientation() {
         progressBar.setVisibility(View.VISIBLE);
         tvServersLabel.setText(R.string.loading_servers);
         tvLoadingStatus.setText(R.string.loading_servers);
+        runtimeFallbackAttempted = false;
 
         final String episodeUrl = animeItem != null ? animeItem.getDetailUrl() : null;
         CachedEpisodeData cached = getCachedEpisodeData(episodeUrl);
@@ -3333,8 +3353,33 @@ private void adjustControlSizesForOrientation() {
         }
 
         if (lowerUrl.contains("animeav1.com")) {
-            Log.d(TAG, "fetchEpisodeDataBySource Ã¢â€ â€™ AnimeAV1Scraper: " + episodeUrl);
-            return new EpisodeFetchResult(mapAnimeAV1EpisodeData(AnimeAV1Scraper.getEpisodeData(episodeUrl)), true);
+            Log.d(TAG, "fetchEpisodeDataBySource -> AnimeAV1Scraper: " + episodeUrl);
+            try {
+                AnimeAV1Scraper.EpisodeData av1Data = AnimeAV1Scraper.getEpisodeData(episodeUrl);
+                if (av1Data != null && av1Data.servers != null && !av1Data.servers.isEmpty()) {
+                    return new EpisodeFetchResult(mapAnimeAV1EpisodeData(av1Data), true);
+                }
+                Log.w(TAG, "AnimeAV1 sin servidores disponibles para: " + episodeUrl + ". Intentando fallback pasivo a JKAnime...");
+            } catch (Exception av1Error) {
+                Log.w(TAG, "AnimeAV1 no disponible (" + av1Error.getMessage() + "). Intentando fallback pasivo a JKAnime...");
+            }
+
+            // Fallback pasivo a JKAnime solo si AV1 falló o no tiene servidores
+            String jkEpisodeUrl = resolveJkEpisodeUrlForAv1Episode(episodeUrl);
+            if (jkEpisodeUrl != null && !jkEpisodeUrl.isEmpty()) {
+                try {
+                    JKAnimeScraper.EpisodeData jkData = JKAnimeScraper.getEpisodeData(jkEpisodeUrl);
+                    if (jkData != null && jkData.servers != null && !jkData.servers.isEmpty()) {
+                        Log.i(TAG, "fetchEpisodeDataBySource -> JKAnimeScraper (fallback pasivo desde AV1): " + jkEpisodeUrl);
+                        return new EpisodeFetchResult(jkData, false);
+                    }
+                    Log.w(TAG, "JKAnime sin servidores para fallback de: " + episodeUrl);
+                } catch (Exception jkError) {
+                    Log.w(TAG, "JKAnime fallback error: " + jkError.getMessage());
+                }
+            }
+
+            throw new Exception("No se encontraron servidores en AnimeAV1 ni en el respaldo de JKAnime");
         }
 
         if (shouldTryAnimeAv1BeforeJk(episodeUrl)) {
@@ -3343,7 +3388,7 @@ private void adjustControlSizesForOrientation() {
                 try {
                     AnimeAV1Scraper.EpisodeData av1Data = AnimeAV1Scraper.getEpisodeData(av1EpisodeUrl);
                     if (av1Data != null && av1Data.servers != null && !av1Data.servers.isEmpty()) {
-                        Log.d(TAG, "fetchEpisodeDataBySource Ã¢â€ â€™ AnimeAV1Scraper (prioridad sobre JK): " + av1EpisodeUrl);
+                        Log.d(TAG, "fetchEpisodeDataBySource -> AnimeAV1Scraper (prioridad sobre JK): " + av1EpisodeUrl);
                         return new EpisodeFetchResult(mapAnimeAV1EpisodeData(av1Data), true);
                     }
                     Log.w(TAG, "AV1 sin servidores, fallback a JKAnime: " + episodeUrl);
@@ -3353,7 +3398,7 @@ private void adjustControlSizesForOrientation() {
             }
         }
 
-        Log.d(TAG, "fetchEpisodeDataBySource Ã¢â€ â€™ JKAnimeScraper: " + episodeUrl);
+        Log.d(TAG, "fetchEpisodeDataBySource -> JKAnimeScraper: " + episodeUrl);
         return new EpisodeFetchResult(JKAnimeScraper.getEpisodeData(episodeUrl), false);
     }
 
@@ -3376,6 +3421,54 @@ private void adjustControlSizesForOrientation() {
         if (animeItem == null) return true;
         String fuente = animeItem.getFuente() != null ? animeItem.getFuente().toLowerCase().trim() : "";
         return fuente.isEmpty() || "jkanime".equals(fuente);
+    }
+
+    @Nullable
+    private String resolveJkEpisodeUrlForAv1Episode(String av1EpisodeUrl) {
+        int episodeNumber = WatchedManager.extractEpisodeNumber(av1EpisodeUrl);
+        if (episodeNumber <= 0 && animeItem != null) {
+            episodeNumber = WatchedManager.extractEpisodeNumber(animeItem.getDetailUrl());
+        }
+        if (episodeNumber <= 0) return null;
+
+        if (resolvedJkBaseUrlForCurrentAv1Anime != null && !resolvedJkBaseUrlForCurrentAv1Anime.isEmpty()) {
+            return resolvedJkBaseUrlForCurrentAv1Anime + "/" + episodeNumber + "/";
+        }
+
+        if (jkResolutionAttemptedForCurrentAv1Anime) {
+            String directSlug = com.example.anime.utils.CanonicalAnimeUtil.extractSlugFromUrl(av1EpisodeUrl);
+            return directSlug.isEmpty() ? null : "https://jkanime.net/" + directSlug + "/" + episodeNumber + "/";
+        }
+        jkResolutionAttemptedForCurrentAv1Anime = true;
+
+        String animeTitle = animeItem != null ? animeItem.getTitulo() : null;
+        if (animeTitle != null && !animeTitle.trim().isEmpty()) {
+            String cleanTitle = com.example.anime.utils.CanonicalAnimeUtil.normalizeAnimeTitle(animeTitle);
+            try {
+                List<AnimeItem> jkResults = JKAnimeScraper.searchAnime(cleanTitle);
+                if (jkResults != null && !jkResults.isEmpty()) {
+                    for (AnimeItem candidate : jkResults) {
+                        if (candidate == null || candidate.getDetailUrl() == null) continue;
+                        if (com.example.anime.utils.CanonicalAnimeUtil.isSameAnime(candidate.getTitulo(), candidate.getDetailUrl(), animeTitle, av1EpisodeUrl)) {
+                            String baseUrl = WatchedManager.getAnimeBaseUrl(candidate.getDetailUrl());
+                            if (baseUrl.endsWith("/")) baseUrl = baseUrl.substring(0, baseUrl.length() - 1);
+                            resolvedJkBaseUrlForCurrentAv1Anime = baseUrl;
+                            return resolvedJkBaseUrlForCurrentAv1Anime + "/" + episodeNumber + "/";
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "Error buscando en JKAnime para fallback: " + e.getMessage());
+            }
+        }
+
+        String directSlug = com.example.anime.utils.CanonicalAnimeUtil.extractSlugFromUrl(av1EpisodeUrl);
+        if (!directSlug.isEmpty()) {
+            resolvedJkBaseUrlForCurrentAv1Anime = "https://jkanime.net/" + directSlug;
+            return resolvedJkBaseUrlForCurrentAv1Anime + "/" + episodeNumber + "/";
+        }
+
+        return null;
     }
 
     @Nullable
@@ -4182,10 +4275,83 @@ private void adjustControlSizesForOrientation() {
         int next = resolveNextServerIndex();
         if (next >= 0) playServer(next);
         else {
+            if (isCurrentEpisodeAv1Playback() && !runtimeFallbackAttempted) {
+                attemptRuntimeFallbackToJk();
+                return;
+            }
             tvLoadingStatus.setText(R.string.all_servers_failed); tvCurrentServer.setText(R.string.all_servers_failed);
             tvCurrentServer.setTextColor(getColor(R.color.error)); loadingOverlay.setVisibility(View.VISIBLE); progressPlayer.setVisibility(View.GONE);
             Toast.makeText(this, R.string.all_servers_failed, Toast.LENGTH_LONG).show();
         }
+    }
+
+    private void attemptRuntimeFallbackToJk() {
+        if (runtimeFallbackAttempted) return;
+        runtimeFallbackAttempted = true;
+
+        final long resumeMs = (exoPlayer != null && exoPlayerPosition > 0)
+                ? exoPlayerPosition : (long)(lastKnownWebCurrentTimeSec * 1000f);
+        final String currentEpUrl = animeItem != null ? animeItem.getDetailUrl() : "";
+
+        Log.i(TAG, "Todos los servidores de AnimeAV1 fallaron. Iniciando conmutacion en tiempo real a JKAnime...");
+        tvLoadingStatus.setText("Servidores principales agotados. Conectando con servidor de respaldo...");
+        tvCurrentServer.setText("Conectando respaldo (JKAnime)...");
+        tvCurrentServer.setTextColor(getColor(R.color.white));
+        loadingOverlay.setVisibility(View.VISIBLE);
+        progressPlayer.setVisibility(View.VISIBLE);
+        Toast.makeText(this, "Conectando con respaldo (JKAnime)...", Toast.LENGTH_SHORT).show();
+
+        executor.execute(() -> {
+            try {
+                String jkEpisodeUrl = resolveJkEpisodeUrlForAv1Episode(currentEpUrl);
+                if (jkEpisodeUrl == null || jkEpisodeUrl.isEmpty()) {
+                    throw new Exception("No se pudo resolver el episodio en JKAnime");
+                }
+
+                JKAnimeScraper.EpisodeData jkData = JKAnimeScraper.getEpisodeData(jkEpisodeUrl);
+                if (jkData == null || jkData.servers == null || jkData.servers.isEmpty()) {
+                    throw new Exception("JKAnime no tiene servidores para este episodio");
+                }
+
+                mainHandler.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    Log.i(TAG, "Respaldo JKAnime listo con " + jkData.servers.size() + " servidores. Reanudando en " + resumeMs + "ms");
+                    currentEpisodeUsesAv1Data = false;
+                    attemptedAutoServerIndexes.clear();
+                    serverRetryCount = 0;
+                    serverList.clear();
+                    serverList.addAll(sortServersByPriority(jkData.servers));
+                    serverAdapter.notifyDataSetChanged();
+                    tvServersLabel.setText("Servidores de respaldo (" + serverList.size() + ")");
+
+                    if (resumeMs > 0) {
+                        exoPlayerPosition = resumeMs;
+                        lastKnownWebCurrentTimeSec = (float)(resumeMs / 1000.0);
+                    }
+
+                    if (!serverList.isEmpty()) {
+                        currentServerIndex = 0;
+                        playServer(0);
+                    } else {
+                        tvLoadingStatus.setText(R.string.all_servers_failed);
+                        tvCurrentServer.setText(R.string.all_servers_failed);
+                        tvCurrentServer.setTextColor(getColor(R.color.error));
+                        progressPlayer.setVisibility(View.GONE);
+                    }
+                });
+            } catch (Exception e) {
+                Log.w(TAG, "Fallo al conectar con servidor de respaldo JKAnime: " + e.getMessage());
+                mainHandler.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    tvLoadingStatus.setText(R.string.all_servers_failed);
+                    tvCurrentServer.setText(R.string.all_servers_failed);
+                    tvCurrentServer.setTextColor(getColor(R.color.error));
+                    loadingOverlay.setVisibility(View.VISIBLE);
+                    progressPlayer.setVisibility(View.GONE);
+                    Toast.makeText(this, R.string.all_servers_failed, Toast.LENGTH_LONG).show();
+                });
+            }
+        });
     }
 
     private void startTimeout() {
@@ -4252,7 +4418,7 @@ private void adjustControlSizesForOrientation() {
             toolbar.setVisibility(View.VISIBLE); scrollContent.setVisibility(View.VISIBLE);
             playerContainer.getLayoutParams().height = dpToPx(220); playerContainer.requestLayout();
             applyWebViewFullscreenStyles(false);
-            if (btnPlayerBack != null) btnPlayerBack.setVisibility(View.GONE);
+            if (btnPlayerBack != null && controlsVisible) btnPlayerBack.setVisibility(View.VISIBLE);
             updateFullscreenButtonIcon();
         }
     }
@@ -4299,7 +4465,7 @@ private void adjustControlSizesForOrientation() {
         ViewGroup.LayoutParams lp = playerContainer.getLayoutParams();
         lp.width = ViewGroup.LayoutParams.MATCH_PARENT; lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
         playerContainer.setLayoutParams(lp); playerContainer.requestLayout();
-        if (btnPlayerBack != null) btnPlayerBack.setVisibility(View.GONE);
+        if (btnPlayerBack != null && controlsVisible) btnPlayerBack.setVisibility(View.VISIBLE);
     }
 
     private void scheduleFullscreenReapply() {
@@ -4380,7 +4546,10 @@ private void adjustControlSizesForOrientation() {
             if (progressMs > 0) {
                 String cleanEpisodeUrl = WatchedManager.cleanUrl(episodeUrl);
                 String animeBaseUrl = getAnimeBaseUrl(cleanEpisodeUrl);
-                String animeId = LocalPersistenceManager.normalizeUrlToId(animeBaseUrl);
+                String canonicalId = com.example.anime.utils.CanonicalAnimeUtil.getCanonicalAnimeId(
+                        animeItem != null ? animeItem.getTitulo() : null, cleanEpisodeUrl);
+                String animeId = !canonicalId.isEmpty() ? canonicalId
+                        : LocalPersistenceManager.normalizeUrlToId(animeBaseUrl);
                 boolean legacyWatched = WatchedManager.isWatched(this, cleanEpisodeUrl);
 
                 WatchHistoryEntity historyEntity = new WatchHistoryEntity(
@@ -4885,10 +5054,21 @@ private void adjustControlSizesForOrientation() {
         applyWebViewFullscreenStyles(true); 
         updateFullscreenButtonIcon();
         
-        // Mostrar botones de navegaciÃƒÂ³n en landscape
-        if (btnPlayerBack != null) btnPlayerBack.setVisibility(View.VISIBLE);
-        if (btnPlayerPrevEpisode != null) btnPlayerPrevEpisode.setVisibility(View.VISIBLE);
-        if (btnPlayerNextEpisode != null) btnPlayerNextEpisode.setVisibility(shouldShowPlayerNextEpisodeButton() ? View.VISIBLE : View.GONE);
+        if (controlsVisible) {
+            if (btnPlayerBack != null) btnPlayerBack.setVisibility(View.VISIBLE);
+            if (btnPlayerPrevEpisode != null) {
+                btnPlayerPrevEpisode.setVisibility(View.VISIBLE);
+                boolean hasPrev = currentEpisodeNumber > 1;
+                btnPlayerPrevEpisode.setEnabled(hasPrev);
+                btnPlayerPrevEpisode.setAlpha(hasPrev ? 1.0f : 0.4f);
+            }
+            if (btnPlayerNextEpisode != null) {
+                btnPlayerNextEpisode.setVisibility(View.VISIBLE);
+                boolean showNext = isNextEpisodeKnownAvailable();
+                btnPlayerNextEpisode.setEnabled(showNext);
+                btnPlayerNextEpisode.setAlpha(showNext ? 1.0f : 0.4f);
+            }
+        }
     }
     if (newConfig.orientation == Configuration.ORIENTATION_PORTRAIT) {
         isFullscreenMode = false; 
@@ -4899,10 +5079,21 @@ private void adjustControlSizesForOrientation() {
         applyWebViewFullscreenStyles(false); 
         updateFullscreenButtonIcon();
         
-        // Ocultar botones de navegación en portrait
-        if (btnPlayerBack != null) btnPlayerBack.setVisibility(View.GONE);
-        if (btnPlayerPrevEpisode != null) btnPlayerPrevEpisode.setVisibility(View.GONE);
-        if (btnPlayerNextEpisode != null) btnPlayerNextEpisode.setVisibility(View.GONE);
+        if (controlsVisible) {
+            if (btnPlayerBack != null) btnPlayerBack.setVisibility(View.VISIBLE);
+            if (btnPlayerPrevEpisode != null) {
+                btnPlayerPrevEpisode.setVisibility(View.VISIBLE);
+                boolean hasPrev = currentEpisodeNumber > 1;
+                btnPlayerPrevEpisode.setEnabled(hasPrev);
+                btnPlayerPrevEpisode.setAlpha(hasPrev ? 1.0f : 0.4f);
+            }
+            if (btnPlayerNextEpisode != null) {
+                btnPlayerNextEpisode.setVisibility(View.VISIBLE);
+                boolean showNext = isNextEpisodeKnownAvailable();
+                btnPlayerNextEpisode.setEnabled(showNext);
+                btnPlayerNextEpisode.setAlpha(showNext ? 1.0f : 0.4f);
+            }
+        }
     }
 }
 

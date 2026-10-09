@@ -18,10 +18,15 @@ public class WatchedManager {
     private static final String TAG   = "WatchedManager";
     private static final String PREFS = "watched_episodes";
     private static final String KEY   = "watched_urls";
+    private static final String KEY_CANONICAL = "watched_canonical_episodes";
 
     private WatchedManager() {}
 
     public static void markWatched(Context ctx, String url) {
+        markWatched(ctx, url, null);
+    }
+
+    public static void markWatched(Context ctx, String url, String animeTitle) {
         if (url == null || url.isEmpty()) return;
         // ── Limpiar URL antes de guardar ─────────────────────────
         String clean = cleanUrl(url);
@@ -30,6 +35,20 @@ public class WatchedManager {
         SharedPreferences prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         Set<String> watched = new HashSet<>(prefs.getStringSet(KEY, new HashSet<>()));
         boolean changed = watched.add(norm);
+
+        // Guardar clave canónica de episodio unificada (ej. canon_shingeki_no_kyojin#ep_4)
+        int epNumber = extractEpisodeNumber(clean);
+        String canonId = com.example.anime.utils.CanonicalAnimeUtil.getCanonicalAnimeId(animeTitle, clean);
+        if (!canonId.isEmpty() && epNumber > 0) {
+            String canonKey = com.example.anime.utils.CanonicalAnimeUtil.getCanonicalEpisodeKey(canonId, epNumber);
+            Set<String> canonWatched = new HashSet<>(prefs.getStringSet(KEY_CANONICAL, new HashSet<>()));
+            if (canonWatched.add(canonKey)) {
+                prefs.edit().putStringSet(KEY_CANONICAL, canonWatched).apply();
+                changed = true;
+                Log.d(TAG, "Marked canonical watched: " + canonKey);
+            }
+        }
+
         if (changed) {
             prefs.edit().putStringSet(KEY, watched).apply();
             syncToCloud(ctx);
@@ -37,27 +56,28 @@ public class WatchedManager {
         }
 
         // BRIDGE: Guardar también en Room como WatchedEpisodeEntity
-        bridgeWatchedToRoom(ctx, clean);
+        bridgeWatchedToRoom(ctx, clean, animeTitle);
     }
 
     /**
      * Guarda/actualiza el episodio visto en Room para que SyncManager pueda subirlo a Firestore.
      */
-    private static void bridgeWatchedToRoom(Context ctx, String cleanUrl) {
+    private static void bridgeWatchedToRoom(Context ctx, String cleanUrl, String animeTitle) {
         try {
             int epNumber = extractEpisodeNumber(cleanUrl);
             String userId = FirebaseAuth.getInstance().getCurrentUser() != null
                     ? FirebaseAuth.getInstance().getCurrentUser().getUid() : "";
             // Obtener progreso guardado
             long progressMs = ContinueWatchingManager.getSavedProgressMs(ctx, cleanUrl);
+            String animeBaseUrl = getAnimeBaseUrl(cleanUrl);
 
             WatchedEpisodeEntity entity = new WatchedEpisodeEntity(
                     cleanUrl,
-                    "",  // animeDetailUrl - no disponible aquí
+                    animeBaseUrl,
                     epNumber,
                     userId,
-                    "",  // animeTitle - no disponible aquí
-                    "",  // imageUrl - no disponible aquí
+                    animeTitle != null ? animeTitle : "",
+                    "",  // imageUrl
                     progressMs,
                     0L,  // durationMs
                     progressMs > 0 && epNumber > 0 // completed guess
@@ -71,16 +91,54 @@ public class WatchedManager {
         }
     }
 
+    /**
+     * Elimina el episodio visto de Room para que SyncManager sincronice la eliminación a Firestore.
+     */
+    private static void bridgeUnmarkToRoom(Context ctx, String cleanUrl) {
+        try {
+            LocalPersistenceManager persistence = LocalPersistenceManager.getInstance(ctx);
+            persistence.unmarkEpisodeWatched(cleanUrl);
+            android.util.Log.d("WatchedManager", "Bridge unmark to Room: " + cleanUrl);
+        } catch (Exception e) {
+            android.util.Log.w("WatchedManager", "Bridge unmark to Room failed: " + e.getMessage());
+        }
+    }
+
     public static boolean isWatched(Context ctx, String url) {
+        return isWatched(ctx, url, null);
+    }
+
+    public static boolean isWatched(Context ctx, String url, String animeTitle) {
         if (url == null || url.isEmpty()) return false;
         String clean = cleanUrl(url);
         Set<String> watched = getWatchedUrls(ctx);
-        return watched.contains(normalize(clean))
+        if (watched.contains(normalize(clean))
                 || watched.contains(clean)
-                || watched.contains(url);
+                || watched.contains(url)) {
+            return true;
+        }
+
+        // Verificar coincidencia canónica entre fuentes (AnimeAV1 y JKAnime)
+        int epNumber = extractEpisodeNumber(clean);
+        if (epNumber > 0) {
+            String canonId = com.example.anime.utils.CanonicalAnimeUtil.getCanonicalAnimeId(animeTitle, clean);
+            if (!canonId.isEmpty()) {
+                String canonKey = com.example.anime.utils.CanonicalAnimeUtil.getCanonicalEpisodeKey(canonId, epNumber);
+                Set<String> canonWatched = getCanonicalWatchedKeys(ctx);
+                if (canonWatched.contains(canonKey)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     public static void unmarkWatched(Context ctx, String url) {
+        unmarkWatched(ctx, url, null);
+    }
+
+    public static void unmarkWatched(Context ctx, String url, String animeTitle) {
         if (url == null || url.isEmpty()) return;
         String clean = cleanUrl(url);
         SharedPreferences prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -88,10 +146,70 @@ public class WatchedManager {
         boolean changed = watched.remove(normalize(clean))
                 | watched.remove(clean)
                 | watched.remove(url);
+
+        int epNumber = extractEpisodeNumber(clean);
+        String canonId = com.example.anime.utils.CanonicalAnimeUtil.getCanonicalAnimeId(animeTitle, clean);
+        if (!canonId.isEmpty() && epNumber > 0) {
+            String canonKey = com.example.anime.utils.CanonicalAnimeUtil.getCanonicalEpisodeKey(canonId, epNumber);
+            Set<String> canonWatched = new HashSet<>(prefs.getStringSet(KEY_CANONICAL, new HashSet<>()));
+            if (canonWatched.remove(canonKey)) {
+                prefs.edit().putStringSet(KEY_CANONICAL, canonWatched).apply();
+                changed = true;
+            }
+        }
+
         if (changed) {
             prefs.edit().putStringSet(KEY, watched).apply();
             syncToCloud(ctx);
         }
+
+        // BRIDGE: Eliminar también en Room para sincronizar con Firestore
+        bridgeUnmarkToRoom(ctx, clean);
+    }
+
+    private static volatile boolean backfillDone = false;
+
+    private static void ensureCanonicalBackfill(Context ctx) {
+        if (backfillDone || ctx == null) return;
+        synchronized (WatchedManager.class) {
+            if (backfillDone) return;
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            boolean alreadyMigrated = prefs.getBoolean("canonical_backfill_done", false);
+            if (!alreadyMigrated) {
+                Set<String> legacyUrls = prefs.getStringSet(KEY, new HashSet<>());
+                if (legacyUrls != null && !legacyUrls.isEmpty()) {
+                    Set<String> canonicalKeys = new HashSet<>(prefs.getStringSet(KEY_CANONICAL, new HashSet<>()));
+                    int added = 0;
+                    for (String url : legacyUrls) {
+                        if (url == null || url.trim().isEmpty()) continue;
+                        int epNumber = extractEpisodeNumber(url);
+                        if (epNumber > 0) {
+                            String canonId = com.example.anime.utils.CanonicalAnimeUtil.getCanonicalAnimeId(null, url);
+                            if (!canonId.isEmpty()) {
+                                String key = com.example.anime.utils.CanonicalAnimeUtil.getCanonicalEpisodeKey(canonId, epNumber);
+                                if (canonicalKeys.add(key)) {
+                                    added++;
+                                }
+                            }
+                        }
+                    }
+                    if (added > 0) {
+                        prefs.edit().putStringSet(KEY_CANONICAL, canonicalKeys).apply();
+                        Log.d(TAG, "Retroactive canonical backfill: " + added + " episodes migrated.");
+                    }
+                }
+                prefs.edit().putBoolean("canonical_backfill_done", true).apply();
+            }
+            backfillDone = true;
+        }
+    }
+
+    /** Obtiene el set local de claves canónicas vistas. */
+    public static Set<String> getCanonicalWatchedKeys(Context ctx) {
+        if (ctx == null) return new HashSet<>();
+        ensureCanonicalBackfill(ctx);
+        return new HashSet<>(ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getStringSet(KEY_CANONICAL, new HashSet<>()));
     }
 
     /** Obtiene el set local de episodios vistos. */
@@ -266,6 +384,52 @@ public class WatchedManager {
             return clean.endsWith("/") ? clean : clean + "/";
         } catch (Exception ignored) {
             return url;
+        }
+    }
+
+    /**
+     * Obtiene el número máximo de episodio visto para un anime específico (por su URL base).
+     */
+    public static int getMaxWatchedEpisodeForAnime(Context ctx, String animeBaseUrl) {
+        if (ctx == null || animeBaseUrl == null || animeBaseUrl.trim().isEmpty()) return 0;
+        String cleanTargetBase = getAnimeBaseUrl(animeBaseUrl);
+        if (cleanTargetBase.isEmpty()) return 0;
+        Set<String> watched = getWatchedUrls(ctx);
+        int max = 0;
+        for (String w : watched) {
+            String base = getAnimeBaseUrl(w);
+            if (!base.isEmpty() && base.equals(cleanTargetBase)) {
+                int ep = extractEpisodeNumber(w);
+                if (ep > max) max = ep;
+            }
+        }
+        return max;
+    }
+
+    private static final String PREFS_KNOWN_EPISODES = "known_episodes_count";
+
+    /**
+     * Obtiene el último conteo de episodios disponible conocido para un anime.
+     */
+    public static int getLastKnownEpisodeCount(Context ctx, String animeBaseUrl) {
+        if (ctx == null || animeBaseUrl == null || animeBaseUrl.trim().isEmpty()) return 0;
+        String cleanTargetBase = getAnimeBaseUrl(animeBaseUrl);
+        if (cleanTargetBase.isEmpty()) return 0;
+        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_KNOWN_EPISODES, Context.MODE_PRIVATE);
+        return prefs.getInt("count_" + cleanTargetBase, 0);
+    }
+
+    /**
+     * Actualiza el último conteo de episodios conocido para un anime.
+     */
+    public static void setLastKnownEpisodeCount(Context ctx, String animeBaseUrl, int count) {
+        if (ctx == null || animeBaseUrl == null || animeBaseUrl.trim().isEmpty() || count <= 0) return;
+        String cleanTargetBase = getAnimeBaseUrl(animeBaseUrl);
+        if (cleanTargetBase.isEmpty()) return;
+        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_KNOWN_EPISODES, Context.MODE_PRIVATE);
+        int current = prefs.getInt("count_" + cleanTargetBase, 0);
+        if (count > current) {
+            prefs.edit().putInt("count_" + cleanTargetBase, count).apply();
         }
     }
 

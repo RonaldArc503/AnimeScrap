@@ -25,20 +25,55 @@ public class FavoritesManager {
 
     private FavoritesManager() {}
 
-    /** Agrega un anime a favoritos (ignora duplicados por URL). */
+    /**
+     * Normaliza la URL a la URL base canónica del anime sin número de episodio ni parámetros.
+     */
+    public static String normalizeAnimeUrl(String url) {
+        if (url == null || url.trim().isEmpty()) return "";
+        String base = WatchedManager.getAnimeBaseUrl(url);
+        return WatchedManager.normalize(base);
+    }
+
+    /** Agrega un anime a favoritos (ignora duplicados por URL normalizada). */
     public static void addFavorite(Context ctx, AnimeItem item) {
-        String url = item.getDetailUrl();
-        if (url == null || url.isEmpty()) return;
+        if (ctx == null || item == null) return;
+        String rawUrl = item.getDetailUrl();
+        if (rawUrl == null || rawUrl.trim().isEmpty()) return;
+        String normUrl = normalizeAnimeUrl(rawUrl);
+        if (normUrl.isEmpty()) return;
+
+        AnimeItem toSave = new AnimeItem();
+        toSave.setTitulo(item.getTitulo() != null ? item.getTitulo() : "");
+        toSave.setImagenUrl(item.getImagenUrl() != null ? item.getImagenUrl() : "");
+        toSave.setDetailUrl(normUrl);
+        toSave.setEpisodio(item.getEpisodio() != null ? item.getEpisodio() : "");
+        toSave.setSinopsis(item.getSinopsis() != null ? item.getSinopsis() : "");
+        toSave.setAnime(true);
+        if (item.getFuente() != null) toSave.setFuente(item.getFuente());
+
+        List<AnimeItem> list = getFavorites(ctx);
+        boolean exists = false;
+        for (AnimeItem f : list) {
+            if (normUrl.equals(normalizeAnimeUrl(f.getDetailUrl()))) {
+                exists = true;
+                break;
+            }
+        }
+        if (!exists) {
+            list.add(0, toSave);
+            save(ctx, list);
+        }
+
         // BRIDGE: Guardar también en Room para que SyncManager pueda sincronizar
         try {
-            String animeId = LocalPersistenceManager.normalizeUrlToId(url);
+            String animeId = LocalPersistenceManager.normalizeUrlToId(normUrl);
             FavoriteAnimeEntity entity = new FavoriteAnimeEntity(
                     animeId,
-                    item.getTitulo(),
-                    item.getImagenUrl(),
-                    url,
-                    item.getEpisodio(),
-                    item.getSinopsis()
+                    toSave.getTitulo(),
+                    toSave.getImagenUrl(),
+                    normUrl,
+                    toSave.getEpisodio(),
+                    toSave.getSinopsis()
             );
             LocalPersistenceManager persistence = LocalPersistenceManager.getInstance(ctx);
             persistence.executeAsync(() -> persistence.addFavorite(entity));
@@ -47,13 +82,23 @@ public class FavoritesManager {
         }
     }
 
-    /** Quita un anime de favoritos por URL. */
+    /** Quita un anime de favoritos por URL normalizada. */
     public static void removeFavorite(Context ctx, AnimeItem item) {
-        String url = item.getDetailUrl();
-        if (url == null) return;
+        if (ctx == null || item == null) return;
+        String rawUrl = item.getDetailUrl();
+        if (rawUrl == null || rawUrl.trim().isEmpty()) return;
+        String normUrl = normalizeAnimeUrl(rawUrl);
+        if (normUrl.isEmpty()) return;
+
+        List<AnimeItem> list = getFavorites(ctx);
+        boolean changed = list.removeIf(f -> normUrl.equals(normalizeAnimeUrl(f.getDetailUrl())));
+        if (changed) {
+            save(ctx, list);
+        }
+
         // BRIDGE: Eliminar también de Room
         try {
-            String animeId = LocalPersistenceManager.normalizeUrlToId(url);
+            String animeId = LocalPersistenceManager.normalizeUrlToId(normUrl);
             LocalPersistenceManager persistence = LocalPersistenceManager.getInstance(ctx);
             persistence.executeAsync(() -> persistence.removeFavorite(animeId));
         } catch (Exception e) {
@@ -63,16 +108,30 @@ public class FavoritesManager {
 
     /** Devuelve true si el anime ya está en favoritos. */
     public static boolean isFavorite(Context ctx, AnimeItem item) {
-        String url = item.getDetailUrl();
-        if (url == null || url.isEmpty()) return false;
+        if (ctx == null || item == null) return false;
+        String rawUrl = item.getDetailUrl();
+        if (rawUrl == null || rawUrl.trim().isEmpty()) return false;
+        String normUrl = normalizeAnimeUrl(rawUrl);
+        if (normUrl.isEmpty()) return false;
+
+        // Consulta ultra-rápida en la caché en memoria de Room (L1)
+        try {
+            String animeId = LocalPersistenceManager.normalizeUrlToId(normUrl);
+            if (LocalPersistenceManager.getInstance(ctx).isFavorite(animeId)) {
+                return true;
+            }
+        } catch (Exception ignored) {}
+
+        // Consulta en lista de SharedPreferences
         for (AnimeItem f : getFavorites(ctx)) {
-            if (url.equals(f.getDetailUrl())) return true;
+            if (normUrl.equals(normalizeAnimeUrl(f.getDetailUrl()))) return true;
         }
         return false;
     }
 
     /** Devuelve la lista completa de favoritos guardados. */
     public static List<AnimeItem> getFavorites(Context ctx) {
+        if (ctx == null) return new ArrayList<>();
         String json = getFavoritesJson(ctx);
         List<AnimeItem> list = new ArrayList<>();
         try {
@@ -108,6 +167,7 @@ public class FavoritesManager {
 
     /** Obtiene el JSON crudo de favoritos para sincronizacion cloud. */
     public static String getFavoritesJson(Context ctx) {
+        if (ctx == null) return "[]";
         String raw = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .getString(KEY_FAVORITES, "[]");
         try {
@@ -121,6 +181,7 @@ public class FavoritesManager {
 
     /** Reemplaza favoritos con un JSON externo (ej. Firebase). */
     public static void replaceFavoritesFromJson(Context ctx, String favoritesJson) {
+        if (ctx == null) return;
         String safeJson = "[]";
         if (favoritesJson != null && !favoritesJson.trim().isEmpty()) {
             try {
@@ -141,6 +202,7 @@ public class FavoritesManager {
     }
 
     private static void save(Context ctx, List<AnimeItem> list) {
+        if (ctx == null || list == null) return;
         JSONArray arr = new JSONArray();
         for (AnimeItem item : list) {
             try {

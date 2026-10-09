@@ -32,7 +32,9 @@ public class CompletedManager {
 
         List<AnimeItem> list = getCompleted(ctx);
         for (AnimeItem it : list) {
-            if (baseUrl.equals(getAnimeBaseUrl(it.getDetailUrl()))) return;
+            if (it == null) continue;
+            if (baseUrl.equals(getAnimeBaseUrl(it.getDetailUrl()))
+                    || com.example.anime.utils.CanonicalAnimeUtil.isSameAnime(it.getTitulo(), it.getDetailUrl(), item.getTitulo(), baseUrl)) return;
         }
 
         AnimeItem completed = new AnimeItem();
@@ -53,7 +55,8 @@ public class CompletedManager {
      */
     private static void bridgeToRoom(Context ctx, AnimeItem item, String baseUrl) {
         try {
-            String animeId = LocalPersistenceManager.normalizeUrlToId(baseUrl);
+            String canonicalId = com.example.anime.utils.CanonicalAnimeUtil.getCanonicalAnimeId(item.getTitulo(), baseUrl);
+            String animeId = !canonicalId.isEmpty() ? canonicalId : LocalPersistenceManager.normalizeUrlToId(baseUrl);
             WatchHistoryEntity entity = new WatchHistoryEntity(
                     animeId,
                     item.getTitulo(),
@@ -85,6 +88,17 @@ public class CompletedManager {
         List<AnimeItem> list = getCompleted(ctx);
         list.removeIf(item -> baseUrl.equals(getAnimeBaseUrl(item.getDetailUrl())));
         save(ctx, list);
+    }
+
+    public static boolean isCompleted(Context ctx, String detailUrl) {
+        if (ctx == null || detailUrl == null || detailUrl.isEmpty()) return false;
+        String baseUrl = getAnimeBaseUrl(detailUrl);
+        if (baseUrl.isEmpty()) return false;
+        for (AnimeItem it : getCompleted(ctx)) {
+            if (it != null && (baseUrl.equals(getAnimeBaseUrl(it.getDetailUrl()))
+                    || com.example.anime.utils.CanonicalAnimeUtil.isSameAnime(it.getTitulo(), it.getDetailUrl(), null, baseUrl))) return true;
+        }
+        return false;
     }
 
     /** Devuelve la lista completa de terminados. */

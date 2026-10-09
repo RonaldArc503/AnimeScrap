@@ -83,6 +83,7 @@ public class WatchedHistoryManager {
         for (WatchedEntry e : list) {
             if (e == null || e.detailUrl == null) continue;
             if (seen.contains(e.detailUrl)) continue;
+            if (com.example.anime.utils.CanonicalAnimeUtil.isSameAnime(e.title, e.detailUrl, item.getTitulo(), cleanUrl)) continue;
             merged.add(e);
             seen.add(e.detailUrl);
         }
@@ -90,6 +91,8 @@ public class WatchedHistoryManager {
         if (merged.size() > MAX_HISTORY) {
             merged = merged.subList(0, MAX_HISTORY);
         }
+
+        save(ctx, merged);
 
         // BRIDGE: Guardar también en Room para que SyncManager sincronice a Firestore
         bridgeToRoom(ctx, item, safeProgress, cleanUrl);
@@ -101,8 +104,11 @@ public class WatchedHistoryManager {
     private static void bridgeToRoom(Context ctx, AnimeItem item, long progressMs, String cleanUrl) {
         try {
             String animeBaseUrl = getAnimeBaseUrl(cleanUrl);
+            String canonicalAnimeId = com.example.anime.utils.CanonicalAnimeUtil.getCanonicalAnimeId(item.getTitulo(), cleanUrl);
+            String animeId = !canonicalAnimeId.isEmpty() ? canonicalAnimeId
+                    : LocalPersistenceManager.normalizeUrlToId(animeBaseUrl);
             WatchHistoryEntity historyEntity = new WatchHistoryEntity(
-                    LocalPersistenceManager.normalizeUrlToId(animeBaseUrl),
+                    animeId,
                     item.getTitulo(),
                     item.getImagenUrl(),
                     animeBaseUrl,
@@ -164,8 +170,28 @@ public class WatchedHistoryManager {
             }
         } catch (Exception ignored) {}
 
-        Collections.sort(list, (a, b) -> Long.compare(b.watchedAt, a.watchedAt));
-        return list;
+        List<WatchedEntry> deduplicated = new ArrayList<>();
+        for (WatchedEntry entry : list) {
+            if (entry == null || entry.detailUrl == null) continue;
+            boolean exists = false;
+            for (int i = 0; i < deduplicated.size(); i++) {
+                WatchedEntry existing = deduplicated.get(i);
+                if (com.example.anime.utils.CanonicalAnimeUtil.isSameAnime(
+                        existing.title, existing.detailUrl, entry.title, entry.detailUrl)) {
+                    exists = true;
+                    if (entry.watchedAt > existing.watchedAt) {
+                        deduplicated.set(i, entry);
+                    }
+                    break;
+                }
+            }
+            if (!exists) {
+                deduplicated.add(entry);
+            }
+        }
+
+        Collections.sort(deduplicated, (a, b) -> Long.compare(b.watchedAt, a.watchedAt));
+        return deduplicated;
     }
 
     public static String getWatchedHistoryJson(Context ctx) {

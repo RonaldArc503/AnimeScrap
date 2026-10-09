@@ -48,6 +48,7 @@ public final class JikanApiClient {
     }
 
     public static class JikanSeasonAnime {
+        public int malId = 0;
         public String title = "";
         public String titleEnglish = "";
         public String titleJapanese = "";
@@ -100,6 +101,7 @@ public final class JikanApiClient {
                 JsonObject item = data.get(i).getAsJsonObject();
 
                 JikanSeasonAnime anime = new JikanSeasonAnime();
+                anime.malId = item.has("mal_id") && !item.get("mal_id").isJsonNull() ? item.get("mal_id").getAsInt() : 0;
                 anime.title = readString(item, "title");
                 anime.titleEnglish = readString(item, "title_english");
                 anime.titleJapanese = readString(item, "title_japanese");

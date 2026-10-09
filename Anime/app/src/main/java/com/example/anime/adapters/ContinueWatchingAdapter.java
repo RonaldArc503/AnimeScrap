@@ -51,11 +51,13 @@ public class ContinueWatchingAdapter extends RecyclerView.Adapter<ContinueWatchi
 
     public interface OnItemClickListener { void onItemClick(AnimeItem item); }
     public interface OnWatchedListener   { void onWatched(AnimeItem item); }
+    public interface OnRemoveListener    { void onRemove(AnimeItem item); }
 
     private final Context             context;
     private final List<AnimeItem>     items;
     private final OnItemClickListener clickListener;
     private OnWatchedListener         watchedListener;
+    private OnRemoveListener          removeListener;
 
     public ContinueWatchingAdapter(Context context, List<AnimeItem> items,
                                    OnItemClickListener clickListener) {
@@ -66,6 +68,10 @@ public class ContinueWatchingAdapter extends RecyclerView.Adapter<ContinueWatchi
 
     public void setOnWatchedListener(OnWatchedListener listener) {
         this.watchedListener = listener;
+    }
+
+    public void setOnRemoveListener(OnRemoveListener listener) {
+        this.removeListener = listener;
     }
 
     @NonNull
@@ -172,9 +178,9 @@ public class ContinueWatchingAdapter extends RecyclerView.Adapter<ContinueWatchi
                 Toast.makeText(context, "✓ Marcado como visto", Toast.LENGTH_SHORT).show();
                 if (watchedListener != null) watchedListener.onWatched(item);
             } else if (id == 1) {
-                HomeFragment.removeFromHistory(context, item);
+                HomeFragment.dismissFromHistory(context, item);
                 Toast.makeText(context, "Quitado de la lista", Toast.LENGTH_SHORT).show();
-                if (watchedListener != null) watchedListener.onWatched(item);
+                if (removeListener != null) removeListener.onRemove(item);
             } else {
                 String animeUrl = getAnimeBaseUrl(item.getDetailUrl());
                 Intent intent = new Intent(context, AnimeDetailActivity.class);

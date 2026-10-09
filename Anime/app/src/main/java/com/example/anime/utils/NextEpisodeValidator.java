@@ -107,6 +107,11 @@ public class NextEpisodeValidator {
             return;
         }
 
+        if (currentItem != null && com.example.anime.DismissedContinueWatchingManager.isDismissed(context, currentItem.getTitulo(), currentItem.getDetailUrl())) {
+            callback.onResult(null, false);
+            return;
+        }
+
         executor.execute(() -> {
             boolean exists = checkEpisodeExists(nextUrl);
             android.os.Handler mainHandler = new android.os.Handler(android.os.Looper.getMainLooper());
@@ -153,6 +158,11 @@ public class NextEpisodeValidator {
                 PendingEntry pending = PendingEntry.fromString(value);
                 if (pending == null) continue;
 
+                if (com.example.anime.DismissedContinueWatchingManager.isDismissed(context, pending.titulo, pending.nextUrl)) {
+                    removePending(context, entry.getKey().substring(PENDING_KEY_PREFIX.length()));
+                    continue;
+                }
+
                 boolean exists = checkEpisodeExists(pending.nextUrl);
                 if (exists) {
                     Log.d(TAG, "¡Nuevo episodio disponible!: " + pending.nextUrl);
@@ -176,6 +186,9 @@ public class NextEpisodeValidator {
      */
     public static void createPendingFromWatched(Context context, AnimeItem currentItem, String nextUrl, int nextEpNum) {
         if (currentItem == null || nextUrl == null || nextUrl.isEmpty()) return;
+        if (com.example.anime.DismissedContinueWatchingManager.isDismissed(context, currentItem.getTitulo(), currentItem.getDetailUrl())) {
+            return;
+        }
         String cleanNextUrl = normalizeUrl(nextUrl);
         if (cleanNextUrl.isEmpty()) return;
         // Check if the next episode already exists — if yes, don't create pending
@@ -362,6 +375,8 @@ public class NextEpisodeValidator {
                 src.getDayOfWeek());
         item.setFuente(src.getFuente());
         item.setNewEpisode(isNew);    // badge "Nuevo"
+        long lastWatched = src.getLastWatchedAt() > 0 ? src.getLastWatchedAt() : System.currentTimeMillis();
+        item.setLastWatchedAt(lastWatched);
         return item;
     }
 
@@ -380,6 +395,10 @@ public class NextEpisodeValidator {
     // ── Pending persistence ───────────────────────────────────────────────────
 
     private static void savePending(Context context, AnimeItem currentItem, int nextEpNum, String nextUrl) {
+        if (currentItem == null || context == null) return;
+        if (com.example.anime.DismissedContinueWatchingManager.isDismissed(context, currentItem.getTitulo(), currentItem.getDetailUrl())) {
+            return;
+        }
         SharedPreferences prefs = context.getSharedPreferences(PREFS_PENDING, Context.MODE_PRIVATE);
         String key = PENDING_KEY_PREFIX + sanitizeKey(currentItem.getDetailUrl());
         String existingRaw = prefs.getString(key, null);

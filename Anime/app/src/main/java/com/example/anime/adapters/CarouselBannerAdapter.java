@@ -67,13 +67,16 @@ public class CarouselBannerAdapter extends RecyclerView.Adapter<CarouselBannerAd
         // Índice real usando módulo para el infinite scroll
         int realIndex = position % animeList.size();
         AnimeItem anime = animeList.get(realIndex);
-        // ── Imagen ──────────────────────────────────────────────
+        // ── Imagen (HD 32 bits y cache) ─────────────────────────
         holder.ivBanner.setScaleType(ImageView.ScaleType.CENTER_CROP);
 
         Glide.with(context)
                 .load(anime.getImagenUrl())
+                .format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888)
+                .diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL)
+                .priority(com.bumptech.glide.Priority.HIGH)
                 .centerCrop()
-                .transition(DrawableTransitionOptions.withCrossFade(300))
+                .transition(DrawableTransitionOptions.withCrossFade(250))
                 .placeholder(R.color.background_dark)
                 .error(R.color.background_dark)
                 .into(holder.ivBanner);
@@ -101,8 +104,10 @@ public class CarouselBannerAdapter extends RecyclerView.Adapter<CarouselBannerAd
             holder.tvBannerGenres.setVisibility(View.GONE);
         }
 
-        // ── Dots indicadores ────────────────────────────────────
-        buildDots(holder.dotsContainer, realIndex);
+        // ── Ocultar dots individuales (ahora son fijos en HomeFragment) ──
+        if (holder.dotsContainer != null) {
+            holder.dotsContainer.setVisibility(View.GONE);
+        }
 
         // ── Click en todo el banner ─────────────────────────────
         holder.itemView.setOnClickListener(v -> {

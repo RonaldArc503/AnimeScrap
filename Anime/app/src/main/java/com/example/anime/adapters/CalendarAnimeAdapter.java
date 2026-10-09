@@ -88,20 +88,40 @@ public class CalendarAnimeAdapter extends RecyclerView.Adapter<CalendarAnimeAdap
         }
 
         // Estado del botón de favoritos
+        holder.btnFavorite.animate().cancel();
+        holder.btnFavorite.setScaleX(1.0f);
+        holder.btnFavorite.setScaleY(1.0f);
         boolean isFav = FavoritesManager.isFavorite(context, item);
-        holder.btnFavorite.setImageResource(isFav ? R.drawable.ic_favorite : R.drawable.ic_favorite_border);
+        updateFavoriteButton(holder.btnFavorite, isFav);
 
         holder.btnFavorite.setOnClickListener(v -> {
-            boolean currentFav = FavoritesManager.isFavorite(context, item);
-            if (currentFav) {
+            boolean wasFav = FavoritesManager.isFavorite(context, item);
+            boolean newFavState = !wasFav;
+            if (wasFav) {
                 FavoritesManager.removeFavorite(context, item);
-                holder.btnFavorite.setImageResource(R.drawable.ic_favorite_border);
                 Toast.makeText(context, "Quitado de favoritos", Toast.LENGTH_SHORT).show();
             } else {
                 FavoritesManager.addFavorite(context, item);
-                holder.btnFavorite.setImageResource(R.drawable.ic_favorite);
                 Toast.makeText(context, "❤️ Agregado a favoritos", Toast.LENGTH_SHORT).show();
             }
+
+            // Animación pop elástica
+            holder.btnFavorite.animate()
+                    .scaleX(0.7f).scaleY(0.7f)
+                    .setDuration(90)
+                    .withEndAction(() -> {
+                        updateFavoriteButton(holder.btnFavorite, newFavState);
+                        holder.btnFavorite.animate()
+                                .scaleX(1.3f).scaleY(1.3f)
+                                .setDuration(160)
+                                .setInterpolator(new android.view.animation.OvershootInterpolator(2.8f))
+                                .withEndAction(() -> holder.btnFavorite.animate()
+                                        .scaleX(1.0f).scaleY(1.0f)
+                                        .setDuration(100)
+                                        .start())
+                                .start();
+                    })
+                    .start();
         });
 
         // Carga de poster con Glide + transición suave de crossfade
@@ -156,6 +176,13 @@ public class CalendarAnimeAdapter extends RecyclerView.Adapter<CalendarAnimeAdap
                 }
             }
         } catch (Exception ignored) {}
+    }
+
+    private void updateFavoriteButton(ImageButton btn, boolean isFav) {
+        if (btn == null) return;
+        btn.setImageResource(isFav ? R.drawable.ic_favorite : R.drawable.ic_favorite_border);
+        int tint = isFav ? Color.parseColor("#FF6584") : Color.parseColor("#D0D0E2");
+        btn.setImageTintList(android.content.res.ColorStateList.valueOf(tint));
     }
 
     static class CalendarViewHolder extends RecyclerView.ViewHolder {

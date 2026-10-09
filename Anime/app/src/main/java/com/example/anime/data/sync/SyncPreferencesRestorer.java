@@ -91,7 +91,9 @@ public class SyncPreferencesRestorer {
     private static void restoreWatchHistory(Context context, List<WatchHistoryEntity> history) {
         JSONArray arr = new JSONArray();
         if (history != null) {
-            for (WatchHistoryEntity item : history) {
+            List<WatchHistoryEntity> consolidated =
+                    LocalPersistenceManager.consolidateWatchHistory(history);
+            for (WatchHistoryEntity item : consolidated) {
                 if (item == null || isEmpty(item.getDetailUrl())) continue;
                 JSONObject obj = new JSONObject();
                 put(obj, "titulo", item.getTitulo());

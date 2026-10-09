@@ -14,6 +14,10 @@ import android.widget.Toast;
 import com.example.anime.AnimeDetailActivity;
 import com.example.anime.ContinueWatchingManager;
 
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.view.animation.OvershootInterpolator;
+
 import androidx.annotation.NonNull;
 import androidx.appcompat.widget.PopupMenu;
 import androidx.recyclerview.widget.RecyclerView;
@@ -99,9 +103,12 @@ public class AnimeAdapter extends RecyclerView.Adapter<AnimeAdapter.AnimeViewHol
 
         // Ícono del botón menú según estado de favorito
         if (holder.btnMore != null) {
-            boolean isFav = FavoritesManager.isFavorite(context, item);
-            holder.btnMore.setImageResource(isFav ? R.drawable.ic_favorite : R.drawable.ic_more_vert);
-            holder.btnMore.setAlpha(isFav ? 1.0f : 0.7f);
+            holder.btnMore.animate().cancel();
+            holder.btnMore.setScaleX(1.0f);
+            holder.btnMore.setScaleY(1.0f);
+            AnimeItem baseItem = getBaseAnimeItem(item);
+            boolean isFav = FavoritesManager.isFavorite(context, baseItem);
+            updateMoreButton(holder.btnMore, isFav);
             holder.btnMore.setOnClickListener(v -> showPopupMenu(v, item, holder));
         }
 
@@ -127,7 +134,8 @@ public class AnimeAdapter extends RecyclerView.Adapter<AnimeAdapter.AnimeViewHol
     /** Muestra el PopupMenu de opciones del anime. */
     private void showPopupMenu(View anchor, AnimeItem item, AnimeViewHolder holder) {
         PopupMenu popup = new PopupMenu(context, anchor);
-        boolean isFav = FavoritesManager.isFavorite(context, item);
+        AnimeItem baseItem = getBaseAnimeItem(item);
+        boolean isFav = FavoritesManager.isFavorite(context, baseItem);
         popup.getMenu().add(0, 0, 0, isFav ? "💔 Quitar de favoritos" : "❤️ Agregar a favoritos");
         // Solo mostrar "Ir al Anime" si el item es un episodio (no un anime completo)
         if (!item.isAnime()) {
@@ -164,20 +172,66 @@ public class AnimeAdapter extends RecyclerView.Adapter<AnimeAdapter.AnimeViewHol
                     Toast.makeText(context, "Error al marcar como visto", Toast.LENGTH_SHORT).show();
                 }
             } else {
-                if (FavoritesManager.isFavorite(context, item)) {
-                    FavoritesManager.removeFavorite(context, item);
+                AnimeItem targetFav = getBaseAnimeItem(item);
+                boolean wasFav = FavoritesManager.isFavorite(context, targetFav);
+                boolean newFavState = !wasFav;
+                if (wasFav) {
+                    FavoritesManager.removeFavorite(context, targetFav);
                     Toast.makeText(context, "Quitado de favoritos", Toast.LENGTH_SHORT).show();
                 } else {
-                    FavoritesManager.addFavorite(context, item);
+                    FavoritesManager.addFavorite(context, targetFav);
                     Toast.makeText(context, "❤️ Agregado a favoritos", Toast.LENGTH_SHORT).show();
                 }
-                // Refrescar solo este item para actualizar el ícono
                 int pos = holder.getAbsoluteAdapterPosition();
-                if (pos != RecyclerView.NO_ID) notifyItemChanged(pos);
+                if (pos != RecyclerView.NO_POSITION) {
+                    if (holder.btnMore != null) {
+                        holder.btnMore.animate()
+                                .scaleX(0.7f).scaleY(0.7f)
+                                .setDuration(90)
+                                .withEndAction(() -> {
+                                    updateMoreButton(holder.btnMore, newFavState);
+                                    holder.btnMore.animate()
+                                            .scaleX(1.3f).scaleY(1.3f)
+                                            .setDuration(160)
+                                            .setInterpolator(new OvershootInterpolator(2.8f))
+                                            .withEndAction(() -> holder.btnMore.animate()
+                                                    .scaleX(1.0f).scaleY(1.0f)
+                                                    .setDuration(100)
+                                                    .start())
+                                            .start();
+                                })
+                                .start();
+                    } else {
+                        notifyItemChanged(pos);
+                    }
+                }
             }
             return true;
         });
         popup.show();
+    }
+
+    private AnimeItem getBaseAnimeItem(AnimeItem item) {
+        if (item == null) return null;
+        if (item.isAnime()) return item;
+        String baseUrl = getAnimeBaseUrl(item.getDetailUrl());
+        AnimeItem base = new AnimeItem();
+        base.setTitulo(item.getTitulo());
+        base.setImagenUrl(item.getImagenUrl());
+        base.setDetailUrl(baseUrl != null && !baseUrl.isEmpty() ? baseUrl : item.getDetailUrl());
+        base.setEpisodio("");
+        base.setSinopsis(item.getSinopsis());
+        base.setAnime(true);
+        base.setFuente(item.getFuente());
+        return base;
+    }
+
+    private void updateMoreButton(ImageButton btn, boolean isFav) {
+        if (btn == null) return;
+        btn.setImageResource(isFav ? R.drawable.ic_favorite : R.drawable.ic_more_vert);
+        int tint = isFav ? Color.parseColor("#FF6584") : Color.WHITE;
+        btn.setImageTintList(ColorStateList.valueOf(tint));
+        btn.setAlpha(isFav ? 1.0f : 0.8f);
     }
 
     /** Extrae la URL base del anime (sin el número de episodio al final). */

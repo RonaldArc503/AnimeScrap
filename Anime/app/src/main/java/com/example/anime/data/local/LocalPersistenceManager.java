@@ -191,7 +191,7 @@ public class LocalPersistenceManager {
 
     public void getWatchHistoryAsync(ResultCallback<List<WatchHistoryEntity>> callback) {
         executeAsync(() -> {
-            List<WatchHistoryEntity> result = database.watchHistoryDao().getAll();
+            List<WatchHistoryEntity> result = consolidateWatchHistory(database.watchHistoryDao().getAll());
             if (callback != null) callback.onResult(result);
         });
     }
@@ -475,6 +475,40 @@ public class LocalPersistenceManager {
             return;
         }
         entity.setUpdatedAt(System.currentTimeMillis());
+
+        // Limpiar cualquier entrada duplicada del mismo anime con ID diferente (ej. legacy vs canónico o JKAnime vs AV1)
+        try {
+            List<WatchHistoryEntity> allHistory = database.watchHistoryDao().getAll();
+            if (allHistory != null) {
+                for (WatchHistoryEntity h : allHistory) {
+                    if (h != null && !h.getAnimeId().equals(entity.getAnimeId())) {
+                        if (com.example.anime.utils.CanonicalAnimeUtil.isSameAnime(
+                                h.getTitulo(), h.getDetailUrl(), entity.getTitulo(), entity.getDetailUrl())) {
+                            if (h.isCompleted() && !entity.isCompleted()) {
+                                entity.setCompleted(true);
+                                entity.setCompletedAt(h.getCompletedAt());
+                            }
+                            if (h.getEpisodeNumber() > entity.getEpisodeNumber()) {
+                                entity.setEpisodeNumber(h.getEpisodeNumber());
+                                entity.setLastEpisodeNumber(h.getLastEpisodeNumber());
+                                entity.setLastEpisodeUrl(h.getLastEpisodeUrl());
+                                entity.setProgressMs(h.getProgressMs());
+                                entity.setDurationMs(h.getDurationMs());
+                                entity.setProgressPercent(h.getProgressPercent());
+                            }
+                            database.watchHistoryDao().deleteById(h.getAnimeId());
+                            getSyncEngine().enqueueOperation(new SyncOperation(
+                                    SyncOperation.TYPE_HISTORY, SyncOperation.ACTION_DELETE,
+                                    h.getAnimeId(), null, 0));
+                            Log.d(TAG, "Eliminado registro duplicado previo en Room/Sync para mismo anime en watch_history: " + h.getAnimeId());
+                        }
+                    }
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Error cleaning duplicate watch history: " + e.getMessage());
+        }
+
         WatchHistoryEntity existing = database.watchHistoryDao().getById(entity.getAnimeId());
         if (existing != null) {
             if (existing.isCompleted() && !entity.isCompleted()) {
@@ -651,17 +685,42 @@ public class LocalPersistenceManager {
 
     public List<WatchHistoryEntity> getWatchHistory() {
         if (isMainThread()) return new ArrayList<>();
-        return database.watchHistoryDao().getAll();
+        return consolidateWatchHistory(database.watchHistoryDao().getAll());
     }
 
     public List<WatchHistoryEntity> getInProgressWatchHistory() {
         if (isMainThread()) return new ArrayList<>();
-        return database.watchHistoryDao().getInProgress();
+        return consolidateWatchHistory(database.watchHistoryDao().getInProgress());
     }
 
     public List<WatchHistoryEntity> getCompletedHistory() {
         if (isMainThread()) return new ArrayList<>();
-        return database.watchHistoryDao().getCompleted();
+        return consolidateWatchHistory(database.watchHistoryDao().getCompleted());
+    }
+
+    public static List<WatchHistoryEntity> consolidateWatchHistory(List<WatchHistoryEntity> rawList) {
+        if (rawList == null || rawList.isEmpty()) return new ArrayList<>();
+        List<WatchHistoryEntity> consolidated = new ArrayList<>();
+        for (WatchHistoryEntity item : rawList) {
+            if (item == null) continue;
+            boolean duplicateFound = false;
+            for (int i = 0; i < consolidated.size(); i++) {
+                WatchHistoryEntity existing = consolidated.get(i);
+                if (existing != null && com.example.anime.utils.CanonicalAnimeUtil.isSameAnime(
+                        existing.getTitulo(), existing.getDetailUrl(), item.getTitulo(), item.getDetailUrl())) {
+                    duplicateFound = true;
+                    if (item.getWatchedAt() > existing.getWatchedAt()
+                            || item.getEpisodeNumber() > existing.getEpisodeNumber()) {
+                        consolidated.set(i, item);
+                    }
+                    break;
+                }
+            }
+            if (!duplicateFound) {
+                consolidated.add(item);
+            }
+        }
+        return consolidated;
     }
 
     public void clearWatchHistory() {
@@ -718,6 +777,29 @@ public class LocalPersistenceManager {
 
         long now = System.currentTimeMillis();
         entity.setUpdatedAt(now);
+
+        // Limpiar cualquier entrada duplicada del mismo anime con ID diferente (ej. legacy vs canónico o JKAnime vs AV1)
+        try {
+            List<ContinueWatchingEntity> allCW = database.continueWatchingDao().getAll();
+            if (allCW != null) {
+                for (ContinueWatchingEntity cw : allCW) {
+                    if (cw != null && !cw.getAnimeId().equals(entity.getAnimeId())) {
+                        if (com.example.anime.utils.CanonicalAnimeUtil.isSameAnime(cw.getTitulo(), cw.getDetailUrl(), entity.getTitulo(), entity.getDetailUrl())) {
+                            database.continueWatchingDao().deleteById(cw.getAnimeId());
+                            clearContinueSyncState(cw.getAnimeId());
+                            continueWatchingCache.remove(cw.getAnimeId());
+                            getSyncEngine().enqueueOperation(new SyncOperation(
+                                    SyncOperation.TYPE_CONTINUE, SyncOperation.ACTION_DELETE,
+                                    cw.getAnimeId(), null, 0));
+                            Log.d(TAG, "Eliminado registro duplicado previo en Room/Sync para mismo anime: " + cw.getAnimeId());
+                        }
+                    }
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Error cleaning duplicate continue watching: " + e.getMessage());
+        }
+
         ContinueWatchingEntity existing = database.continueWatchingDao().getById(entity.getAnimeId());
         WatchHistoryEntity history = database.watchHistoryDao().getById(entity.getAnimeId());
         if (history != null && history.isCompleted()) {
