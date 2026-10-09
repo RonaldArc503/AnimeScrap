@@ -15,6 +15,7 @@ import org.jsoup.nodes.Element;
 import org.jsoup.select.Elements;
 
 import java.io.IOException;
+import java.io.Serializable;
 import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -37,6 +38,80 @@ public class AnimeAV1Scraper implements AnimeSource {
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
                     "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
     private static final int TIMEOUT_MS = 15_000;
+
+    public static class AudioProbeResult implements Serializable {
+        public final boolean hasDub;
+        public final boolean hasSub;
+        public final String badgeText; // "Dob | Sub", "Dob", "Sub"
+
+        public AudioProbeResult(boolean hasDub, boolean hasSub) {
+            this.hasDub = hasDub;
+            this.hasSub = hasSub;
+            if (hasDub && hasSub) {
+                this.badgeText = "Dob | Sub";
+            } else if (hasDub) {
+                this.badgeText = "Dob";
+            } else {
+                this.badgeText = "Sub";
+            }
+        }
+    }
+
+    /**
+     * Inspecciona rápidamente el primer episodio de un anime para determinar si cuenta con
+     * doblaje (DUB), subtítulos (SUB) o ambos.
+     */
+    public static AudioProbeResult probeAudioForAnime(String animeOrEpisodeUrl) {
+        if (animeOrEpisodeUrl == null || animeOrEpisodeUrl.trim().isEmpty()) {
+            return new AudioProbeResult(false, true);
+        }
+        String targetUrl = animeOrEpisodeUrl.trim();
+        if (!targetUrl.matches(".*/\\d+/?$")) {
+            targetUrl = targetUrl.replaceAll("/+$", "") + "/1";
+        }
+
+        try {
+            Document doc = connect(targetUrl).timeout(7000).get();
+            String html = doc.html();
+            if (html == null || html.isEmpty()) {
+                return new AudioProbeResult(false, true);
+            }
+
+            boolean hasDub = false;
+            boolean hasSub = false;
+
+            Matcher dubMatcher = Pattern.compile("\"?DUB\"?\\s*:\\s*\\[([^\\]]+)\\]", Pattern.CASE_INSENSITIVE).matcher(html);
+            if (dubMatcher.find()) {
+                String dubContent = dubMatcher.group(1).trim();
+                if (dubContent.length() > 5 && dubContent.contains("url")) {
+                    hasDub = true;
+                }
+            }
+
+            Matcher subMatcher = Pattern.compile("\"?SUB\"?\\s*:\\s*\\[([^\\]]+)\\]", Pattern.CASE_INSENSITIVE).matcher(html);
+            if (subMatcher.find()) {
+                String subContent = subMatcher.group(1).trim();
+                if (subContent.length() > 5 && subContent.contains("url")) {
+                    hasSub = true;
+                }
+            }
+
+            if (!hasDub && !hasSub) {
+                if (html.contains("DUB:[") || html.contains("\"DUB\":[")) hasDub = true;
+                if (html.contains("SUB:[") || html.contains("\"SUB\":[")) hasSub = true;
+            }
+
+            if (!hasDub && !hasSub) {
+                hasSub = true;
+            }
+
+            Log.d(TAG, "probeAudioForAnime [" + targetUrl + "]: hasDub=" + hasDub + ", hasSub=" + hasSub);
+            return new AudioProbeResult(hasDub, hasSub);
+        } catch (Exception e) {
+            Log.w(TAG, "Error probing audio for " + targetUrl + ": " + e.getMessage());
+            return new AudioProbeResult(false, true);
+        }
+    }
 
     /**
      * Modelo propio de episodio para desacoplar este scraper de JKAnime.

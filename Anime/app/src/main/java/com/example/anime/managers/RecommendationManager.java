@@ -120,7 +120,7 @@ public class RecommendationManager {
             AnimeItem resolved = cloneItem(item);
             resolved.setAnime(true);
             resolved.setFuente(fuente);
-            resolved.setDublado("animeav1".equals(fuente));
+            resolved.setDublado(false);
 
             target.add(resolved);
             seen.add(key);
@@ -222,8 +222,8 @@ public class RecommendationManager {
                 source.getDayOfWeek()
         );
         copy.setAnime(source.isAnime());
-        copy.setHasLatino(source.isHasLatino());
-        copy.setDublado(source.isDublado());
+        copy.setHasLatino(false);
+        copy.setDublado(false);
         copy.setFuente(source.getFuente());
         copy.setSinopsis(source.getSinopsis());
         copy.setSeasonUrls(source.getSeasonUrls());

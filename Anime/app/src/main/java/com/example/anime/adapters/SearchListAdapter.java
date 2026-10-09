@@ -60,10 +60,10 @@ public class SearchListAdapter extends RecyclerView.Adapter<SearchListAdapter.VH
         
         // Mostrar indicador: Doblado o Subtitulado
         if (item.isDublado()) {
-            h.tvSubtitle.setText("🎬 Doblado (LatinoYT)");
+            h.tvSubtitle.setText("🎬 Audio Latino");
             h.tvSubtitle.setTextColor(ctx.getResources().getColor(R.color.purple_primary, null));
         } else {
-            h.tvSubtitle.setText("📝 Subtitulado (JKAnime)");
+            h.tvSubtitle.setText("📝 Subtitulado");
             h.tvSubtitle.setTextColor(ctx.getResources().getColor(R.color.pink_accent, null));
         }
 

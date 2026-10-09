@@ -101,6 +101,7 @@ public class GeneroAnimeActivity extends AppCompatActivity {
             Intent intent = new Intent(this, AnimeDetailActivity.class);
             intent.putExtra("detailUrl", item.getDetailUrl());
             intent.putExtra("animeItem", item);
+            if (item.getFuente() != null) intent.putExtra("fuente", item.getFuente());
             startActivity(intent);
         });
         rvAnimes.setAdapter(adapter);
@@ -244,7 +245,6 @@ public class GeneroAnimeActivity extends AppCompatActivity {
             if (item == null) continue;
             if (item.getFuente() == null || item.getFuente().trim().isEmpty()) {
                 item.setFuente("animeav1");
-                item.setDublado(true);
             }
             item.setAnime(true);
         }

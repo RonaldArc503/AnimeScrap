@@ -23,6 +23,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.example.anime.adapters.AnimeAdapter;
 import com.example.anime.adapters.SearchListAdapter;
 import com.example.anime.database.entities.CachedSearchResult;
+import com.example.anime.utils.CanonicalAnimeUtil;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.network.AnimeAV1Scraper;
 import com.example.anime.network.JKAnimeScraper;
@@ -145,7 +146,9 @@ public class SearchFragment extends Fragment implements AnimeAdapter.OnAnimeClic
             if (av1Results != null && !av1Results.isEmpty()) {
                 for (AnimeItem item : av1Results) {
                     item.setFuente("animeav1");
-                    item.setDublado(true);
+                    boolean hasLatinoTag = CanonicalAnimeUtil.hasExplicitLatinoAudioTag(item.getTitulo())
+                            || CanonicalAnimeUtil.hasExplicitLatinoAudioTag(item.getDetailUrl());
+                    item.setDublado(hasLatinoTag);
                 }
                 resultsToShow = rankAndFilterByRelevance(q, av1Results);
             }
@@ -285,6 +288,7 @@ public class SearchFragment extends Fragment implements AnimeAdapter.OnAnimeClic
         Intent i = new Intent(requireContext(), AnimeDetailActivity.class);
         i.putExtra("detailUrl", item.getDetailUrl());
         i.putExtra("animeItem", item);
+        if (item.getFuente() != null) i.putExtra("fuente", item.getFuente());
         i.putExtra("isAnime", true);
         startActivity(i);
     }

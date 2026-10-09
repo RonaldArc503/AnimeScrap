@@ -96,9 +96,9 @@ public class AnimeAdapter extends RecyclerView.Adapter<AnimeAdapter.AnimeViewHol
         // Número de episodio
         holder.tvEpisode.setText(item.getEpisodio() != null ? item.getEpisodio() : "");
 
-        // Badge LAT - mostrar solo si es doblado (LatinoYT)
+        // Badge LAT removido de los bloques de inicio (la detección real Dob/Sub se gestiona en Detalle)
         if (holder.tvLatBadge != null) {
-            holder.tvLatBadge.setVisibility(item.isDublado() ? View.VISIBLE : View.GONE);
+            holder.tvLatBadge.setVisibility(View.GONE);
         }
 
         // Ícono del botón menú según estado de favorito
@@ -148,6 +148,8 @@ public class AnimeAdapter extends RecyclerView.Adapter<AnimeAdapter.AnimeViewHol
                 String animeUrl = getAnimeBaseUrl(item.getDetailUrl());
                 Intent intent = new Intent(context, AnimeDetailActivity.class);
                 intent.putExtra("detailUrl", animeUrl);
+                intent.putExtra("animeItem", item);
+                if (item.getFuente() != null) intent.putExtra("fuente", item.getFuente());
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 context.startActivity(intent);
             } else if (menuItem.getItemId() == 2) {

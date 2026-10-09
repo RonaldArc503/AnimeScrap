@@ -65,6 +65,15 @@ public final class CanonicalAnimeUtil {
     }
 
     /**
+     * Determina si un título o URL contiene explícitamente etiquetas de audio latino o doblaje.
+     */
+    public static boolean hasExplicitLatinoAudioTag(@Nullable String text) {
+        if (text == null || text.trim().isEmpty()) return false;
+        String lower = text.toLowerCase(Locale.ROOT);
+        return lower.contains("latino") || lower.contains("doblaje");
+    }
+
+    /**
      * Extrae el slug representativo del anime de una URL, eliminando dominios
      * y números de episodio.
      * Ejemplos:
@@ -267,7 +276,7 @@ public final class CanonicalAnimeUtil {
         return normalized.replaceAll("[^a-z0-9]", "");
     }
 
-    private static String slugify(String text) {
+    public static String slugify(String text) {
         if (text == null) return "";
         String normalized = Normalizer.normalize(text.toLowerCase(Locale.ROOT), Normalizer.Form.NFD);
         normalized = normalized.replaceAll("\\p{InCombiningDiacriticalMarks}+", "");

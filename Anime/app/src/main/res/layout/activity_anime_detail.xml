@@ -214,6 +214,23 @@
                         android:lineSpacingMultiplier="1.15"
                         tools:text="Shingeki no Kyojin: The Final Season" />
 
+                    <!-- Badge de audio real (Dob | Sub, Dob, Sub) -->
+                    <TextView
+                        android:id="@+id/tvAudioBadgeDetail"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:paddingHorizontal="9dp"
+                        android:paddingVertical="3dp"
+                        android:textSize="11sp"
+                        android:textStyle="bold"
+                        android:letterSpacing="0.04"
+                        android:textColor="#FFFFFF"
+                        android:background="@drawable/badge_audio_dual_bg"
+                        android:visibility="gone"
+                        tools:visibility="visible"
+                        tools:text="Dob | Sub" />
+
                     <!-- Tags / Géneros (scroll horizontal) -->
                     <HorizontalScrollView
                         android:layout_width="match_parent"
@@ -227,35 +244,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:orientation="horizontal"
-                            android:gravity="center_vertical">
-
-                            <!-- Los chips se agregan dinámicamente desde código -->
-                            <!-- Ejemplo estático para preview -->
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="Acción"
-                                android:textColor="#A78BFA"
-                                android:textSize="11sp"
-                                android:background="@drawable/chip_genre_bg"
-                                android:paddingHorizontal="10dp"
-                                android:paddingVertical="4dp"
-                                android:layout_marginEnd="6dp"
-                                tools:ignore="HardcodedText" />
-
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="Drama"
-                                android:textColor="#A78BFA"
-                                android:textSize="11sp"
-                                android:background="@drawable/chip_genre_bg"
-                                android:paddingHorizontal="10dp"
-                                android:paddingVertical="4dp"
-                                android:layout_marginEnd="6dp"
-                                tools:ignore="HardcodedText" />
-
-                        </LinearLayout>
+                            android:gravity="center_vertical" />
                     </HorizontalScrollView>
 
                 </LinearLayout>
@@ -307,13 +296,52 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="horizontal"
-                android:layout_marginHorizontal="20dp"
+                android:layout_marginHorizontal="16dp"
                 android:layout_marginBottom="20dp"
                 android:background="@drawable/glass_card_bg"
-                android:padding="16dp"
+                android:paddingVertical="14dp"
+                android:paddingHorizontal="8dp"
                 android:gravity="center">
 
-                <!-- Episodios -->
+                <!-- 1. Calificación / Puntaje -->
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical"
+                    android:gravity="center">
+
+                    <TextView
+                        android:id="@+id/tvDetailScore"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:textColor="#F0EEFF"
+                        android:textSize="14sp"
+                        android:textStyle="bold"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="⭐ --"
+                        tools:text="⭐ 8.2" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
+                        android:text="Puntaje"
+                        android:textColor="#7B7A9B"
+                        android:textSize="10sp"
+                        android:letterSpacing="0.04"
+                        tools:ignore="HardcodedText" />
+
+                </LinearLayout>
+
+                <!-- Divider -->
+                <View
+                    android:layout_width="1dp"
+                    android:layout_height="28dp"
+                    android:background="#2E2D44" />
+
+                <!-- 2. Episodios -->
                 <LinearLayout
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
@@ -326,17 +354,21 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:textColor="#F0EEFF"
-                        android:textSize="20sp"
+                        android:textSize="14sp"
                         android:textStyle="bold"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="--"
                         tools:text="24" />
 
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
                         android:text="Episodios"
                         android:textColor="#7B7A9B"
-                        android:textSize="11sp"
-                        android:letterSpacing="0.06"
+                        android:textSize="10sp"
+                        android:letterSpacing="0.04"
                         tools:ignore="HardcodedText" />
 
                 </LinearLayout>
@@ -344,18 +376,59 @@
                 <!-- Divider -->
                 <View
                     android:layout_width="1dp"
-                    android:layout_height="36dp"
+                    android:layout_height="28dp"
                     android:background="#2E2D44" />
 
-                <!-- Estado -->
+                <!-- 3. Estudio -->
                 <LinearLayout
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:orientation="vertical"
-                    android:gravity="center">
+                    android:gravity="center"
+                    android:paddingHorizontal="2dp">
 
-                    <!-- Dot de estado -->
+                    <TextView
+                        android:id="@+id/tvDetailStudio"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:textColor="#F0EEFF"
+                        android:textSize="13sp"
+                        android:textStyle="bold"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:ellipsize="end"
+                        android:text="--"
+                        tools:text="MAPPA" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
+                        android:text="Estudio"
+                        android:textColor="#7B7A9B"
+                        android:textSize="10sp"
+                        android:letterSpacing="0.04"
+                        tools:ignore="HardcodedText" />
+
+                </LinearLayout>
+
+                <!-- Divider -->
+                <View
+                    android:layout_width="1dp"
+                    android:layout_height="28dp"
+                    android:background="#2E2D44" />
+
+                <!-- 4. Estado -->
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical"
+                    android:gravity="center"
+                    android:paddingHorizontal="2dp">
+
+                    <!-- Dot de estado + Texto -->
                     <LinearLayout
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
@@ -364,29 +437,33 @@
 
                         <View
                             android:id="@+id/viewStatusDot"
-                            android:layout_width="8dp"
-                            android:layout_height="8dp"
+                            android:layout_width="7dp"
+                            android:layout_height="7dp"
                             android:background="@drawable/dot_status_bg"
-                            android:layout_marginEnd="5dp" />
+                            android:layout_marginEnd="4dp" />
 
                         <TextView
                             android:id="@+id/tvStatus"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:textColor="#F0EEFF"
-                            android:textSize="13sp"
+                            android:textSize="12sp"
                             android:textStyle="bold"
-                            tools:text="Fin." />
+                            android:maxLines="1"
+                            android:ellipsize="end"
+                            android:text="Finalizado"
+                            tools:text="En emisión" />
 
                     </LinearLayout>
 
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
                         android:text="Estado"
                         android:textColor="#7B7A9B"
-                        android:textSize="11sp"
-                        android:letterSpacing="0.06"
+                        android:textSize="10sp"
+                        android:letterSpacing="0.04"
                         tools:ignore="HardcodedText" />
 
                 </LinearLayout>

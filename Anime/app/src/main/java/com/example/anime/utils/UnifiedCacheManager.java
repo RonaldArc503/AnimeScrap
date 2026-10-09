@@ -104,8 +104,8 @@ public class UnifiedCacheManager {
                     item.getDayOfWeek()
             );
             clone.setAnime(item.isAnime());
-            clone.setHasLatino(item.isHasLatino());
-            clone.setDublado(item.isDublado());
+            clone.setHasLatino(false);
+            clone.setDublado(false);
             clone.setFuente(item.getFuente());
             clone.setSinopsis(item.getSinopsis());
             clone.setSeasonUrls(item.getSeasonUrls());

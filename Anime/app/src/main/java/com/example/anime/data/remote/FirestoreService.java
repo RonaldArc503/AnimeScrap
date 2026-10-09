@@ -10,6 +10,7 @@ import com.example.anime.data.models.FavoriteAnime;
 import com.example.anime.data.models.UserProfile;
 import com.example.anime.data.models.WatchedEpisode;
 import com.example.anime.data.models.WatchHistoryEntry;
+import com.example.anime.models.CatalogAudioInfo;
 import com.google.android.gms.tasks.Task;
 import com.google.android.gms.tasks.Tasks;
 import com.google.firebase.auth.FirebaseAuth;
@@ -25,6 +26,7 @@ import com.google.firebase.firestore.SetOptions;
 import com.google.firebase.firestore.WriteBatch;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -598,5 +600,172 @@ public class FirestoreService {
                 .replaceAll("[^a-zA-Z0-9]", "_")
                 .toLowerCase();
         return clean.length() > 150 ? clean.substring(0, 150) : clean;
+    }
+
+    // ============================================================
+    // Catálogo Colaborativo de Audio (catalogo_audio)
+    // ============================================================
+
+    public static final String COLLECTION_CATALOGO_AUDIO = "catalogo_audio";
+
+    public interface CatalogAudioCallback {
+        void onResult(@Nullable CatalogAudioInfo info);
+    }
+
+    /**
+     * Obtiene los metadatos de audio de un anime desde la colección compartida 'catalogo_audio'.
+     */
+    public void getCatalogAudio(String slugOrId, CatalogAudioCallback callback) {
+        if (slugOrId == null || slugOrId.trim().isEmpty()) {
+            if (callback != null) callback.onResult(null);
+            return;
+        }
+        getCatalogAudio(Collections.singletonList(slugOrId), callback);
+    }
+
+    /**
+     * Obtiene los metadatos de audio consultando múltiples claves candidatas (ID canónico, slug de URL, título normalizado, etc.).
+     * Si encuentra una clave con "Dob | Sub", la retorna de inmediato.
+     */
+    public void getCatalogAudio(List<String> candidateKeys, CatalogAudioCallback callback) {
+        if (candidateKeys == null || candidateKeys.isEmpty()) {
+            if (callback != null) callback.onResult(null);
+            return;
+        }
+
+        List<String> cleanKeys = new ArrayList<>();
+        for (String k : candidateKeys) {
+            if (k != null && !k.trim().isEmpty()) {
+                String id = normalizeUrlToId(k);
+                if (!id.isEmpty() && !cleanKeys.contains(id)) {
+                    cleanKeys.add(id);
+                }
+            }
+        }
+
+        if (cleanKeys.isEmpty()) {
+            if (callback != null) callback.onResult(null);
+            return;
+        }
+
+        queryCandidateKeysRecursively(cleanKeys, 0, callback);
+    }
+
+    private void queryCandidateKeysRecursively(List<String> keys, int index, CatalogAudioCallback callback) {
+        if (index >= keys.size()) {
+            if (callback != null) callback.onResult(null);
+            return;
+        }
+
+        String docId = keys.get(index);
+        firestore.collection(COLLECTION_CATALOGO_AUDIO).document(docId).get()
+                .addOnSuccessListener(snapshot -> {
+                    if (snapshot != null && snapshot.exists()) {
+                        try {
+                            CatalogAudioInfo info = new CatalogAudioInfo();
+                            info.setSlug(snapshot.getString("slug"));
+                            info.setTitle(snapshot.getString("title"));
+                            info.setAudioBadgeText(snapshot.getString("audioBadgeText"));
+                            Boolean hasDub = snapshot.getBoolean("hasDub");
+                            Boolean hasSub = snapshot.getBoolean("hasSub");
+                            info.setHasDub(hasDub != null && hasDub);
+                            info.setHasSub(hasSub == null || hasSub);
+                            info.setSource(snapshot.getString("source"));
+                            Long updated = snapshot.getLong("updatedAt");
+                            if (updated != null) info.setUpdatedAt(updated);
+
+                            // Si tiene doblaje confirmado ("Dob | Sub" o "Dob"), es resultado final definitivo
+                            if (info.isHasDub() || "Dob | Sub".equals(info.getAudioBadgeText()) || "Dob".equals(info.getAudioBadgeText())) {
+                                if (callback != null) callback.onResult(info);
+                                return;
+                            }
+
+                            // Si es solo "Sub", pero quedan otras claves candidatas (ej. clave de AnimeAV1), revisar las siguientes
+                            if (index + 1 < keys.size()) {
+                                queryCandidateKeysRecursively(keys, index + 1, nextInfo -> {
+                                    if (nextInfo != null && (nextInfo.isHasDub() || "Dob | Sub".equals(nextInfo.getAudioBadgeText()))) {
+                                        if (callback != null) callback.onResult(nextInfo);
+                                    } else {
+                                        if (callback != null) callback.onResult(info);
+                                    }
+                                });
+                                return;
+                            }
+
+                            if (callback != null) callback.onResult(info);
+                            return;
+                        } catch (Exception e) {
+                            Log.w(TAG, "Error deserializing CatalogAudioInfo for " + docId + ": " + e.getMessage());
+                        }
+                    }
+                    queryCandidateKeysRecursively(keys, index + 1, callback);
+                })
+                .addOnFailureListener(e -> {
+                    queryCandidateKeysRecursively(keys, index + 1, callback);
+                });
+    }
+
+    /**
+     * Guarda o actualiza los metadatos de audio en 'catalogo_audio' con validaciones anti-sobrescritura
+     * para una lista de claves candidatas (para unificar JKAnime, AnimeAV1 y títulos en inglés/japonés).
+     */
+    public void saveCatalogAudioIfAbsent(CatalogAudioInfo info, @Nullable List<String> additionalKeys) {
+        if (info == null) return;
+        saveCatalogAudioIfAbsent(info);
+        if (additionalKeys != null) {
+            for (String key : additionalKeys) {
+                if (key != null && !key.trim().isEmpty() && !key.equals(info.getSlug())) {
+                    CatalogAudioInfo aliasInfo = new CatalogAudioInfo(
+                            key,
+                            info.getTitle(),
+                            info.getAudioBadgeText(),
+                            info.isHasDub(),
+                            info.isHasSub(),
+                            info.getSource()
+                    );
+                    aliasInfo.setDiscoveredBy(info.getDiscoveredBy());
+                    saveCatalogAudioIfAbsent(aliasInfo);
+                }
+            }
+        }
+    }
+
+    /**
+     * Guarda o actualiza los metadatos de audio en 'catalogo_audio' con validaciones anti-sobrescritura:
+     * 1. Si no existe -> crea el documento.
+     * 2. Si ya existe con "Dob | Sub" -> NO sobreescribe nada (cero escrituras innecesarias).
+     * 3. Si existe como "Sub" y el nuevo resultado tiene "hasDub == true" -> actualiza a "Dob | Sub".
+     */
+    public void saveCatalogAudioIfAbsent(CatalogAudioInfo info) {
+        if (info == null || info.getSlug() == null || info.getSlug().trim().isEmpty()) return;
+        String docId = normalizeUrlToId(info.getSlug());
+        String currentUid = getCurrentUid();
+        if (currentUid != null) info.setDiscoveredBy(currentUid);
+
+        DocumentReference docRef = firestore.collection(COLLECTION_CATALOGO_AUDIO).document(docId);
+        docRef.get().addOnSuccessListener(snapshot -> {
+            if (snapshot == null || !snapshot.exists()) {
+                // Nuevo anime descubierto en la comunidad
+                docRef.set(info.toMap(), SetOptions.merge())
+                        .addOnSuccessListener(aVoid -> Log.d(TAG, "Catalog audio registrado: " + docId + " -> " + info.getAudioBadgeText()))
+                        .addOnFailureListener(e -> Log.w(TAG, "Error saving catalog audio: " + e.getMessage()));
+            } else {
+                // Ya existe: verificar si amerita actualización (ej. apareció doblaje nuevo)
+                String existingAudio = snapshot.getString("audioBadgeText");
+                Boolean existingHasDub = snapshot.getBoolean("hasDub");
+                boolean alreadyHasDub = (existingHasDub != null && existingHasDub) || "Dob | Sub".equals(existingAudio) || "Dob".equals(existingAudio);
+
+                if (!alreadyHasDub && info.isHasDub()) {
+                    // Evolución de Sub a Dob | Sub
+                    docRef.set(info.toMap(), SetOptions.merge())
+                            .addOnSuccessListener(aVoid -> Log.d(TAG, "Catalog audio actualizado con doblaje: " + docId))
+                            .addOnFailureListener(e -> Log.w(TAG, "Error updating catalog audio: " + e.getMessage()));
+                } else {
+                    Log.d(TAG, "Catalog audio ya existe y está completo (" + docId + "), omitiendo escritura redundante.");
+                }
+            }
+        }).addOnFailureListener(e -> {
+            Log.w(TAG, "Error checking catalog audio before saving: " + e.getMessage());
+        });
     }
 }

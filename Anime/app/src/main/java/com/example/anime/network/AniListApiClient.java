@@ -47,6 +47,70 @@ public final class AniListApiClient {
             .build();
 
     private static final Map<String, Artwork> MEM_CACHE = new ConcurrentHashMap<>();
+    private static final Map<String, TitleAliases> ALIASES_CACHE = new ConcurrentHashMap<>();
+    private static final Map<String, AniListAnimeMetadata> METADATA_CACHE = new ConcurrentHashMap<>();
+    private static final Map<String, GenreTag> GENRE_MAP = new ConcurrentHashMap<>();
+
+    static {
+        GENRE_MAP.put("action", new GenreTag("Acción", "accion"));
+        GENRE_MAP.put("adventure", new GenreTag("Aventura", "aventura"));
+        GENRE_MAP.put("comedy", new GenreTag("Comedia", "comedia"));
+        GENRE_MAP.put("drama", new GenreTag("Drama", "drama"));
+        GENRE_MAP.put("ecchi", new GenreTag("Ecchi", "ecchi"));
+        GENRE_MAP.put("fantasy", new GenreTag("Fantasía", "fantasia"));
+        GENRE_MAP.put("horror", new GenreTag("Terror", "terror"));
+        GENRE_MAP.put("mahou shoujo", new GenreTag("Magia", "magia"));
+        GENRE_MAP.put("mecha", new GenreTag("Mecha", "mecha"));
+        GENRE_MAP.put("music", new GenreTag("Música", "musica"));
+        GENRE_MAP.put("mystery", new GenreTag("Misterio", "misterio"));
+        GENRE_MAP.put("psychological", new GenreTag("Psicológico", "psicologico"));
+        GENRE_MAP.put("romance", new GenreTag("Romance", "romance"));
+        GENRE_MAP.put("sci-fi", new GenreTag("Sci-Fi", "sci-fi"));
+        GENRE_MAP.put("slice of life", new GenreTag("Recuentos de la vida", "recuentos-de-la-vida"));
+        GENRE_MAP.put("sports", new GenreTag("Deportes", "deportes"));
+        GENRE_MAP.put("supernatural", new GenreTag("Sobrenatural", "sobrenatural"));
+        GENRE_MAP.put("thriller", new GenreTag("Suspenso", "suspenso"));
+        GENRE_MAP.put("isekai", new GenreTag("Isekai", "isekai"));
+    }
+
+    public static class GenreTag implements java.io.Serializable {
+        public String displayName = "";
+        public String slug = "";
+
+        public GenreTag() {}
+
+        public GenreTag(String displayName, String slug) {
+            this.displayName = displayName != null ? displayName : "";
+            this.slug = slug != null ? slug : "";
+        }
+    }
+
+    public static class AniListAnimeMetadata implements java.io.Serializable {
+        public float score = 0f;
+        public String scoreText = "";
+        public String studio = "";
+        public String status = "";
+        public String format = "";
+        public List<GenreTag> genres = new ArrayList<>();
+    }
+
+    public static class TitleAliases {
+        public String romaji = "";
+        public String english = "";
+        public List<String> synonyms = new ArrayList<>();
+
+        public List<String> getAllTitles() {
+            List<String> list = new ArrayList<>();
+            if (romaji != null && !romaji.trim().isEmpty()) list.add(romaji.trim());
+            if (english != null && !english.trim().isEmpty() && !list.contains(english.trim())) list.add(english.trim());
+            if (synonyms != null) {
+                for (String s : synonyms) {
+                    if (s != null && !s.trim().isEmpty() && !list.contains(s.trim())) list.add(s.trim());
+                }
+            }
+            return list;
+        }
+    }
 
     public static class Artwork {
         public final String bannerImage;
@@ -257,6 +321,74 @@ public final class AniListApiClient {
         return art;
     }
 
+    /**
+     * Consulta títulos alternativos (Romaji, Inglés y sinónimos) desde AniList.
+     * Permite mapear animes entre fuentes que usan nombres en japonés vs inglés.
+     */
+    @Nullable
+    public static TitleAliases fetchTitleAliases(@Nullable String title) {
+        String cleanTitle = cleanTitleForSearch(title);
+        if (cleanTitle.isEmpty()) return null;
+        String cacheKey = cleanTitle.toLowerCase();
+        if (ALIASES_CACHE.containsKey(cacheKey)) {
+            return ALIASES_CACHE.get(cacheKey);
+        }
+
+        String query = "query ($search: String) { Media (search: $search, type: ANIME) { title { romaji english } synonyms } }";
+        JsonObject variables = new JsonObject();
+        variables.addProperty("search", cleanTitle);
+
+        JsonObject payload = new JsonObject();
+        payload.addProperty("query", query);
+        payload.add("variables", variables);
+
+        RequestBody body = RequestBody.create(JSON_MEDIA_TYPE, payload.toString());
+        Request request = new Request.Builder()
+                .url(ANILIST_GRAPHQL_URL)
+                .post(body)
+                .header("Accept", "application/json")
+                .header("User-Agent", "AnimeApp/2.0 (Android)")
+                .build();
+
+        try (Response response = CLIENT.newCall(request).execute()) {
+            if (response.isSuccessful()) {
+                String respBody = response.body() != null ? response.body().string() : "";
+                if (!respBody.isEmpty()) {
+                    JsonObject root = JsonParser.parseString(respBody).getAsJsonObject();
+                    if (root.has("data") && root.get("data").isJsonObject()) {
+                        JsonObject data = root.getAsJsonObject("data");
+                        if (data.has("Media") && !data.get("Media").isJsonNull() && data.get("Media").isJsonObject()) {
+                            JsonObject media = data.getAsJsonObject("Media");
+                            TitleAliases aliases = new TitleAliases();
+                            if (media.has("title") && media.get("title").isJsonObject()) {
+                                JsonObject t = media.getAsJsonObject("title");
+                                if (t.has("romaji") && !t.get("romaji").isJsonNull()) {
+                                    aliases.romaji = t.get("romaji").getAsString().trim();
+                                }
+                                if (t.has("english") && !t.get("english").isJsonNull()) {
+                                    aliases.english = t.get("english").getAsString().trim();
+                                }
+                            }
+                            if (media.has("synonyms") && media.get("synonyms").isJsonArray()) {
+                                JsonArray synArr = media.getAsJsonArray("synonyms");
+                                for (int i = 0; i < synArr.size(); i++) {
+                                    String syn = synArr.get(i).getAsString().trim();
+                                    if (!syn.isEmpty()) aliases.synonyms.add(syn);
+                                }
+                            }
+                            ALIASES_CACHE.put(cacheKey, aliases);
+                            return aliases;
+                        }
+                    }
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Error fetching AniList aliases for " + cleanTitle + ": " + e.getMessage());
+        }
+
+        return null;
+    }
+
     @Nullable
     private static Artwork executeAniListQuery(String query, int malId, @Nullable String search) {
         JsonObject variables = new JsonObject();
@@ -360,6 +492,153 @@ public final class AniListApiClient {
                 }
             }
         } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    @Nullable
+    public static GenreTag mapGenre(String rawGenre) {
+        if (rawGenre == null || rawGenre.trim().isEmpty()) return null;
+        String key = rawGenre.trim().toLowerCase();
+        if (GENRE_MAP.containsKey(key)) {
+            GenreTag tag = GENRE_MAP.get(key);
+            return new GenreTag(tag.displayName, tag.slug);
+        }
+        String cleanSlug = key.replaceAll("[^a-z0-9]+", "-").replaceAll("^-+|-+$", "");
+        return new GenreTag(rawGenre.trim(), cleanSlug);
+    }
+
+    private static String mapStatus(String rawStatus) {
+        if (rawStatus == null || rawStatus.trim().isEmpty()) return "";
+        switch (rawStatus.trim().toUpperCase()) {
+            case "FINISHED": return "Finalizado";
+            case "RELEASING": return "En emisión";
+            case "NOT_YET_RELEASED": return "Próximamente";
+            case "CANCELLED": return "Cancelado";
+            case "HIATUS": return "En pausa";
+            default: return rawStatus;
+        }
+    }
+
+    /**
+     * Consulta metadatos oficiales en AniList (puntuación promedio, estudio de animación y géneros).
+     * Mapea géneros a español con sus slugs correspondientes y formatea la puntuación a base 10 (ej. ⭐ 8.0).
+     */
+    @Nullable
+    public static AniListAnimeMetadata fetchAnimeMetadata(@Nullable String title) {
+        String cleanTitle = cleanTitleForSearch(title);
+        if (cleanTitle.isEmpty()) return null;
+        String cacheKey = cleanTitle.toLowerCase();
+        if (METADATA_CACHE.containsKey(cacheKey)) {
+            return METADATA_CACHE.get(cacheKey);
+        }
+
+        AniListAnimeMetadata meta = executeMetadataQuery(cleanTitle);
+
+        // Fallback si tiene subtítulos ej. "Solo Leveling: Arise" o "Kimetsu no Yaiba: Yuukaku-hen"
+        if (meta == null && (cleanTitle.contains(":") || cleanTitle.contains("-"))) {
+            String prefix = cleanTitle.contains(":")
+                    ? cleanTitle.substring(0, cleanTitle.indexOf(':')).trim()
+                    : cleanTitle.substring(0, cleanTitle.indexOf('-')).trim();
+            if (prefix.length() >= 4) {
+                meta = executeMetadataQuery(prefix);
+            }
+        }
+
+        if (meta != null) {
+            METADATA_CACHE.put(cacheKey, meta);
+        }
+        return meta;
+    }
+
+    @Nullable
+    private static AniListAnimeMetadata executeMetadataQuery(String searchTitle) {
+        String query =
+                "query ($search: String) {" +
+                "  Media (search: $search, type: ANIME) {" +
+                "    averageScore\n" +
+                "    genres\n" +
+                "    studios(isMain: true) { nodes { name } }\n" +
+                "    status\n" +
+                "    format\n" +
+                "  }" +
+                "}";
+
+        JsonObject variables = new JsonObject();
+        variables.addProperty("search", searchTitle);
+
+        JsonObject payload = new JsonObject();
+        payload.addProperty("query", query);
+        payload.add("variables", variables);
+
+        RequestBody body = RequestBody.create(JSON_MEDIA_TYPE, payload.toString());
+        Request request = new Request.Builder()
+                .url(ANILIST_GRAPHQL_URL)
+                .post(body)
+                .header("Accept", "application/json")
+                .header("User-Agent", "AnimeApp/2.0 (Android)")
+                .build();
+
+        try (Response response = CLIENT.newCall(request).execute()) {
+            if (!response.isSuccessful()) return null;
+            String respBody = response.body() != null ? response.body().string() : "";
+            if (respBody.isEmpty()) return null;
+
+            JsonObject root = JsonParser.parseString(respBody).getAsJsonObject();
+            if (!root.has("data") || !root.get("data").isJsonObject()) return null;
+
+            JsonObject data = root.getAsJsonObject("data");
+            if (!data.has("Media") || data.get("Media").isJsonNull() || !data.get("Media").isJsonObject()) return null;
+
+            JsonObject media = data.getAsJsonObject("Media");
+            AniListAnimeMetadata meta = new AniListAnimeMetadata();
+
+            if (media.has("averageScore") && !media.get("averageScore").isJsonNull()) {
+                int avg = media.get("averageScore").getAsInt();
+                meta.score = avg / 10f;
+                meta.scoreText = String.format(java.util.Locale.US, "⭐ %.1f", meta.score);
+            } else {
+                meta.scoreText = "⭐ N/A";
+            }
+
+            if (media.has("status") && !media.get("status").isJsonNull()) {
+                meta.status = mapStatus(media.get("status").getAsString());
+            }
+
+            if (media.has("format") && !media.get("format").isJsonNull()) {
+                meta.format = media.get("format").getAsString();
+            }
+
+            if (media.has("studios") && media.get("studios").isJsonObject()) {
+                JsonObject studiosObj = media.getAsJsonObject("studios");
+                if (studiosObj.has("nodes") && studiosObj.get("nodes").isJsonArray()) {
+                    JsonArray nodes = studiosObj.getAsJsonArray("nodes");
+                    if (nodes.size() > 0 && nodes.get(0).isJsonObject()) {
+                        JsonObject studioNode = nodes.get(0).getAsJsonObject();
+                        if (studioNode.has("name") && !studioNode.get("name").isJsonNull()) {
+                            meta.studio = studioNode.get("name").getAsString().trim();
+                        }
+                    }
+                }
+            }
+            if (meta.studio.isEmpty()) {
+                meta.studio = "—";
+            }
+
+            if (media.has("genres") && media.get("genres").isJsonArray()) {
+                JsonArray gArr = media.getAsJsonArray("genres");
+                for (int i = 0; i < gArr.size(); i++) {
+                    String g = gArr.get(i).getAsString();
+                    GenreTag tag = mapGenre(g);
+                    if (tag != null) {
+                        meta.genres.add(tag);
+                    }
+                }
+            }
+
+            return meta;
+        } catch (Exception e) {
+            Log.w(TAG, "Error consultando metadata de AniList para '" + searchTitle + "': " + e.getMessage());
         }
         return null;
     }

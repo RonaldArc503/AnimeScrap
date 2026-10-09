@@ -79,6 +79,9 @@
             android:layout_height="match_parent"
             android:orientation="vertical"
             android:gravity="center"
+            android:clickable="true"
+            android:focusable="true"
+            android:elevation="15dp"
             android:visibility="gone">  <!-- Por defecto gone, se muestra cuando carga -->
 
             <ProgressBar

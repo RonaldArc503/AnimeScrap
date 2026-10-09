@@ -101,7 +101,7 @@ public class ContinueWatchingAdapter extends RecyclerView.Adapter<ContinueWatchi
         }
 
         if (holder.tvLatBadge != null) {
-            holder.tvLatBadge.setVisibility(item.isDublado() ? View.VISIBLE : View.GONE);
+            holder.tvLatBadge.setVisibility(View.GONE);
         }
 
         // Thumbnail
@@ -186,6 +186,7 @@ public class ContinueWatchingAdapter extends RecyclerView.Adapter<ContinueWatchi
                 Intent intent = new Intent(context, AnimeDetailActivity.class);
                 intent.putExtra("detailUrl", animeUrl);
                 intent.putExtra("animeItem", item);
+                if (item.getFuente() != null) intent.putExtra("fuente", item.getFuente());
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 context.startActivity(intent);
             }

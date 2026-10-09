@@ -160,6 +160,8 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         finishedAdapter = new AnimeAdapter(requireContext(), finishedList, item -> {
             Intent intent = new Intent(requireContext(), AnimeDetailActivity.class);
             intent.putExtra("detailUrl", item.getDetailUrl());
+            intent.putExtra("animeItem", item);
+            if (item.getFuente() != null) intent.putExtra("fuente", item.getFuente());
             startActivity(intent);
         });
         rvFinished.setLayoutManager(new GridLayoutManager(requireContext(), 2));
@@ -468,6 +470,8 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
     public void onItemClick(AnimeItem item) {
         Intent intent = new Intent(requireContext(), AnimeDetailActivity.class);
         intent.putExtra("detailUrl", item.getDetailUrl());
+        intent.putExtra("animeItem", item);
+        if (item.getFuente() != null) intent.putExtra("fuente", item.getFuente());
         startActivity(intent);
     }
 

@@ -467,7 +467,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                             if (item == null) continue;
                             item.setAnime(true);
                             item.setFuente("animeav1");
-                            item.setDublado(true);
+                            item.setDublado(false);
                         }
                         appendUniqueItems(resolved, av1Fallback, HOME_MODULE_ITEMS);
                     }
@@ -522,7 +522,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                 if (item == null) continue;
                 item.setAnime(true);
                 item.setFuente("animeav1");
-                item.setDublado(true);
+                item.setDublado(false);
             }
             appendUniqueItems(resolved, fallback, HOME_MODULE_ITEMS);
         }
@@ -667,7 +667,6 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
             clean.setAnime(true);
             if (clean.getFuente() == null || clean.getFuente().trim().isEmpty()) {
                 clean.setFuente("animeav1");
-                clean.setDublado(true);
             }
             normalized.add(clean);
             if (normalized.size() >= HOME_MODULE_ITEMS) break;
@@ -722,8 +721,8 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                 source.getDayOfWeek()
         );
         copy.setAnime(source.isAnime());
-        copy.setHasLatino(source.isHasLatino());
-        copy.setDublado(source.isDublado());
+        copy.setHasLatino(false);
+        copy.setDublado(false);
         copy.setFuente(source.getFuente());
         copy.setSinopsis(source.getSinopsis());
         copy.setSeasonUrls(source.getSeasonUrls());
@@ -831,7 +830,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                 List<AnimeItem> items = AnimeAV1Scraper.fetchByGenre(slug, 1, 16);
                 for (AnimeItem item : items) {
                     item.setFuente("animeav1");
-                    item.setDublado(true);
+                    item.setDublado(false);
                 }
                 putGenreCache(cacheKey, items, HOME_GENRE_CACHE_TTL_MS);
                 mainHandler.post(() -> {
@@ -886,7 +885,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         TextView tvNombre = new TextView(ctx);
         LinearLayout.LayoutParams tvP = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         tvNombre.setLayoutParams(tvP);
-        tvNombre.setText("Latino V1 — " + nombre);
+        tvNombre.setText(nombre);
         tvNombre.setTextColor(0xFFFFFFFF);
         tvNombre.setTextSize(16);
         tvNombre.setTypeface(tvNombre.getTypeface(), Typeface.BOLD);
@@ -900,7 +899,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         tvVerMas.setOnClickListener(v -> {
             Intent intent = new Intent(ctx, com.example.anime.activities.GeneroAnimeActivity.class);
             intent.putExtra(com.example.anime.activities.GeneroAnimeActivity.EXTRA_GENERO_SLUG, slug);
-            intent.putExtra(com.example.anime.activities.GeneroAnimeActivity.EXTRA_GENERO_NOMBRE, "Latino V1 — " + nombre);
+            intent.putExtra(com.example.anime.activities.GeneroAnimeActivity.EXTRA_GENERO_NOMBRE, nombre);
             startActivity(intent);
         });
         header.addView(tvVerMas);
@@ -2306,8 +2305,8 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                     item.getDayOfWeek()
             );
             clone.setAnime(item.isAnime());
-            clone.setHasLatino(item.isHasLatino());
-            clone.setDublado(item.isDublado());
+            clone.setHasLatino(false);
+            clone.setDublado(false);
             clone.setFuente(item.getFuente());
             clone.setSinopsis(item.getSinopsis());
             clone.setSeasonUrls(item.getSeasonUrls());
@@ -2322,6 +2321,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
             Intent intent = new Intent(requireContext(), AnimeDetailActivity.class);
             intent.putExtra("detailUrl", item.getDetailUrl());
             intent.putExtra("animeItem", item);
+            if (item.getFuente() != null) intent.putExtra("fuente", item.getFuente());
             startActivity(intent);
         } else {
             ContinueWatchingManager.openEpisode(requireContext(), item);

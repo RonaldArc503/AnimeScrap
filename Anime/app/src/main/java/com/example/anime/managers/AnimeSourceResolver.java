@@ -6,6 +6,7 @@ import com.example.anime.models.AnimeItem;
 import com.example.anime.network.AnimeAV1Scraper;
 import com.example.anime.network.JKAnimeScraper;
 import com.example.anime.network.JikanApiClient;
+import com.example.anime.utils.CanonicalAnimeUtil;
 import com.example.anime.utils.SearchFuzzyMatcher;
 
 import java.util.ArrayList;
@@ -120,6 +121,29 @@ public class AnimeSourceResolver {
                 matched = findBestMatch(q, av1Results, "animeav1");
             }
             if (matched != null) break;
+        }
+
+        // 3. Si no hubo match, consultar aliases en AniList (Romaji vs English vs Sinónimos)
+        if (matched == null) {
+            try {
+                com.example.anime.network.AniListApiClient.TitleAliases aliases =
+                        com.example.anime.network.AniListApiClient.fetchTitleAliases(query);
+                if (aliases != null) {
+                    List<String> altTitles = aliases.getAllTitles();
+                    for (String alt : altTitles) {
+                        if (alt == null || alt.trim().isEmpty() || queriesToTry.contains(alt)) continue;
+                        queriesToTry.add(alt);
+                        List<AnimeItem> av1Results = searchSafelyAv1(alt);
+                        matched = findBestMatch(alt, av1Results, "animeav1");
+                        if (matched == null) {
+                            matched = findBestMatch(query, av1Results, "animeav1");
+                        }
+                        if (matched != null) break;
+                    }
+                }
+            } catch (Exception e) {
+                android.util.Log.w("AnimeSourceResolver", "Error resolving aliases from AniList: " + e.getMessage());
+            }
         }
 
         if (matched != null && "animeav1".equalsIgnoreCase(matched.getFuente())
@@ -330,7 +354,10 @@ public class AnimeSourceResolver {
         AnimeItem picked = cloneItem(best);
         picked.setAnime(true);
         picked.setFuente(source);
-        picked.setDublado("animeav1".equals(source));
+        boolean isExplicitLatino = (best != null && best.isDublado())
+                || CanonicalAnimeUtil.hasExplicitLatinoAudioTag(best != null ? best.getTitulo() : null)
+                || CanonicalAnimeUtil.hasExplicitLatinoAudioTag(best != null ? best.getDetailUrl() : null);
+        picked.setDublado(isExplicitLatino);
         return picked;
     }
 

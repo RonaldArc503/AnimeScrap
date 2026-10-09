@@ -9,6 +9,12 @@ public class AnimeDetail implements Serializable {
     private String poster;
     private String description;
     private boolean hasLatino = false;
+    private boolean hasSub = true;
+    private String audioBadgeText = null; // "Dob | Sub", "Dob", "Sub"
+    private String score = "";
+    private String studio = "";
+    private String statusText = "";
+    private List<com.example.anime.network.AniListApiClient.GenreTag> genres = new ArrayList<>();
     private List<Season> seasons = new ArrayList<>();
     private List<String> seasonUrls = new ArrayList<>();  // URLs de temporadas adicionales detectadas
     private List<RelatedAnime> related = new ArrayList<>();
@@ -26,6 +32,28 @@ public class AnimeDetail implements Serializable {
 
     public boolean isHasLatino() { return hasLatino; }
     public void setHasLatino(boolean hasLatino) { this.hasLatino = hasLatino; }
+
+    public boolean isHasSub() { return hasSub; }
+    public void setHasSub(boolean hasSub) { this.hasSub = hasSub; }
+
+    public String getAudioBadgeText() { return audioBadgeText; }
+    public void setAudioBadgeText(String audioBadgeText) { this.audioBadgeText = audioBadgeText; }
+
+    public String getScore() { return score != null ? score : ""; }
+    public void setScore(String score) { this.score = score; }
+
+    public String getStudio() { return studio != null ? studio : ""; }
+    public void setStudio(String studio) { this.studio = studio; }
+
+    public String getStatusText() { return statusText != null ? statusText : ""; }
+    public void setStatusText(String statusText) { this.statusText = statusText; }
+
+    public List<com.example.anime.network.AniListApiClient.GenreTag> getGenres() {
+        return genres != null ? genres : new ArrayList<>();
+    }
+    public void setGenres(List<com.example.anime.network.AniListApiClient.GenreTag> genres) {
+        this.genres = genres != null ? genres : new ArrayList<>();
+    }
 
     public List<Season> getSeasons() { return seasons; }
     public void setSeasons(List<Season> seasons) { this.seasons = seasons; }

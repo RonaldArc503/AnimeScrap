@@ -536,6 +536,7 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
             item.setImagenUrl(schedule.imageUrl);
             item.setDetailUrl(schedule.detailUrl);
             item.setAnime(true);
+            item.setFuente("jkanime");
             animeItems.add(item);
         }
 
@@ -600,6 +601,7 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
         Intent intent = new Intent(requireContext(), AnimeDetailActivity.class);
         intent.putExtra("detailUrl", anime.getDetailUrl());
         intent.putExtra("animeItem", anime);
+        intent.putExtra("fuente", "jkanime");
         intent.putExtra("preferSource", "animeav1");
         startActivity(intent);
     }
