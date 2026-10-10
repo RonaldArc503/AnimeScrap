@@ -126,7 +126,7 @@
             android:orientation="vertical"
             android:clipChildren="false"
             android:clipToPadding="false"
-            android:paddingBottom="40dp">
+            android:paddingBottom="96dp">
 
             <!-- ══════════════════════════════════════
                  BLOQUE HERO INFO (poster + datos)
@@ -622,5 +622,65 @@
 
         </LinearLayout>
     </androidx.core.widget.NestedScrollView>
+
+    <!-- ══════════════════════════════════════════
+         BARRA FLOTANTE INFERIOR (Sticky Action Bar)
+         ══════════════════════════════════════════ -->
+    <com.google.android.material.card.MaterialCardView
+        android:id="@+id/cardFloatingBottomBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:layout_marginHorizontal="16dp"
+        android:layout_marginBottom="10dp"
+        android:visibility="gone"
+        app:cardCornerRadius="26dp"
+        app:cardElevation="14dp"
+        app:cardBackgroundColor="#161526"
+        app:strokeColor="#3D7C3AED"
+        app:strokeWidth="1.2dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="5dp">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnFloatingPrimaryAction"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:layout_marginEnd="10dp"
+                android:text="@string/detail_watch_now"
+                android:textAllCaps="false"
+                android:textColor="@android:color/white"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                android:singleLine="true"
+                android:ellipsize="end"
+                app:backgroundTint="@color/purple_primary"
+                app:cornerRadius="22dp"
+                app:icon="@drawable/ic_play_arrow"
+                app:iconGravity="textStart"
+                app:iconPadding="8dp"
+                app:iconSize="18dp"
+                app:iconTint="@android:color/white"
+                app:rippleColor="#40FFFFFF" />
+
+            <ImageButton
+                android:id="@+id/btnFloatingFavorite"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="@drawable/bg_floating_fav_btn"
+                android:contentDescription="Favorito"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_favorite_border"
+                app:tint="@android:color/white" />
+
+        </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
 
 </androidx.coordinatorlayout.widget.CoordinatorLayout>

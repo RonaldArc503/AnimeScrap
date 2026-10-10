@@ -403,15 +403,38 @@ public final class ContinueWatchingTracker {
             if (anime.maxWatchedEpisode <= 0) continue;
 
             String animeKey = anime.animeId;
-            if (!force) {
+            boolean animeNeedsForceCheck = force;
+
+            if (!animeNeedsForceCheck) {
                 Long lastCheck = lastAnimeCheckMs.get(animeKey);
                 if (lastCheck != null && (now - lastCheck) < PER_ANIME_TTL_MS) {
                     continue; // Recientemente verificado
                 }
             }
 
-            // Consultar detalle y lista de episodios (vía caché o red)
-            AnimeDetail detail = fetchAnimeDetail(ctx, anime.detailUrl, anime.fuente, force);
+            // 1. Consultar detalle primero con caché rápido
+            AnimeDetail detail = fetchAnimeDetail(ctx, anime.detailUrl, anime.fuente, animeNeedsForceCheck);
+
+            // 2. LÓGICA INTELIGENTE: Si la caché dice que ya vimos todo, estamos esperando un episodio nuevo.
+            // Forzamos petición a internet para descubrir si ya salió.
+            if (!animeNeedsForceCheck && detail != null && detail.getSeasons() != null) {
+                int maxAvailableInCache = 0;
+                for (Season season : detail.getSeasons()) {
+                    if (season.getEpisodes() == null) continue;
+                    for (Episode ep : season.getEpisodes()) {
+                        int epNum = ep.getEpisodeNumberInt() > 0 ? ep.getEpisodeNumberInt() 
+                                : WatchedManager.extractEpisodeNumber(ep.getDetailUrl());
+                        if (epNum > maxAvailableInCache) maxAvailableInCache = epNum;
+                    }
+                }
+                
+                // Si el usuario ya vio el máximo (o más), forzamos la red
+                if (anime.maxWatchedEpisode >= maxAvailableInCache) {
+                    animeNeedsForceCheck = true;
+                    detail = fetchAnimeDetail(ctx, anime.detailUrl, anime.fuente, true); // Petición Real a la Web
+                }
+            }
+
             lastAnimeCheckMs.put(animeKey, now);
 
             if (detail == null || detail.getSeasons() == null || detail.getSeasons().isEmpty()) {

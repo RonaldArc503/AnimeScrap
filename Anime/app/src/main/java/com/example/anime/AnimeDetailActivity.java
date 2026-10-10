@@ -1,12 +1,17 @@
 package com.example.anime;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
 import android.animation.ObjectAnimator;
 import android.content.Intent;
 import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.animation.AccelerateInterpolator;
+import android.view.animation.DecelerateInterpolator;
 import android.view.animation.AccelerateDecelerateInterpolator;
 import android.view.LayoutInflater;
+import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -16,8 +21,13 @@ import android.widget.Toast;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.cardview.widget.CardView;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.widget.NestedScrollView;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
+
+import com.google.android.material.card.MaterialCardView;
 
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.resource.drawable.DrawableTransitionOptions;
@@ -72,6 +82,13 @@ public class AnimeDetailActivity extends AppCompatActivity {
     private LinearLayout llRelatedItems;
     private CardView cardPoster;
     private MaterialButton btnPrimaryAction;
+
+    // ─── Floating bar ─────────────────────────────────────────────
+    private MaterialCardView cardFloatingBottomBar;
+    private MaterialButton btnFloatingPrimaryAction;
+    private ImageButton btnFloatingFavorite;
+    private NestedScrollView nestedScroll;
+    private boolean isFloatingBarVisible = false;
 
     // ─── Episodes ─────────────────────────────────────────────────
     private RecyclerView rvSeasons;
@@ -167,6 +184,19 @@ public class AnimeDetailActivity extends AppCompatActivity {
         rvSeasons         = findViewById(R.id.rvSeasons);
         progress          = findViewById(R.id.progressDetail);
         fabFavorite       = findViewById(R.id.fabFavorite);
+
+        // ── Barra flotante ───────────────────────────────────────
+        nestedScroll             = findViewById(R.id.nestedScroll);
+        cardFloatingBottomBar    = findViewById(R.id.cardFloatingBottomBar);
+        btnFloatingPrimaryAction = findViewById(R.id.btnFloatingPrimaryAction);
+        btnFloatingFavorite      = findViewById(R.id.btnFloatingFavorite);
+
+        // Listener de scroll para alternar visibilidad de la barra flotante sin parpadeos
+        if (nestedScroll != null) {
+            nestedScroll.setOnScrollChangeListener((NestedScrollView.OnScrollChangeListener) (v, scrollX, scrollY, oldScrollX, oldScrollY) -> {
+                checkFloatingBarVisibility(scrollY);
+            });
+        }
 
         // ── RecyclerView ─────────────────────────────────────────
         rvSeasons.setLayoutManager(new LinearLayoutManager(this));
@@ -609,41 +639,19 @@ public class AnimeDetailActivity extends AppCompatActivity {
         }
 
         refreshPrimaryAction(detail.getSeasons(), animeTitle, animePoster, animeFuente);
-        maybeMarkCompleted(detail.getSeasons(), animeTitle, animePoster, animeFuente);
+        maybeMarkCompleted(detail, animeTitle, animePoster, animeFuente);
 
-        // ── FAB favorito ──────────────────────────────────────────
+        // ── FAB favorito y Botón favorito flotante ───────────────
         final AnimeItem favItem = new AnimeItem(animeTitle, "", animePoster, detailUrl, 0);
         favItem.setFuente(animeFuente);
         favItem.setAnime(true);
         currentFavItem = favItem;
         updateFabIcon(favItem);
-        fabFavorite.setOnClickListener(v -> {
-            boolean wasFav = FavoritesManager.isFavorite(this, favItem);
-            if (wasFav) {
-                FavoritesManager.removeFavorite(this, favItem);
-                Toast.makeText(this, "Eliminado de favoritos", Toast.LENGTH_SHORT).show();
-            } else {
-                FavoritesManager.addFavorite(this, favItem);
-                Toast.makeText(this, "❤️ Agregado a favoritos", Toast.LENGTH_SHORT).show();
-            }
 
-            fabFavorite.animate()
-                    .scaleX(0.7f).scaleY(0.7f)
-                    .setDuration(90)
-                    .withEndAction(() -> {
-                        updateFabIcon(favItem);
-                        fabFavorite.animate()
-                                .scaleX(1.35f).scaleY(1.35f)
-                                .setDuration(180)
-                                .setInterpolator(new android.view.animation.OvershootInterpolator(2.8f))
-                                .withEndAction(() -> fabFavorite.animate()
-                                        .scaleX(1.0f).scaleY(1.0f)
-                                        .setDuration(110)
-                                        .start())
-                                .start();
-                    })
-                    .start();
-        });
+        fabFavorite.setOnClickListener(v -> handleFavoriteToggle());
+        if (btnFloatingFavorite != null) {
+            btnFloatingFavorite.setOnClickListener(v -> handleFavoriteToggle());
+        }
 
         // ── Adapter episodios ─────────────────────────────────────
         seasonAdapter = new SeasonAdapter(this, seasons,
@@ -819,7 +827,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
                 // Si ya no hay episodios pendientes, quitar de Continuar Viendo y marcar completado si corresponde
                 HomeFragment.removeFromHistory(this, epItem);
                 if (currentDetail != null && currentDetail.getSeasons() != null) {
-                    maybeMarkCompleted(currentDetail.getSeasons(), currentAnimeTitle, currentAnimePoster, currentAnimeFuente);
+                    maybeMarkCompleted(currentDetail, currentAnimeTitle, currentAnimePoster, currentAnimeFuente);
                 }
             }
 
@@ -897,6 +905,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
 
         if (target == null || target.getEpisodeItem() == null) {
             layoutPrimaryAction.setVisibility(View.GONE);
+            hideFloatingBar(false);
             return;
         }
 
@@ -904,28 +913,46 @@ public class AnimeDetailActivity extends AppCompatActivity {
         AnimeItem episodeItem = target.getEpisodeItem();
         String episodeLabel = ContinueWatchingManager.buildEpisodeShortLabel(episodeItem);
 
+        String actionText;
         if (target.hasProgress()) {
-            btnPrimaryAction.setText(getString(R.string.detail_continue_watching_episode, episodeLabel));
+            actionText = getString(R.string.detail_continue_watching_episode, episodeLabel);
             tvPrimaryActionHint.setText(getString(
                     R.string.detail_resume_exact_point,
                     ContinueWatchingManager.formatTime(target.getProgressMs())
             ));
         } else if (target.isFromHistory()) {
-            btnPrimaryAction.setText(getString(R.string.detail_continue_watching_episode, episodeLabel));
+            actionText = getString(R.string.detail_continue_watching_episode, episodeLabel);
             tvPrimaryActionHint.setText(getString(R.string.detail_resume_pending_episode));
         } else {
-            btnPrimaryAction.setText(getString(R.string.detail_watch_now));
+            actionText = getString(R.string.detail_watch_now);
             tvPrimaryActionHint.setText(getString(R.string.detail_start_first_episode));
         }
 
+        btnPrimaryAction.setText(actionText);
         btnPrimaryAction.setOnClickListener(v -> ContinueWatchingManager.openEpisode(this, episodeItem));
+
+        if (btnFloatingPrimaryAction != null) {
+            btnFloatingPrimaryAction.setText(actionText);
+            btnFloatingPrimaryAction.setOnClickListener(v -> ContinueWatchingManager.openEpisode(this, episodeItem));
+        }
+
+        if (nestedScroll != null) {
+            checkFloatingBarVisibility(nestedScroll.getScrollY());
+        }
     }
 
-    private void maybeMarkCompleted(List<Season> seasons, String animeTitle, String animePoster, String animeFuente) {
-        if (seasons == null || seasons.isEmpty()) return;
+    private void maybeMarkCompleted(AnimeDetail currentDetail, String animeTitle, String animePoster, String animeFuente) {
+        if (currentDetail == null || currentDetail.getSeasons() == null || currentDetail.getSeasons().isEmpty()) return;
+
+        String status = currentDetail.getStatusText() != null ? currentDetail.getStatusText().toLowerCase() : "";
+        boolean isFinished = status.contains("finalizado") || status.contains("terminado") || status.contains("concluido");
+
+        if (!isFinished && !status.isEmpty()) {
+            return;
+        }
 
         boolean hasEpisodes = false;
-        for (Season season : seasons) {
+        for (Season season : currentDetail.getSeasons()) {
             if (season == null || season.getEpisodes() == null) continue;
             for (Episode episode : season.getEpisodes()) {
                 if (episode == null || episode.getDetailUrl() == null || episode.getDetailUrl().trim().isEmpty()) {
@@ -1134,7 +1161,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
                             }
                             if (totalEps > 0) tvEpisodeCount.setText(String.valueOf(totalEps));
                             refreshPrimaryAction(mainDetail.getSeasons(), currentAnimeTitle, currentAnimePoster, currentAnimeFuente);
-                            maybeMarkCompleted(mainDetail.getSeasons(), currentAnimeTitle, currentAnimePoster, currentAnimeFuente);
+                            maybeMarkCompleted(mainDetail, currentAnimeTitle, currentAnimePoster, currentAnimeFuente);
                             if (!continueWatchingCheckDone) {
                                 checkAndAddNextEpisodeToContinueWatching();
                                 continueWatchingCheckDone = true;
@@ -1193,13 +1220,139 @@ public class AnimeDetailActivity extends AppCompatActivity {
         return result.isEmpty() ? "Anime" : result;
     }
 
+    private void handleFavoriteToggle() {
+        if (currentFavItem == null) return;
+        boolean wasFav = FavoritesManager.isFavorite(this, currentFavItem);
+        if (wasFav) {
+            FavoritesManager.removeFavorite(this, currentFavItem);
+            Toast.makeText(this, "Eliminado de favoritos", Toast.LENGTH_SHORT).show();
+        } else {
+            FavoritesManager.addFavorite(this, currentFavItem);
+            Toast.makeText(this, "❤️ Agregado a favoritos", Toast.LENGTH_SHORT).show();
+        }
+
+        animateFavoriteButton(fabFavorite);
+        animateFavoriteButton(btnFloatingFavorite);
+        updateFabIcon(currentFavItem);
+    }
+
+    private void animateFavoriteButton(@Nullable View view) {
+        if (view == null || view.getVisibility() != View.VISIBLE) return;
+        view.animate()
+                .scaleX(0.7f).scaleY(0.7f)
+                .setDuration(90)
+                .withEndAction(() -> {
+                    view.animate()
+                            .scaleX(1.35f).scaleY(1.35f)
+                            .setDuration(180)
+                            .setInterpolator(new android.view.animation.OvershootInterpolator(2.8f))
+                            .withEndAction(() -> view.animate()
+                                    .scaleX(1.0f).scaleY(1.0f)
+                                    .setDuration(110)
+                                    .start())
+                            .start();
+                })
+                .start();
+    }
+
     private void updateFabIcon(AnimeItem item) {
-        if (fabFavorite == null || item == null) return;
+        if (item == null) return;
         boolean isFav = FavoritesManager.isFavorite(this, item);
-        fabFavorite.setImageResource(
-                isFav ? R.drawable.ic_favorite : R.drawable.ic_favorite_border);
+        int iconRes = isFav ? R.drawable.ic_favorite : R.drawable.ic_favorite_border;
         int tint = isFav ? android.graphics.Color.parseColor("#FF6584") : android.graphics.Color.WHITE;
-        fabFavorite.setImageTintList(android.content.res.ColorStateList.valueOf(tint));
+
+        if (fabFavorite != null) {
+            fabFavorite.setImageResource(iconRes);
+            fabFavorite.setImageTintList(android.content.res.ColorStateList.valueOf(tint));
+        }
+        if (btnFloatingFavorite != null) {
+            btnFloatingFavorite.setImageResource(iconRes);
+            btnFloatingFavorite.setImageTintList(android.content.res.ColorStateList.valueOf(tint));
+        }
+    }
+
+    private int dpToPx(int dp) {
+        return Math.round(dp * getResources().getDisplayMetrics().density);
+    }
+
+    private void checkFloatingBarVisibility(int scrollY) {
+        if (layoutPrimaryAction == null || layoutPrimaryAction.getVisibility() != View.VISIBLE) {
+            hideFloatingBar(false);
+            return;
+        }
+
+        int bottom = layoutPrimaryAction.getBottom();
+        if (bottom <= 0) return;
+
+        int hysteresisBuffer = dpToPx(24);
+
+        if (!isFloatingBarVisible) {
+            // Mostrar cuando los botones originales salieron de la vista por scroll
+            if (scrollY > bottom) {
+                showFloatingBar();
+            }
+        } else {
+            // Ocultar suavemente cuando los botones originales vuelven a asomarse
+            if (scrollY <= bottom - hysteresisBuffer) {
+                hideFloatingBar(true);
+            }
+        }
+    }
+
+    private void showFloatingBar() {
+        if (cardFloatingBottomBar == null || isFloatingBarVisible) return;
+        isFloatingBarVisible = true;
+
+        cardFloatingBottomBar.animate().cancel();
+        if (cardFloatingBottomBar.getVisibility() != View.VISIBLE) {
+            cardFloatingBottomBar.setVisibility(View.VISIBLE);
+            cardFloatingBottomBar.setAlpha(0f);
+            int startTranslation = cardFloatingBottomBar.getHeight() > 0
+                    ? cardFloatingBottomBar.getHeight() + dpToPx(30)
+                    : dpToPx(90);
+            cardFloatingBottomBar.setTranslationY(startTranslation);
+        }
+
+        cardFloatingBottomBar.animate()
+                .translationY(0f)
+                .alpha(1f)
+                .setDuration(280)
+                .setInterpolator(new DecelerateInterpolator())
+                .setListener(null)
+                .start();
+    }
+
+    private void hideFloatingBar(boolean animated) {
+        if (cardFloatingBottomBar == null) return;
+        if (!isFloatingBarVisible && cardFloatingBottomBar.getVisibility() != View.VISIBLE) return;
+
+        isFloatingBarVisible = false;
+        cardFloatingBottomBar.animate().cancel();
+
+        if (!animated) {
+            cardFloatingBottomBar.setVisibility(View.GONE);
+            cardFloatingBottomBar.setAlpha(0f);
+            return;
+        }
+
+        int targetTranslation = cardFloatingBottomBar.getHeight() > 0
+                ? cardFloatingBottomBar.getHeight() + dpToPx(30)
+                : dpToPx(90);
+
+        cardFloatingBottomBar.animate()
+                .translationY(targetTranslation)
+                .alpha(0f)
+                .setDuration(220)
+                .setInterpolator(new AccelerateInterpolator())
+                .setListener(new AnimatorListenerAdapter() {
+                    @Override
+                    public void onAnimationEnd(Animator animation) {
+                        if (!isFloatingBarVisible && cardFloatingBottomBar != null) {
+                            cardFloatingBottomBar.setVisibility(View.GONE);
+                        }
+                    }
+                })
+                .start();
     }
 
     @Override
@@ -1221,7 +1374,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
                     currentAnimePoster,
                     currentAnimeFuente
             );
-            maybeMarkCompleted(currentDetail.getSeasons(), currentAnimeTitle, currentAnimePoster, currentAnimeFuente);
+            maybeMarkCompleted(currentDetail, currentAnimeTitle, currentAnimePoster, currentAnimeFuente);
         }
         if (detailUrl != null && !detailUrl.isEmpty()
                 && (seasonAdapter == null || seasonAdapter.getItemCount() == 0)) {
