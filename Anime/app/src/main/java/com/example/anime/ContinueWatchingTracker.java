@@ -213,7 +213,7 @@ public final class ContinueWatchingTracker {
     public static class FollowedAnime {
         public final String animeId;
         public final String titulo;
-        public final String posterUrl;
+        public String posterUrl;
         public final String detailUrl;
         public final String fuente;
         public final int maxWatchedEpisode;
@@ -366,7 +366,26 @@ public final class ContinueWatchingTracker {
             canonicalKey = animeDetailUrl;
         }
 
-        if (followedMap.containsKey(canonicalKey)) return;
+        String validFuente = fuente != null ? fuente : detectFuente(animeDetailUrl);
+        String cleanPoster = sanitizeTrackerPoster(poster, validFuente);
+
+        FollowedAnime existing = followedMap.get(canonicalKey);
+        if (existing != null) {
+            if ((existing.posterUrl == null || existing.posterUrl.trim().isEmpty() || existing.posterUrl.equalsIgnoreCase("null"))
+                    && !cleanPoster.isEmpty()) {
+                existing.posterUrl = cleanPoster;
+            }
+            return;
+        }
+
+        if (cleanPoster.isEmpty()) {
+            try {
+                CachedAnimeDetail cached = CacheRepository.getInstance(ctx).peekAnimeDetail(animeDetailUrl);
+                if (cached != null && cached.posterUrl != null && !cached.posterUrl.trim().isEmpty()) {
+                    cleanPoster = sanitizeTrackerPoster(cached.posterUrl, validFuente);
+                }
+            } catch (Exception ignored) {}
+        }
 
         int maxWatched = maxWatchedByBase.getOrDefault(animeDetailUrl, 0);
         if (maxWatched <= 0) {
@@ -378,11 +397,34 @@ public final class ContinueWatchingTracker {
         }
 
         long lastWatchedAt = lastWatchedAtByBase.getOrDefault(animeDetailUrl, 0L);
-        String validFuente = fuente != null ? fuente : detectFuente(animeDetailUrl);
 
         FollowedAnime fa = new FollowedAnime(canonicalKey, validTitle,
-                poster != null ? poster : "", animeDetailUrl, validFuente, maxWatched, lastWatchedAt);
+                cleanPoster, animeDetailUrl, validFuente, maxWatched, lastWatchedAt);
         followedMap.put(canonicalKey, fa);
+    }
+
+    private static String sanitizeTrackerPoster(String url, String fuente) {
+        if (url == null) return "";
+        String trimmed = url.trim();
+        if (trimmed.isEmpty() || trimmed.equalsIgnoreCase("null") || trimmed.equalsIgnoreCase("undefined")) {
+            return "";
+        }
+        if (trimmed.startsWith("//")) return "https:" + trimmed;
+        if (trimmed.startsWith("/")) {
+            if ("animeav1".equalsIgnoreCase(fuente) || trimmed.contains("covers")) {
+                return "https://animeav1.com" + trimmed;
+            } else {
+                return "https://jkanime.net" + trimmed;
+            }
+        }
+        if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
+            if ("animeav1".equalsIgnoreCase(fuente)) {
+                return "https://animeav1.com/" + trimmed.replaceFirst("^\\./", "");
+            } else {
+                return "https://jkanime.net/" + trimmed.replaceFirst("^\\./", "");
+            }
+        }
+        return trimmed;
     }
 
     // ─────────────────────────────────────────────────────────────
@@ -496,10 +538,20 @@ public final class ContinueWatchingTracker {
                     ? nextUnwatched.getTitle().trim()
                     : (nextEpNum > 0 ? "Episodio " + nextEpNum : "Episodio");
 
-            String poster = nextUnwatched.getThumbnail() != null && !nextUnwatched.getThumbnail().trim().isEmpty()
+            String rawPoster = nextUnwatched.getThumbnail() != null && !nextUnwatched.getThumbnail().trim().isEmpty()
                     ? nextUnwatched.getThumbnail().trim()
                     : (detail.getPoster() != null && !detail.getPoster().trim().isEmpty()
                         ? detail.getPoster().trim() : anime.posterUrl);
+
+            String poster = sanitizeTrackerPoster(rawPoster, anime.fuente);
+            if (poster.isEmpty()) {
+                try {
+                    CachedAnimeDetail cached = CacheRepository.getInstance(ctx).peekAnimeDetail(anime.detailUrl);
+                    if (cached != null && cached.posterUrl != null && !cached.posterUrl.trim().isEmpty()) {
+                        poster = sanitizeTrackerPoster(cached.posterUrl, anime.fuente);
+                    }
+                } catch (Exception ignored) {}
+            }
 
             String title = detail.getTitle() != null && !detail.getTitle().trim().isEmpty()
                     ? detail.getTitle().trim() : anime.titulo;
@@ -507,7 +559,9 @@ public final class ContinueWatchingTracker {
             AnimeItem newItem = new AnimeItem(title, episodeLabel, poster, cleanEpUrl, 0);
             newItem.setFuente(anime.fuente);
             newItem.setNewEpisode(isNew);
-            if (anime.lastUserWatchedAt > 0) {
+            if (isNew) {
+                newItem.setLastWatchedAt(System.currentTimeMillis());
+            } else if (anime.lastUserWatchedAt > 0) {
                 newItem.setLastWatchedAt(anime.lastUserWatchedAt);
             }
 
@@ -606,9 +660,7 @@ public final class ContinueWatchingTracker {
                             String fuente = recent.getFuente() != null ? recent.getFuente() : fa.fuente;
                             if (fuente != null && !fuente.isEmpty()) newItem.setFuente(fuente);
                             newItem.setNewEpisode(true);
-                            if (fa.lastUserWatchedAt > 0) {
-                                newItem.setLastWatchedAt(fa.lastUserWatchedAt);
-                            }
+                            newItem.setLastWatchedAt(System.currentTimeMillis());
 
                             HomeFragment.markNewEpisodeFlag(ctx, cleanEpUrl);
                             HomeFragment.saveToHistory(ctx, newItem);

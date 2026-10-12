@@ -47,7 +47,7 @@ public class NextEpisodeValidator {
     private static final long NEGATIVE_CACHE_HTTP_404_MS = 30L * 60L * 1000L;
     private static final long NEGATIVE_CACHE_HTTP_5XX_MS = 5L * 60L * 1000L;
     private static final long NEGATIVE_CACHE_DEFAULT_MS = 3L * 60L * 1000L;
-    private static final long NEGATIVE_CACHE_IO_MS = 2L * 60L * 1000L;
+    private static final long NEGATIVE_CACHE_IO_MS = 15L * 1000L;
     private static final Map<String, Long> NEGATIVE_EPISODE_CACHE_UNTIL = new ConcurrentHashMap<>();
 
     // User-Agent estándar
@@ -166,7 +166,7 @@ public class NextEpisodeValidator {
                 boolean exists = checkEpisodeExists(pending.nextUrl);
                 if (exists) {
                     Log.d(TAG, "¡Nuevo episodio disponible!: " + pending.nextUrl);
-                    AnimeItem newItem = buildNextItemFromPending(pending, true);
+                    AnimeItem newItem = buildNextItemFromPending(context, pending, true);
                     mainHandler.post(() -> callback.onNewEpisodeAvailable(newItem));
                 }
             }
@@ -366,11 +366,29 @@ public class NextEpisodeValidator {
                 || htmlLower.contains("episodio no disponible");
     }
 
+    private static String sanitizeImageUrl(String url) {
+        if (url == null) return "";
+        String trimmed = url.trim();
+        if (trimmed.isEmpty() || trimmed.equalsIgnoreCase("null") || trimmed.equalsIgnoreCase("undefined")) {
+            return "";
+        }
+        if (trimmed.startsWith("//")) return "https:" + trimmed;
+        if (trimmed.startsWith("/")) {
+            if (trimmed.contains("animeav1") || trimmed.contains("covers")) {
+                return "https://animeav1.com" + trimmed;
+            } else {
+                return "https://jkanime.net" + trimmed;
+            }
+        }
+        return trimmed;
+    }
+
     private static AnimeItem buildNextItem(AnimeItem src, String nextUrl, int nextEpNum, boolean isNew) {
+        String cleanImg = sanitizeImageUrl(src.getImagenUrl());
         AnimeItem item = new AnimeItem(
                 src.getTitulo(),
                 "Episodio " + nextEpNum,
-                src.getImagenUrl(),
+                cleanImg,
                 nextUrl,
                 src.getDayOfWeek());
         item.setFuente(src.getFuente());
@@ -380,11 +398,21 @@ public class NextEpisodeValidator {
         return item;
     }
 
-    private static AnimeItem buildNextItemFromPending(PendingEntry pending, boolean isNew) {
+    private static AnimeItem buildNextItemFromPending(Context context, PendingEntry pending, boolean isNew) {
+        String finalImg = sanitizeImageUrl(pending.imageUrl);
+        if (finalImg.isEmpty() && context != null) {
+            try {
+                com.example.anime.database.entities.CachedAnimeDetail cached = com.example.anime.repository.CacheRepository.getInstance(context)
+                        .peekAnimeDetail(pending.nextUrl);
+                if (cached != null && cached.posterUrl != null && !cached.posterUrl.trim().isEmpty()) {
+                    finalImg = sanitizeImageUrl(cached.posterUrl);
+                }
+            } catch (Exception ignored) {}
+        }
         AnimeItem item = new AnimeItem(
                 pending.titulo,
                 "Episodio " + pending.nextEpNum,
-                pending.imageUrl,
+                finalImg,
                 pending.nextUrl,
                 0);
         item.setFuente(pending.fuente);
@@ -410,14 +438,26 @@ public class NextEpisodeValidator {
                 return;
             }
         }
+
+        String imgUrl = sanitizeImageUrl(currentItem.getImagenUrl());
+        if (imgUrl.isEmpty()) {
+            try {
+                com.example.anime.database.entities.CachedAnimeDetail cached = com.example.anime.repository.CacheRepository.getInstance(context)
+                        .peekAnimeDetail(currentItem.getDetailUrl());
+                if (cached != null && cached.posterUrl != null && !cached.posterUrl.trim().isEmpty()) {
+                    imgUrl = sanitizeImageUrl(cached.posterUrl);
+                }
+            } catch (Exception ignored) {}
+        }
+
         PendingEntry entry = new PendingEntry(
                 nextUrl,
                 currentItem.getTitulo(),
-                currentItem.getImagenUrl(),
+                imgUrl,
                 currentItem.getFuente() != null ? currentItem.getFuente() : "",
                 nextEpNum);
         prefs.edit().putString(key, entry.serialize()).apply();
-        Log.d(TAG, "Pending guardado: key=" + key + " → " + nextUrl);
+        Log.d(TAG, "Pending guardado: key=" + key + " → " + nextUrl + " (img=" + imgUrl + ")");
     }
 
     private static void removePending(Context context, String currentEpisodeUrl) {
@@ -445,15 +485,15 @@ public class NextEpisodeValidator {
         private static final String SEP = "|||";
 
         PendingEntry(String nextUrl, String titulo, String imageUrl, String fuente, int nextEpNum) {
-            this.nextUrl   = nextUrl;
-            this.titulo    = titulo;
-            this.imageUrl  = imageUrl;
-            this.fuente    = fuente;
+            this.nextUrl   = nextUrl != null ? nextUrl.trim() : "";
+            this.titulo    = titulo != null ? titulo.trim() : "";
+            this.imageUrl  = sanitizeImageUrl(imageUrl);
+            this.fuente    = fuente != null ? fuente.trim() : "";
             this.nextEpNum = nextEpNum;
         }
 
         String serialize() {
-            return nextUrl + SEP + titulo + SEP + imageUrl + SEP + fuente + SEP + nextEpNum;
+            return nextUrl + SEP + titulo + SEP + sanitizeImageUrl(imageUrl) + SEP + fuente + SEP + nextEpNum;
         }
 
         static PendingEntry fromString(String value) {
@@ -462,7 +502,7 @@ public class NextEpisodeValidator {
             if (parts.length < 5) return null;
             try {
                 return new PendingEntry(
-                        parts[0], parts[1], parts[2], parts[3],
+                        parts[0], parts[1], sanitizeImageUrl(parts[2]), parts[3],
                         Integer.parseInt(parts[4]));
             } catch (NumberFormatException e) {
                 return null;

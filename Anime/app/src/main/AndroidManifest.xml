@@ -45,7 +45,14 @@
         <!-- Login Activity: autenticación con Firebase -->
         <activity
             android:name=".activities.LoginActivity"
-            android:exported="true" />
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- Pantalla de preparación y pre-caching animado -->
+        <activity
+            android:name=".activities.BootstrapLoadingActivity"
+            android:exported="false"
+            android:theme="@style/Theme.SplashActivity" />
 
         <!-- Pantalla principal: últimos episodios + buscador -->
         <activity

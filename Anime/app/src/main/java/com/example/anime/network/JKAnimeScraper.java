@@ -1365,6 +1365,21 @@ public class JKAnimeScraper implements AnimeSource {
             if (metaDesc != null) detail.setDescription(metaDesc.attr("content").trim());
         }
 
+        // ── Estado (En emisión / Finalizado) ────────────────────────
+        try {
+            Element statusEl = doc.selectFirst("li:has(span:matchesOwn((?i)Estado)) div, div.enemision, div.finalizado, li:has(span:matchesOwn((?i)Estado))");
+            if (statusEl != null) {
+                String rawStatus = statusEl.text().toLowerCase();
+                if (rawStatus.contains("emision") || rawStatus.contains("emisión")) {
+                    detail.setStatusText("En emisión");
+                } else if (rawStatus.contains("finalizado") || rawStatus.contains("concluido") || rawStatus.contains("terminado")) {
+                    detail.setStatusText("Finalizado");
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Error extrayendo estado de anime: " + e.getMessage());
+        }
+
         // ── Anime ID para AJAX ────────────────────────────────────
         List<String> animeIdCandidates = extractAnimeIdCandidates(doc, normalizedDetailUrl);
         Log.d(TAG, "Anime ID candidates: " + animeIdCandidates + " for " + normalizedDetailUrl);
@@ -1982,13 +1997,29 @@ public class JKAnimeScraper implements AnimeSource {
     private static String normalizeThumbnailCandidate(String candidate) {
         if (candidate == null) return null;
         String normalized = candidate.trim();
-        if (normalized.isEmpty()) return null;
-        if (normalized.startsWith("//")) normalized = "https:" + normalized;
+        if (normalized.isEmpty() || normalized.equalsIgnoreCase("null") || normalized.equalsIgnoreCase("undefined")) {
+            return null;
+        }
+
+        if (normalized.contains("jkvideo_")) {
+            int idx = normalized.lastIndexOf("jkvideo_");
+            String filename = normalized.substring(idx);
+            return "https://cdn.jkdesa.com/assets/images/animes/video/image_thumb/" + filename;
+        }
+
+        if (normalized.startsWith("//")) {
+            normalized = "https:" + normalized;
+        } else if (normalized.startsWith("/")) {
+            normalized = "https://jkanime.net" + normalized;
+        } else if (!normalized.startsWith("http://") && !normalized.startsWith("https://")) {
+            normalized = "https://jkanime.net/" + normalized.replaceFirst("^\\./", "");
+        }
 
         String lower = normalized.toLowerCase();
         if (lower.contains("placeholder")
                 || lower.contains("blank.gif")
                 || lower.contains("spinner")
+                || lower.contains("no-image")
                 || lower.endsWith("logo.svg")) {
             return null;
         }
@@ -2072,12 +2103,15 @@ public class JKAnimeScraper implements AnimeSource {
 
     private static void applyEpisodeThumbnailFallback(List<Episode> episodes, String fallbackPoster) {
         if (episodes == null || episodes.isEmpty()) return;
-        if (fallbackPoster == null || fallbackPoster.trim().isEmpty()) return;
+        String safeFallback = (fallbackPoster != null && !fallbackPoster.trim().isEmpty()) ? fallbackPoster.trim() : null;
 
-        String safeFallback = fallbackPoster.trim();
         for (Episode episode : episodes) {
             if (episode == null) continue;
-            if (episode.getThumbnail() == null || episode.getThumbnail().trim().isEmpty()) {
+            String thumb = episode.getThumbnail();
+            if (thumb != null && thumb.contains("jkvideo_") && !thumb.contains("cdn.jkdesa.com")) {
+                int idx = thumb.lastIndexOf("jkvideo_");
+                episode.setThumbnail("https://cdn.jkdesa.com/assets/images/animes/video/image_thumb/" + thumb.substring(idx));
+            } else if ((thumb == null || thumb.trim().isEmpty()) && safeFallback != null) {
                 episode.setThumbnail(safeFallback);
             }
         }

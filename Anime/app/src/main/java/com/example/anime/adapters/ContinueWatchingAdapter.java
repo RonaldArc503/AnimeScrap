@@ -105,9 +105,25 @@ public class ContinueWatchingAdapter extends RecyclerView.Adapter<ContinueWatchi
         }
 
         // Thumbnail
-        if (item.getImagenUrl() != null && !item.getImagenUrl().isEmpty()) {
+        String imageUrl = item.getImagenUrl();
+        if (imageUrl != null) {
+            imageUrl = imageUrl.trim();
+            if (imageUrl.isEmpty() || imageUrl.equalsIgnoreCase("null") || imageUrl.equalsIgnoreCase("undefined")) {
+                imageUrl = null;
+            } else if (imageUrl.startsWith("//")) {
+                imageUrl = "https:" + imageUrl;
+            } else if (imageUrl.startsWith("/")) {
+                if ("animeav1".equalsIgnoreCase(item.getFuente()) || (item.getDetailUrl() != null && item.getDetailUrl().contains("animeav1.com"))) {
+                    imageUrl = "https://animeav1.com" + imageUrl;
+                } else {
+                    imageUrl = "https://jkanime.net" + imageUrl;
+                }
+            }
+        }
+
+        if (imageUrl != null && !imageUrl.isEmpty()) {
             Glide.with(holder.ivThumbnail)
-                    .load(item.getImagenUrl())
+                    .load(imageUrl)
                     .apply(GLIDE_OPTIONS)
                     .into(holder.ivThumbnail);
         } else {

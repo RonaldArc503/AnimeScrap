@@ -45,6 +45,28 @@ public class AnimeDetailScraper {
     }
 
     public static void fetch(Activity activity, String detailUrl, int timeoutMs, DetailCallback callback) {
+        if (detailUrl != null && detailUrl.toLowerCase().contains("animeav1.com")) {
+            executor.execute(() -> {
+                try {
+                    AnimeDetail detail = AnimeAV1Scraper.getAnimeDetail(detailUrl);
+                    if (callback != null) {
+                        activity.runOnUiThread(() -> {
+                            if (activity.isFinishing() || activity.isDestroyed()) return;
+                            callback.onResult(detail);
+                        });
+                    }
+                } catch (Exception e) {
+                    if (callback != null) {
+                        activity.runOnUiThread(() -> {
+                            if (activity.isFinishing() || activity.isDestroyed()) return;
+                            callback.onError(e);
+                        });
+                    }
+                }
+            });
+            return;
+        }
+
         if (detailUrl != null && detailUrl.toLowerCase().contains("animev1.com")) {
             executor.execute(() -> {
                 try {
@@ -193,6 +215,11 @@ public class AnimeDetailScraper {
      * Método síncrono para obtener detalle de anime (para usar con ExecutorService)
      */
     public static AnimeDetail fetchSync(String detailUrl) throws Exception {
+        // Si la URL es de animeav1.com, usar AnimeAV1Scraper directamente
+        if (detailUrl != null && detailUrl.toLowerCase().contains("animeav1.com")) {
+            return AnimeAV1Scraper.getAnimeDetail(detailUrl);
+        }
+
         // Si la URL es de animev1.com, usar AnimeV1Scraper directamente
         if (detailUrl != null && detailUrl.toLowerCase().contains("animev1.com")) {
             return AnimeV1Scraper.getAnimeDetail(detailUrl);

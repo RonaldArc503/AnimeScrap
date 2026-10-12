@@ -299,13 +299,35 @@ public final class AniListApiClient {
             art = executeAniListQuery("query ($search: String) { Media (search: $search, type: ANIME) { bannerImage coverImage { extraLarge large } } }", 0, cleanTitle);
         }
 
-        // 3. Si tiene subtítulo (ej. "Kimetsu no Yaiba: ..."), intentar por el prefijo
-        if (art == null && (cleanTitle.contains(":") || cleanTitle.contains("-"))) {
-            String prefix = cleanTitle.contains(":")
-                    ? cleanTitle.substring(0, cleanTitle.indexOf(':')).trim()
-                    : cleanTitle.substring(0, cleanTitle.indexOf('-')).trim();
+        // 3. Si tiene subtítulo o comas (ej. "Kimetsu no Yaiba: ...", "Yowaki Max Reijou nanoni, ..."), intentar por el prefijo
+        if (art == null && (cleanTitle.contains(":") || cleanTitle.contains("-") || cleanTitle.contains(","))) {
+            String prefix;
+            if (cleanTitle.contains(":")) {
+                prefix = cleanTitle.substring(0, cleanTitle.indexOf(':')).trim();
+            } else if (cleanTitle.contains(",")) {
+                prefix = cleanTitle.substring(0, cleanTitle.indexOf(',')).trim();
+            } else {
+                prefix = cleanTitle.substring(0, cleanTitle.indexOf('-')).trim();
+            }
             if (prefix.length() >= 4) {
                 art = executeAniListQuery("query ($search: String) { Media (search: $search, type: ANIME) { bannerImage coverImage { extraLarge large } } }", 0, prefix);
+            }
+        }
+
+        // 3b. Fallback adicional por palabras (ej. "Yowaki Max Reijou" para AniList "Yowaki MAX Reijou Nano ni...")
+        if (art == null) {
+            String[] words = cleanTitle.split("\\s+");
+            if (words.length >= 3) {
+                String threeWords = (words[0] + " " + words[1] + " " + words[2]).replaceAll("[,:-]+$", "").trim();
+                if (threeWords.length() >= 6) {
+                    art = executeAniListQuery("query ($search: String) { Media (search: $search, type: ANIME) { bannerImage coverImage { extraLarge large } } }", 0, threeWords);
+                }
+            }
+            if (art == null && words.length >= 2) {
+                String twoWords = (words[0] + " " + words[1]).replaceAll("[,:-]+$", "").trim();
+                if (twoWords.length() >= 6) {
+                    art = executeAniListQuery("query ($search: String) { Media (search: $search, type: ANIME) { bannerImage coverImage { extraLarge large } } }", 0, twoWords);
+                }
             }
         }
 
@@ -535,13 +557,36 @@ public final class AniListApiClient {
 
         AniListAnimeMetadata meta = executeMetadataQuery(cleanTitle);
 
-        // Fallback si tiene subtítulos ej. "Solo Leveling: Arise" o "Kimetsu no Yaiba: Yuukaku-hen"
-        if (meta == null && (cleanTitle.contains(":") || cleanTitle.contains("-"))) {
-            String prefix = cleanTitle.contains(":")
-                    ? cleanTitle.substring(0, cleanTitle.indexOf(':')).trim()
-                    : cleanTitle.substring(0, cleanTitle.indexOf('-')).trim();
+        // Fallback si tiene subtítulos o comas ej. "Solo Leveling: Arise" o "Yowaki Max Reijou nanoni, Ratsuwan..."
+        if (meta == null && (cleanTitle.contains(":") || cleanTitle.contains("-") || cleanTitle.contains(","))) {
+            String prefix;
+            if (cleanTitle.contains(":")) {
+                prefix = cleanTitle.substring(0, cleanTitle.indexOf(':')).trim();
+            } else if (cleanTitle.contains(",")) {
+                prefix = cleanTitle.substring(0, cleanTitle.indexOf(',')).trim();
+            } else {
+                prefix = cleanTitle.substring(0, cleanTitle.indexOf('-')).trim();
+            }
             if (prefix.length() >= 4) {
                 meta = executeMetadataQuery(prefix);
+            }
+        }
+
+        // Fallback adicional por palabras si el título largo aún no encuentra match
+        // (por ejemplo si AniList separa palabras compuestas como "Nano ni" vs "nanoni")
+        if (meta == null) {
+            String[] words = cleanTitle.split("\\s+");
+            if (words.length >= 3) {
+                String threeWords = (words[0] + " " + words[1] + " " + words[2]).replaceAll("[,:-]+$", "").trim();
+                if (threeWords.length() >= 6) {
+                    meta = executeMetadataQuery(threeWords);
+                }
+            }
+            if (meta == null && words.length >= 2) {
+                String twoWords = (words[0] + " " + words[1]).replaceAll("[,:-]+$", "").trim();
+                if (twoWords.length() >= 6) {
+                    meta = executeMetadataQuery(twoWords);
+                }
             }
         }
 

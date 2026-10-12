@@ -964,8 +964,9 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     // --------------------------------------
 
     private boolean isHighDefinitionUrl(String url) {
-        if (url == null || url.isEmpty()) return false;
-        return url.contains("anilist.co") || url.contains("kitsu.app") || url.contains("kitsu.io");
+        if (url == null || url.trim().isEmpty()) return false;
+        if (url.contains("pandrama.online") || url.contains("animev1.com")) return false;
+        return url.startsWith("http://") || url.startsWith("https://");
     }
 
     private void loadCarouselBanners(boolean forceRefresh) {
@@ -1360,12 +1361,15 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
 
         List<AnimeItem> nextList = new ArrayList<>(pendingByAnime.values());
         nextList.sort((a, b) -> {
+            // Prioridad 1: Episodios nuevos recién descubiertos van al frente del carrusel
+            if (a.isNewEpisode() && !b.isNewEpisode()) return -1;
+            if (!a.isNewEpisode() && b.isNewEpisode()) return 1;
+
+            // Prioridad 2: Fecha de visualización más reciente
             int timeCmp = Long.compare(b.getLastWatchedAt(), a.getLastWatchedAt());
             if (timeCmp != 0) {
                 return timeCmp;
             }
-            if (a.isNewEpisode() && !b.isNewEpisode()) return -1;
-            if (!a.isNewEpisode() && b.isNewEpisode()) return 1;
             return 0;
         });
 
@@ -1493,7 +1497,8 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                 if (entity == null) continue;
                 String title = entity.getTitulo();
                 String img = entity.getImagenUrl();
-                if (title == null || title.trim().isEmpty() || img == null || img.trim().isEmpty()) continue;
+                if (title == null || title.trim().isEmpty() || img == null || img.trim().isEmpty()
+                        || img.trim().equalsIgnoreCase("null") || img.trim().equalsIgnoreCase("undefined")) continue;
                 String lowerTitle = title.trim().toLowerCase();
                 if (lowerTitle.equals("animeav1") || lowerTitle.equals("animev1") || lowerTitle.equals("jkanime") || lowerTitle.equals("latinoyt")) continue;
                 String episodeUrl = WatchedManager.cleanUrl(entity.getEpisodeUrl());
@@ -1540,7 +1545,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         if (lower.startsWith("http")) return false;
         if (title.contains(".") && !title.contains(" ")) return false;
         String img = item.getImagenUrl();
-        if (img == null || img.trim().isEmpty()) return false;
+        if (img == null || img.trim().isEmpty() || img.trim().equalsIgnoreCase("null") || img.trim().equalsIgnoreCase("undefined")) return false;
         String url = item.getDetailUrl();
         return url != null && !url.trim().isEmpty();
     }
@@ -1823,9 +1828,64 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
             finalTitle = bestTitle;
         }
         String finalImagen = item.getImagenUrl();
-        if (bestImagen != null && (finalImagen == null || finalImagen.isEmpty())) {
-            finalImagen = bestImagen;
+        if (finalImagen != null) {
+            String trimmed = finalImagen.trim();
+            if (trimmed.isEmpty() || trimmed.equalsIgnoreCase("null") || trimmed.equalsIgnoreCase("undefined")) {
+                finalImagen = null;
+            }
         }
+        if (bestImagen != null && (finalImagen == null || finalImagen.isEmpty())) {
+            String trimmedBest = bestImagen.trim();
+            if (!trimmedBest.equalsIgnoreCase("null") && !trimmedBest.equalsIgnoreCase("undefined")) {
+                finalImagen = trimmedBest;
+            }
+        }
+
+        if (finalImagen == null || finalImagen.isEmpty() || finalImagen.startsWith("/")) {
+            try {
+                com.example.anime.database.entities.CachedAnimeDetail cached = com.example.anime.repository.CacheRepository.getInstance(context)
+                        .peekAnimeDetail(animeBaseUrl);
+                if (cached != null && cached.posterUrl != null && !cached.posterUrl.trim().isEmpty()) {
+                    String p = cached.posterUrl.trim();
+                    if (!p.equalsIgnoreCase("null") && !p.equalsIgnoreCase("undefined")) {
+                        finalImagen = p;
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+
+        if (finalImagen == null || finalImagen.isEmpty() || finalImagen.startsWith("/")) {
+            try {
+                com.example.anime.data.local.LocalPersistenceManager lpm =
+                        com.example.anime.data.local.LocalPersistenceManager.getInstance(context);
+                List<com.example.anime.data.local.entity.ContinueWatchingEntity> cwList = lpm.getContinueWatching();
+                if (cwList != null) {
+                    for (com.example.anime.data.local.entity.ContinueWatchingEntity cw : cwList) {
+                        if (cw != null && com.example.anime.utils.CanonicalAnimeUtil.isSameAnime(cw.getTitulo(), cw.getEpisodeUrl(), finalTitle, cleanDetailUrl)) {
+                            if (cw.getImagenUrl() != null && !cw.getImagenUrl().trim().isEmpty() && !cw.getImagenUrl().equalsIgnoreCase("null")) {
+                                finalImagen = cw.getImagenUrl().trim();
+                                break;
+                            }
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+
+        if (finalImagen != null && !finalImagen.isEmpty()) {
+            finalImagen = finalImagen.trim();
+            if (finalImagen.startsWith("//")) {
+                finalImagen = "https:" + finalImagen;
+            } else if (finalImagen.startsWith("/")) {
+                if ("animeav1".equalsIgnoreCase(fuente) || cleanDetailUrl.contains("animeav1.com")) {
+                    finalImagen = "https://animeav1.com" + finalImagen;
+                } else {
+                    finalImagen = "https://jkanime.net" + finalImagen;
+                }
+            }
+            item.setImagenUrl(finalImagen);
+        }
+
         if (bestFuente != null && (fuente == null || fuente.isEmpty())) {
             fuente = bestFuente;
         }
@@ -1837,7 +1897,9 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
             && !finalTitle.trim().equalsIgnoreCase("jkanime")
             && !finalTitle.trim().equalsIgnoreCase("latinoyt")
             && !finalTitle.trim().startsWith("http");
-        boolean hasValidImage = finalImagen != null && !finalImagen.trim().isEmpty();
+        boolean hasValidImage = finalImagen != null && !finalImagen.trim().isEmpty()
+            && !finalImagen.trim().equalsIgnoreCase("null")
+            && !finalImagen.trim().equalsIgnoreCase("undefined");
         if (!hasValidTitle || !hasValidImage) return;
 
         // Formato: titulo|episodio|imagen|url@@fuente
@@ -2136,6 +2198,21 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                 .putString(KEY_RECENT_CACHE, sb.toString())
                 .putLong(KEY_RECENT_CACHE_TS, System.currentTimeMillis())
                 .apply();
+
+        bgExecutor.execute(() -> {
+            try {
+                Context ctx = getContext();
+                if (ctx == null) return;
+                com.example.anime.data.remote.FirebaseCatalogService.HomeCatalogData cat =
+                        new com.example.anime.data.remote.FirebaseCatalogService.HomeCatalogData();
+                cat.recents = toCache;
+                if (localJsonCache != null) {
+                    cat.carousel = localJsonCache.getAnimeItemList(LocalJsonCacheManager.KEY_HOME_CAROUSEL);
+                    cat.popular = localJsonCache.getAnimeItemList("home:popular");
+                }
+                com.example.anime.data.remote.FirebaseCatalogService.getInstance().saveHomeCatalogIfEligible(ctx, cat);
+            } catch (Exception ignored) {}
+        });
     }
 
     private void loadRecentEpisodes(boolean forceRefresh, boolean hasFreshCachedUi) {

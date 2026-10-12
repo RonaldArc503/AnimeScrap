@@ -60,8 +60,8 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.VH> {
     private List<Episode> episodes;
     private final OnEpisodeClick listener;
     private final EpisodeWatchedChecker watchedChecker;
-    @Nullable private final String animeTitle;
-    @Nullable private final String fallbackPosterUrl;
+    @Nullable private String animeTitle;
+    @Nullable private String fallbackPosterUrl;
     @Nullable private OnEpisodeWatchedToggleListener watchedToggleListener;
     private Set<String> watchedUrls = new HashSet<>();
 
@@ -106,6 +106,14 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.VH> {
 
     public void setOnEpisodeWatchedToggleListener(@Nullable OnEpisodeWatchedToggleListener listener) {
         this.watchedToggleListener = listener;
+    }
+
+    public void setFallbackPosterUrl(@Nullable String fallbackPosterUrl) {
+        this.fallbackPosterUrl = fallbackPosterUrl;
+    }
+
+    public void setAnimeTitle(@Nullable String animeTitle) {
+        this.animeTitle = animeTitle;
     }
 
     public void updateEpisodes(List<Episode> newEpisodes) {
@@ -194,17 +202,33 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.VH> {
     }
 
     private void bindThumbnail(@NonNull VH holder, @NonNull Episode episode) {
-        String imageUrl = firstNonEmpty(episode.getThumbnail(), fallbackPosterUrl);
+        String rawThumb = episode.getThumbnail();
+        if (rawThumb != null && rawThumb.contains("jkvideo_") && !rawThumb.contains("cdn.jkdesa.com")) {
+            int idx = rawThumb.lastIndexOf("jkvideo_");
+            rawThumb = "https://cdn.jkdesa.com/assets/images/animes/video/image_thumb/" + rawThumb.substring(idx);
+        }
+
+        String imageUrl = firstNonEmpty(rawThumb, fallbackPosterUrl);
         if (imageUrl == null || imageUrl.isEmpty()) {
             holder.ivEpisodeThumb.setImageResource(R.drawable.ic_launcher_foreground);
             return;
         }
 
-        Glide.with(holder.ivEpisodeThumb)
+        com.bumptech.glide.RequestBuilder<android.graphics.drawable.Drawable> errorReq = null;
+        if (fallbackPosterUrl != null && !fallbackPosterUrl.trim().isEmpty() && !fallbackPosterUrl.equals(imageUrl)) {
+            errorReq = Glide.with(holder.ivEpisodeThumb)
+                    .load(fallbackPosterUrl)
+                    .apply(THUMBNAIL_OPTIONS);
+        }
+
+        com.bumptech.glide.RequestBuilder<android.graphics.drawable.Drawable> builder = Glide.with(holder.ivEpisodeThumb)
                 .load(imageUrl)
                 .thumbnail(0.25f)
-                .apply(THUMBNAIL_OPTIONS)
-                .into(holder.ivEpisodeThumb);
+                .apply(THUMBNAIL_OPTIONS);
+        if (errorReq != null) {
+            builder = builder.error(errorReq);
+        }
+        builder.into(holder.ivEpisodeThumb);
     }
 
     private void bindPlaybackState(@NonNull VH holder, @NonNull Episode episode) {

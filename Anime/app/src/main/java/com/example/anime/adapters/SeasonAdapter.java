@@ -160,6 +160,8 @@ public class SeasonAdapter extends RecyclerView.Adapter<SeasonAdapter.VH> {
         EpisodeAdapter existingAdapter = (EpisodeAdapter) holder.rvEpisodes.getAdapter();
         if (existingAdapter != null) {
             existingAdapter.setOnEpisodeWatchedToggleListener(watchedToggleListener);
+            existingAdapter.setAnimeTitle(animeTitle);
+            existingAdapter.setFallbackPosterUrl(animePoster);
             existingAdapter.updateEpisodes(visibleEpisodes);
         } else {
             holder.rvEpisodes.setAdapter(new EpisodeAdapter(

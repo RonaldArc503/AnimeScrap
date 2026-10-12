@@ -7,6 +7,7 @@ import java.util.List;
 public class AnimeDetail implements Serializable {
     private String title;
     private String poster;
+    private String cover;
     private String description;
     private boolean hasLatino = false;
     private boolean hasSub = true;
@@ -26,6 +27,9 @@ public class AnimeDetail implements Serializable {
 
     public String getPoster() { return poster; }
     public void setPoster(String poster) { this.poster = poster; }
+
+    public String getCover() { return cover; }
+    public void setCover(String cover) { this.cover = cover; }
 
     public String getDescription() { return description; }
     public void setDescription(String description) { this.description = description; }

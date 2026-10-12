@@ -50,12 +50,14 @@ import com.example.anime.network.AnimeAV1Scraper;
 import com.example.anime.network.AniListApiClient;
 import com.example.anime.activities.GeneroAnimeActivity;
 import com.example.anime.data.remote.FirestoreService;
+import com.example.anime.models.CatalogAnimeMetadata;
 import com.example.anime.models.CatalogAudioInfo;
 import com.example.anime.repository.CacheRepository;
 import com.example.anime.utils.CanonicalAnimeUtil;
 import com.example.anime.utils.GsonInstance;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -64,6 +66,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class AnimeDetailActivity extends AppCompatActivity {
 
@@ -299,17 +303,17 @@ public class AnimeDetailActivity extends AppCompatActivity {
     // ═══════════════════════════════════════════════════════════════
 
     private String detectFuente() {
-        try {
-            if (parentAnimeItem != null && parentAnimeItem.getFuente() != null) {
-                return parentAnimeItem.getFuente().toLowerCase();
-            }
-        } catch (Exception ignored) {}
         if (detailUrl != null) {
             String lower = detailUrl.toLowerCase();
             if (lower.contains("animeav1.com")) return "animeav1";
             if (lower.contains("animev1.com"))  return "animev1";
             if (lower.contains("latinoyt.com")) return "latinoyt";
         }
+        try {
+            if (parentAnimeItem != null && parentAnimeItem.getFuente() != null) {
+                return parentAnimeItem.getFuente().toLowerCase();
+            }
+        } catch (Exception ignored) {}
         return "jkanime";
     }
 
@@ -393,9 +397,26 @@ public class AnimeDetailActivity extends AppCompatActivity {
                                     bindDetail(diskDetail);
                                     if (!seasonUrls.isEmpty()) loadAdditionalSeasons(diskDetail);
                                 });
-                                shouldFetchFromNetwork = !diskCached.isValid();
+                                boolean hasStatus = diskDetail.getStatusText() != null
+                                        && !diskDetail.getStatusText().trim().isEmpty()
+                                        && !diskDetail.getStatusText().trim().equals("--");
+                                boolean hasMissingEpisodeThumbs = false;
+                                if (diskDetail.getSeasons() != null) {
+                                    for (Season s : diskDetail.getSeasons()) {
+                                        if (s != null && s.getEpisodes() != null) {
+                                            for (Episode ep : s.getEpisodes()) {
+                                                if (ep != null && (ep.getThumbnail() == null || ep.getThumbnail().trim().isEmpty())) {
+                                                    hasMissingEpisodeThumbs = true;
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                        if (hasMissingEpisodeThumbs) break;
+                                    }
+                                }
+                                shouldFetchFromNetwork = !diskCached.isValid() || !hasStatus || hasMissingEpisodeThumbs;
                                 android.util.Log.d("AnimeDetailActivity", "Detail cache hit (disk): " + normalizedUrl
-                                        + " fresh=" + diskCached.isValid());
+                                        + " fresh=" + diskCached.isValid() + " hasStatus=" + hasStatus + " missingThumbs=" + hasMissingEpisodeThumbs);
                             }
                         }
                     } catch (Exception e) {
@@ -449,6 +470,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
                                 finalActiveFuente
                         );
                     }
+                    saveCatalogMetadataIfAppropriate(finalDetail);
                 }
 
                 runOnUiThread(() -> {
@@ -551,7 +573,8 @@ public class AnimeDetailActivity extends AppCompatActivity {
 
         final String animeTitle  = resolvedTitle;
         final String animePoster = resolvedPoster;
-        final String animeFuente = detectFuente();
+        final String animeFuente = (currentAnimeFuente != null && !currentAnimeFuente.isEmpty())
+                ? currentAnimeFuente : detectFuente();
         currentAnimeTitle = animeTitle;
         currentAnimePoster = animePoster;
         currentAnimeFuente = animeFuente;
@@ -607,9 +630,13 @@ public class AnimeDetailActivity extends AppCompatActivity {
         } else if (tvDetailScore != null) {
             tvDetailScore.setText("⭐ --");
         }
-        if (detail.getStatusText() != null && !detail.getStatusText().isEmpty()) {
+        // ── Estado (En emisión / Finalizado) ──────────────────────
+        if (detail.getStatusText() != null && !detail.getStatusText().trim().isEmpty()) {
             applyStatus(detail.getStatusText());
+        } else {
+            applyStatus("--");
         }
+        resolveCatalogMetadata(detail);
         if (detail.getGenres() != null && !detail.getGenres().isEmpty()) {
             renderGenreChips(detail.getGenres());
         }
@@ -666,8 +693,9 @@ public class AnimeDetailActivity extends AppCompatActivity {
                     animePoster,
                     episode.getDetailUrl(),
                     0);
-                epItem.setFuente(parentAnimeItem != null && parentAnimeItem.getFuente() != null
-                    ? parentAnimeItem.getFuente() : animeFuente);
+                epItem.setFuente(animeFuente != null && !animeFuente.isEmpty()
+                    ? animeFuente : (parentAnimeItem != null && parentAnimeItem.getFuente() != null
+                    ? parentAnimeItem.getFuente() : "jkanime"));
                 ContinueWatchingManager.openEpisode(AnimeDetailActivity.this, epItem);
             },
             // Checker de episodio visto → WatchedManager
@@ -698,7 +726,29 @@ public class AnimeDetailActivity extends AppCompatActivity {
         if (detail == null || detail.getSeasons() == null) return;
 
         String posterFallback = animePoster != null ? animePoster.trim() : "";
+        if (posterFallback.isEmpty() && detail.getPoster() != null) {
+            posterFallback = detail.getPoster().trim();
+        }
+        if (posterFallback.isEmpty() && detail.getCover() != null) {
+            posterFallback = detail.getCover().trim();
+        }
+
         boolean isJkAnimeSource = isFromJkAnimeSource(animeFuente);
+        boolean isAnimeAV1 = "animeav1".equalsIgnoreCase(animeFuente)
+                || (detailUrl != null && detailUrl.toLowerCase().contains("animeav1.com"));
+
+        String av1MediaId = null;
+        if (isAnimeAV1) {
+            if (!posterFallback.isEmpty()) {
+                Matcher m = Pattern.compile("/(?:covers|backdrops)/(\\d+)").matcher(posterFallback);
+                if (m.find()) av1MediaId = m.group(1);
+            }
+            if (av1MediaId == null && detail.getCover() != null) {
+                Matcher m = Pattern.compile("/(?:covers|backdrops)/(\\d+)").matcher(detail.getCover());
+                if (m.find()) av1MediaId = m.group(1);
+            }
+        }
+
         for (Season season : detail.getSeasons()) {
             if (season == null || season.getEpisodes() == null) continue;
 
@@ -712,14 +762,31 @@ public class AnimeDetailActivity extends AppCompatActivity {
                 }
 
                 String episodeThumbnail = episode.getThumbnail();
+
+                // ── Reparar preview de JKAnime a URL real del CDN ────
+                if (episodeThumbnail != null && episodeThumbnail.contains("jkvideo_") && !episodeThumbnail.contains("cdn.jkdesa.com")) {
+                    int idx = episodeThumbnail.lastIndexOf("jkvideo_");
+                    episodeThumbnail = "https://cdn.jkdesa.com/assets/images/animes/video/image_thumb/" + episodeThumbnail.substring(idx);
+                    episode.setThumbnail(episodeThumbnail);
+                }
+
+                // ── Asignar screenshot para AnimeAV1 ────────────────
+                if (isAnimeAV1 && av1MediaId != null && episode.getEpisodeNumberInt() > 0) {
+                    if (episodeThumbnail == null || episodeThumbnail.trim().isEmpty() || episodeThumbnail.equals(posterFallback)) {
+                        episodeThumbnail = "https://cdn.animeav1.com/screenshots/" + av1MediaId + "/" + episode.getEpisodeNumberInt() + ".jpg";
+                        episode.setThumbnail(episodeThumbnail);
+                    }
+                }
+
                 boolean missingThumbnail = episodeThumbnail == null || episodeThumbnail.trim().isEmpty();
                 boolean brokenJkPreview = !missingThumbnail
                         && isJkAnimeSource
                         && isLikelyBrokenJkPreview(episodeThumbnail);
 
-                if ((missingThumbnail || brokenJkPreview)
-                        && !posterFallback.isEmpty()) {
-                    episode.setThumbnail(posterFallback);
+                if (missingThumbnail || brokenJkPreview) {
+                    if (!posterFallback.isEmpty()) {
+                        episode.setThumbnail(posterFallback);
+                    }
                 }
             }
         }
@@ -737,6 +804,10 @@ public class AnimeDetailActivity extends AppCompatActivity {
         if (value.isEmpty()) return false;
 
         String lower = value.toLowerCase(Locale.ROOT);
+        if (lower.contains("jkanime.net/jkvideo_") || lower.startsWith("jkvideo_") || lower.startsWith("/jkvideo_")) {
+            return true;
+        }
+
         if (lower.startsWith("http://")
                 || lower.startsWith("https://")
                 || lower.startsWith("content://")
@@ -744,10 +815,6 @@ public class AnimeDetailActivity extends AppCompatActivity {
                 || lower.startsWith("file://")
                 || lower.startsWith("data:image/")) {
             return false;
-        }
-
-        if (lower.startsWith("jkvideo_") || lower.startsWith("/jkvideo_")) {
-            return true;
         }
 
         int queryIndex = lower.indexOf('?');
@@ -947,7 +1014,9 @@ public class AnimeDetailActivity extends AppCompatActivity {
         String status = currentDetail.getStatusText() != null ? currentDetail.getStatusText().toLowerCase() : "";
         boolean isFinished = status.contains("finalizado") || status.contains("terminado") || status.contains("concluido");
 
-        if (!isFinished && !status.isEmpty()) {
+        // Solo marcar como completado si sabemos con certeza que el anime está finalizado.
+        // Si el estado está vacío (desconocido) o dice "En emisión", NUNCA se marca como completado.
+        if (!isFinished) {
             return;
         }
 
@@ -1637,6 +1706,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
                     if (meta.status != null && !meta.status.isEmpty()) {
                         detail.setStatusText(meta.status);
                         applyStatus(meta.status);
+                        saveCatalogMetadataIfAppropriate(detail);
                         updated = true;
                     }
                     if (meta.genres != null && !meta.genres.isEmpty()) {
@@ -1653,6 +1723,158 @@ public class AnimeDetailActivity extends AppCompatActivity {
                 android.util.Log.w("AnimeDetailActivity", "Error resolviendo metadatos de AniList: " + e.getMessage());
             }
         });
+    }
+
+    private void resolveCatalogMetadata(AnimeDetail detail) {
+        if (detail == null) return;
+
+        // Consultar en Firestore catalogo_metadata colaborativo para enriquecer datos, posters y previsualizaciones
+        String animeTitle = detail.getTitle() != null ? detail.getTitle() : currentAnimeTitle;
+        String currentUrl = detailUrl != null ? detailUrl : "";
+
+        List<String> candidateKeys = new ArrayList<>();
+        String canonId = CanonicalAnimeUtil.getCanonicalAnimeId(animeTitle, currentUrl);
+        if (!canonId.isEmpty()) candidateKeys.add(canonId);
+
+        String urlSlug = CanonicalAnimeUtil.extractSlugFromUrl(currentUrl);
+        if (!urlSlug.isEmpty() && !candidateKeys.contains(urlSlug)) {
+            candidateKeys.add(urlSlug);
+        }
+
+        FirestoreService.getInstance().getCatalogMetadata(candidateKeys, cloudMeta -> {
+            if (isDestroyed() || isFinishing() || cloudMeta == null) return;
+            boolean updated = false;
+
+            if (cloudMeta.getStatus() != null && !cloudMeta.getStatus().isEmpty()) {
+                if (detail.getStatusText() == null || detail.getStatusText().trim().isEmpty() || "--".equals(detail.getStatusText().trim())) {
+                    detail.setStatusText(cloudMeta.getStatus());
+                    updated = true;
+                }
+            }
+
+            if (cloudMeta.getPoster() != null && !cloudMeta.getPoster().isEmpty()) {
+                if (detail.getPoster() == null || detail.getPoster().trim().isEmpty()) {
+                    detail.setPoster(cloudMeta.getPoster());
+                    updated = true;
+                }
+            }
+
+            if (cloudMeta.getCover() != null && !cloudMeta.getCover().isEmpty()) {
+                if (detail.getCover() == null || detail.getCover().trim().isEmpty()) {
+                    detail.setCover(cloudMeta.getCover());
+                    updated = true;
+                }
+            }
+
+            Map<String, String> previews = cloudMeta.getEpisodePreviews();
+            String template = cloudMeta.getEpisodeThumbTemplate();
+            if ((previews != null && !previews.isEmpty()) || (template != null && !template.isEmpty())) {
+                if (detail.getSeasons() != null) {
+                    for (Season s : detail.getSeasons()) {
+                        if (s != null && s.getEpisodes() != null) {
+                            for (Episode ep : s.getEpisodes()) {
+                                if (ep != null) {
+                                    String currentThumb = ep.getThumbnail();
+                                    boolean hasRealThumb = currentThumb != null && !currentThumb.isEmpty()
+                                            && !currentThumb.equals(detail.getPoster());
+                                    if (!hasRealThumb) {
+                                        int num = ep.getEpisodeNumberInt() > 0 ? ep.getEpisodeNumberInt()
+                                                : WatchedManager.extractEpisodeNumber(ep.getDetailUrl());
+                                        String thumb = (previews != null && num > 0) ? previews.get(String.valueOf(num)) : null;
+                                        if (thumb == null && template != null && num > 0) {
+                                            thumb = template.replace("{ep}", String.valueOf(num));
+                                        }
+                                        if (thumb != null && !thumb.isEmpty()) {
+                                            ep.setThumbnail(thumb);
+                                            updated = true;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (updated) {
+                runOnUiThread(() -> {
+                    if (isDestroyed() || isFinishing()) return;
+                    if (detail.getStatusText() != null && !detail.getStatusText().isEmpty()) {
+                        applyStatus(detail.getStatusText());
+                    }
+                    if (seasonAdapter != null) {
+                        seasonAdapter.notifyDataSetChanged();
+                    }
+                    persistDetailToCache(detail);
+                });
+            }
+
+            saveCatalogMetadataIfAppropriate(detail);
+        });
+    }
+
+    private void saveCatalogMetadataIfAppropriate(AnimeDetail detail) {
+        if (detail == null) return;
+
+        String animeTitle = detail.getTitle() != null ? detail.getTitle() : currentAnimeTitle;
+        String currentUrl = detailUrl != null ? detailUrl : "";
+        String canonId = CanonicalAnimeUtil.getCanonicalAnimeId(animeTitle, currentUrl);
+        String urlSlug = CanonicalAnimeUtil.extractSlugFromUrl(currentUrl);
+        String slug = !canonId.isEmpty() ? canonId : (!urlSlug.isEmpty() ? urlSlug : currentUrl);
+
+        int totalEps = 0;
+        int maxEpNum = 0;
+        Map<String, String> episodePreviews = new HashMap<>();
+        String thumbTemplate = null;
+
+        if (detail.getSeasons() != null) {
+            for (Season s : detail.getSeasons()) {
+                if (s != null && s.getEpisodes() != null) {
+                    totalEps += s.getEpisodes().size();
+                    for (Episode ep : s.getEpisodes()) {
+                        if (ep != null) {
+                            int num = ep.getEpisodeNumberInt() > 0 ? ep.getEpisodeNumberInt()
+                                    : WatchedManager.extractEpisodeNumber(ep.getDetailUrl());
+                            if (num > maxEpNum) maxEpNum = num;
+                            if (ep.getThumbnail() != null && !ep.getThumbnail().isEmpty()
+                                    && !ep.getThumbnail().equals(detail.getPoster())
+                                    && num > 0) {
+                                episodePreviews.put(String.valueOf(num), ep.getThumbnail());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if ("animeav1".equalsIgnoreCase(currentAnimeFuente) && !episodePreviews.isEmpty()) {
+            for (String thumbUrl : episodePreviews.values()) {
+                Matcher m = Pattern.compile("(https://cdn\\.animeav1\\.com/screenshots/\\d+/)\\d+\\.jpg").matcher(thumbUrl);
+                if (m.find()) {
+                    thumbTemplate = m.group(1) + "{ep}.jpg";
+                    break;
+                }
+            }
+        }
+
+        String status = detail.getStatusText() != null ? detail.getStatusText().trim() : "";
+        CatalogAnimeMetadata meta = new CatalogAnimeMetadata(
+                slug,
+                animeTitle,
+                status,
+                totalEps,
+                maxEpNum,
+                detail.getPoster() != null ? detail.getPoster() : "",
+                currentAnimeFuente != null ? currentAnimeFuente : ""
+        );
+        meta.setCover(detail.getCover());
+        meta.setEpisodeThumbTemplate(thumbTemplate);
+        meta.setEpisodePreviews(episodePreviews);
+
+        List<String> additionalKeys = new ArrayList<>();
+        if (!urlSlug.isEmpty() && !urlSlug.equals(slug)) additionalKeys.add(urlSlug);
+
+        FirestoreService.getInstance().saveCatalogMetadataIfEligible(meta, additionalKeys);
     }
 
     private void applyDynamicTitleStyling(@Nullable String title) {
@@ -1721,12 +1943,15 @@ public class AnimeDetailActivity extends AppCompatActivity {
 
     private void applyStatus(@Nullable String statusText) {
         if (tvStatus == null || statusText == null || statusText.trim().isEmpty()) return;
-        tvStatus.setText(statusText.trim());
+        String clean = statusText.trim();
+        tvStatus.setText(clean);
         if (viewStatusDot != null) {
-            if ("En emisión".equalsIgnoreCase(statusText)) {
+            if ("En emisión".equalsIgnoreCase(clean) || "En emision".equalsIgnoreCase(clean)) {
                 viewStatusDot.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFF4CAF50));
-            } else if ("Finalizado".equalsIgnoreCase(statusText)) {
+            } else if ("Finalizado".equalsIgnoreCase(clean) || "Terminado".equalsIgnoreCase(clean) || "Concluido".equalsIgnoreCase(clean)) {
                 viewStatusDot.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFFA78BFA));
+            } else if ("--".equals(clean)) {
+                viewStatusDot.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFF7B7A9B));
             } else {
                 viewStatusDot.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFFFF9800));
             }

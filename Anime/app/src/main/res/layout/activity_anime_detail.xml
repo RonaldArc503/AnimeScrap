@@ -407,7 +407,7 @@
                             android:textStyle="bold"
                             android:maxLines="1"
                             android:ellipsize="end"
-                            android:text="Finalizado"
+                            android:text="--"
                             tools:text="En emisión" />
 
                     </LinearLayout>

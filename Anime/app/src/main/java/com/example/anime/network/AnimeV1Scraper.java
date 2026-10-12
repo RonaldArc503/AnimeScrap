@@ -518,6 +518,19 @@ public class AnimeV1Scraper {
                         ".synopsis, .resumen, p.description");
         if (descEl != null) detail.setDescription(descEl.text().trim());
 
+        // ── Estado (En emisión / Finalizado) ──
+        try {
+            Element statusEl = doc.selectFirst(".badge, .status, .anime-status, span:matchesOwn((?i)En emisi[oó]n|Finalizado)");
+            if (statusEl != null) {
+                String raw = statusEl.text().toLowerCase();
+                if (raw.contains("emision") || raw.contains("emisión")) {
+                    detail.setStatusText("En emisión");
+                } else if (raw.contains("finalizado") || raw.contains("concluido") || raw.contains("terminado")) {
+                    detail.setStatusText("Finalizado");
+                }
+            }
+        } catch (Exception ignored) {}
+
         // ── Episodios ──
         // animev1 lista los episodios como links /ver/{slug}-{num}
         List<Episode> episodes = new ArrayList<>();

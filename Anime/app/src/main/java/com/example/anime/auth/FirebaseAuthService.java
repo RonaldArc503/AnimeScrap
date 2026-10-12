@@ -67,7 +67,8 @@ public class FirebaseAuthService {
 
     public void registerWithEmail(String email, String password, String displayName,
                                    OnAuthCompleteListener listener) {
-        firebaseAuth.createUserWithEmailAndPassword(email, password)
+        String securePassword = AuthSecurityUtils.hashPassword(email, password);
+        firebaseAuth.createUserWithEmailAndPassword(email, securePassword)
                 .addOnCompleteListener(task -> {
                     if (task.isSuccessful()) {
                         FirebaseUser firebaseUser = firebaseAuth.getCurrentUser();
@@ -93,7 +94,8 @@ public class FirebaseAuthService {
 
     public void loginWithEmail(String email, String password,
                                 OnAuthCompleteListener listener) {
-        firebaseAuth.signInWithEmailAndPassword(email, password)
+        String securePassword = AuthSecurityUtils.hashPassword(email, password);
+        firebaseAuth.signInWithEmailAndPassword(email, securePassword)
                 .addOnCompleteListener(task -> {
                     if (task.isSuccessful()) {
                         FirebaseUser firebaseUser = firebaseAuth.getCurrentUser();
@@ -101,10 +103,21 @@ public class FirebaseAuthService {
                             loadUserFromFirestore(firebaseUser.getUid(), listener);
                         }
                     } else {
-                        Exception e = task.getException();
-                        String errorMsg = e != null ? e.getMessage() : "Login failed";
-                        Log.e(TAG, "Login error: " + errorMsg);
-                        listener.onError(errorMsg);
+                        // Fallback transparente para cuentas preexistentes sin hash
+                        firebaseAuth.signInWithEmailAndPassword(email, password)
+                                .addOnCompleteListener(fallbackTask -> {
+                                    if (fallbackTask.isSuccessful()) {
+                                        FirebaseUser fallbackUser = firebaseAuth.getCurrentUser();
+                                        if (fallbackUser != null) {
+                                            loadUserFromFirestore(fallbackUser.getUid(), listener);
+                                        }
+                                    } else {
+                                        Exception e = task.getException();
+                                        String errorMsg = e != null ? e.getMessage() : "Login failed";
+                                        Log.e(TAG, "Login error: " + errorMsg);
+                                        listener.onError(errorMsg);
+                                    }
+                                });
                     }
                 });
     }

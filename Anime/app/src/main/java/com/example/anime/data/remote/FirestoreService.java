@@ -10,6 +10,7 @@ import com.example.anime.data.models.FavoriteAnime;
 import com.example.anime.data.models.UserProfile;
 import com.example.anime.data.models.WatchedEpisode;
 import com.example.anime.data.models.WatchHistoryEntry;
+import com.example.anime.models.CatalogAnimeMetadata;
 import com.example.anime.models.CatalogAudioInfo;
 import com.google.android.gms.tasks.Task;
 import com.google.android.gms.tasks.Tasks;
@@ -766,6 +767,177 @@ public class FirestoreService {
             }
         }).addOnFailureListener(e -> {
             Log.w(TAG, "Error checking catalog audio before saving: " + e.getMessage());
+        });
+    }
+
+    // ============================================================
+    // Catálogo Colaborativo de Metadata (catalogo_metadata)
+    // ============================================================
+
+    public static final String COLLECTION_CATALOGO_METADATA = "catalogo_metadata";
+
+    public interface CatalogMetadataCallback {
+        void onResult(@Nullable CatalogAnimeMetadata info);
+    }
+
+    public void getCatalogMetadata(@Nullable String slugOrId, @Nullable CatalogMetadataCallback callback) {
+        if (slugOrId == null || slugOrId.trim().isEmpty()) {
+            if (callback != null) callback.onResult(null);
+            return;
+        }
+        getCatalogMetadata(Collections.singletonList(slugOrId), callback);
+    }
+
+    public void getCatalogMetadata(@Nullable List<String> candidateKeys, @Nullable CatalogMetadataCallback callback) {
+        if (candidateKeys == null || candidateKeys.isEmpty()) {
+            if (callback != null) callback.onResult(null);
+            return;
+        }
+
+        List<String> cleanKeys = new ArrayList<>();
+        for (String k : candidateKeys) {
+            if (k != null && !k.trim().isEmpty()) {
+                String id = normalizeUrlToId(k);
+                if (!id.isEmpty() && !cleanKeys.contains(id)) {
+                    cleanKeys.add(id);
+                }
+            }
+        }
+
+        if (cleanKeys.isEmpty()) {
+            if (callback != null) callback.onResult(null);
+            return;
+        }
+
+        queryCatalogMetadataRecursively(cleanKeys, 0, callback);
+    }
+
+    private void queryCatalogMetadataRecursively(List<String> keys, int index, CatalogMetadataCallback callback) {
+        if (index >= keys.size()) {
+            if (callback != null) callback.onResult(null);
+            return;
+        }
+
+        String docId = keys.get(index);
+        firestore.collection(COLLECTION_CATALOGO_METADATA).document(docId).get()
+                .addOnSuccessListener(snapshot -> {
+                    if (snapshot != null && snapshot.exists()) {
+                        try {
+                            CatalogAnimeMetadata info = new CatalogAnimeMetadata();
+                            info.setSlug(snapshot.getString("slug"));
+                            info.setTitle(snapshot.getString("title"));
+                            info.setStatus(snapshot.getString("status"));
+                            Long total = snapshot.getLong("totalEpisodes");
+                            if (total != null) info.setTotalEpisodes(total.intValue());
+                            Long lastEp = snapshot.getLong("lastEpisodeNumber");
+                            if (lastEp != null) info.setLastEpisodeNumber(lastEp.intValue());
+                            info.setPoster(snapshot.getString("poster"));
+                            info.setCover(snapshot.getString("cover"));
+                            info.setEpisodeThumbTemplate(snapshot.getString("episodeThumbTemplate"));
+                            Object previewsObj = snapshot.get("episodePreviews");
+                            if (previewsObj instanceof Map) {
+                                Map<?, ?> rawMap = (Map<?, ?>) previewsObj;
+                                Map<String, String> previews = new HashMap<>();
+                                for (Map.Entry<?, ?> entry : rawMap.entrySet()) {
+                                    if (entry.getKey() != null && entry.getValue() != null) {
+                                        previews.put(entry.getKey().toString(), entry.getValue().toString());
+                                    }
+                                }
+                                info.setEpisodePreviews(previews);
+                            }
+                            info.setSource(snapshot.getString("source"));
+                            Long updated = snapshot.getLong("updatedAt");
+                            if (updated != null) info.setUpdatedAt(updated);
+
+                            if (callback != null) callback.onResult(info);
+                            return;
+                        } catch (Exception e) {
+                            Log.w(TAG, "Error deserializing CatalogAnimeMetadata for " + docId + ": " + e.getMessage());
+                        }
+                    }
+                    queryCatalogMetadataRecursively(keys, index + 1, callback);
+                })
+                .addOnFailureListener(e -> {
+                    queryCatalogMetadataRecursively(keys, index + 1, callback);
+                });
+    }
+
+    public void saveCatalogMetadataIfEligible(@Nullable CatalogAnimeMetadata info, @Nullable List<String> additionalKeys) {
+        if (info == null) return;
+        saveCatalogMetadataIfEligible(info);
+        if (additionalKeys != null) {
+            for (String key : additionalKeys) {
+                if (key != null && !key.trim().isEmpty() && !key.equals(info.getSlug())) {
+                    CatalogAnimeMetadata alias = new CatalogAnimeMetadata(
+                            key,
+                            info.getTitle(),
+                            info.getStatus(),
+                            info.getTotalEpisodes(),
+                            info.getLastEpisodeNumber(),
+                            info.getPoster(),
+                            info.getSource()
+                    );
+                    alias.setDiscoveredBy(info.getDiscoveredBy());
+                    saveCatalogMetadataIfEligible(alias);
+                }
+            }
+        }
+    }
+
+    public void saveCatalogMetadataIfEligible(@Nullable CatalogAnimeMetadata info) {
+        if (info == null || info.getSlug() == null || info.getSlug().trim().isEmpty()) return;
+        String docId = normalizeUrlToId(info.getSlug());
+        String currentUid = getCurrentUid();
+        if (currentUid != null) info.setDiscoveredBy(currentUid);
+
+        DocumentReference docRef = firestore.collection(COLLECTION_CATALOGO_METADATA).document(docId);
+        docRef.get().addOnSuccessListener(snapshot -> {
+            if (snapshot == null || !snapshot.exists()) {
+                docRef.set(info.toMap(), SetOptions.merge())
+                        .addOnSuccessListener(aVoid -> Log.d(TAG, "Catalog metadata registrado: " + docId + " -> " + info.getStatus()))
+                        .addOnFailureListener(e -> Log.w(TAG, "Error saving catalog metadata: " + e.getMessage()));
+            } else {
+                String existingStatus = snapshot.getString("status");
+                Long existingEpsLong = snapshot.getLong("totalEpisodes");
+                int existingEps = existingEpsLong != null ? existingEpsLong.intValue() : 0;
+                Long existingLastEpLong = snapshot.getLong("lastEpisodeNumber");
+                int existingLastEp = existingLastEpLong != null ? existingLastEpLong.intValue() : 0;
+
+                boolean existingIsFinalizado = existingStatus != null &&
+                        (existingStatus.toLowerCase().contains("finalizado")
+                                || existingStatus.toLowerCase().contains("terminado")
+                                || existingStatus.toLowerCase().contains("concluido"));
+
+                // Si pasa de emisión a finalizado, o si se corrige a "En emisión" (ej. nueva temporada o corrección), o hay nuevos episodios:
+                boolean becomingFinalizado = info.isFinalizado() && !existingIsFinalizado;
+                boolean becomingEnEmision = info.isEnEmision() && existingIsFinalizado;
+                boolean hasMoreEpisodes = info.getTotalEpisodes() > existingEps || info.getLastEpisodeNumber() > existingLastEp;
+
+                String existingPoster = snapshot.getString("poster");
+                boolean needsPoster = (existingPoster == null || existingPoster.isEmpty())
+                        && (info.getPoster() != null && !info.getPoster().isEmpty());
+                String existingCover = snapshot.getString("cover");
+                boolean needsCover = (existingCover == null || existingCover.isEmpty())
+                        && (info.getCover() != null && !info.getCover().isEmpty());
+                boolean needsPreviews = !snapshot.contains("episodePreviews")
+                        && (info.getEpisodePreviews() != null && !info.getEpisodePreviews().isEmpty());
+
+                // Si ya estaba finalizado y no hay corrección, ni más episodios, ni nuevo contenido visual: omitir escritura
+                if (existingIsFinalizado && !becomingEnEmision && !hasMoreEpisodes && !needsPoster && !needsCover && !needsPreviews) {
+                    Log.d(TAG, "Catalog metadata ya está Finalizado (" + docId + "), omitiendo escritura.");
+                    return;
+                }
+
+                if (becomingFinalizado || becomingEnEmision || hasMoreEpisodes || needsPoster || needsCover || needsPreviews) {
+                    docRef.set(info.toMap(), SetOptions.merge())
+                            .addOnSuccessListener(aVoid -> Log.d(TAG, "Catalog metadata actualizado (" + docId + "): eps=" + info.getTotalEpisodes() + ", status=" + info.getStatus()))
+                            .addOnFailureListener(e -> Log.w(TAG, "Error updating catalog metadata: " + e.getMessage()));
+                } else {
+                    Log.d(TAG, "Catalog metadata sin cambios necesarios (" + docId + "), omitiendo escritura redundante.");
+                }
+            }
+        }).addOnFailureListener(e -> {
+            Log.w(TAG, "Error checking catalog metadata before saving: " + e.getMessage());
         });
     }
 }
