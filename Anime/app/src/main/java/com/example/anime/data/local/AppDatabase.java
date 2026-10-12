@@ -27,7 +27,7 @@ import com.example.anime.data.sync.SyncQueue;
         WatchedEpisodeEntity.class,
         SyncOperation.class
     },
-    version = 8,
+    version = 9,
     exportSchema = false
 )
 public abstract class AppDatabase extends RoomDatabase {
@@ -70,6 +70,14 @@ public abstract class AppDatabase extends RoomDatabase {
         }
     };
 
+    static final Migration MIGRATION_8_9 = new Migration(8, 9) {
+        @Override
+        public void migrate(SupportSQLiteDatabase database) {
+            database.execSQL("ALTER TABLE `continue_watching` ADD COLUMN `broadcastDay` TEXT");
+            database.execSQL("ALTER TABLE `continue_watching` ADD COLUMN `lastWeeklyEpisodeDetectedAt` INTEGER NOT NULL DEFAULT 0");
+        }
+    };
+
     public static AppDatabase getInstance(Context context) {
         if (INSTANCE == null) {
             synchronized (AppDatabase.class) {
@@ -79,7 +87,7 @@ public abstract class AppDatabase extends RoomDatabase {
                             AppDatabase.class,
                             DB_NAME
                     )
-                    .addMigrations(MIGRATION_7_8)
+                    .addMigrations(MIGRATION_7_8, MIGRATION_8_9)
                     .build();
                 }
             }

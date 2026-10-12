@@ -330,7 +330,13 @@ public class AnimeDetailActivity extends AppCompatActivity {
                 bindDetail(cached);
                 if (!seasonUrls.isEmpty()) loadAdditionalSeasons(cached);
                 android.util.Log.d("AnimeDetailActivity", "Detail cache hit: " + cacheKey);
-                return;
+                boolean isSuspicious = cached.getStatusText() == null
+                        || cached.getStatusText().trim().isEmpty()
+                        || "--".equals(cached.getStatusText().trim())
+                        || (cached.isFinalizado() && cached.getTotalEpisodes() <= 4);
+                if (!isSuspicious) {
+                    return;
+                }
             }
         }
 
@@ -375,7 +381,13 @@ public class AnimeDetailActivity extends AppCompatActivity {
                         bindDetail(memCached);
                         if (!seasonUrls.isEmpty()) loadAdditionalSeasons(memCached);
                     });
-                    return;
+                    boolean isSuspicious = memCached.getStatusText() == null
+                            || memCached.getStatusText().trim().isEmpty()
+                            || "--".equals(memCached.getStatusText().trim())
+                            || (memCached.isFinalizado() && memCached.getTotalEpisodes() <= 4);
+                    if (!isSuspicious) {
+                        return;
+                    }
                 }
 
                 // 2. Revisar caché persistente (Room)
@@ -400,6 +412,8 @@ public class AnimeDetailActivity extends AppCompatActivity {
                                 boolean hasStatus = diskDetail.getStatusText() != null
                                         && !diskDetail.getStatusText().trim().isEmpty()
                                         && !diskDetail.getStatusText().trim().equals("--");
+                                boolean isSuspiciousStatus = !hasStatus
+                                        || (diskDetail.isFinalizado() && diskDetail.getTotalEpisodes() <= 4);
                                 boolean hasMissingEpisodeThumbs = false;
                                 if (diskDetail.getSeasons() != null) {
                                     for (Season s : diskDetail.getSeasons()) {
@@ -414,9 +428,9 @@ public class AnimeDetailActivity extends AppCompatActivity {
                                         if (hasMissingEpisodeThumbs) break;
                                     }
                                 }
-                                shouldFetchFromNetwork = !diskCached.isValid() || !hasStatus || hasMissingEpisodeThumbs;
+                                shouldFetchFromNetwork = !diskCached.isValid() || isSuspiciousStatus || hasMissingEpisodeThumbs;
                                 android.util.Log.d("AnimeDetailActivity", "Detail cache hit (disk): " + normalizedUrl
-                                        + " fresh=" + diskCached.isValid() + " hasStatus=" + hasStatus + " missingThumbs=" + hasMissingEpisodeThumbs);
+                                        + " fresh=" + diskCached.isValid() + " hasStatus=" + hasStatus + " isSuspicious=" + isSuspiciousStatus + " missingThumbs=" + hasMissingEpisodeThumbs);
                             }
                         }
                     } catch (Exception e) {
@@ -1703,7 +1717,13 @@ public class AnimeDetailActivity extends AppCompatActivity {
                         detail.setStudio(meta.studio);
                         updated = true;
                     }
-                    if (meta.status != null && !meta.status.isEmpty()) {
+                    // Las webs oficiales (AnimeAV1, JKAnime) tienen prioridad absoluta para el estado.
+                    // AniList solo se usa como fallback si la web no aportó ningún estado válido.
+                    boolean hasValidStatus = detail.getStatusText() != null
+                            && !detail.getStatusText().trim().isEmpty()
+                            && !detail.getStatusText().trim().equals("--");
+
+                    if (!hasValidStatus && meta.status != null && !meta.status.isEmpty()) {
                         detail.setStatusText(meta.status);
                         applyStatus(meta.status);
                         saveCatalogMetadataIfAppropriate(detail);
@@ -1746,7 +1766,15 @@ public class AnimeDetailActivity extends AppCompatActivity {
             boolean updated = false;
 
             if (cloudMeta.getStatus() != null && !cloudMeta.getStatus().isEmpty()) {
-                if (detail.getStatusText() == null || detail.getStatusText().trim().isEmpty() || "--".equals(detail.getStatusText().trim())) {
+                boolean hasValidLocalStatus = detail.getStatusText() != null
+                        && !detail.getStatusText().trim().isEmpty()
+                        && !detail.getStatusText().trim().equals("--");
+
+                // Si Firestore tiene "En emisión" y localmente estaba erróneamente en "Finalizado" (o no tenía estado):
+                if (cloudMeta.isEnEmision() && (!hasValidLocalStatus || detail.isFinalizado())) {
+                    detail.setStatusText("En emisión");
+                    updated = true;
+                } else if (!hasValidLocalStatus) {
                     detail.setStatusText(cloudMeta.getStatus());
                     updated = true;
                 }

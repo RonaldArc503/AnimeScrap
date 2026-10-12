@@ -55,6 +55,10 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
     private static Map<String, List<AnimeSchedule>> sMemoryScheduleCache = null;
     private static long sMemoryCachedAt = 0L;
 
+    public static Map<String, List<AnimeSchedule>> getMemoryScheduleCache() {
+        return sMemoryScheduleCache;
+    }
+
     private TextView tvCalendarTitle;
     private TextView tvCalendarSubtitle;
     private TextView btnJumpToday;

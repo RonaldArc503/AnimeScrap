@@ -29,6 +29,8 @@ public class ContinueWatchingEntity {
     private long updatedAt;
     private int version;
     private int progressPercent;
+    private String broadcastDay;
+    private long lastWeeklyEpisodeDetectedAt;
 
     public ContinueWatchingEntity() {}
 
@@ -88,6 +90,12 @@ public class ContinueWatchingEntity {
 
     public int getProgressPercent() { return progressPercent; }
     public void setProgressPercent(int progressPercent) { this.progressPercent = progressPercent; }
+
+    public String getBroadcastDay() { return broadcastDay; }
+    public void setBroadcastDay(String broadcastDay) { this.broadcastDay = broadcastDay; }
+
+    public long getLastWeeklyEpisodeDetectedAt() { return lastWeeklyEpisodeDetectedAt; }
+    public void setLastWeeklyEpisodeDetectedAt(long lastWeeklyEpisodeDetectedAt) { this.lastWeeklyEpisodeDetectedAt = lastWeeklyEpisodeDetectedAt; }
 
     public String getFormattedProgress() {
         if (durationMs <= 0) return "";

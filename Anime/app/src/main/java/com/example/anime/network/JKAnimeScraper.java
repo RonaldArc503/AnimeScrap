@@ -1367,7 +1367,14 @@ public class JKAnimeScraper implements AnimeSource {
 
         // ── Estado (En emisión / Finalizado) ────────────────────────
         try {
-            Element statusEl = doc.selectFirst("li:has(span:matchesOwn((?i)Estado)) div, div.enemision, div.finalizado, li:has(span:matchesOwn((?i)Estado))");
+            Element mainInfo = doc.selectFirst(".anime__details__content, .anime_info, .anime__details__widget, .anime__details__text");
+            Element statusEl = null;
+            if (mainInfo != null) {
+                statusEl = mainInfo.selectFirst("li:has(span:matchesOwn((?i)Estado)) div, li:has(span:matchesOwn((?i)Estado)), div.enemision, div.finalizado");
+            }
+            if (statusEl == null) {
+                statusEl = doc.selectFirst("li:has(span:matchesOwn((?i)Estado)) div, li:has(span:matchesOwn((?i)Estado)), div.enemision, div.finalizado");
+            }
             if (statusEl != null) {
                 String rawStatus = statusEl.text().toLowerCase();
                 if (rawStatus.contains("emision") || rawStatus.contains("emisión")) {

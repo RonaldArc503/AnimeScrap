@@ -21,6 +21,7 @@ import com.example.anime.network.AnimeAV1Scraper;
 import com.example.anime.network.AnimeV1Scraper;
 import com.example.anime.network.JKAnimeScraper;
 import com.example.anime.repository.CacheRepository;
+import com.example.anime.utils.BroadcastScheduleResolver;
 import com.example.anime.utils.CanonicalAnimeUtil;
 import com.example.anime.utils.GsonInstance;
 import com.example.anime.utils.NextEpisodeValidator;
@@ -69,6 +70,12 @@ public final class ContinueWatchingTracker {
 
     /** Cooldown mínimo de seguridad entre ejecuciones para evitar ráfagas (10 segundos). */
     private static final long MIN_COOLDOWN_BETWEEN_RUNS_MS = 10_000L;
+
+    /** Límite máximo de animes a escanear en cada ciclo del rastreador para evitar saturación de red/batería. */
+    public static final int MAX_FOLLOWED_ANIMES_TO_SCAN = 20;
+
+    /** Antigüedad máxima para considerar animes del historial general en el escaneo (45 días). */
+    public static final long MAX_HISTORY_SCAN_AGE_MS = 45L * 24L * 60L * 60L * 1000L;
 
     private static volatile long lastGlobalSyncMs = 0L;
     private static final Map<String, Long> lastAnimeCheckMs = new ConcurrentHashMap<>();
@@ -218,6 +225,8 @@ public final class ContinueWatchingTracker {
         public final String fuente;
         public final int maxWatchedEpisode;
         public final long lastUserWatchedAt;
+        public String broadcastDay;
+        public long lastWeeklyEpisodeDetectedAt;
 
         public FollowedAnime(String animeId, String titulo, String posterUrl,
                              String detailUrl, String fuente, int maxWatchedEpisode,
@@ -302,12 +311,16 @@ public final class ContinueWatchingTracker {
             Log.w(TAG, "Error reading favorites: " + e.getMessage());
         }
 
-        // 3. Animes en Historial de reproducción
+        // 3. Animes en Historial de reproducción (filtrado por antigüedad de 45 días)
         try {
+            long minWatchedThreshold = System.currentTimeMillis() - MAX_HISTORY_SCAN_AGE_MS;
             List<WatchHistoryEntity> history = lpm.getWatchHistory();
             if (history != null) {
                 for (WatchHistoryEntity h : history) {
                     if (h == null || h.isCompleted()) continue;
+                    if (h.getWatchedAt() > 0 && h.getWatchedAt() < minWatchedThreshold) {
+                        continue; // Demasiado antiguo para escaneo activo recurrente
+                    }
                     String base = WatchedManager.getAnimeBaseUrl(h.getDetailUrl());
                     if (base.isEmpty()) base = WatchedManager.getAnimeBaseUrl(h.getLastEpisodeUrl());
                     if (!base.isEmpty() && h.getWatchedAt() > 0) {
@@ -339,7 +352,14 @@ public final class ContinueWatchingTracker {
             Log.w(TAG, "Error reading legacy CW: " + e.getMessage());
         }
 
-        return new ArrayList<>(followedMap.values());
+        List<FollowedAnime> result = new ArrayList<>(followedMap.values());
+        // Priorizar: animes con visualización más reciente van primero
+        result.sort((a, b) -> Long.compare(b.lastUserWatchedAt, a.lastUserWatchedAt));
+
+        if (result.size() > MAX_FOLLOWED_ANIMES_TO_SCAN) {
+            return new ArrayList<>(result.subList(0, MAX_FOLLOWED_ANIMES_TO_SCAN));
+        }
+        return result;
     }
 
     private static void addCandidateIfEligible(Context ctx, String title, String poster,
@@ -400,6 +420,22 @@ public final class ContinueWatchingTracker {
 
         FollowedAnime fa = new FollowedAnime(canonicalKey, validTitle,
                 cleanPoster, animeDetailUrl, validFuente, maxWatched, lastWatchedAt);
+
+        // Resolver día de emisión y último episodio semanal detectado
+        try {
+            ContinueWatchingEntity cwe = LocalPersistenceManager.getInstance(ctx).getContinueWatchingEntry(canonicalKey);
+            if (cwe != null) {
+                fa.broadcastDay = cwe.getBroadcastDay();
+                fa.lastWeeklyEpisodeDetectedAt = cwe.getLastWeeklyEpisodeDetectedAt();
+            }
+            if (fa.broadcastDay == null || fa.broadcastDay.isEmpty()) {
+                fa.broadcastDay = BroadcastScheduleResolver.resolveBroadcastDayFast(ctx, canonicalKey, validTitle, animeDetailUrl);
+                if (fa.broadcastDay == null || fa.broadcastDay.isEmpty()) {
+                    BroadcastScheduleResolver.resolveBroadcastDayFromRemoteAsync(ctx, canonicalKey, validTitle, animeDetailUrl);
+                }
+            }
+        } catch (Exception ignored) {}
+
         followedMap.put(canonicalKey, fa);
     }
 
@@ -444,6 +480,21 @@ public final class ContinueWatchingTracker {
             // Si el usuario no ha visto ningún episodio, no lo metemos a Continuar Viendo todavía
             if (anime.maxWatchedEpisode <= 0) continue;
 
+            // ── FILTRO INTELIGENTE POR DÍA DE EMISIÓN (BROADCAST SCHEDULE WINDOW) ──
+            if (anime.broadcastDay != null && !anime.broadcastDay.isEmpty()) {
+                // 1. ¿Estamos dentro de la ventana de emisión de 32h (desde 04:00 AM del día de emisión)?
+                if (!force && !BroadcastScheduleResolver.isInAiringWindow(anime.broadcastDay)) {
+                    Log.d(TAG, "Omitiendo escaneo de '" + anime.titulo + "' (Día: " + anime.broadcastDay + "): fuera de ventana activa (0 peticiones hoy).");
+                    continue;
+                }
+
+                // 2. ¿El episodio de esta semana ya fue detectado?
+                if (!force && BroadcastScheduleResolver.isWeeklyEpisodeAlreadyFound(anime.lastWeeklyEpisodeDetectedAt, anime.broadcastDay)) {
+                    Log.d(TAG, "Omitiendo escaneo de '" + anime.titulo + "': nuevo episodio semanal ya detectado previamente.");
+                    continue;
+                }
+            }
+
             String animeKey = anime.animeId;
             boolean animeNeedsForceCheck = force;
 
@@ -470,8 +521,14 @@ public final class ContinueWatchingTracker {
                     }
                 }
                 
-                // Si el usuario ya vio el máximo (o más), forzamos la red
+                // Si el usuario ya vio el máximo (o más), verificar si la serie finalizó antes de forzar la red
                 if (anime.maxWatchedEpisode >= maxAvailableInCache) {
+                    if (isAnimeFinished(detail)) {
+                        AnimeItem completedItem = new AnimeItem(anime.titulo, "", anime.posterUrl, anime.detailUrl, 0);
+                        CompletedManager.addCompleted(ctx, completedItem);
+                        Log.d(TAG, "Anime finalizado detectado y omitido de rastreo: " + anime.titulo);
+                        continue;
+                    }
                     animeNeedsForceCheck = true;
                     detail = fetchAnimeDetail(ctx, anime.detailUrl, anime.fuente, true); // Petición Real a la Web
                 }
@@ -577,8 +634,14 @@ public final class ContinueWatchingTracker {
             cwUrls.add(cleanEpUrl);
             if (isNew) {
                 anyNewFound = true;
+                BroadcastScheduleResolver.markWeeklyEpisodeDetected(ctx, anime.animeId);
+                anime.lastWeeklyEpisodeDetectedAt = System.currentTimeMillis();
                 Log.d(TAG, "Nuevo episodio detectado y añadido a Continuar viendo: "
                         + title + " - " + episodeLabel + " (" + cleanEpUrl + ")");
+                try {
+                    com.example.anime.ui.notifications.SyncNotificationHelper.getInstance(ctx)
+                            .notifyNewEpisode(title, episodeLabel, cleanEpUrl, poster);
+                } catch (Exception ignored) {}
             } else {
                 Log.d(TAG, "Episodio a continuar añadido: "
                         + title + " - " + episodeLabel + " (" + cleanEpUrl + ")");
@@ -665,11 +728,17 @@ public final class ContinueWatchingTracker {
                             HomeFragment.markNewEpisodeFlag(ctx, cleanEpUrl);
                             HomeFragment.saveToHistory(ctx, newItem);
                             NextEpisodeValidator.removePendingForEpisodeUrl(ctx, cleanEpUrl);
+                            BroadcastScheduleResolver.markWeeklyEpisodeDetected(ctx, fa.animeId);
+                            fa.lastWeeklyEpisodeDetectedAt = System.currentTimeMillis();
 
                             cwUrls.add(cleanEpUrl);
                             lastAnimeCheckMs.put(fa.animeId, System.currentTimeMillis());
                             addedAny = true;
                             Log.d(TAG, "Quick-sync recent episode detected: " + title + " - " + label);
+                            try {
+                                com.example.anime.ui.notifications.SyncNotificationHelper.getInstance(ctx)
+                                        .notifyNewEpisode(title, label, cleanEpUrl, image);
+                            } catch (Exception ignored) {}
                             break;
                         }
                     }
@@ -791,7 +860,15 @@ public final class ContinueWatchingTracker {
             newItem.setNewEpisode(true);
             HomeFragment.saveToHistory(ctx, newItem);
             NextEpisodeValidator.removePendingForEpisodeUrl(ctx, cleanUrl);
+            String canonId = CanonicalAnimeUtil.getCanonicalAnimeId(newItem.getTitulo(), cleanUrl);
+            if (!canonId.isEmpty()) {
+                BroadcastScheduleResolver.markWeeklyEpisodeDetected(ctx, canonId);
+            }
             Log.d(TAG, "Pending now available: " + newItem.getTitulo() + " - " + newItem.getEpisodio());
+            try {
+                com.example.anime.ui.notifications.SyncNotificationHelper.getInstance(ctx)
+                        .notifyNewEpisode(newItem.getTitulo(), newItem.getEpisodio(), cleanUrl, newItem.getImagenUrl());
+            } catch (Exception ignored) {}
         });
     }
 
@@ -803,6 +880,14 @@ public final class ContinueWatchingTracker {
         if (callback != null) {
             new Handler(Looper.getMainLooper()).post(callback);
         }
+    }
+
+    private static boolean isAnimeFinished(@Nullable AnimeDetail detail) {
+        if (detail == null) return false;
+        String status = detail.getStatusText();
+        if (status == null || status.trim().isEmpty()) return false;
+        String lower = status.trim().toLowerCase();
+        return lower.contains("finaliz") || lower.contains("finish") || lower.contains("concluid") || lower.contains("complet");
     }
 
     private static Set<String> getCurrentCwUrls(Context ctx) {

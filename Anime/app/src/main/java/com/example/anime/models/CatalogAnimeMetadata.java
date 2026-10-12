@@ -21,6 +21,7 @@ public class CatalogAnimeMetadata implements Serializable {
     private String episodeThumbTemplate;
     private Map<String, String> episodePreviews = new HashMap<>();
     private String source;
+    private String broadcastDay; // "LUNES", "MARTES", "MIERCOLES", "JUEVES", "VIERNES", "SABADO", "DOMINGO"
     private long updatedAt;
     private String discoveredBy;
 
@@ -119,6 +120,14 @@ public class CatalogAnimeMetadata implements Serializable {
         this.source = source;
     }
 
+    public String getBroadcastDay() {
+        return broadcastDay != null ? broadcastDay : "";
+    }
+
+    public void setBroadcastDay(String broadcastDay) {
+        this.broadcastDay = broadcastDay;
+    }
+
     public long getUpdatedAt() {
         return updatedAt;
     }
@@ -163,6 +172,9 @@ public class CatalogAnimeMetadata implements Serializable {
             map.put("episodePreviews", episodePreviews);
         }
         map.put("source", source != null ? source : "");
+        if (broadcastDay != null && !broadcastDay.isEmpty()) {
+            map.put("broadcastDay", broadcastDay);
+        }
         map.put("updatedAt", updatedAt > 0 ? updatedAt : System.currentTimeMillis());
         if (discoveredBy != null && !discoveredBy.isEmpty()) {
             map.put("discoveredBy", discoveredBy);

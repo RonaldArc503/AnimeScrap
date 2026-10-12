@@ -293,6 +293,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private AnimeItem animeItem;
     private int currentServerIndex = -1;
     private boolean isPlaying = false;
+    private boolean isUserPaused = false;
+    private String currentExoVideoUrl = null;
+    private int exoErrorRetryCount = 0;
+    private static final int MAX_EXO_ERROR_RETRIES = 2;
     private boolean pageLoadedSuccessfully = false;
     private final Set<Integer> attemptedAutoServerIndexes = new LinkedHashSet<>();
     private Handler timeoutHandler = new Handler(Looper.getMainLooper());
@@ -1171,6 +1175,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
                                         boolean updateOverlay) {
         lastKnownWebPaused = paused;
         isPlaying = !paused;
+        isUserPaused = paused;
         runOnUiThread(() -> setPlayPauseIcon(!paused));
         if (durationSec <= 0f || currentSec < 0f) return;
         lastKnownWebCurrentTimeSec = Math.min(currentSec, durationSec);
@@ -1264,8 +1269,37 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public void onPlayerError(androidx.media3.common.PlaybackException error) {
                 stopExoStallMonitor();
                 cancelExoLongBufferingCheck();
-                Log.e(TAG, "ExoPlayer error: " + error.getMessage());
+                Log.e(TAG, "ExoPlayer error: " + error.getMessage() + " (isUserPaused=" + isUserPaused + ", pageLoadedSuccessfully=" + pageLoadedSuccessfully + ")");
                 isPlaying = false;
+
+                // Si el usuario pausó el video y el servidor cerró el socket por inactividad, no cambiar de servidor
+                if (isUserPaused) {
+                    Log.d(TAG, "ExoPlayer error ignorado porque el usuario tiene el video en pausa (socket cerrado por inactividad).");
+                    if (exoPlayer != null) {
+                        exoPlayerPosition = Math.max(exoPlayerPosition, exoPlayer.getCurrentPosition());
+                    }
+                    runOnUiThread(() -> setPlayPauseIcon(false));
+                    return;
+                }
+
+                // Si la reproducción ya había sido exitosa y hubo un corte temporal de red o timeout
+                if (pageLoadedSuccessfully && exoErrorRetryCount < MAX_EXO_ERROR_RETRIES) {
+                    exoErrorRetryCount++;
+                    long retryPos = exoPlayer != null ? Math.max(0, exoPlayer.getCurrentPosition()) : exoPlayerPosition;
+                    if (retryPos <= 0) retryPos = getSavedProgressMs();
+                    final long finalRetryPos = retryPos;
+                    Log.w(TAG, "ExoPlayer error en stream activo. Reintentando reconexión (" + exoErrorRetryCount + "/" + MAX_EXO_ERROR_RETRIES + ") en " + finalRetryPos + "ms");
+                    runOnUiThread(() -> {
+                        Toast.makeText(EpisodeDetailActivity.this, "Reconectando servidor...", Toast.LENGTH_SHORT).show();
+                        if (currentExoVideoUrl != null && !currentExoVideoUrl.isEmpty()) {
+                            retryExoPlayback(currentExoVideoUrl, finalRetryPos, true);
+                        } else {
+                            fallbackToWebView();
+                        }
+                    });
+                    return;
+                }
+
                 final boolean shouldFallbackWebView = shouldFallbackToWebViewOnExoError(error);
                 runOnUiThread(() -> {
                     if (shouldFallbackWebView) {
@@ -1284,8 +1318,23 @@ public class EpisodeDetailActivity extends AppCompatActivity
             }
             @Override public void onIsPlayingChanged(boolean isPlayingNow) {
                 isPlaying = isPlayingNow;
-                if (isPlayingNow) { startExoStallMonitor(); cancelTimeout(); runOnUiThread(EpisodeDetailActivity.this::hideLoadingOverlayNow); if (controlsVisible) runOnUiThread(() -> { controlsHandler.removeCallbacks(hideControlsRunnable); controlsHandler.postDelayed(hideControlsRunnable, 3000); }); }
-                else stopExoStallMonitor();
+                if (isPlayingNow) {
+                    isUserPaused = false;
+                    startExoStallMonitor();
+                    cancelTimeout();
+                    cancelExoLongBufferingCheck();
+                    runOnUiThread(EpisodeDetailActivity.this::hideLoadingOverlayNow);
+                    if (controlsVisible) runOnUiThread(() -> {
+                        controlsHandler.removeCallbacks(hideControlsRunnable);
+                        controlsHandler.postDelayed(hideControlsRunnable, 3000);
+                    });
+                } else {
+                    stopExoStallMonitor();
+                    cancelExoLongBufferingCheck();
+                    if (exoPlayer != null && !exoPlayer.getPlayWhenReady()) {
+                        isUserPaused = true;
+                    }
+                }
                 runOnUiThread(() -> { setPlayPauseIcon(isPlayingNow); updateTimeDisplay(); });
             }
         });
@@ -1391,7 +1440,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void recoverFromExoPlaybackStall() {
-        if (exoPlayer == null) return;
+        if (exoPlayer == null || isUserPaused || !exoPlayer.getPlayWhenReady()) return;
         exoStallRecoveryAttempts++;
         exoLastRecoveryAtMs = System.currentTimeMillis();
         Log.w(TAG, "ExoPlayer stall detectado. Intento=" + exoStallRecoveryAttempts + " pos=" + exoPlayer.getCurrentPosition() + "ms");
@@ -1417,6 +1466,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
         exoLongBufferingRunnable = () -> {
             if (exoPlayer == null) return;
             if (exoPlayer.getPlaybackState() != androidx.media3.common.Player.STATE_BUFFERING) return;
+            if (isUserPaused || !exoPlayer.getPlayWhenReady()) {
+                Log.d(TAG, "ExoPlayer long buffering check ignorado porque la reproducción está en pausa");
+                return;
+            }
 
             long now = System.currentTimeMillis();
             if ((now - lastExoLongBufferingAtMs) < EXO_LONG_BUFFERING_MIN_INTERVAL_MS) return;
@@ -1488,6 +1541,51 @@ public class EpisodeDetailActivity extends AppCompatActivity
         if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
             webViewPlayer.evaluateJavascript("(function(){try{var v=document.querySelector('video');if(!v)return '0';return v.paused?'0':'1';}catch(e){return '0';}})();",
                     value -> { try { boolean playing = value != null && value.replace("\"", "").trim().equals("1"); runOnUiThread(() -> setPlayPauseIcon(playing)); } catch (Exception ignored) {} });
+        }
+    }
+
+    private void retryExoPlayback(String videoUrl, long positionMs, boolean playWhenReady) {
+        if (videoUrl == null || videoUrl.isEmpty() || isFinishing() || isDestroyed()) return;
+        try {
+            Log.d(TAG, "retryExoPlayback: url=" + videoUrl + " pos=" + positionMs + "ms playWhenReady=" + playWhenReady);
+            if (exoPlayer == null) {
+                exoPlayerPosition = positionMs;
+                wasExoPlayerPlaying = playWhenReady;
+                playWithExoPlayer(videoUrl);
+                return;
+            }
+
+            OkHttpClient httpClient = TrustAllOkHttpClient.buildMediaClient(this);
+            Map<String, String> exoHeaders = buildExoPlayerHeaders(videoUrl);
+            OkHttpDataSource.Factory okHttpDataSourceFactory = new OkHttpDataSource.Factory(httpClient).setDefaultRequestProperties(exoHeaders);
+
+            String lowerUrl = videoUrl.toLowerCase();
+            boolean isHls = lowerUrl.contains("m3u8") || lowerUrl.contains("/hls");
+
+            androidx.media3.common.MediaItem mediaItem = new androidx.media3.common.MediaItem.Builder().setUri(Uri.parse(videoUrl)).build();
+            androidx.media3.exoplayer.source.MediaSource mediaSource;
+            if (isHls) {
+                mediaSource = new HlsMediaSource.Factory(okHttpDataSourceFactory).createMediaSource(mediaItem);
+            } else {
+                mediaSource = new ProgressiveMediaSource.Factory(okHttpDataSourceFactory).createMediaSource(mediaItem);
+            }
+
+            exoPlayer.setMediaSource(mediaSource);
+            exoPlayer.prepare();
+            if (positionMs > 500) {
+                exoPlayer.seekTo(positionMs);
+            }
+            exoPlayer.setPlayWhenReady(playWhenReady);
+            isPlaying = playWhenReady;
+            isUserPaused = !playWhenReady;
+            runOnUiThread(() -> setPlayPauseIcon(playWhenReady));
+            if (playWhenReady) {
+                startExoStallMonitor();
+            } else {
+                stopExoStallMonitor();
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "retryExoPlayback failed: " + e.getMessage(), e);
         }
     }
 
@@ -2054,8 +2152,20 @@ private void adjustControlSizesForOrientation() {
             if (exoPlayer.isPlaying()) {
                 exoPlayer.pause();
                 isPlaying = false;
+                isUserPaused = true;
                 setPlayPauseIcon(false);
+                cancelExoLongBufferingCheck();
             } else {
+                isUserPaused = false;
+                // Si el reproductor quedó en error o IDLE tras pausa prolongada por socket cerrado:
+                if (exoPlayer.getPlayerError() != null || exoPlayer.getPlaybackState() == androidx.media3.common.Player.STATE_IDLE) {
+                    long pos = Math.max(exoPlayerPosition, exoPlayer.getCurrentPosition());
+                    Log.d(TAG, "Reanudando ExoPlayer tras error/idle en " + pos + "ms");
+                    if (currentExoVideoUrl != null && !currentExoVideoUrl.isEmpty()) {
+                        retryExoPlayback(currentExoVideoUrl, pos, true);
+                        return;
+                    }
+                }
                 exoPlayer.play();
                 isPlaying = true;
                 setPlayPauseIcon(true);
@@ -2637,6 +2747,10 @@ private void adjustControlSizesForOrientation() {
                 super.onReceivedError(view, errorCode, description, failingUrl);
                 if (failingUrl != null && failingUrl.equals(view.getUrl())) {
                     if (isCurrentServerMoonLike()) { Log.w(TAG, "Ignored onReceivedError for Moon: " + failingUrl); return; }
+                    if (isUserPaused || pageLoadedSuccessfully) {
+                        Log.w(TAG, "Ignored onReceivedError because playback is paused or already loaded: " + failingUrl);
+                        return;
+                    }
                     onServerLoadFailed();
                 }
             }
@@ -2645,6 +2759,10 @@ private void adjustControlSizesForOrientation() {
                 if (request != null && request.isForMainFrame()) {
                     int code = errorResponse != null ? errorResponse.getStatusCode() : 0;
                     if (code == 404 || code == 410) {
+                        if (isUserPaused || pageLoadedSuccessfully) {
+                            Log.w(TAG, "Ignored onReceivedHttpError because playback is paused or already loaded: " + code);
+                            return;
+                        }
                         Log.w(TAG, "Main frame HTTP error " + code + " on " + request.getUrl());
                         runOnUiThread(EpisodeDetailActivity.this::onServerLoadFailed);
                     }
@@ -2926,7 +3044,7 @@ private void adjustControlSizesForOrientation() {
 
         webPlaybackProbeRunnable = new Runnable() {
             @Override public void run() {
-                if (webViewPlayer == null || webViewPlayer.getVisibility() != View.VISIBLE || isPlaying) return;
+                if (webViewPlayer == null || webViewPlayer.getVisibility() != View.VISIBLE || isPlaying || isUserPaused) return;
                 if (webViewPlayer.getHandler() == null) return;
                 if (!tryAcquireWebJsSlot()) {
                     webPlaybackProbeHandler.postDelayed(webPlaybackProbeRunnable, getWebProbeIntervalMs());
@@ -2944,7 +3062,7 @@ private void adjustControlSizesForOrientation() {
                             "var ifr=document.querySelector('iframe[src*=\"f75s\"],iframe[src*=\"filemoon\"],iframe[src*=\"n1mwq\"],iframe');if(ifr)return 'iframe,0,0,0';return 'none,0,0,0';})();",
                             result -> {
                                 releaseWebJsSlot();
-                                if (webViewPlayer == null || isPlaying) return;
+                                if (webViewPlayer == null || isPlaying || isUserPaused) return;
                                 String clean = result == null ? "" : result.replace("\"", "");
                                 String[] p = clean.split(",");
                                 String kind = p.length > 0 ? p[0] : "none";
@@ -2956,9 +3074,11 @@ private void adjustControlSizesForOrientation() {
                                 if (playing || current > 0.1f) { cancelTimeout(); onServerLoadSuccess(); startWebViewProgressMonitor(); startWebViewEndDetector(); return; }
 
                                 if (isCurrentServerMoonLike()) {
-                                    long now = System.currentTimeMillis();
-                                    if (now - currentServerStartedAtMs > 18000 && lastWebPlaybackProgressAt == 0L) { onServerLoadFailed(); return; }
-                                    if (lastWebPlaybackProgressAt > 0L && (now - lastWebPlaybackProgressAt) > 12000) { onServerLoadFailed(); return; }
+                                    if (!lastKnownWebPaused && !isUserPaused) {
+                                        long now = System.currentTimeMillis();
+                                        if (now - currentServerStartedAtMs > 18000 && lastWebPlaybackProgressAt == 0L) { onServerLoadFailed(); return; }
+                                        if (lastWebPlaybackProgressAt > 0L && (now - lastWebPlaybackProgressAt) > 12000) { onServerLoadFailed(); return; }
+                                    }
                                 }
                                 if ("video".equals(kind) && ready >= 2 && !playing) forceWebAutoplayLoop(webViewPlayer);
                                 if ("iframe".equals(kind)) forceWebAutoplayLoop(webViewPlayer);
@@ -3815,7 +3935,7 @@ private void adjustControlSizesForOrientation() {
         webBootstrapGeneration++;
         mainHandler.removeCallbacks(revealPlaybackRunnable);
         attemptedAutoServerIndexes.add(position);
-        currentServerIndex = position; isPlaying = false; pageLoadedSuccessfully = false; autoNextTriggered = false; nextEpisodeOverlayShown = false;
+        currentServerIndex = position; isPlaying = false; isUserPaused = false; exoErrorRetryCount = 0; pageLoadedSuccessfully = false; autoNextTriggered = false; nextEpisodeOverlayShown = false;
         currentServerStartedAtMs = System.currentTimeMillis();
         autoplayGestureSent = false; autoplayKickCount = 0;
         audioUnlocked = false;
@@ -4093,7 +4213,10 @@ private void adjustControlSizesForOrientation() {
     private void playWithExoPlayer(String videoUrl) {
         invalidatePlaybackTiming();
         cancelTimeout();
+        currentExoVideoUrl = videoUrl;
+        exoErrorRetryCount = 0;
         isPlaying = false;
+        isUserPaused = false;
         pageLoadedSuccessfully = false;
         exoBufferingStartedAtMs = 0L;
         exoLastBufferingAtMs = 0L;
@@ -4439,7 +4562,7 @@ private void adjustControlSizesForOrientation() {
         final String serverName = tempServerName; final long finalAdaptiveTimeout = adaptiveTimeout;
         Log.d(TAG, "Timeout: " + finalAdaptiveTimeout + "ms retry#" + serverRetryCount + " server:" + serverName);
         timeoutRunnable = () -> {
-            if (!isPlaying) {
+            if (!isPlaying && !isUserPaused && !pageLoadedSuccessfully) {
                 Log.w(TAG, "Timeout: " + serverName);
                 if (exoPlayer != null && isCurrentEpisodeAv1Playback()) {
                     Log.w(TAG, "ExoPlayer timeout on AV1, falling back to WebView for: " + serverName);
@@ -4456,6 +4579,7 @@ private void adjustControlSizesForOrientation() {
 
     @Override public void onServerClick(Server server, int position) {
         cancelTimeout(); serverAdapter.setSelected(position); exoPlayerPosition = 0; wasExoPlayerPlaying = false;
+        isUserPaused = false; exoErrorRetryCount = 0;
         attemptedAutoServerIndexes.clear();
         if (webViewPlayer != null) webViewPlayer.evaluateJavascript("try{window.confirm=function(){return true;};}catch(e){}", null);
         playServer(position);
@@ -5038,6 +5162,7 @@ private void adjustControlSizesForOrientation() {
         isActivityPaused = true;
         stopTimeUpdater(); stopCountdownTicker(); progressSaveHandler.removeCallbacks(progressSaver); super.onPause();
         stopExoStallMonitor();
+        cancelExoLongBufferingCheck();
         webViewEndHandler.removeCallbacksAndMessages(null);
         webViewProgressHandler.removeCallbacksAndMessages(null);
         if (webFullscreenRunnable != null) mainHandler.removeCallbacks(webFullscreenRunnable);
@@ -5054,13 +5179,16 @@ private void adjustControlSizesForOrientation() {
         super.onResume();
         isActivityPaused = false;
         if (exoPlayer != null) {
-            if (exoPlayerPosition > 0) {
+            long currentPos = exoPlayer.getCurrentPosition();
+            if (exoPlayerPosition > 0 && Math.abs(currentPos - exoPlayerPosition) > 1500) {
                 exoPlayer.seekTo(exoPlayerPosition);
             }
             if (wasExoPlayerPlaying) {
+                isUserPaused = false;
                 exoPlayer.play();
                 startExoStallMonitor();
             } else {
+                isUserPaused = true;
                 exoPlayer.pause();
                 stopExoStallMonitor();
             }
@@ -5069,14 +5197,17 @@ private void adjustControlSizesForOrientation() {
         }
         if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
             webViewPlayer.onResume(); webViewPlayer.resumeTimers();
+            final boolean resumeWebPlaying = wasExoPlayerPlaying || (!lastKnownWebPaused && !isUserPaused);
             webViewPlayer.postDelayed(() -> {
                 if (!tryAcquireWebJsSlot()) return;
                 long tMs = animeItem != null ? getSavedProgressMs() : 0L;
                 double t = tMs / 1000.0;
+                String action = resumeWebPlaying ? "v.play();" : "v.pause();";
+                String fallbackAction = resumeWebPlaying ? "document.querySelectorAll('video').forEach(function(x){x.play();});" : "";
                 String unifiedJs = "(function(){try{" +
                         "document.querySelectorAll('div').forEach(function(el){if(!el.querySelector('video')){var c=window.getComputedStyle(el);if((c.position==='fixed'||c.position==='absolute')&&(c.backgroundColor.includes('rgba(0,0,0,')||c.backgroundColor.includes('rgb(0,0,0)'))&&parseInt(c.zIndex)>100){el.remove();}}});" +
                         "document.querySelectorAll('video').forEach(function(v){v.removeAttribute('controls');v.controls=false;});" +
-                        "var v=document.querySelector('video');if(v){if(" + tMs + ">0){v.currentTime=" + t + ";}v.play();}else{document.querySelectorAll('video').forEach(function(x){x.play();});}" +
+                        "var v=document.querySelector('video');if(v){if(" + tMs + ">0){v.currentTime=" + t + ";}" + action + "}else{" + fallbackAction + "}" +
                         "}catch(e){}})();";
                 webViewPlayer.evaluateJavascript(unifiedJs, value -> releaseWebJsSlot());
                 startWebViewEndDetector();
@@ -5301,7 +5432,10 @@ private void adjustControlSizesForOrientation() {
     }
 
     public void onServerLoadFailed() {
-        if (currentServerIndex < 0 || isPlaying) return;
+        if (currentServerIndex < 0 || isPlaying || isUserPaused) {
+            Log.d(TAG, "onServerLoadFailed ignorado: isPlaying=" + isPlaying + ", isUserPaused=" + isUserPaused);
+            return;
+        }
         cancelTimeout();
         serverAdapter.setError(currentServerIndex);
         if (getSavedSuccessfulServerIndex() == currentServerIndex) {

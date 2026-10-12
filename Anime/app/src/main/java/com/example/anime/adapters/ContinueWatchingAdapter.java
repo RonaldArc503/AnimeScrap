@@ -12,7 +12,9 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.appcompat.widget.PopupMenu;
+import androidx.recyclerview.widget.DiffUtil;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.bumptech.glide.Glide;
@@ -82,6 +84,82 @@ public class ContinueWatchingAdapter extends RecyclerView.Adapter<ContinueWatchi
         return new ViewHolder(v);
     }
 
+    public static final String PAYLOAD_PROGRESS = "payload_progress";
+
+    public void updateItems(List<AnimeItem> newItems) {
+        final List<AnimeItem> incoming = newItems != null ? new java.util.ArrayList<>(newItems) : new java.util.ArrayList<>();
+        DiffUtil.DiffResult diffResult = DiffUtil.calculateDiff(new DiffUtil.Callback() {
+            @Override
+            public int getOldListSize() {
+                return items.size();
+            }
+
+            @Override
+            public int getNewListSize() {
+                return incoming.size();
+            }
+
+            @Override
+            public boolean areItemsTheSame(int oldItemPosition, int newItemPosition) {
+                AnimeItem oldItem = items.get(oldItemPosition);
+                AnimeItem newItem = incoming.get(newItemPosition);
+                if (oldItem == null || newItem == null) return false;
+                String oldUrl = WatchedManager.cleanUrl(oldItem.getDetailUrl());
+                String newUrl = WatchedManager.cleanUrl(newItem.getDetailUrl());
+                return oldUrl.equals(newUrl);
+            }
+
+            @Override
+            public boolean areContentsTheSame(int oldItemPosition, int newItemPosition) {
+                AnimeItem oldItem = items.get(oldItemPosition);
+                AnimeItem newItem = incoming.get(newItemPosition);
+                if (oldItem == null || newItem == null) return false;
+                if (oldItem.isNewEpisode() != newItem.isNewEpisode()) return false;
+                if (Math.abs(oldItem.getProgressMs() - newItem.getProgressMs()) > 2000L) return false;
+                if (oldItem.getDurationMs() != newItem.getDurationMs()) return false;
+                String oldTitle = oldItem.getTitulo() != null ? oldItem.getTitulo() : "";
+                String newTitle = newItem.getTitulo() != null ? newItem.getTitulo() : "";
+                if (!oldTitle.equals(newTitle)) return false;
+                String oldEp = oldItem.getEpisodio() != null ? oldItem.getEpisodio() : "";
+                String newEp = newItem.getEpisodio() != null ? newItem.getEpisodio() : "";
+                if (!oldEp.equals(newEp)) return false;
+                String oldImg = oldItem.getImagenUrl() != null ? oldItem.getImagenUrl() : "";
+                String newImg = newItem.getImagenUrl() != null ? newItem.getImagenUrl() : "";
+                return oldImg.equals(newImg);
+            }
+
+            @Nullable
+            @Override
+            public Object getChangePayload(int oldItemPosition, int newItemPosition) {
+                AnimeItem oldItem = items.get(oldItemPosition);
+                AnimeItem newItem = incoming.get(newItemPosition);
+                if (oldItem != null && newItem != null) {
+                    if (oldItem.getProgressMs() != newItem.getProgressMs() || oldItem.getDurationMs() != newItem.getDurationMs()) {
+                        return PAYLOAD_PROGRESS;
+                    }
+                }
+                return null;
+            }
+        });
+
+        items.clear();
+        items.addAll(incoming);
+        diffResult.dispatchUpdatesTo(this);
+    }
+
+    @Override
+    public void onBindViewHolder(@NonNull ViewHolder holder, int position, @NonNull List<Object> payloads) {
+        if (!payloads.isEmpty()) {
+            for (Object p : payloads) {
+                if (PAYLOAD_PROGRESS.equals(p)) {
+                    bindProgress(holder, items.get(position));
+                    return;
+                }
+            }
+        }
+        super.onBindViewHolder(holder, position, payloads);
+    }
+
     @Override
     public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
         AnimeItem item = items.get(position);
@@ -130,16 +208,21 @@ public class ContinueWatchingAdapter extends RecyclerView.Adapter<ContinueWatchi
             holder.ivThumbnail.setImageResource(R.drawable.bg_poster_placeholder);
         }
 
-        // Progreso: leer primero del modelo AnimeItem (Room/Cloud), luego fallback
-        long progressMs = item.getProgressMs();
-        if (progressMs <= 0L) {
-            progressMs = ContinueWatchingManager.getSavedProgressMs(context, item.getDetailUrl());
-        }
+        // Progreso en memoria sin I/O en UI thread
+        bindProgress(holder, item);
 
-        long actualDurationMs = item.getDurationMs();
-        if (actualDurationMs <= 0L) {
-            actualDurationMs = ContinueWatchingManager.getSavedDurationMs(context, item.getDetailUrl());
+        holder.itemView.setOnClickListener(v -> {
+            if (clickListener != null) clickListener.onItemClick(item);
+        });
+
+        if (holder.btnMore != null) {
+            holder.btnMore.setOnClickListener(v -> showPopupMenu(v, item));
         }
+    }
+
+    private void bindProgress(ViewHolder holder, AnimeItem item) {
+        long progressMs = item.getProgressMs();
+        long actualDurationMs = item.getDurationMs();
         long effectiveDuration = actualDurationMs > 0L ? actualDurationMs : ESTIMATED_DURATION_MS;
 
         if (progressMs > 1000L) {
@@ -157,14 +240,6 @@ public class ContinueWatchingAdapter extends RecyclerView.Adapter<ContinueWatchi
         } else {
             holder.tvTime.setVisibility(View.GONE);
             setProgressBarWidth(holder.viewProgressFill, 0f);
-        }
-
-        holder.itemView.setOnClickListener(v -> {
-            if (clickListener != null) clickListener.onItemClick(item);
-        });
-
-        if (holder.btnMore != null) {
-            holder.btnMore.setOnClickListener(v -> showPopupMenu(v, item));
         }
     }
 

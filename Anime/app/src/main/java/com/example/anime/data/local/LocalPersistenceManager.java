@@ -12,6 +12,7 @@ import com.example.anime.data.local.entity.WatchedEpisodeEntity;
 import com.example.anime.data.remote.FirestoreService;
 import com.example.anime.data.sync.SyncEngine;
 import com.example.anime.data.sync.SyncOperation;
+import androidx.lifecycle.LiveData;
 
 import java.util.List;
 import java.util.Map;
@@ -843,6 +844,13 @@ public class LocalPersistenceManager {
             if (existing.isHasNewEpisode() || entity.isHasNewEpisode()) {
                 entity.setHasNewEpisode(true);
             }
+            // Preservar broadcastDay y lastWeeklyEpisodeDetectedAt
+            if ((entity.getBroadcastDay() == null || entity.getBroadcastDay().isEmpty()) && existing.getBroadcastDay() != null) {
+                entity.setBroadcastDay(existing.getBroadcastDay());
+            }
+            if (entity.getLastWeeklyEpisodeDetectedAt() <= 0L && existing.getLastWeeklyEpisodeDetectedAt() > 0L) {
+                entity.setLastWeeklyEpisodeDetectedAt(existing.getLastWeeklyEpisodeDetectedAt());
+            }
             entity.setVersion(existing.getVersion() + 1);
             database.continueWatchingDao().update(entity);
         } else {
@@ -859,6 +867,36 @@ public class LocalPersistenceManager {
                     entity.getAnimeId(), null, 0));
             rememberContinueSyncState(entity, now);
         }
+    }
+
+    public void updateContinueWatchingBroadcastDay(String animeId, String day) {
+        if (animeId == null || day == null) return;
+        executeAsync(() -> {
+            try {
+                database.continueWatchingDao().updateBroadcastDay(animeId, day);
+                ContinueWatchingEntity cached = continueWatchingCache.get(animeId);
+                if (cached != null) {
+                    cached.setBroadcastDay(day);
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "Error updating broadcastDay in Room: " + e.getMessage());
+            }
+        });
+    }
+
+    public void updateContinueWatchingLastWeeklyEpisode(String animeId, long timestamp) {
+        if (animeId == null) return;
+        executeAsync(() -> {
+            try {
+                database.continueWatchingDao().updateLastWeeklyEpisodeDetectedAt(animeId, timestamp);
+                ContinueWatchingEntity cached = continueWatchingCache.get(animeId);
+                if (cached != null) {
+                    cached.setLastWeeklyEpisodeDetectedAt(timestamp);
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "Error updating lastWeeklyEpisodeDetectedAt in Room: " + e.getMessage());
+            }
+        });
     }
 
     public void removeContinueWatching(String animeId) {
@@ -893,6 +931,10 @@ public class LocalPersistenceManager {
             }
         }
         return list;
+    }
+
+    public LiveData<List<ContinueWatchingEntity>> getContinueWatchingLive() {
+        return database.continueWatchingDao().getAllLive();
     }
 
     public void getContinueWatchingAsync(ResultCallback<List<ContinueWatchingEntity>> callback) {

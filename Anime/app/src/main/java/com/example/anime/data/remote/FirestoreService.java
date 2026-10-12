@@ -846,6 +846,7 @@ public class FirestoreService {
                                 info.setEpisodePreviews(previews);
                             }
                             info.setSource(snapshot.getString("source"));
+                            info.setBroadcastDay(snapshot.getString("broadcastDay"));
                             Long updated = snapshot.getLong("updatedAt");
                             if (updated != null) info.setUpdatedAt(updated);
 
@@ -877,6 +878,7 @@ public class FirestoreService {
                             info.getPoster(),
                             info.getSource()
                     );
+                    alias.setBroadcastDay(info.getBroadcastDay());
                     alias.setDiscoveredBy(info.getDiscoveredBy());
                     saveCatalogMetadataIfEligible(alias);
                 }
@@ -921,16 +923,19 @@ public class FirestoreService {
                         && (info.getCover() != null && !info.getCover().isEmpty());
                 boolean needsPreviews = !snapshot.contains("episodePreviews")
                         && (info.getEpisodePreviews() != null && !info.getEpisodePreviews().isEmpty());
+                String existingDay = snapshot.getString("broadcastDay");
+                boolean needsBroadcastDay = (existingDay == null || existingDay.isEmpty())
+                        && (info.getBroadcastDay() != null && !info.getBroadcastDay().isEmpty());
 
-                // Si ya estaba finalizado y no hay corrección, ni más episodios, ni nuevo contenido visual: omitir escritura
-                if (existingIsFinalizado && !becomingEnEmision && !hasMoreEpisodes && !needsPoster && !needsCover && !needsPreviews) {
+                // Si ya estaba finalizado y no hay corrección, ni más episodios, ni nuevo contenido visual, ni día de emisión: omitir escritura
+                if (existingIsFinalizado && !becomingEnEmision && !hasMoreEpisodes && !needsPoster && !needsCover && !needsPreviews && !needsBroadcastDay) {
                     Log.d(TAG, "Catalog metadata ya está Finalizado (" + docId + "), omitiendo escritura.");
                     return;
                 }
 
-                if (becomingFinalizado || becomingEnEmision || hasMoreEpisodes || needsPoster || needsCover || needsPreviews) {
+                if (becomingFinalizado || becomingEnEmision || hasMoreEpisodes || needsPoster || needsCover || needsPreviews || needsBroadcastDay) {
                     docRef.set(info.toMap(), SetOptions.merge())
-                            .addOnSuccessListener(aVoid -> Log.d(TAG, "Catalog metadata actualizado (" + docId + "): eps=" + info.getTotalEpisodes() + ", status=" + info.getStatus()))
+                            .addOnSuccessListener(aVoid -> Log.d(TAG, "Catalog metadata actualizado (" + docId + "): eps=" + info.getTotalEpisodes() + ", status=" + info.getStatus() + ", day=" + info.getBroadcastDay()))
                             .addOnFailureListener(e -> Log.w(TAG, "Error updating catalog metadata: " + e.getMessage()));
                 } else {
                     Log.d(TAG, "Catalog metadata sin cambios necesarios (" + docId + "), omitiendo escritura redundante.");

@@ -35,6 +35,7 @@ public class SettingsActivity extends AppCompatActivity {
     private RadioButton radio720p;
     private RadioButton radio1080p;
     private Switch preloadSwitch;
+    private Switch notificationsSwitch;
     private SeekBar preloadSizeBar;
     private TextView preloadSizeText;
     private TextView connectionTypeText;
@@ -58,6 +59,7 @@ public class SettingsActivity extends AppCompatActivity {
         radio720p = findViewById(R.id.radio_720p);
         radio1080p = findViewById(R.id.radio_1080p);
         preloadSwitch = findViewById(R.id.preload_switch);
+        notificationsSwitch = findViewById(R.id.switch_notifications_new_episodes);
         preloadSizeBar = findViewById(R.id.preload_size_bar);
         preloadSizeText = findViewById(R.id.preload_size_text);
         connectionTypeText = findViewById(R.id.connection_type_text);
@@ -101,6 +103,15 @@ public class SettingsActivity extends AppCompatActivity {
         int preloadMB = sharedPreferences.getInt("preload_mb", 10);
         preloadSizeBar.setProgress(preloadMB - 5);  // Rango 5-50 MB
         updatePreloadText(preloadMB);
+
+        // Notificaciones de nuevos episodios
+        boolean notifEnabled = sharedPreferences.getBoolean(
+                com.example.anime.ui.notifications.SyncNotificationHelper.PREF_KEY_NOTIFICATIONS_NEW_EPISODES,
+                true
+        );
+        if (notificationsSwitch != null) {
+            notificationsSwitch.setChecked(notifEnabled);
+        }
     }
     
     /**
@@ -123,6 +134,19 @@ public class SettingsActivity extends AppCompatActivity {
             preloadSizeBar.setEnabled(isChecked);
             Log.d(TAG, "Preload: " + (isChecked ? "enabled" : "disabled"));
         });
+
+        // Notifications toggle
+        if (notificationsSwitch != null) {
+            notificationsSwitch.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                sharedPreferences.edit()
+                        .putBoolean(
+                                com.example.anime.ui.notifications.SyncNotificationHelper.PREF_KEY_NOTIFICATIONS_NEW_EPISODES,
+                                isChecked
+                        )
+                        .apply();
+                Log.d(TAG, "Notificaciones de nuevos episodios: " + (isChecked ? "enabled" : "disabled"));
+            });
+        }
         
         // Preload size
         preloadSizeBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {

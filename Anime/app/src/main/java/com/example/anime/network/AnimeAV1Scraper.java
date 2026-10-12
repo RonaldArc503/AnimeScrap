@@ -269,6 +269,39 @@ public class AnimeAV1Scraper implements AnimeSource {
             detail.setPoster(poster);
         }
 
+        // Extraer estado del anime (En emisión / Finalizado)
+        try {
+            String status = null;
+            // 1. Del script de SvelteKit: "status": 2 (En emisión), 1 (Finalizado)
+            Matcher mStatus = Pattern.compile("status\\s*:\\s*(\\d+)").matcher(doc.html());
+            if (mStatus.find()) {
+                String code = mStatus.group(1);
+                if ("2".equals(code)) {
+                    status = "En emisión";
+                } else if ("1".equals(code)) {
+                    status = "Finalizado";
+                }
+            }
+            // 2. Del HTML / badges visuales
+            if (status == null) {
+                Element badge = doc.selectFirst("span:matchesOwn((?i)En emisi[oó]n), span:matchesOwn((?i)Finalizado)");
+                if (badge != null) {
+                    String badgeText = badge.text().toLowerCase();
+                    if (badgeText.contains("emisi")) {
+                        status = "En emisión";
+                    } else if (badgeText.contains("finaliz")) {
+                        status = "Finalizado";
+                    }
+                }
+            }
+            if (status != null) {
+                detail.setStatusText(status);
+                Log.d(TAG, "AnimeAV1 status extraído: " + status);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Error extrayendo status en AnimeAV1: " + e.getMessage());
+        }
+
         List<AnimeDetail.RelatedAnime> relatedList = new ArrayList<>();
         Element relatedSection = null;
         Elements sections = doc.select("section");

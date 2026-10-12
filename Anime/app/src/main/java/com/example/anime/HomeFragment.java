@@ -231,6 +231,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         bindViews(view);
         setupAdapters();
         setupListeners();
+        setupRoomObservers();
         loadContent();
     }
 
@@ -351,6 +352,20 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                         fabScrollTop.setVisibility(scrollY > 600 ? View.VISIBLE : View.GONE));
         fabScrollTop.setOnClickListener(v -> nestedScrollView.smoothScrollTo(0, 0));
         btnRetry.setOnClickListener(v -> { errorView.setVisibility(View.GONE); loadContent(true); });
+    }
+
+    private void setupRoomObservers() {
+        try {
+            com.example.anime.data.local.LocalPersistenceManager.getInstance(requireContext())
+                    .getContinueWatchingLive()
+                    .observe(getViewLifecycleOwner(), entities -> {
+                        if (isAdded()) {
+                            loadContinueWatching();
+                        }
+                    });
+        } catch (Exception e) {
+            Log.w("HomeFragment", "Failed to observe Room ContinueWatching: " + e.getMessage());
+        }
     }
 
     private void loadContent() {
@@ -1350,6 +1365,10 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                 AnimeItem item = new AnimeItem(titulo, episodio, imagen, url, 0);
                 if (!fuente.isEmpty()) item.setFuente(fuente);
                 item.setNewEpisode(newEpisodeUrls.contains(normalizeEpisodeUrlForFlag(url)));
+                long pMs = ContinueWatchingManager.getSavedProgressMs(requireContext(), url);
+                if (pMs > 0) item.setProgressMs(pMs);
+                long dMs = ContinueWatchingManager.getSavedDurationMs(requireContext(), url);
+                if (dMs > 0) item.setDurationMs(dMs);
                 addSequentialContinueCandidate(pendingByAnime, item);
             }
         }
@@ -1394,15 +1413,12 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         if (!nextList.isEmpty()) {
             sectionContinueWatching.setVisibility(View.VISIBLE);
             if (changed) {
-                listContinue.clear();
-                listContinue.addAll(nextList);
-                adapterContinue.notifyDataSetChanged();
+                adapterContinue.updateItems(nextList);
                 animateContinueWatchingEntranceIfNeeded();
             }
         } else {
             if (!listContinue.isEmpty()) {
-                listContinue.clear();
-                adapterContinue.notifyDataSetChanged();
+                adapterContinue.updateItems(java.util.Collections.emptyList());
             }
             if (sectionContinueWatching.getVisibility() != View.GONE) {
                 sectionContinueWatching.setVisibility(View.GONE);
@@ -1518,16 +1534,26 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                 if (entity.getFuente() != null && !entity.getFuente().isEmpty()) {
                     item.setFuente(entity.getFuente());
                 }
-                item.setProgressMs(entity.getProgressMs());
-                item.setDurationMs(entity.getDurationMs());
+                long progressMs = entity.getProgressMs();
+                if (progressMs <= 0) {
+                    progressMs = ContinueWatchingManager.getSavedProgressMs(requireContext(), episodeUrl);
+                }
+                item.setProgressMs(progressMs);
+
+                long durationMs = entity.getDurationMs();
+                if (durationMs <= 0) {
+                    durationMs = ContinueWatchingManager.getSavedDurationMs(requireContext(), episodeUrl);
+                }
+                item.setDurationMs(durationMs);
+
                 item.setLastWatchedAt(entity.getLastWatchedAt());
                 item.setNewEpisode(entity.isHasNewEpisode()
                         || newEpisodeUrls.contains(normalizeEpisodeUrlForFlag(episodeUrl)));
-                if (entity.getProgressMs() > 0) {
-                    ContinueWatchingManager.saveProgressMs(requireContext(), episodeUrl, entity.getProgressMs());
+                if (progressMs > 0) {
+                    ContinueWatchingManager.saveProgressMs(requireContext(), episodeUrl, progressMs);
                 }
-                if (entity.getDurationMs() > 0) {
-                    ContinueWatchingManager.saveDurationMs(requireContext(), episodeUrl, entity.getDurationMs());
+                if (durationMs > 0) {
+                    ContinueWatchingManager.saveDurationMs(requireContext(), episodeUrl, durationMs);
                 }
                 addSequentialContinueCandidate(pendingByAnime, item);
             }
@@ -2460,9 +2486,6 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     private void refreshContinueWatchingSection() {
         if (!isAdded()) return;
         loadContinueWatching();
-        if (rvContinueWatching != null && rvContinueWatching.getAdapter() != null) {
-            rvContinueWatching.getAdapter().notifyDataSetChanged();
-        }
     }
 
     @Override
@@ -2519,7 +2542,11 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         }
         checkPendingEpisodesAvailability();
 
-        if (adapterRecent != null) {
+        // Si la caché de recientes expiró (TTL > 20 min), refrescar silenciosamente en background
+        if (!isCacheFresh(HOME_RECENT_MEM_CACHE_AT, HOME_RECENT_CACHE_TTL_MS)) {
+            Log.d("HomeFragment", "Recent cache expired on resume, triggering silent background refresh...");
+            loadRecentEpisodes(false, false);
+        } else if (adapterRecent != null) {
             adapterRecent.notifyDataSetChanged();
         }
         for (AnimeAdapter adapter : activeSectionAdapters) {
