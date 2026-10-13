@@ -283,7 +283,7 @@ public final class ContinueWatchingManager {
         }
         editor.remove(PREFIX_MS + detailUrl);
         editor.remove(detailUrl);
-        editor.commit();
+        editor.apply();
         android.util.Log.d("ContinueWatchingManager", "Progress cleared for: " + cleanUrl);
     }
 

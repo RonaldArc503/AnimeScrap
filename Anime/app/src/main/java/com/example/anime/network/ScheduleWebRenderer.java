@@ -12,6 +12,7 @@ import android.webkit.WebViewClient;
 
 import androidx.annotation.NonNull;
 
+import com.example.anime.AnimeApp;
 import com.example.anime.models.AnimeSchedule;
 
 import java.util.List;
@@ -48,11 +49,13 @@ public class ScheduleWebRenderer {
         activity.runOnUiThread(() -> {
             final WebView webView = new WebView(activity);
             try {
-                webView.getSettings().setJavaScriptEnabled(true);
-                webView.getSettings().setDomStorageEnabled(true);
-                webView.getSettings().setLoadsImagesAutomatically(true);
-                webView.getSettings().setCacheMode(WebSettings.LOAD_DEFAULT);
-                webView.getSettings().setUserAgentString("Mozilla/5.0 (Android) Chrome/120.0.0 Mobile");
+                WebSettings s = webView.getSettings();
+                s.setJavaScriptEnabled(true);
+                s.setDomStorageEnabled(true);
+                s.setLoadsImagesAutomatically(false);
+                s.setBlockNetworkImage(true);
+                s.setCacheMode(WebSettings.LOAD_DEFAULT);
+                s.setUserAgentString("Mozilla/5.0 (Android) Chrome/120.0.0 Mobile");
 
                 webView.setVisibility(WebView.GONE);
 
@@ -76,23 +79,25 @@ public class ScheduleWebRenderer {
                                         @Override
                                         public void onReceiveValue(String value) {
                                             handler.removeCallbacks(timeoutRunnable);
-                                            String html = unescapeJsString(value);
-                                            Log.d(TAG, "Rendered HTML length: " + (html != null ? html.length() : 0));
+                                            removeWebView(decor, webView);
 
-                                            try {
-                                                Map<String, List<AnimeSchedule>> grouped = ScheduleParser.parseHtml(html);
+                                            AnimeApp.APP_IO.execute(() -> {
+                                                try {
+                                                    String html = unescapeJsString(value);
+                                                    Log.d(TAG, "Rendered HTML length: " + (html != null ? html.length() : 0));
+                                                    Map<String, List<AnimeSchedule>> grouped = ScheduleParser.parseHtml(html);
 
-                                                if (grouped.size() >= 5) {
-                                                    callback.onResult(grouped, html);
-                                                } else {
-                                                    callback.onError(new Exception("Insufficient days detected: " + grouped.size()));
+                                                    handler.post(() -> {
+                                                        if (grouped.size() >= 5) {
+                                                            callback.onResult(grouped, html);
+                                                        } else {
+                                                            callback.onError(new Exception("Insufficient days detected: " + grouped.size()));
+                                                        }
+                                                    });
+                                                } catch (Exception e) {
+                                                    handler.post(() -> callback.onError(e));
                                                 }
-
-                                            } catch (Exception e) {
-                                                callback.onError(e);
-                                            } finally {
-                                                removeWebView(decor, webView);
-                                            }
+                                            });
                                         }
                                     }
                             );
@@ -134,15 +139,14 @@ public class ScheduleWebRenderer {
         if (value.length() >= 2 && value.charAt(0) == '"' && value.charAt(value.length()-1) == '"') {
             value = value.substring(1, value.length()-1);
         }
-        value = value.replaceAll("\\\\n", "\n");
-        value = value.replaceAll("\\\\r", "");
-        value = value.replaceAll("\\\\\"", "\"");
-        value = value.replaceAll("\\\\u003C", "<");
-        value = value.replaceAll("\\\\u003E", ">");
-        value = value.replaceAll("\\\\u0026", "&");
-        value = value.replace("\\/", "/");
-        value = value.replace("\\\\", "\\");
-        return value;
+        return value.replace("\\n", "\n")
+                .replace("\\r", "")
+                .replace("\\\"", "\"")
+                .replace("\\u003C", "<")
+                .replace("\\u003E", ">")
+                .replace("\\u0026", "&")
+                .replace("\\/", "/")
+                .replace("\\\\", "\\");
     }
 
     /**
@@ -155,11 +159,13 @@ public class ScheduleWebRenderer {
         activity.runOnUiThread(() -> {
             final WebView webView = new WebView(activity);
             try {
-                webView.getSettings().setJavaScriptEnabled(true);
-                webView.getSettings().setDomStorageEnabled(true);
-                webView.getSettings().setLoadsImagesAutomatically(true);
-                webView.getSettings().setCacheMode(WebSettings.LOAD_DEFAULT);
-                webView.getSettings().setUserAgentString("Mozilla/5.0 (Android) Chrome/120.0.0 Mobile");
+                WebSettings s = webView.getSettings();
+                s.setJavaScriptEnabled(true);
+                s.setDomStorageEnabled(true);
+                s.setLoadsImagesAutomatically(false);
+                s.setBlockNetworkImage(true);
+                s.setCacheMode(WebSettings.LOAD_DEFAULT);
+                s.setUserAgentString("Mozilla/5.0 (Android) Chrome/120.0.0 Mobile");
 
                 webView.setVisibility(WebView.GONE);
                 ViewGroup decor = (ViewGroup) activity.getWindow().getDecorView();
@@ -180,10 +186,16 @@ public class ScheduleWebRenderer {
                                 @Override
                                 public void onReceiveValue(String value) {
                                     handler.removeCallbacks(timeoutRunnable);
-                                    String html = unescapeJsString(value);
-                                    Log.d(TAG, "Rendered raw HTML length: " + (html != null ? html.length() : 0));
                                     removeWebView(decor, webView);
-                                    callback.onHtml(html);
+                                    AnimeApp.APP_IO.execute(() -> {
+                                        try {
+                                            String html = unescapeJsString(value);
+                                            Log.d(TAG, "Rendered raw HTML length: " + (html != null ? html.length() : 0));
+                                            callback.onHtml(html);
+                                        } catch (Exception e) {
+                                            handler.post(() -> callback.onError(e));
+                                        }
+                                    });
                                 }
                             });
                         } catch (Exception e) {

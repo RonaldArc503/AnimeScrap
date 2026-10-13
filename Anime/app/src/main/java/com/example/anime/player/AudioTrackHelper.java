@@ -63,6 +63,17 @@ public class AudioTrackHelper {
         if (trackSelector == null) return false;
 
         String normalizedTarget = normalizeLanguageCode(targetLangCode);
+        List<AudioLanguage> available = getAvailableAudioTracks();
+        boolean hasTargetTrack = false;
+        for (AudioLanguage lang : available) {
+            if (lang != null && normalizedTarget.equals(normalizeLanguageCode(lang.getCode()))) {
+                hasTargetTrack = true;
+                break;
+            }
+        }
+        if (!hasTargetTrack) {
+            return false;
+        }
 
         String langCode = PlayerLanguageManager.LANG_SPANISH.equals(normalizedTarget) ? "es" : "ja";
         trackSelector.setParameters(
@@ -75,9 +86,11 @@ public class AudioTrackHelper {
     }
 
     public boolean trySwitchLanguage(String langCode) {
-        selectBestAudioTrack(langCode);
-        languageManager.setLanguage(langCode, false);
-        return true;
+        if (selectBestAudioTrack(langCode)) {
+            languageManager.setLanguage(langCode, false);
+            return true;
+        }
+        return false;
     }
 
     public void configurePreferredLanguage(String langCode) {

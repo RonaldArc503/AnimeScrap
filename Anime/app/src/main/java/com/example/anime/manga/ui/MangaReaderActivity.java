@@ -299,7 +299,7 @@ public class MangaReaderActivity extends AppCompatActivity {
                 super.onScrolled(recyclerView, dx, dy);
                 if (currentMode == MangaProgressManager.MODE_VERTICAL) {
                     int firstVisible = verticalLayoutManager.findFirstVisibleItemPosition();
-                    if (firstVisible >= 0 && firstVisible < totalPages) {
+                    if (firstVisible >= 0 && firstVisible < totalPages && (firstVisible + 1) != currentPage) {
                         onPageSelected(firstVisible + 1, true);
                     }
                 }
@@ -311,7 +311,7 @@ public class MangaReaderActivity extends AppCompatActivity {
             @Override
             public void onPageSelected(int position) {
                 super.onPageSelected(position);
-                if (currentMode == MangaProgressManager.MODE_HORIZONTAL) {
+                if (currentMode == MangaProgressManager.MODE_HORIZONTAL && (position + 1) != currentPage) {
                     MangaReaderActivity.this.onPageSelected(position + 1, true);
                 }
             }
@@ -341,15 +341,25 @@ public class MangaReaderActivity extends AppCompatActivity {
             btnToggleMode.setText("Webtoon");
             rvVertical.setVisibility(View.VISIBLE);
             vpHorizontal.setVisibility(View.GONE);
-            if (!pageUrls.isEmpty() && currentPage <= pageUrls.size()) {
-                rvVertical.scrollToPosition(currentPage - 1);
+            if (!pageUrls.isEmpty()) {
+                if (verticalAdapter.getItemCount() != pageUrls.size()) {
+                    verticalAdapter.setPages(pageUrls);
+                }
+                if (currentPage <= pageUrls.size()) {
+                    rvVertical.scrollToPosition(currentPage - 1);
+                }
             }
         } else {
             btnToggleMode.setText("Paginado");
             rvVertical.setVisibility(View.GONE);
             vpHorizontal.setVisibility(View.VISIBLE);
-            if (!pageUrls.isEmpty() && currentPage <= pageUrls.size()) {
-                vpHorizontal.setCurrentItem(currentPage - 1, false);
+            if (!pageUrls.isEmpty()) {
+                if (horizontalAdapter.getItemCount() != pageUrls.size()) {
+                    horizontalAdapter.setPages(pageUrls);
+                }
+                if (currentPage <= pageUrls.size()) {
+                    vpHorizontal.setCurrentItem(currentPage - 1, false);
+                }
             }
         }
     }
@@ -494,8 +504,11 @@ public class MangaReaderActivity extends AppCompatActivity {
                         }
                         totalPages = pageUrls.size();
 
-                        verticalAdapter.setPages(pageUrls);
-                        horizontalAdapter.setPages(pageUrls);
+                        if (currentMode == MangaProgressManager.MODE_VERTICAL) {
+                            verticalAdapter.setPages(pageUrls);
+                        } else {
+                            horizontalAdapter.setPages(pageUrls);
+                        }
 
                         sbPageSlider.setMax(Math.max(1, totalPages - 1));
 
@@ -543,8 +556,11 @@ public class MangaReaderActivity extends AppCompatActivity {
                     }
                     totalPages = pageUrls.size();
 
-                    verticalAdapter.setPages(pageUrls);
-                    horizontalAdapter.setPages(pageUrls);
+                    if (currentMode == MangaProgressManager.MODE_VERTICAL) {
+                        verticalAdapter.setPages(pageUrls);
+                    } else {
+                        horizontalAdapter.setPages(pageUrls);
+                    }
 
                     sbPageSlider.setMax(Math.max(1, totalPages - 1));
 

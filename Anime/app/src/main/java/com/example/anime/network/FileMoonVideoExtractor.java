@@ -162,6 +162,22 @@ public class FileMoonVideoExtractor {
         return null;
     }
 
+    private static final Pattern[] SCRIPT_VIDEO_PATTERNS = {
+            // src="https://..."
+            Pattern.compile("src\\s*[:=]\\s*[\"'](https?://[^\"']+\\.mp4[^\"']*)"),
+            // url="https://..."
+            Pattern.compile("url\\s*[:=]\\s*[\"'](https?://[^\"']+\\.mp4[^\"']*)"),
+            // file:"https://..."
+            Pattern.compile("['\"]?file['\"]?\\s*[:=]\\s*[\"'](https?://[^\"']+)[\"']"),
+            // direct URLs
+            Pattern.compile("(https?://[^\\s\"'<>]+\\.(?:mp4|m3u8|mkv)[^\\s\"'<>]*)")
+    };
+
+    private static final Pattern HTML_VIDEO_URL_PATTERN = Pattern.compile(
+            "(https?://[^\\s\"'<>]+\\.(?:mp4|m3u8|mkv|webm)[^\\s\"'<>]*)",
+            Pattern.CASE_INSENSITIVE
+    );
+
     /**
      * Extrae desde scripts JavaScript (busca URLs de video en variables/funciones)
      */
@@ -171,19 +187,7 @@ public class FileMoonVideoExtractor {
             String content = script.html();
             if (content.isEmpty()) continue;
 
-            // Buscar patrones comunes de URLs
-            Pattern patterns[] = {
-                    // src="https://..."
-                    Pattern.compile("src\\s*[:=]\\s*[\"'](https?://[^\"']+\\.mp4[^\"']*)"),
-                    // url="https://..."
-                    Pattern.compile("url\\s*[:=]\\s*[\"'](https?://[^\"']+\\.mp4[^\"']*)"),
-                    // file:"https://..."
-                    Pattern.compile("['\"]?file['\"]?\\s*[:=]\\s*[\"'](https?://[^\"']+)[\"']"),
-                    // direct URLs
-                    Pattern.compile("(https?://[^\\s\"'<>]+\\.(?:mp4|m3u8|mkv)[^\\s\"'<>]*)")
-            };
-
-            for (Pattern p : patterns) {
+            for (Pattern p : SCRIPT_VIDEO_PATTERNS) {
                 Matcher m = p.matcher(content);
                 if (m.find()) {
                     String url = m.group(1);
@@ -224,11 +228,7 @@ public class FileMoonVideoExtractor {
         List<String> urls = new ArrayList<>();
         
         // Buscar cualquier URL que termine en .mp4, .m3u8, .mkv con https
-        Pattern p = Pattern.compile(
-                "(https?://[^\\s\"'<>]+\\.(?:mp4|m3u8|mkv|webm)[^\\s\"'<>]*)",
-                Pattern.CASE_INSENSITIVE
-        );
-        Matcher m = p.matcher(html);
+        Matcher m = HTML_VIDEO_URL_PATTERN.matcher(html);
         
         while (m.find()) {
             String url = m.group(1);

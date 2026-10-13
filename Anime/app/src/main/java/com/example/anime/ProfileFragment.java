@@ -322,48 +322,22 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
 
     /** Carga favoritos e historial y actualiza la UI. */
     private void loadData() {
-        if (isAdded()) {
-            Context context = requireContext().getApplicationContext();
-            LocalPersistenceManager.getInstance(context).executeAsync(() -> {
-                LocalPersistenceManager persistence = LocalPersistenceManager.getInstance(context);
-                List<FavoriteAnimeEntity> roomFavorites = persistence.getFavorites();
-                List<WatchHistoryEntity> roomHistory = persistence.getWatchHistory();
-                if (getActivity() == null) return;
-                getActivity().runOnUiThread(() -> applyRoomUserData(roomFavorites, roomHistory));
-            });
-            return;
-        }
-        // ─── Favoritos ───
-        favoritesList.clear();
-        favoritesList.addAll(FavoritesManager.getFavorites(requireContext()));
-        favoritesAdapter.notifyDataSetChanged();
-        int favCount = favoritesList.size();
-        tvStatFavorites.setText(String.valueOf(favCount));
-        emptyFavorites.setVisibility(favCount == 0 ? View.VISIBLE : View.GONE);
-        rvFavorites.setVisibility(favCount == 0 ? View.GONE : View.VISIBLE);
-
-        // ─── Historial de episodios vistos ───
-        watchedHistoryList.clear();
-        watchedHistoryList.addAll(WatchedHistoryManager.getWatchedHistory(requireContext()));
-        watchedHistoryAdapter.notifyDataSetChanged();
-        int histCount = watchedHistoryList.size();
-        tvStatWatched.setText(String.valueOf(histCount));
-        emptyHistory.setVisibility(histCount == 0 ? View.VISIBLE : View.GONE);
-        rvHistoryProfile.setVisibility(histCount == 0 ? View.GONE : View.VISIBLE);
-
-        // ─── Terminados ───
-        finishedList.clear();
-        finishedList.addAll(CompletedManager.getCompleted(requireContext()));
-        finishedAdapter.notifyDataSetChanged();
-        int finishedCount = finishedList.size();
-        tvStatFinished.setText(String.valueOf(finishedCount));
-        emptyFinished.setVisibility(finishedCount == 0 ? View.VISIBLE : View.GONE);
-        rvFinished.setVisibility(finishedCount == 0 ? View.GONE : View.VISIBLE);
+        if (!isAdded()) return;
+        Context context = requireContext().getApplicationContext();
+        LocalPersistenceManager.getInstance(context).executeAsync(() -> {
+            LocalPersistenceManager persistence = LocalPersistenceManager.getInstance(context);
+            List<FavoriteAnimeEntity> roomFavorites = persistence.getFavorites();
+            List<WatchHistoryEntity> roomHistory = persistence.getWatchHistory();
+            List<AnimeItem> completed = CompletedManager.getCompleted(context);
+            if (getActivity() == null) return;
+            getActivity().runOnUiThread(() -> applyRoomUserData(roomFavorites, roomHistory, completed));
+        });
     }
 
     /** Applies Room data after its background query; no database work happens on UI. */
     private void applyRoomUserData(List<FavoriteAnimeEntity> roomFavorites,
-                                   List<WatchHistoryEntity> roomHistory) {
+                                   List<WatchHistoryEntity> roomHistory,
+                                   List<AnimeItem> completed) {
         if (!isAdded()) return;
         favoritesList.clear();
         if (roomFavorites != null) {
@@ -427,6 +401,16 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         tvStatWatched.setText(String.valueOf(watchedHistoryList.size()));
         emptyHistory.setVisibility(watchedHistoryList.isEmpty() ? View.VISIBLE : View.GONE);
         rvHistoryProfile.setVisibility(watchedHistoryList.isEmpty() ? View.GONE : View.VISIBLE);
+
+        finishedList.clear();
+        if (completed != null) {
+            finishedList.addAll(completed);
+        }
+        finishedAdapter.notifyDataSetChanged();
+        int finishedCount = finishedList.size();
+        tvStatFinished.setText(String.valueOf(finishedCount));
+        emptyFinished.setVisibility(finishedCount == 0 ? View.VISIBLE : View.GONE);
+        rvFinished.setVisibility(finishedCount == 0 ? View.GONE : View.VISIBLE);
     }
 
     private void resetProfileDataViews() {

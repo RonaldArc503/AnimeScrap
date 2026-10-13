@@ -193,22 +193,20 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
     }
 
     private void loadData() {
-        // Cargar lista de capítulos inicialmente
-        loadChapters(null);
+        setChaptersLoading(true);
 
-        // Cargar detalles completos
+        // Cargar detalles completos y luego capítulos con todos los títulos alternativos disponibles
         repository.getMangaDetail(mangaId, new MangaDexRepository.Callback<MangaDetail>() {
             @Override
             public void onSuccess(MangaDetail detail) {
                 bindDetail(detail);
-                if (detail != null && detail.getAllAltTitles() != null && !detail.getAllAltTitles().isEmpty()) {
-                    // Si encontramos títulos alternativos y los capítulos están incompletos, re-sincronizar
-                    loadChapters(detail.getAllAltTitles());
-                }
+                List<String> altTitles = (detail != null) ? detail.getAllAltTitles() : null;
+                loadChapters(altTitles);
             }
 
             @Override
             public void onError(Exception error) {
+                loadChapters(null);
             }
         });
     }

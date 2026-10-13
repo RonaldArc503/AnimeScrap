@@ -37,6 +37,20 @@ public final class CanonicalAnimeUtil {
             "(?i)(?:part|parte)\\s*(\\d+)"
     );
 
+    private static final Pattern PATTERN_AV1_SLUG = Pattern.compile("animeav1\\.com/media/([^/]+)(?:/\\d+)?");
+    private static final Pattern PATTERN_V1_SLUG = Pattern.compile("animev1\\.com/(?:ver|anime)/([^/]+)");
+    private static final Pattern PATTERN_LATINOYT_SLUG = Pattern.compile("latinoyt\\.com/[^/]+/([^/]+)");
+    private static final Pattern PATTERN_JK_SLUG = Pattern.compile("jkanime\\.net/([^/]+)(?:/\\d+)?");
+    private static final Pattern PATTERN_TRAILING_EP_NUM = Pattern.compile("-\\d+$");
+    private static final Pattern PATTERN_LATINOYT_EP_SUFFIX = Pattern.compile("-(?:capitulo|episodio|ep)-\\d+$");
+    private static final Pattern PATTERN_SLUG_AUDIO_SUFFIX = Pattern.compile("-(?:audio-)?(?:latino|castellano|sub-espanol|doblaje-latino)$");
+    private static final Pattern PATTERN_MULTI_WHITESPACE = Pattern.compile("\\s+");
+    private static final Pattern PATTERN_TRAILING_PUNCT = Pattern.compile("[-:;]+$");
+    private static final Pattern PATTERN_DIACRITICS = Pattern.compile("\\p{InCombiningDiacriticalMarks}+");
+    private static final Pattern PATTERN_NON_ALNUM = Pattern.compile("[^a-z0-9]");
+    private static final Pattern PATTERN_NON_ALNUM_RUN = Pattern.compile("[^a-z0-9]+");
+    private static final Pattern PATTERN_TRIM_UNDERSCORE = Pattern.compile("^_+|_+$");
+
     private CanonicalAnimeUtil() {}
 
     /**
@@ -57,9 +71,9 @@ public final class CanonicalAnimeUtil {
         title = PATTERN_TRAILING_WORDS.matcher(title).replaceAll("");
 
         // Limpiar espacios múltiples y caracteres raros al final
-        title = title.replaceAll("\\s+", " ").trim();
+        title = PATTERN_MULTI_WHITESPACE.matcher(title).replaceAll(" ").trim();
         // Quitar guiones o dos puntos huérfanos al final
-        title = title.replaceAll("[-:;]+$", "").trim();
+        title = PATTERN_TRAILING_PUNCT.matcher(title).replaceAll("").trim();
 
         return title;
     }
@@ -96,29 +110,29 @@ public final class CanonicalAnimeUtil {
         String lower = clean.toLowerCase(Locale.ROOT);
 
         // AnimeAV1: https://animeav1.com/media/slug(/episode)?
-        Matcher av1Matcher = Pattern.compile("animeav1\\.com/media/([^/]+)(?:/\\d+)?").matcher(lower);
+        Matcher av1Matcher = PATTERN_AV1_SLUG.matcher(lower);
         if (av1Matcher.find()) {
             return cleanSlug(av1Matcher.group(1));
         }
 
         // AnimeV1: https://animev1.com/ver/slug-episode o animev1.com/anime/slug
-        Matcher v1Matcher = Pattern.compile("animev1\\.com/(?:ver|anime)/([^/]+)").matcher(lower);
+        Matcher v1Matcher = PATTERN_V1_SLUG.matcher(lower);
         if (v1Matcher.find()) {
             String slugWithEp = v1Matcher.group(1);
-            String slugOnly = slugWithEp.replaceAll("-\\d+$", "");
+            String slugOnly = PATTERN_TRAILING_EP_NUM.matcher(slugWithEp).replaceAll("");
             return cleanSlug(slugOnly);
         }
 
         // LatinoYT: latinoyt.com/.../slug-capitulo-N o slug-episodio-N
-        Matcher latMatcher = Pattern.compile("latinoyt\\.com/[^/]+/([^/]+)").matcher(lower);
+        Matcher latMatcher = PATTERN_LATINOYT_SLUG.matcher(lower);
         if (latMatcher.find()) {
             String slugWithEp = latMatcher.group(1);
-            String slugOnly = slugWithEp.replaceAll("-(?:capitulo|episodio|ep)-\\d+$", "");
+            String slugOnly = PATTERN_LATINOYT_EP_SUFFIX.matcher(slugWithEp).replaceAll("");
             return cleanSlug(slugOnly);
         }
 
         // JKAnime: https://jkanime.net/slug(/episode)?
-        Matcher jkMatcher = Pattern.compile("jkanime\\.net/([^/]+)(?:/\\d+)?").matcher(lower);
+        Matcher jkMatcher = PATTERN_JK_SLUG.matcher(lower);
         if (jkMatcher.find()) {
             return cleanSlug(jkMatcher.group(1));
         }
@@ -135,7 +149,7 @@ public final class CanonicalAnimeUtil {
                         return cleanSlug(lower.substring(prevSlash + 1, lastSlash));
                     }
                 } else {
-                    return cleanSlug(tail.replaceAll("-\\d+$", ""));
+                    return cleanSlug(PATTERN_TRAILING_EP_NUM.matcher(tail).replaceAll(""));
                 }
             }
         } catch (Exception ignored) {}
@@ -147,7 +161,7 @@ public final class CanonicalAnimeUtil {
         if (slug == null) return "";
         String s = slug.trim().toLowerCase(Locale.ROOT);
         // Quitar sufijos de audio del slug: -audio-latino, -latino, -sub-espanol
-        s = s.replaceAll("-(?:audio-)?(?:latino|castellano|sub-espanol|doblaje-latino)$", "");
+        s = PATTERN_SLUG_AUDIO_SUFFIX.matcher(s).replaceAll("");
         return s;
     }
 
@@ -268,19 +282,20 @@ public final class CanonicalAnimeUtil {
         if (text == null) return "";
         // Descomponer acentos (á -> a, etc.)
         String normalized = Normalizer.normalize(text.toLowerCase(Locale.ROOT), Normalizer.Form.NFD);
-        normalized = normalized.replaceAll("\\p{InCombiningDiacriticalMarks}+", "");
+        normalized = PATTERN_DIACRITICS.matcher(normalized).replaceAll("");
         // Normalizar expresiones de temporada ("season 2" -> "s2", "temporada 2" -> "s2")
         normalized = PATTERN_SEASON_WORD.matcher(normalized).replaceAll("s$1");
         normalized = PATTERN_PART_WORD.matcher(normalized).replaceAll("p$1");
         // Dejar solo letras y números
-        return normalized.replaceAll("[^a-z0-9]", "");
+        return PATTERN_NON_ALNUM.matcher(normalized).replaceAll("");
     }
 
     public static String slugify(String text) {
         if (text == null) return "";
         String normalized = Normalizer.normalize(text.toLowerCase(Locale.ROOT), Normalizer.Form.NFD);
-        normalized = normalized.replaceAll("\\p{InCombiningDiacriticalMarks}+", "");
-        String slug = normalized.replaceAll("[^a-z0-9]+", "_").replaceAll("^_+|_+$", "");
+        normalized = PATTERN_DIACRITICS.matcher(normalized).replaceAll("");
+        String slug = PATTERN_NON_ALNUM_RUN.matcher(normalized).replaceAll("_");
+        slug = PATTERN_TRIM_UNDERSCORE.matcher(slug).replaceAll("");
         if (slug.length() > 100) slug = slug.substring(0, 100);
         return slug;
     }

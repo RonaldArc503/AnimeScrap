@@ -23,13 +23,14 @@ import com.example.anime.utils.NetworkUtils;
 
 public class SplashActivity extends AppCompatActivity {
 
-    private static final long PHASE1_DURATION = 900L;
-    private static final long PHASE2_DURATION = 700L;
-    private static final long PHASE3_DURATION = 500L;
-    private static final long HOLD_DURATION   = 600L;
-    private static final long EXIT_DURATION   = 400L;
+    private static final long PHASE1_DURATION = 600L;
+    private static final long PHASE2_DURATION = 450L;
+    private static final long PHASE3_DURATION = 350L;
+    private static final long HOLD_DURATION   = 300L;
+    private static final long EXIT_DURATION   = 300L;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private ObjectAnimator pulseAnimator;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -221,11 +222,14 @@ public class SplashActivity extends AppCompatActivity {
     }
 
     private void startPulsingDots(View container) {
-        ObjectAnimator pulse = ObjectAnimator.ofFloat(container, "alpha", 1f, 0.4f, 1f);
-        pulse.setDuration(900);
-        pulse.setRepeatCount(ValueAnimator.INFINITE);
-        pulse.setInterpolator(new AccelerateDecelerateInterpolator());
-        pulse.start();
+        if (pulseAnimator != null) {
+            pulseAnimator.cancel();
+        }
+        pulseAnimator = ObjectAnimator.ofFloat(container, "alpha", 1f, 0.4f, 1f);
+        pulseAnimator.setDuration(900);
+        pulseAnimator.setRepeatCount(ValueAnimator.INFINITE);
+        pulseAnimator.setInterpolator(new AccelerateDecelerateInterpolator());
+        pulseAnimator.start();
     }
 
     private void checkAuthAndExit(View... views) {
@@ -250,8 +254,7 @@ public class SplashActivity extends AppCompatActivity {
         }
 
         if (loggedIn) {
-            // Si el usuario ya está logueado, sincronizar datos y luego navegar a Home
-            // Con timeout de seguridad para evitar que la app quede congelada en Splash
+            // Sincronizar datos en background con timeout corto para no retener al usuario en Splash
             final java.util.concurrent.atomic.AtomicBoolean navigated = new java.util.concurrent.atomic.AtomicBoolean(false);
             Runnable goToHome = () -> {
                 if (navigated.compareAndSet(false, true)) {
@@ -261,9 +264,8 @@ public class SplashActivity extends AppCompatActivity {
                     });
                 }
             };
-            // Fallback timeout de 3.5 segundos máximo en Splash
-            handler.postDelayed(goToHome, 3500L);
-            SyncManager.getInstance(this).syncOnLogin(goToHome);
+            handler.postDelayed(goToHome, 1200L);
+            SyncManager.getInstance(getApplicationContext()).syncOnLogin(goToHome);
         } else {
             handler.postDelayed(() -> {
                 if (isFinishing() || isDestroyed()) return;
@@ -294,6 +296,10 @@ public class SplashActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        if (pulseAnimator != null) {
+            pulseAnimator.cancel();
+            pulseAnimator = null;
+        }
         handler.removeCallbacksAndMessages(null);
         super.onDestroy();
     }

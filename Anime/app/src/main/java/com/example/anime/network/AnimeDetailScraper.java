@@ -32,6 +32,16 @@ public class AnimeDetailScraper {
     private static final int DEFAULT_TIMEOUT = 15000;
     private static final ExecutorService executor = Executors.newSingleThreadExecutor();
 
+    private static final Pattern PATTERN_EP_RANGE = Pattern.compile("Ep\\s*(\\d+)\\s*[-\\u2013\\u2014]\\s*(\\d+)");
+    private static final Pattern PATTERN_EPISODIOS_COUNT = Pattern.compile("Episodios[^\\d]{0,80}(\\d+)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PATTERN_TRAILING_EP = Pattern.compile("/(\\d+)/?$");
+    private static final Pattern PATTERN_CAPITULO_NUM = Pattern.compile("/capitulo-(\\d+)/", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PATTERN_EP_KEYWORDS = Pattern.compile("(?:capitulo|chapter|episode|ep[\\s\\.]?)\\s*[:#\\-]?\\s*(\\d{1,4})", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PATTERN_DIGITS_4 = Pattern.compile("(\\d{1,4})");
+    private static final Pattern PATTERN_BASE_DOMAIN = Pattern.compile("https?://([^/]+)");
+    private static final Pattern PATTERN_CSS_URL = Pattern.compile("url\\((['\"]?)([^'\")]+)\\1\\)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PATTERN_LATINOYT_EP = Pattern.compile("(https?://[^/]+/anime/)([^/]+)/?", Pattern.CASE_INSENSITIVE);
+
     public interface DetailCallback {
         void onResult(AnimeDetail detail);
         void onError(Exception e);
@@ -412,9 +422,7 @@ public class AnimeDetailScraper {
         if (url == null) return "";
         if (url.contains("jkanime.net")) return "jkanime.net";
         if (url.contains("latinoyt.com")) return "latinoyt.com";
-        java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("https?://([^/]+)")
-                .matcher(url);
+        Matcher m = PATTERN_BASE_DOMAIN.matcher(url);
         if (m.find()) return m.group(1);
         return "";
     }
@@ -425,10 +433,10 @@ public class AnimeDetailScraper {
 
         // Estrategia 0 (LatinoYT): URLs tipo /anime/slug-capitulo-123/
         if (slug != null && !slug.isEmpty()) {
-            java.util.regex.Pattern p0 = java.util.regex.Pattern.compile(
-                    "/anime/" + java.util.regex.Pattern.quote(slug) + "-capitulo-(\\d+)/",
-                    java.util.regex.Pattern.CASE_INSENSITIVE);
-            java.util.regex.Matcher m0 = p0.matcher(rawHtml);
+            Pattern p0 = Pattern.compile(
+                    "/anime/" + Pattern.quote(slug) + "-capitulo-(\\d+)/",
+                    Pattern.CASE_INSENSITIVE);
+            Matcher m0 = p0.matcher(rawHtml);
             while (m0.find()) {
                 try {
                     int n = Integer.parseInt(m0.group(1));
@@ -439,9 +447,8 @@ public class AnimeDetailScraper {
 
         // Estrategia 1: buscar URLs /{slug}/{número}/
         if (slug != null && !slug.isEmpty()) {
-            java.util.regex.Pattern p1 = java.util.regex.Pattern
-                    .compile("/" + java.util.regex.Pattern.quote(slug) + "/(\\d+)");
-            java.util.regex.Matcher m1 = p1.matcher(rawHtml);
+            Pattern p1 = Pattern.compile("/" + Pattern.quote(slug) + "/(\\d+)");
+            Matcher m1 = p1.matcher(rawHtml);
             while (m1.find()) {
                 try {
                     int n = Integer.parseInt(m1.group(1));
@@ -451,9 +458,7 @@ public class AnimeDetailScraper {
         }
 
         // Estrategia 2: tabs "Ep X - Y"
-        java.util.regex.Matcher m2 = java.util.regex.Pattern
-                .compile("Ep\\s*(\\d+)\\s*[-\\u2013\\u2014]\\s*(\\d+)")
-                .matcher(rawHtml);
+        Matcher m2 = PATTERN_EP_RANGE.matcher(rawHtml);
         while (m2.find()) {
             try {
                 int n = Integer.parseInt(m2.group(2));
@@ -462,9 +467,7 @@ public class AnimeDetailScraper {
         }
 
         // Estrategia 3: metadato "Episodios" seguido de número
-        java.util.regex.Matcher m3 = java.util.regex.Pattern
-                .compile("Episodios[^\\d]{0,80}(\\d+)", java.util.regex.Pattern.CASE_INSENSITIVE)
-                .matcher(rawHtml);
+        Matcher m3 = PATTERN_EPISODIOS_COUNT.matcher(rawHtml);
         while (m3.find()) {
             try {
                 int n = Integer.parseInt(m3.group(1));
@@ -476,8 +479,7 @@ public class AnimeDetailScraper {
         Elements allLinks = doc.select("a[href]");
         for (Element a : allLinks) {
             String href = a.attr("href");
-            java.util.regex.Matcher m4 = java.util.regex.Pattern
-                    .compile("/(\\d+)/?$").matcher(href);
+            Matcher m4 = PATTERN_TRAILING_EP.matcher(href);
             if (m4.find()) {
                 String aText = a.text().toLowerCase() + " " + a.attr("title").toLowerCase();
                 if (aText.contains("ltimo") || aText.contains("último") || aText.contains("ultimo")
@@ -493,9 +495,7 @@ public class AnimeDetailScraper {
         // Estrategia 5: body text
         if (max == 0) {
             String bodyText = doc.body() != null ? doc.body().text() : "";
-            java.util.regex.Matcher m5 = java.util.regex.Pattern
-                    .compile("Ep\\s*(\\d+)\\s*[-\\u2013\\u2014]\\s*(\\d+)")
-                    .matcher(bodyText);
+            Matcher m5 = PATTERN_EP_RANGE.matcher(bodyText);
             while (m5.find()) {
                 try {
                     int n = Integer.parseInt(m5.group(2));
@@ -506,9 +506,7 @@ public class AnimeDetailScraper {
 
         // Estrategia 6: /capitulo-N/
         if (max == 0) {
-            java.util.regex.Matcher m6 = java.util.regex.Pattern
-                    .compile("/capitulo-(\\d+)/", java.util.regex.Pattern.CASE_INSENSITIVE)
-                    .matcher(rawHtml);
+            Matcher m6 = PATTERN_CAPITULO_NUM.matcher(rawHtml);
             while (m6.find()) {
                 try {
                     int n = Integer.parseInt(m6.group(1));
@@ -519,10 +517,7 @@ public class AnimeDetailScraper {
 
         // Estrategia 7: palabras clave
         if (max == 0) {
-            java.util.regex.Matcher m7 = java.util.regex.Pattern
-                    .compile("(?:capitulo|chapter|episode|ep[\\s\\.]?)\\s*[:#\\-]?\\s*(\\d{1,4})",
-                            java.util.regex.Pattern.CASE_INSENSITIVE)
-                    .matcher(rawHtml);
+            Matcher m7 = PATTERN_EP_KEYWORDS.matcher(rawHtml);
             while (m7.find()) {
                 try {
                     int n = Integer.parseInt(m7.group(1));
@@ -536,9 +531,7 @@ public class AnimeDetailScraper {
             Elements options = doc.select("option, li[data-ep], div[data-episode]");
             for (Element opt : options) {
                 String text = opt.text() + " " + opt.attr("value") + " " + opt.attr("data-ep") + " " + opt.attr("data-episode");
-                java.util.regex.Matcher m8 = java.util.regex.Pattern
-                        .compile("(\\d{1,4})")
-                        .matcher(text);
+                Matcher m8 = PATTERN_DIGITS_4.matcher(text);
                 while (m8.find()) {
                     try {
                         int n = Integer.parseInt(m8.group(1));
@@ -672,8 +665,7 @@ public class AnimeDetailScraper {
 
         String style = element.attr("style");
         if (style != null && !style.isEmpty()) {
-            Matcher matcher = Pattern.compile("url\\((['\"]?)([^'\")]+)\\1\\)", Pattern.CASE_INSENSITIVE)
-                    .matcher(style);
+            Matcher matcher = PATTERN_CSS_URL.matcher(style);
             if (matcher.find()) {
                 String value = matcher.group(2);
                 if (value != null && value.startsWith("//")) value = "https:" + value;
@@ -713,9 +705,7 @@ public class AnimeDetailScraper {
 
         // LatinoYT episodio -> detalle anime
         if (normalized.contains("latinoyt.com/anime/")) {
-            java.util.regex.Matcher m = java.util.regex.Pattern
-                    .compile("(https?://[^/]+/anime/)([^/]+)/?", java.util.regex.Pattern.CASE_INSENSITIVE)
-                    .matcher(normalized);
+            Matcher m = PATTERN_LATINOYT_EP.matcher(normalized);
             if (m.find()) {
                 String slug = m.group(2)
                         .replaceAll("-capitulo-[0-9]+$", "")

@@ -1,5 +1,6 @@
 package com.example.anime;
 
+import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
@@ -423,15 +424,24 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
     }
 
     private void triggerBackgroundPreload(Map<String, List<AnimeSchedule>> schedule) {
-        if (getContext() == null || schedule == null) return;
-        ensureExecutorAlive();
-        executor.execute(() -> {
+        if (!isAdded() || schedule == null) return;
+        mainHandler.post(() -> {
+            if (!isAdded() || getContext() == null) return;
             try {
-                if (getContext() != null) {
-                    CalendarAnimeAdapter.preloadAllWeekPosters(
-                            requireContext().getApplicationContext(),
-                            schedule
-                    );
+                String todayName = DAYS[normalizeDayIndex(currentDayIndex)];
+                List<AnimeSchedule> dayList = getSchedulesForDay(todayName);
+                if (dayList == null) return;
+                Context appCtx = requireContext().getApplicationContext();
+                int count = 0;
+                for (AnimeSchedule item : dayList) {
+                    if (count >= 12) break;
+                    if (item != null && item.imageUrl != null && !item.imageUrl.isEmpty()) {
+                        com.bumptech.glide.Glide.with(appCtx)
+                                .load(item.imageUrl)
+                                .diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL)
+                                .preload();
+                        count++;
+                    }
                 }
             } catch (Exception ignored) {}
         });

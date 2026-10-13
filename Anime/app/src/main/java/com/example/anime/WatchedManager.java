@@ -22,7 +22,28 @@ public class WatchedManager {
 
     private static final String KEY_BACKFILL_V2 = "canonical_backfill_done_v2";
 
+    private static volatile boolean memLoaded = false;
+    private static final Set<String> memWatchedUrls = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private static final Set<String> memCanonicalKeys = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
     private WatchedManager() {}
+
+    private static void ensureMemoryLoaded(Context ctx) {
+        if (memLoaded || ctx == null) return;
+        synchronized (WatchedManager.class) {
+            if (memLoaded) return;
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            Set<String> urls = prefs.getStringSet(KEY, null);
+            if (urls != null) {
+                memWatchedUrls.addAll(urls);
+            }
+            Set<String> canon = prefs.getStringSet(KEY_CANONICAL, null);
+            if (canon != null) {
+                memCanonicalKeys.addAll(canon);
+            }
+            memLoaded = true;
+        }
+    }
 
     public static Set<String> buildCanonicalKeysForEpisode(String animeTitle, String cleanUrl, int epNumber) {
         Set<String> keys = new HashSet<>();
@@ -50,6 +71,7 @@ public class WatchedManager {
 
     public static void markWatched(Context ctx, String url, String animeTitle) {
         if (url == null || url.isEmpty()) return;
+        ensureMemoryLoaded(ctx);
         // ── Limpiar URL antes de guardar ─────────────────────────
         String clean = cleanUrl(url);
         String norm  = normalize(clean);
@@ -57,11 +79,13 @@ public class WatchedManager {
         SharedPreferences prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         Set<String> watched = new HashSet<>(prefs.getStringSet(KEY, new HashSet<>()));
         boolean changed = watched.add(norm);
+        memWatchedUrls.add(norm);
 
         // Guardar claves canónicas de episodio unificadas (por título y por slug de URL)
         int epNumber = extractEpisodeNumber(clean);
         Set<String> newCanonKeys = buildCanonicalKeysForEpisode(animeTitle, clean, epNumber);
         if (!newCanonKeys.isEmpty()) {
+            memCanonicalKeys.addAll(newCanonKeys);
             Set<String> canonWatched = new HashSet<>(prefs.getStringSet(KEY_CANONICAL, new HashSet<>()));
             if (canonWatched.addAll(newCanonKeys)) {
                 prefs.edit().putStringSet(KEY_CANONICAL, canonWatched).apply();
@@ -131,11 +155,11 @@ public class WatchedManager {
 
     public static boolean isWatched(Context ctx, String url, String animeTitle) {
         if (url == null || url.isEmpty()) return false;
+        ensureMemoryLoaded(ctx);
         String clean = cleanUrl(url);
-        Set<String> watched = getWatchedUrls(ctx);
-        if (watched.contains(normalize(clean))
-                || watched.contains(clean)
-                || watched.contains(url)) {
+        if (memWatchedUrls.contains(normalize(clean))
+                || memWatchedUrls.contains(clean)
+                || memWatchedUrls.contains(url)) {
             return true;
         }
 
@@ -148,11 +172,11 @@ public class WatchedManager {
         // Verificar coincidencia canónica entre fuentes (AnimeAV1 y JKAnime)
         int epNumber = extractEpisodeNumber(clean);
         if (epNumber > 0) {
+            ensureCanonicalBackfill(ctx);
             Set<String> candidateKeys = buildCanonicalKeysForEpisode(animeTitle, clean, epNumber);
             if (!candidateKeys.isEmpty()) {
-                Set<String> canonWatched = getCanonicalWatchedKeys(ctx);
                 for (String key : candidateKeys) {
-                    if (canonWatched.contains(key)) {
+                    if (memCanonicalKeys.contains(key)) {
                         return true;
                     }
                 }
@@ -168,16 +192,23 @@ public class WatchedManager {
 
     public static void unmarkWatched(Context ctx, String url, String animeTitle) {
         if (url == null || url.isEmpty()) return;
+        ensureMemoryLoaded(ctx);
         String clean = cleanUrl(url);
+        String norm = normalize(clean);
+        memWatchedUrls.remove(norm);
+        memWatchedUrls.remove(clean);
+        memWatchedUrls.remove(url);
+
         SharedPreferences prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         Set<String> watched = new HashSet<>(prefs.getStringSet(KEY, new HashSet<>()));
-        boolean changed = watched.remove(normalize(clean))
+        boolean changed = watched.remove(norm)
                 | watched.remove(clean)
                 | watched.remove(url);
 
         int epNumber = extractEpisodeNumber(clean);
         Set<String> keysToRemove = buildCanonicalKeysForEpisode(animeTitle, clean, epNumber);
         if (!keysToRemove.isEmpty()) {
+            memCanonicalKeys.removeAll(keysToRemove);
             Set<String> canonWatched = new HashSet<>(prefs.getStringSet(KEY_CANONICAL, new HashSet<>()));
             if (canonWatched.removeAll(keysToRemove)) {
                 prefs.edit().putStringSet(KEY_CANONICAL, canonWatched).apply();
@@ -198,23 +229,23 @@ public class WatchedManager {
 
     private static void ensureCanonicalBackfill(Context ctx) {
         if (ctx == null) return;
-        SharedPreferences prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        Set<String> legacyUrls = prefs.getStringSet(KEY, new HashSet<>());
-        if (legacyUrls == null || legacyUrls.isEmpty()) {
+        ensureMemoryLoaded(ctx);
+        if (memWatchedUrls.isEmpty()) {
             // No bloquear backfillDone si aún no se han descargado/restaurado las URLs desde la nube
             return;
         }
-        Set<String> existingCanon = prefs.getStringSet(KEY_CANONICAL, new HashSet<>());
-        boolean needsHeal = existingCanon == null || existingCanon.isEmpty();
+        boolean needsHeal = memCanonicalKeys.isEmpty();
         if (backfillDone && !needsHeal) return;
 
         synchronized (WatchedManager.class) {
             if (backfillDone && !needsHeal) return;
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
             boolean alreadyMigrated = prefs.getBoolean(KEY_BACKFILL_V2, false);
             if (!alreadyMigrated || needsHeal) {
+                Set<String> existingCanon = prefs.getStringSet(KEY_CANONICAL, new HashSet<>());
                 Set<String> canonicalKeys = new HashSet<>(existingCanon != null ? existingCanon : new HashSet<>());
                 int added = 0;
-                for (String url : legacyUrls) {
+                for (String url : memWatchedUrls) {
                     if (url == null || url.trim().isEmpty()) continue;
                     int epNumber = extractEpisodeNumber(url);
                     if (epNumber > 0) {
@@ -225,6 +256,7 @@ public class WatchedManager {
                         }
                     }
                 }
+                memCanonicalKeys.addAll(canonicalKeys);
                 SharedPreferences.Editor editor = prefs.edit();
                 if (added > 0) {
                     editor.putStringSet(KEY_CANONICAL, canonicalKeys);
@@ -240,14 +272,14 @@ public class WatchedManager {
     public static Set<String> getCanonicalWatchedKeys(Context ctx) {
         if (ctx == null) return new HashSet<>();
         ensureCanonicalBackfill(ctx);
-        return new HashSet<>(ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .getStringSet(KEY_CANONICAL, new HashSet<>()));
+        return new HashSet<>(memCanonicalKeys);
     }
 
     /** Obtiene el set local de episodios vistos. */
     public static Set<String> getWatchedUrls(Context ctx) {
-        return new HashSet<>(ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .getStringSet(KEY, new HashSet<>()));
+        if (ctx == null) return new HashSet<>();
+        ensureMemoryLoaded(ctx);
+        return new HashSet<>(memWatchedUrls);
     }
 
     /** Reemplaza el set de episodios vistos con datos remotos y reconstruye claves canónicas. */
@@ -262,6 +294,11 @@ public class WatchedManager {
                 canonicalKeys.addAll(buildCanonicalKeysForEpisode(null, url, epNumber));
             }
         }
+        memWatchedUrls.clear();
+        memWatchedUrls.addAll(safeSet);
+        memCanonicalKeys.clear();
+        memCanonicalKeys.addAll(canonicalKeys);
+        memLoaded = true;
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit()
                 .putStringSet(KEY, safeSet)

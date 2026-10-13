@@ -18,6 +18,7 @@
         android:id="@+id/ivReaderPage"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:minHeight="420dp"
         android:contentDescription="Página de manga"
         tools:minHeight="400dp" />
 

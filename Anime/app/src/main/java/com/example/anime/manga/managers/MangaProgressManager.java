@@ -116,13 +116,15 @@ public class MangaProgressManager {
     }
 
     private synchronized void persistLocalCache() {
-        try {
-            List<MangaProgress> list = new ArrayList<>(memoryCache.values());
-            String json = gson.toJson(list);
-            prefs.edit().putString(KEY_PROGRESS_LIST, json).apply();
-        } catch (Exception e) {
-            Log.e(TAG, "Error guardando progreso local", e);
-        }
+        final List<MangaProgress> snapshot = new ArrayList<>(memoryCache.values());
+        com.example.anime.AnimeApp.APP_IO.execute(() -> {
+            try {
+                String json = gson.toJson(snapshot);
+                prefs.edit().putString(KEY_PROGRESS_LIST, json).apply();
+            } catch (Exception e) {
+                Log.e(TAG, "Error guardando progreso local", e);
+            }
+        });
     }
 
     /**

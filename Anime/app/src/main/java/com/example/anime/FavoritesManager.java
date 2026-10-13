@@ -24,7 +24,41 @@ public class FavoritesManager {
     private static final String KEY_FAVORITES = "favorites_list";
     private static final int CACHE_VERSION = 1;
 
+    private static volatile List<AnimeItem> memFavoritesList = null;
+    private static final java.util.Set<String> memNormalizedUrls = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private static final java.util.Set<String> memCanonicalIds = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
     private FavoritesManager() {}
+
+    private static synchronized void rebuildMemoryIndex(List<AnimeItem> list) {
+        memNormalizedUrls.clear();
+        memCanonicalIds.clear();
+        List<AnimeItem> copy = new ArrayList<>();
+        if (list != null) {
+            for (AnimeItem item : list) {
+                if (item == null) continue;
+                copy.add(item);
+                String norm = normalizeAnimeUrl(item.getDetailUrl());
+                if (!norm.isEmpty()) {
+                    memNormalizedUrls.add(norm);
+                }
+                String canon = CanonicalAnimeUtil.getCanonicalAnimeId(item.getTitulo(), norm);
+                if (!canon.isEmpty()) {
+                    memCanonicalIds.add(canon);
+                }
+            }
+        }
+        memFavoritesList = copy;
+    }
+
+    private static void ensureMemoryCacheLoaded(Context ctx) {
+        if (memFavoritesList != null || ctx == null) return;
+        synchronized (FavoritesManager.class) {
+            if (memFavoritesList == null) {
+                rebuildMemoryIndex(loadFavoritesFromDisk(ctx));
+            }
+        }
+    }
 
     /**
      * Normaliza la URL a la URL base canónica del anime sin número de episodio ni parámetros.
@@ -129,6 +163,7 @@ public class FavoritesManager {
         String title = item.getTitulo();
         String normUrl = normalizeAnimeUrl(rawUrl);
         if (normUrl.isEmpty() && rawUrl != null) normUrl = rawUrl.trim();
+        String canonId = CanonicalAnimeUtil.getCanonicalAnimeId(title, normUrl);
 
         // 1. Consulta ultra-rápida (0ms en RAM) en la caché canónica L1 de Room
         try {
@@ -142,27 +177,31 @@ public class FavoritesManager {
                     return true;
                 }
             }
-            String canonId = CanonicalAnimeUtil.getCanonicalAnimeId(title, normUrl);
             if (!canonId.isEmpty() && lpm.isFavorite(canonId)) {
                 return true;
             }
         } catch (Exception ignored) {}
 
-        // 2. Consulta en lista de SharedPreferences con coincidencia canónica y de URL
-        for (AnimeItem f : getFavorites(ctx)) {
-            if (f == null) continue;
-            if (!normUrl.isEmpty() && normUrl.equals(normalizeAnimeUrl(f.getDetailUrl()))) {
-                return true;
-            }
-            if (CanonicalAnimeUtil.isSameAnime(f.getTitulo(), f.getDetailUrl(), title, normUrl)) {
-                return true;
-            }
+        // 2. Consulta O(1) en índice en memoria de SharedPreferences (sin parsear JSON en cada bind)
+        ensureMemoryCacheLoaded(ctx);
+        if (!normUrl.isEmpty() && memNormalizedUrls.contains(normUrl)) {
+            return true;
+        }
+        if (!canonId.isEmpty() && memCanonicalIds.contains(canonId)) {
+            return true;
         }
         return false;
     }
 
     /** Devuelve la lista completa de favoritos guardados. */
     public static List<AnimeItem> getFavorites(Context ctx) {
+        if (ctx == null) return new ArrayList<>();
+        ensureMemoryCacheLoaded(ctx);
+        List<AnimeItem> cached = memFavoritesList;
+        return cached != null ? new ArrayList<>(cached) : new ArrayList<>();
+    }
+
+    private static List<AnimeItem> loadFavoritesFromDisk(Context ctx) {
         if (ctx == null) return new ArrayList<>();
         String json = getFavoritesJson(ctx);
         List<AnimeItem> list = new ArrayList<>();
@@ -194,7 +233,9 @@ public class FavoritesManager {
 
     /** Versión pública del count sin leer toda la lista. */
     public static int count(Context ctx) {
-        return getFavorites(ctx).size();
+        ensureMemoryCacheLoaded(ctx);
+        List<AnimeItem> cached = memFavoritesList;
+        return cached != null ? cached.size() : 0;
     }
 
     /** Obtiene el JSON crudo de favoritos para sincronizacion cloud. */
@@ -231,31 +272,37 @@ public class FavoritesManager {
                 .edit()
                 .putString(KEY_FAVORITES, safeJson)
                 .apply();
+        rebuildMemoryIndex(loadFavoritesFromDisk(ctx));
     }
 
     private static void save(Context ctx, List<AnimeItem> list) {
         if (ctx == null || list == null) return;
-        JSONArray arr = new JSONArray();
-        for (AnimeItem item : list) {
+        rebuildMemoryIndex(list);
+        final List<AnimeItem> snapshot = new ArrayList<>(list);
+        final Context appCtx = ctx.getApplicationContext();
+        AnimeApp.APP_IO.execute(() -> {
+            JSONArray arr = new JSONArray();
+            for (AnimeItem item : snapshot) {
+                try {
+                    JSONObject obj = new JSONObject();
+                    obj.put("titulo",    item.getTitulo()    != null ? item.getTitulo()    : "");
+                    obj.put("imagenUrl", item.getImagenUrl() != null ? item.getImagenUrl() : "");
+                    obj.put("detailUrl", item.getDetailUrl() != null ? item.getDetailUrl() : "");
+                    obj.put("episodio",  item.getEpisodio()  != null ? item.getEpisodio()  : "");
+                    obj.put("sinopsis",  item.getSinopsis()  != null ? item.getSinopsis()  : "");
+                    arr.put(obj);
+                } catch (Exception ignored) {}
+            }
             try {
-                JSONObject obj = new JSONObject();
-                obj.put("titulo",    item.getTitulo()    != null ? item.getTitulo()    : "");
-                obj.put("imagenUrl", item.getImagenUrl() != null ? item.getImagenUrl() : "");
-                obj.put("detailUrl", item.getDetailUrl() != null ? item.getDetailUrl() : "");
-                obj.put("episodio",  item.getEpisodio()  != null ? item.getEpisodio()  : "");
-                obj.put("sinopsis",  item.getSinopsis()  != null ? item.getSinopsis()  : "");
-                arr.put(obj);
-            } catch (Exception ignored) {}
-        }
-        try {
-            JSONObject wrapper = new JSONObject();
-            wrapper.put("_cacheVersion", CACHE_VERSION);
-            wrapper.put("data", arr);
-            ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                    .edit().putString(KEY_FAVORITES, wrapper.toString()).apply();
-        } catch (Exception ignored) {
-            ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                    .edit().putString(KEY_FAVORITES, arr.toString()).apply();
-        }
+                JSONObject wrapper = new JSONObject();
+                wrapper.put("_cacheVersion", CACHE_VERSION);
+                wrapper.put("data", arr);
+                appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                        .edit().putString(KEY_FAVORITES, wrapper.toString()).apply();
+            } catch (Exception ignored) {
+                appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                        .edit().putString(KEY_FAVORITES, arr.toString()).apply();
+            }
+        });
     }
 }

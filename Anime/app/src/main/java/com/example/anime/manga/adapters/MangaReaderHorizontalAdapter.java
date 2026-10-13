@@ -59,6 +59,16 @@ public class MangaReaderHorizontalAdapter extends RecyclerView.Adapter<MangaRead
         return new ViewHolder(view);
     }
 
+    private Object buildGlideModel(String url) {
+        if (url != null && (url.contains("manhuatop") || url.contains("manhuaplus") || url.contains("wp-content"))) {
+            return new com.bumptech.glide.load.model.GlideUrl(url, new com.bumptech.glide.load.model.LazyHeaders.Builder()
+                    .addHeader("Referer", "https://manhuatop.org/")
+                    .addHeader("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
+                    .build());
+        }
+        return url;
+    }
+
     @Override
     public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
         String url = pageUrls.get(position);
@@ -67,7 +77,7 @@ public class MangaReaderHorizontalAdapter extends RecyclerView.Adapter<MangaRead
         holder.ivPage.resetZoom(false);
 
         Glide.with(holder.itemView.getContext())
-                .load(url)
+                .load(buildGlideModel(url))
                 .diskCacheStrategy(DiskCacheStrategy.ALL)
                 .listener(new RequestListener<Drawable>() {
                     @Override
@@ -86,10 +96,10 @@ public class MangaReaderHorizontalAdapter extends RecyclerView.Adapter<MangaRead
 
         // Preload página siguiente y anterior
         if (position + 1 < pageUrls.size()) {
-            Glide.with(holder.itemView.getContext()).load(pageUrls.get(position + 1)).diskCacheStrategy(DiskCacheStrategy.ALL).preload();
+            Glide.with(holder.itemView.getContext()).load(buildGlideModel(pageUrls.get(position + 1))).diskCacheStrategy(DiskCacheStrategy.ALL).preload();
         }
         if (position - 1 >= 0) {
-            Glide.with(holder.itemView.getContext()).load(pageUrls.get(position - 1)).diskCacheStrategy(DiskCacheStrategy.ALL).preload();
+            Glide.with(holder.itemView.getContext()).load(buildGlideModel(pageUrls.get(position - 1))).diskCacheStrategy(DiskCacheStrategy.ALL).preload();
         }
 
         holder.ivPage.setOnTapListener((x, width) -> {
@@ -130,6 +140,12 @@ public class MangaReaderHorizontalAdapter extends RecyclerView.Adapter<MangaRead
                 }
             }
         });
+    }
+
+    @Override
+    public void onViewRecycled(@NonNull ViewHolder holder) {
+        super.onViewRecycled(holder);
+        Glide.with(holder.itemView.getContext()).clear(holder.ivPage);
     }
 
     @Override

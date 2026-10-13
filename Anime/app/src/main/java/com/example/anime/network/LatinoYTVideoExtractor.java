@@ -24,6 +24,27 @@ public class LatinoYTVideoExtractor {
     private static final String USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36";
     private static final int TIMEOUT_MS = 15000;
 
+    private static final Pattern PATTERN_HTTP_FALLBACK = Pattern.compile("https?://[^\\s\"'<>]+");
+    private static final Pattern PATTERN_SRC_HREF = Pattern.compile("(?:src|href)\\s*=\\s*[\"']?(https?://[^\"'\\s)]+)");
+    private static final Pattern PATTERN_OPTION = Pattern.compile(
+            "<option[^>]*value=\"([^\"]+)\"[^>]*>(.*?)</option>",
+            Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern PATTERN_HTML_TAGS = Pattern.compile("<[^>]+>");
+    private static final Pattern PATTERN_WHITESPACE = Pattern.compile("\\s+");
+    private static final Pattern PATTERN_SRC = Pattern.compile("src\\s*=\\s*[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PATTERN_MOON_HREF = Pattern.compile("href\\s*=\\s*[\"']([^\"']*filemoon[^\"']*)[\"']", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PATTERN_HREF = Pattern.compile("href\\s*=\\s*[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE);
+    private static final Pattern[] SCRIPT_PATTERNS = {
+            Pattern.compile("\"url\"\\s*:\\s*[\"']([^\"']+\\.mp4[^\"']*)[\"']", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("\"src\"\\s*:\\s*[\"']([^\"']+\\.mp4[^\"']*)[\"']", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("\"file\"\\s*:\\s*[\"']([^\"']+\\.mp4[^\"']*)[\"']", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("\"videoUrl\"\\s*:\\s*[\"']([^\"']+\\.mp4[^\"']*)[\"']", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("src\\s*=\\s*[\"']([^\"']+\\.mp4[^\"']*)[\"']", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("https?://[^\\s\"'<>]+\\.mp4[^\\s\"'<>]*", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("https?://[^\\s\"'<>]+\\.m3u8[^\\s\"'<>]*", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("https?://[^\\s\"'<>]*streaming[^\\s\"'<>]*?m3u8", Pattern.CASE_INSENSITIVE)
+    };
+
     /**
      * Extrae la URL de reproducción de un episodio de latinoyt.com
      * Retorna la primera URL disponible
@@ -33,15 +54,26 @@ public class LatinoYTVideoExtractor {
         return !urls.isEmpty() ? urls.get(0) : null;
     }
 
+    public static String extractVideoUrl(Document doc, String episodeUrl) throws Exception {
+        List<String> urls = extractAllVideoUrls(doc, episodeUrl);
+        return !urls.isEmpty() ? urls.get(0) : null;
+    }
+
     /**
      * Extrae servidores de video disponibles con nombres para mostrar en UI
      */
     public static List<VideoServer> extractAvailableServers(String episodeUrl) throws Exception {
+        Document doc = Jsoup.connect(episodeUrl).get();
+        return extractAvailableServers(doc, episodeUrl);
+    }
+
+    public static List<VideoServer> extractAvailableServers(Document doc, String episodeUrl) throws Exception {
         List<VideoServer> servers = new ArrayList<>();
         try {
             Log.d(TAG, "Extracting available servers from: " + episodeUrl);
-
-                Document doc = Jsoup.connect(episodeUrl).get();
+            if (doc == null) {
+                doc = Jsoup.connect(episodeUrl).get();
+            }
 
             // Log de diagnóstico para detectar problemas futuros
             Log.d(TAG, "Page title: " + doc.title());
@@ -50,11 +82,10 @@ public class LatinoYTVideoExtractor {
             doc.select("iframe").forEach(f ->
                     Log.d(TAG, "  iframe src: " + f.attr("src")));
 
-            String rawHtml = doc.outerHtml();
-
             servers.addAll(extractServerListFromSelect(doc, episodeUrl));
 
             if (servers.isEmpty()) {
+                String rawHtml = doc.outerHtml();
                 servers.addAll(extractServerListFromRawHtml(rawHtml, episodeUrl));
             }
 
@@ -82,11 +113,17 @@ public class LatinoYTVideoExtractor {
      * Extrae todas las URLs de video disponibles desde todos los servidores
      */
     public static List<String> extractAllVideoUrls(String episodeUrl) throws Exception {
+        Document doc = Jsoup.connect(episodeUrl).get();
+        return extractAllVideoUrls(doc, episodeUrl);
+    }
+
+    public static List<String> extractAllVideoUrls(Document doc, String episodeUrl) throws Exception {
         List<String> allUrls = new ArrayList<>();
         try {
             Log.d(TAG, "Extracting all video URLs from: " + episodeUrl);
-
-            Document doc = Jsoup.connect(episodeUrl).get();
+            if (doc == null) {
+                doc = Jsoup.connect(episodeUrl).get();
+            }
 
             List<String> base64Urls = extractFromServerSelect(doc, episodeUrl);
             allUrls.addAll(base64Urls);
@@ -151,9 +188,7 @@ public class LatinoYTVideoExtractor {
                     if (encodedValue.startsWith("http")) {
                         url = encodedValue;
                     } else {
-                        java.util.regex.Pattern p = java.util.regex.Pattern.compile(
-                                "https?://[^\\s\"'<>]+");
-                        java.util.regex.Matcher m = p.matcher(encodedValue);
+                        java.util.regex.Matcher m = PATTERN_HTTP_FALLBACK.matcher(encodedValue);
                         if (m.find()) url = m.group(0);
                     }
                 }
@@ -212,9 +247,7 @@ public class LatinoYTVideoExtractor {
                         url = encodedValue;
                         Log.d(TAG, "Using raw URL fallback for: " + serverName);
                     } else if (encodedValue.contains("iframe") || encodedValue.contains("src=")) {
-                        java.util.regex.Pattern urlPattern = java.util.regex.Pattern.compile(
-                                "(?:src|href)\\s*=\\s*[\"']?(https?://[^\"'\\s)]+)");
-                        java.util.regex.Matcher m = urlPattern.matcher(encodedValue);
+                        java.util.regex.Matcher m = PATTERN_SRC_HREF.matcher(encodedValue);
                         if (m.find()) {
                             url = m.group(1);
                             Log.d(TAG, "Extracted URL from fallback pattern for: " + serverName);
@@ -245,16 +278,13 @@ public class LatinoYTVideoExtractor {
         List<VideoServer> servers = new ArrayList<>();
         if (rawHtml == null || rawHtml.isEmpty()) return servers;
 
-        Pattern optionPattern = Pattern.compile(
-                "<option[^>]*value=\"([^\"]+)\"[^>]*>(.*?)</option>",
-                Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
-        Matcher matcher = optionPattern.matcher(rawHtml);
+        Matcher matcher = PATTERN_OPTION.matcher(rawHtml);
 
         int idx = 0;
         while (matcher.find()) {
             String encoded = matcher.group(1);
-            String name = matcher.group(2) == null ? "Servidor" : matcher.group(2)
-                    .replaceAll("<[^>]+>", "")
+            String name = matcher.group(2) == null ? "Servidor" : PATTERN_HTML_TAGS.matcher(matcher.group(2))
+                    .replaceAll("")
                     .replace("&nbsp;", " ")
                     .trim();
             if (encoded == null || encoded.trim().isEmpty()) continue;
@@ -284,7 +314,7 @@ public class LatinoYTVideoExtractor {
         try {
             return new String(Base64.getDecoder().decode(normalized));
         } catch (IllegalArgumentException e) {
-            return new String(Base64.getMimeDecoder().decode(normalized.replaceAll("\\s+", "")));
+            return new String(Base64.getMimeDecoder().decode(PATTERN_WHITESPACE.matcher(normalized).replaceAll("")));
         }
     }
 
@@ -304,9 +334,7 @@ public class LatinoYTVideoExtractor {
     private static String extractUrlFromDecodedHtml(String html, String episodeUrl) {
         try {
             // Buscar src en iframe
-            Pattern srcPattern = Pattern.compile(
-                    "src\\s*=\\s*[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE);
-            Matcher matcher = srcPattern.matcher(html);
+            Matcher matcher = PATTERN_SRC.matcher(html);
             if (matcher.find()) {
                 String url = matcher.group(1);
                 if (!url.isEmpty() && !isAdUrl(url)) {
@@ -317,10 +345,7 @@ public class LatinoYTVideoExtractor {
             }
 
             // Priorizar FileMoon si existe en bloque HTML (especialmente opción Descargar)
-            Pattern moonHrefPattern = Pattern.compile(
-                    "href\\s*=\\s*[\"']([^\"']*filemoon[^\"']*)[\"']",
-                    Pattern.CASE_INSENSITIVE);
-            matcher = moonHrefPattern.matcher(html);
+            matcher = PATTERN_MOON_HREF.matcher(html);
             while (matcher.find()) {
                 String url = matcher.group(1);
                 if (!url.isEmpty() && !isAdUrl(url)) {
@@ -331,9 +356,7 @@ public class LatinoYTVideoExtractor {
             }
 
             // Buscar href en links de descarga/embed
-            Pattern hrefPattern = Pattern.compile(
-                    "href\\s*=\\s*[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE);
-            matcher = hrefPattern.matcher(html);
+            matcher = PATTERN_HREF.matcher(html);
             while (matcher.find()) {
                 String url = matcher.group(1);
                 if (!url.isEmpty() && !isAdUrl(url) &&
@@ -354,10 +377,7 @@ public class LatinoYTVideoExtractor {
      */
     private static String extractPreferredDownloadUrl(String html, String episodeUrl) {
         try {
-            Pattern moonHrefPattern = Pattern.compile(
-                    "href\\s*=\\s*[\"']([^\"']*filemoon[^\"']*)[\"']",
-                    Pattern.CASE_INSENSITIVE);
-            Matcher moonMatcher = moonHrefPattern.matcher(html);
+            Matcher moonMatcher = PATTERN_MOON_HREF.matcher(html);
             while (moonMatcher.find()) {
                 String moonUrl = moonMatcher.group(1);
                 if (moonUrl == null || moonUrl.isEmpty() || isAdUrl(moonUrl)) continue;
@@ -579,19 +599,7 @@ public class LatinoYTVideoExtractor {
                 String content = script.html();
                 if (content == null || content.isEmpty()) continue;
 
-                String[] patterns = {
-                        "\"url\"\\s*:\\s*[\"']([^\"']+\\.mp4[^\"']*)[\"']",
-                        "\"src\"\\s*:\\s*[\"']([^\"']+\\.mp4[^\"']*)[\"']",
-                        "\"file\"\\s*:\\s*[\"']([^\"']+\\.mp4[^\"']*)[\"']",
-                        "\"videoUrl\"\\s*:\\s*[\"']([^\"']+\\.mp4[^\"']*)[\"']",
-                        "src\\s*=\\s*[\"']([^\"']+\\.mp4[^\"']*)[\"']",
-                        "https?://[^\\s\"'<>]+\\.mp4[^\\s\"'<>]*",
-                        "https?://[^\\s\"'<>]+\\.m3u8[^\\s\"'<>]*",
-                        "https?://[^\\s\"'<>]*streaming[^\\s\"'<>]*?m3u8"
-                };
-
-                for (String pattern : patterns) {
-                    Pattern p = Pattern.compile(pattern, Pattern.CASE_INSENSITIVE);
+                for (Pattern p : SCRIPT_PATTERNS) {
                     Matcher m = p.matcher(content);
                     while (m.find()) {
                         String url = m.group(m.groupCount() > 0 ? 1 : 0);

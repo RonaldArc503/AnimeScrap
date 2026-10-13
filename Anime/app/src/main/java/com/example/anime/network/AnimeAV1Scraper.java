@@ -39,6 +39,27 @@ public class AnimeAV1Scraper implements AnimeSource {
                     "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
     private static final int TIMEOUT_MS = 15_000;
 
+    private static final Pattern PATTERN_PROBE_DUB = Pattern.compile("\"?DUB\"?\\s*:\\s*\\[([^\\]]+)\\]", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PATTERN_PROBE_SUB = Pattern.compile("\"?SUB\"?\\s*:\\s*\\[([^\\]]+)\\]", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PATTERN_STATUS = Pattern.compile("status\\s*:\\s*(\\d+)");
+    private static final Pattern PATTERN_EPISODE_URL_NUM = Pattern.compile("/(\\d+)$");
+    private static final Pattern PATTERN_EPISODE_START = Pattern.compile("\"?episode\"?\\s*:\\s*\\{", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PATTERN_EMBEDS_START = Pattern.compile("\"?embeds\"?\\s*:\\s*\\{", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PATTERN_LANG_ARRAY = Pattern.compile("\"?(SUB|DUB)\"?\\s*:\\s*\\[", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PATTERN_SERVER_OBJ = Pattern.compile(
+            "(?:\"?server\"?\\s*:\\s*\"([^\"]+)\"\\s*[,:]\\s*\"?url\"?\\s*:\\s*\"([^\"]+)\")|" +
+            "(?:\"?url\"?\\s*:\\s*\"([^\"]+)\"\\s*[,:]\\s*\"?server\"?\\s*:\\s*\"([^\"]+)\")",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern PATTERN_SERVERS_HTML = Pattern.compile(
+            "(?:(?:https?:)?//[^\"'\\s]*?(?:streamtape|mp4upload|pixeldrain|mega\\.nz|zilla-networks|player\\.zilla)[^\"'\\s<>]+)",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern PATTERN_EMBEDS_BLOCK = Pattern.compile("embeds\\s*:\\s*\\{(.*?)\\}", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
+    private static final Pattern PATTERN_LANG_BLOCK = Pattern.compile("(SUB|DUB)\\s*:\\s*\\[(.*?)\\]", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
+    private static final Pattern PATTERN_EMBED_ITEM = Pattern.compile("server:\"([^\"]+)\",\\s*url:\"([^\"]+)\"", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PATTERN_PAGE_NUM = Pattern.compile("page=(\\d+)");
+    private static final Pattern PATTERN_EPISODES_ARRAY = Pattern.compile("\"?episodes\"?\\s*:\\s*\\[(.*?)\\]", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PATTERN_EPISODE_NUMBER_ITEM = Pattern.compile("\\{[^}]*?\"?number\"?\\s*:\\s*(\\d+)[^}]*?\\}", Pattern.CASE_INSENSITIVE);
+
     public static class AudioProbeResult implements Serializable {
         public final boolean hasDub;
         public final boolean hasSub;
@@ -80,7 +101,7 @@ public class AnimeAV1Scraper implements AnimeSource {
             boolean hasDub = false;
             boolean hasSub = false;
 
-            Matcher dubMatcher = Pattern.compile("\"?DUB\"?\\s*:\\s*\\[([^\\]]+)\\]", Pattern.CASE_INSENSITIVE).matcher(html);
+            Matcher dubMatcher = PATTERN_PROBE_DUB.matcher(html);
             if (dubMatcher.find()) {
                 String dubContent = dubMatcher.group(1).trim();
                 if (dubContent.length() > 5 && dubContent.contains("url")) {
@@ -88,7 +109,7 @@ public class AnimeAV1Scraper implements AnimeSource {
                 }
             }
 
-            Matcher subMatcher = Pattern.compile("\"?SUB\"?\\s*:\\s*\\[([^\\]]+)\\]", Pattern.CASE_INSENSITIVE).matcher(html);
+            Matcher subMatcher = PATTERN_PROBE_SUB.matcher(html);
             if (subMatcher.find()) {
                 String subContent = subMatcher.group(1).trim();
                 if (subContent.length() > 5 && subContent.contains("url")) {
@@ -273,7 +294,7 @@ public class AnimeAV1Scraper implements AnimeSource {
         try {
             String status = null;
             // 1. Del script de SvelteKit: "status": 2 (En emisión), 1 (Finalizado)
-            Matcher mStatus = Pattern.compile("status\\s*:\\s*(\\d+)").matcher(doc.html());
+            Matcher mStatus = PATTERN_STATUS.matcher(doc.html());
             if (mStatus.find()) {
                 String code = mStatus.group(1);
                 if ("2".equals(code)) {
@@ -381,7 +402,7 @@ public class AnimeAV1Scraper implements AnimeSource {
                 String href = link.absUrl("href");
                 if (href.contains("/media/") && !href.contains("/catalogo") && !seen.contains(href)) {
                     seen.add(href);
-                    Matcher m = Pattern.compile("/(\\d+)$").matcher(href.replaceAll("/$", ""));
+                    Matcher m = PATTERN_EPISODE_URL_NUM.matcher(href.replaceAll("/$", ""));
                     String epNum = "";
                     if (m.find()) epNum = m.group(1);
                     if (epNum.isEmpty()) {
@@ -483,10 +504,7 @@ public class AnimeAV1Scraper implements AnimeSource {
     }
 
     private static void parseServersFromScriptImproved(String html, List<Server> servers) {
-        Pattern episodeDataPattern = Pattern.compile(
-                "\"?episode\"?\\s*:\\s*\\{",
-                Pattern.CASE_INSENSITIVE);
-        Matcher epMatcher = episodeDataPattern.matcher(html);
+        Matcher epMatcher = PATTERN_EPISODE_START.matcher(html);
         if (!epMatcher.find()) {
             Log.d(TAG, "parseServersImproved: no 'episode' data found, trying fallback");
             parseServersFromScript(html, servers);
@@ -494,12 +512,9 @@ public class AnimeAV1Scraper implements AnimeSource {
         }
 
         int searchStart = epMatcher.start();
-        Pattern embedsPattern = Pattern.compile(
-                "\"?embeds\"?\\s*:\\s*\\{",
-                Pattern.CASE_INSENSITIVE);
-        Matcher embedsMatcher = embedsPattern.matcher(html);
+        Matcher embedsMatcher = PATTERN_EMBEDS_START.matcher(html);
         if (!embedsMatcher.find(searchStart)) {
-            embedsMatcher = embedsPattern.matcher(html);
+            embedsMatcher = PATTERN_EMBEDS_START.matcher(html);
             if (!embedsMatcher.find()) {
                 Log.d(TAG, "parseServersImproved: no embeds found, trying fallback");
                 parseServersFromScript(html, servers);
@@ -517,10 +532,7 @@ public class AnimeAV1Scraper implements AnimeSource {
 
         Log.d(TAG, "parseServersImproved: embedsContent length=" + embedsContent.length());
 
-        Pattern langArrayPattern = Pattern.compile(
-                "\"?(SUB|DUB)\"?\\s*:\\s*\\[",
-                Pattern.CASE_INSENSITIVE);
-        Matcher langMatcher = langArrayPattern.matcher(embedsContent);
+        Matcher langMatcher = PATTERN_LANG_ARRAY.matcher(embedsContent);
 
         while (langMatcher.find()) {
             String lang = langMatcher.group(1);
@@ -530,11 +542,7 @@ public class AnimeAV1Scraper implements AnimeSource {
 
             Log.d(TAG, "parseServersImproved: found " + lang + " array, length=" + arrayContent.length());
 
-            Pattern serverObjPattern = Pattern.compile(
-                    "(?:\"?server\"?\\s*:\\s*\"([^\"]+)\"\\s*[,:]\\s*\"?url\"?\\s*:\\s*\"([^\"]+)\")|" +
-                    "(?:\"?url\"?\\s*:\\s*\"([^\"]+)\"\\s*[,:]\\s*\"?server\"?\\s*:\\s*\"([^\"]+)\")",
-                    Pattern.CASE_INSENSITIVE);
-            Matcher serverMatcher = serverObjPattern.matcher(arrayContent);
+            Matcher serverMatcher = PATTERN_SERVER_OBJ.matcher(arrayContent);
 
             int count = 0;
             while (serverMatcher.find()) {
@@ -651,10 +659,7 @@ public class AnimeAV1Scraper implements AnimeSource {
     //  5. Helpers de servidores
     // ================================================================
     private static void parseServersFromHTML(String html, List<Server> servers) {
-        Pattern urlPattern = Pattern.compile(
-                "(?:(?:https?:)?//[^\"'\\s]*?(?:streamtape|mp4upload|pixeldrain|mega\\.nz|zilla-networks|player\\.zilla)[^\"'\\s<>]+)",
-                Pattern.CASE_INSENSITIVE);
-        Matcher urlMatcher = urlPattern.matcher(html);
+        Matcher urlMatcher = PATTERN_SERVERS_HTML.matcher(html);
         Set<String> seenUrls = new HashSet<>();
 
         while (urlMatcher.find()) {
@@ -670,17 +675,11 @@ public class AnimeAV1Scraper implements AnimeSource {
     }
 
     private static void parseServersFromScript(String html, List<Server> servers) {
-        Pattern blockPattern = Pattern.compile(
-                "embeds\\s*:\\s*\\{(.*?)\\}",
-                Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
-        Matcher m = blockPattern.matcher(html);
+        Matcher m = PATTERN_EMBEDS_BLOCK.matcher(html);
 
         while (m.find()) {
             String block = m.group(1);
-            Pattern langPattern = Pattern.compile(
-                    "(SUB|DUB)\\s*:\\s*\\[(.*?)\\]",
-                    Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
-            Matcher langMatcher = langPattern.matcher(block);
+            Matcher langMatcher = PATTERN_LANG_BLOCK.matcher(block);
             while (langMatcher.find()) {
                 String lang = langMatcher.group(1);
                 String embeds = langMatcher.group(2);
@@ -692,10 +691,7 @@ public class AnimeAV1Scraper implements AnimeSource {
     }
 
     private static void parseEmbedsFromString(String embedStr, List<Server> servers, String lang) {
-        Pattern embedPattern = Pattern.compile(
-                    "server:\"([^\"]+)\",\\s*url:\"([^\"]+)\"",
-                Pattern.CASE_INSENSITIVE);
-        Matcher m = embedPattern.matcher(embedStr);
+        Matcher m = PATTERN_EMBED_ITEM.matcher(embedStr);
 
         while (m.find()) {
             String server = m.group(1);
@@ -913,7 +909,7 @@ public class AnimeAV1Scraper implements AnimeSource {
         int maxPage = 1;
         Elements pageLinks = doc.select("a[href*='page=']");
         for (Element link : pageLinks) {
-            Matcher m = Pattern.compile("page=(\\d+)").matcher(link.attr("href"));
+            Matcher m = PATTERN_PAGE_NUM.matcher(link.attr("href"));
             if (m.find()) {
                 try {
                     int page = Integer.parseInt(m.group(1));
@@ -930,17 +926,11 @@ public class AnimeAV1Scraper implements AnimeSource {
     private static void parseEpisodesFromSvelteKitScript(String html, String animeUrl, String posterUrl, List<Episode> episodes) {
         if (html == null || html.isEmpty()) return;
         try {
-            Pattern episodesPattern = Pattern.compile(
-                    "\"?episodes\"?\\s*:\\s*\\[(.*?)\\]",
-                    Pattern.CASE_INSENSITIVE);
-            Matcher m = episodesPattern.matcher(html);
+            Matcher m = PATTERN_EPISODES_ARRAY.matcher(html);
             if (!m.find()) return;
 
             String arrayContent = m.group(1);
-            Pattern itemPattern = Pattern.compile(
-                    "\\{[^}]*?\"?number\"?\\s*:\\s*(\\d+)[^}]*?\\}",
-                    Pattern.CASE_INSENSITIVE);
-            Matcher itemMatcher = itemPattern.matcher(arrayContent);
+            Matcher itemMatcher = PATTERN_EPISODE_NUMBER_ITEM.matcher(arrayContent);
 
             String baseUrl = animeUrl != null ? animeUrl.trim().replaceAll("/+$", "") : "";
             Set<Integer> seen = new HashSet<>();

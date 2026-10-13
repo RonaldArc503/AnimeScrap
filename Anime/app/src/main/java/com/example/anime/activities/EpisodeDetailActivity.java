@@ -61,6 +61,10 @@ import com.google.firebase.auth.FirebaseUser;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.models.Server;
 import com.example.anime.managers.AnimeSourceResolver;
+import com.example.anime.player.EpisodeCacheManager;
+import com.example.anime.player.EpisodeCacheManager.CachedEpisodeData;
+import com.example.anime.player.EpisodeServerResolver;
+import com.example.anime.player.WebPlayerScriptProvider;
 import com.example.anime.network.JKAnimeScraper;
 import com.example.anime.network.AnimeV1Scraper;
 import com.example.anime.network.AnimeAV1Scraper;
@@ -118,55 +122,11 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private static final long PLAYBACK_REVEAL_DELAY_MS = 300L;
     private static final long SERVER_PRELOAD_DELAY_MS = 200L;
     private static final String PREF_ULTRA_STABLE_WEBVIEW = "pref_ultra_stable_webview";
-    private static final List<String> SERVER_PRIORITY = Arrays.asList(
-            "ZOPlayer (Latino)",
-            "STREAMWISH (Latino)",
-            "EARNVIDS (Latino)",
-            "Savefiles (Latino)",
-            "STREAMTAPE (Latino)",
-            "HEXUPLOAD (Latino)",
-            "FILEMOON (Latino)",
-            "JKLatino (Latino)",
-            "Desu (Latino)",
-            "Magi (Latino)",
-            "JKAnime Player (Latino)",
-            "Fembed (Latino/Sub)",
-            "Streamwish (Sub)",
-            "Filemoon (Sub)",
-            "VOE (Sub)",
-            "Vidhide (Sub)",
-            "Mp4upload (Sub)",
-            "Mixdrop (Sub)",
-            "Streamtape (Sub)",
-            "Doodstream (Sub)",
-            "Mega (Sub)",
-            "OK.ru (Sub)"
-    );
+    private static final List<String> SERVER_PRIORITY = EpisodeServerResolver.SERVER_PRIORITY;
     private static final List<String> LATINO_SERVER_FALLBACK_ORDER = Arrays.asList("alpha", "moon", "your", "descargar", "tera");
-    private static final long EPISODE_CACHE_TTL_MS = 6 * 60 * 1000L;
-    private static final String EPISODE_DISK_CACHE_PREFS  = "av1_episode_disk_cache";
-    private static final long   EPISODE_DISK_CACHE_TTL_MS = 4 * 60 * 60 * 1000L;
-    private static final int    EPISODE_DISK_CACHE_VERSION = 2;
-    private static final Set<String> PREWARM_IN_FLIGHT = new HashSet<>();
-    private static final int EPISODE_CACHE_MAX_ENTRIES = 40;
-    private static final Map<String, CachedEpisodeData> EPISODE_DATA_CACHE = new LinkedHashMap<String, CachedEpisodeData>(
-            EPISODE_CACHE_MAX_ENTRIES + 1, 0.75f, true) {
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<String, CachedEpisodeData> eldest) {
-            return size() > EPISODE_CACHE_MAX_ENTRIES;
-        }
-    };
-
-    private static class CachedEpisodeData {
-        final JKAnimeScraper.EpisodeData data;
-        final long savedAtMs;
-        final boolean fromAv1;
-        CachedEpisodeData(JKAnimeScraper.EpisodeData data, long savedAtMs, boolean fromAv1) {
-            this.data = data;
-            this.savedAtMs = savedAtMs;
-            this.fromAv1 = fromAv1;
-        }
-    }
+    public static final String EPISODE_DISK_CACHE_PREFS = EpisodeCacheManager.EPISODE_DISK_CACHE_PREFS;
+    public static final long EPISODE_DISK_CACHE_TTL_MS = EpisodeCacheManager.EPISODE_DISK_CACHE_TTL_MS;
+    public static final int EPISODE_DISK_CACHE_VERSION = EpisodeCacheManager.EPISODE_DISK_CACHE_VERSION;
 
     private static final long SERVER_TIMEOUT_BASE_MS = 5000;
     private static final long SERVER_TIMEOUT_SLOW_SERVERS_MS = 5000;
@@ -432,108 +392,29 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private ImageView ivSeekFeedbackLeft;
     private ImageView ivSeekFeedbackRight;
 
-    private static final Set<String> ALLOWED_DOMAINS = new HashSet<>(Arrays.asList(
-            "jkanime.net", "jkplayers.com", "jkdesa.com", "jkdesu.com",
-            "cdn.jkanime.net", "static.jkanime.net", "img.jkanime.net",
-            "playmudos.com",
-            "animev1.com",
-            "animeav1.com", // AGREGADO: permitir animeav1
-            "uns.bio", "upnshare.com", "byselapuix.com", "n1mwq.org", "jamesbornmain.com", "zilla-networks.com", "player.zilla-networks.com", "pixeldrain.com",
-            
-            "latinoyt.com", "burstcloud.co", "burstcloud.net",
-            "sfastwish.com", "streamwish.com", "wishembed.com", "strwish.com",
-            "strwishs.com", "wishfast.top", "embedwish.com", "awish.pro",
-            "dwish.pro", "flaswish.com", "hlswish.com",
-            "voe.sx", "voe.to", "voe.la", "voe.pm", "voe.de", "voex.net",
-            "jeremyparticipantanything.com", "reputationscauseracially.com", "kennethwillsonslowly.com",
-            "robertwholesalecarrier.com", "donaldthereforefrequently.com", "albertislandsconsequences.com",
-            "tuktuk.online", "20demcar.com", "yugote.com",
-            "vidhide.com", "vidhidepro.com", "vidhideplus.com",
-            "filemoon.sx", "filemoon.to", "filemoon.in", "filemoon.link", "moonplayer.com",
-            "f75s.com", "f75.xyz",
-            "mixdrop.co", "mixdrop.to", "mixdrop.sx", "mixdrop.club", "mixdroop.co", "mixdrp.co",
-            "mp4upload.com",
-            "streamtape.com", "strtape.cloud", "stape.fun", "strtpe.link", "tapecontent.net", "tapewithadblock.org",
-            "doodstream.com", "dood.watch", "dood.to", "dood.so", "dood.la", "dood.cx", "dood.sh", "dood.pm", "dood.wf", "ds2play.com", "doods.pro", "dooood.com",
-            "mega.nz", "mega.co.nz", "mega.io", "ok.ru",
-            "vidguard.to", "vgfplay.com", "v6embed.xyz",
-            "yourupload.com", "sendvid.com", "uqload.co", "uqload.to", "wolfstream.tv", "upstream.to",
-            "fembed.com", "femax20.com", "feurl.com",
-            "jwpcdn.com", "jwplatform.com", "p.jwpcdn.com",
-            "cdn.plyr.io",
-            "googleapis.com", "gstatic.com", "cloudflare.com",
-            "cdnjs.cloudflare.com",
-            "cdn.jsdelivr.net",
-            "unpkg.com"
-    ));
-
-    private static final Set<String> BLOCKED_AD_DOMAINS = new HashSet<>(Arrays.asList(
-            "doubleclick.net", "googlesyndication.com", "googleadservices.com",
-            "adservice.google.com", "pagead2.googlesyndication.com",
-            "imasdk.googleapis.com", "phruk.org", "ads-twitter.com",
-            "popads.net", "popcash.net", "propellerads.com",
-            "adsterra.com", "exoclick.com", "juicyads.com",
-            "clickadu.com", "onclkds.com", "adcash.com",
-            "monetag.com", "hilltopads.net", "hilltopads.com",
-            "highperformancegate.com", "highcpmgate.com", "effectiveratecpm.com",
-            "deloplen.com", "galaksion.com", "rollerads.com", "richpush.co",
-            "onclickalgo.com", "onclickperformance.com", "cootlogu.net",
-            "alwingulla.com", "admaven.com", "ad-maven.com",
-            "tsyndicate.com", "trafficstars.com", "vlitag.com",
-            "a-ads.com", "adtrue.com", "bidvertiser.com", "revenuehits.com", "yllix.com",
-            "delivery-node.com", "m2pub.com", "exdynsrv.com", "ptengine.com", "histats.com",
-            "popmyads.com", "adlightning.com", "clckr.com", "adsco.re", "adkernel.com",
-            "trafficjunky.com", "adspirit.de", "adnxs.com", "criteo.com", "outbrain.com", "taboola.com",
-            "shorte.st", "linkvertise.com", "adf.ly"
-    ));
+    private static final Set<String> ALLOWED_DOMAINS = WebPlayerScriptProvider.ALLOWED_DOMAINS;
+    private static final Set<String> BLOCKED_AD_DOMAINS = WebPlayerScriptProvider.BLOCKED_AD_DOMAINS;
 
     private boolean isHardAdUrl(String lower) {
-        if (lower == null || lower.isEmpty()) return false;
-        return lower.contains("popunder") || lower.contains("popads") || lower.contains("popcash") ||
-                lower.contains("adsterra") || lower.contains("clickadu") || lower.contains("propellerads") ||
-                lower.contains("monetag") || lower.contains("hilltopads") || lower.contains("highperformancegate") ||
-                lower.contains("highcpmgate") || lower.contains("exoclick") || lower.contains("juicyads") ||
-                lower.contains("adcash") || lower.contains("onclkds") || lower.contains("deloplen") ||
-                lower.contains("galaksion") || lower.contains("rollerads") || lower.contains("cootlogu") ||
-                lower.contains("alwingulla") || lower.contains("admaven") || lower.contains("ad-maven") ||
-                lower.contains("doubleclick") || lower.contains("googlesyndication") ||
-                lower.contains("googleadservices") || lower.contains("vast.xml") ||
-                lower.contains("imasdk.googleapis.com") || lower.contains("ima3.js") || lower.contains("phruk.org") ||
-                lower.contains("delivery-node") || lower.contains("m2pub") || lower.contains("exdynsrv") ||
-                lower.contains("popmyads") || lower.contains("clckr") || lower.contains("adsco.re") ||
-                lower.contains("prebid") || lower.contains("adservice.google") ||
-                lower.contains("/ads.js") || lower.contains("/ad.js") || lower.contains("/advert") ||
-                lower.contains("banner.js");
+        return WebPlayerScriptProvider.isHardAdUrl(lower);
     }
 
     private boolean isJKAnimeNativePlayer() {
         if (currentServerIndex < 0 || currentServerIndex >= serverList.size()) return false;
-        return isJkLikeServer(serverList.get(currentServerIndex));
+        return EpisodeServerResolver.isJkLikeServer(serverList.get(currentServerIndex));
     }
 
     private boolean isCurrentServerJkLike() {
         if (currentServerIndex < 0 || currentServerIndex >= serverList.size()) return false;
-        return isJkLikeServer(serverList.get(currentServerIndex));
+        return EpisodeServerResolver.isJkLikeServer(serverList.get(currentServerIndex));
     }
 
     private boolean isJkLikeServer(@Nullable Server server) {
-        if (server == null) return false;
-        try {
-            String name = server.getNombre() == null ? "" : server.getNombre().toLowerCase();
-            String url = server.getEmbedUrl() == null ? "" : server.getEmbedUrl().toLowerCase();
-            return name.contains("desu") || name.contains("magi") || name.contains("jklatino")
-                    || name.contains("jkanime player") || name.contains("jkplayer")
-                    || url.contains("jkdesu.com") || url.contains("jkdesa.com")
-                    || url.contains("jkplayers.com") || url.contains("playmudos.com");
-        } catch (Exception e) { return false; }
+        return EpisodeServerResolver.isJkLikeServer(server);
     }
 
     private boolean isJKAnimeDirectUrl(String url) {
-        if (url == null) return false;
-        String lower = url.toLowerCase();
-        return lower.contains("jkanime.net") || lower.contains("jkdesu.com")
-                || lower.contains("jkdesa.com") || lower.contains("jkplayers.com")
-                || lower.contains("playmudos.com");
+        return EpisodeServerResolver.isJKAnimeDirectUrl(url);
     }
 
     private boolean isAnimeV1Source() {
@@ -587,7 +468,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
             languageManager = new PlayerLanguageManager(EpisodeDetailActivity.this);
             languageManager.setOnLanguageChangeListener((newLangCode, needsServerReload) -> {
-                if (needsServerReload && isAnimeAV1Source()) {
+                if (needsServerReload && (isAnimeAV1Source() || isCurrentEpisodeAv1Playback())) {
                     reloadServersByLanguage(newLangCode);
                 } else if (!needsServerReload && exoPlayer != null && audioTrackHelper != null) {
                     audioTrackHelper.selectBestAudioTrack(newLangCode);
@@ -821,7 +702,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             navigateToEpisode(nextEp);
             return;
         }
-        executor.execute(() -> {
+        com.example.anime.AnimeApp.APP_IO.execute(() -> {
             boolean exists = false;
             for (int retry = 0; retry < (isAutomatic ? 3 : 1); retry++) {
                 exists = episodeExists(nextUrl);
@@ -832,6 +713,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             }
             final boolean finalExists = exists;
             mainHandler.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
                 nextEpisodeAvailabilityCheckInFlight = false;
                 nextEpisodeAvailabilityUrl = nextUrl;
                 nextEpisodeAvailable = finalExists;
@@ -877,9 +759,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
         nextEpisodeAvailable = null;
         nextEpisodeAvailabilityCheckInFlight = true;
         syncNextEpisodeUi();
-        executor.execute(() -> {
+        com.example.anime.AnimeApp.APP_IO.execute(() -> {
             boolean exists = episodeExists(nextUrl);
             mainHandler.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
                 String currentExpected = (currentEpisodeNumber > 0 && !animeBaseUrl.isEmpty())
                         ? buildEpisodeUrl(currentEpisodeNumber + 1)
                         : "";
@@ -1624,12 +1507,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             long current = activePlayer.getCurrentPosition();
             long duration = activePlayer.getDuration();
 
-            updateTimeDisplay();
-
                 if (duration > 0 && duration != androidx.media3.common.C.TIME_UNSET) {
-                    boolean advancing = activePlayer.isPlaying();
-                    syncOverlayFromRealPosition(duration, current, advancing);
-
                     boolean nextAvailable = !Boolean.FALSE.equals(nextEpisodeAvailable);
                     if ((duration - current) <= 0L && !autoNextTriggered && nextAvailable) {
                         autoNextTriggered = true;
@@ -1801,14 +1679,21 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void reloadServersByLanguage(String langCode) {
-        if (!isAnimeAV1Source() || serverList == null || serverList.isEmpty()) return;
+        if (!(isAnimeAV1Source() || isCurrentEpisodeAv1Playback()) || serverList == null) return;
 
-        List<Server> filtered = languageManager.filterServers(serverList);
+        List<Server> sourceServers = (currentEpisodeData != null && currentEpisodeData.servers != null && !currentEpisodeData.servers.isEmpty())
+                ? currentEpisodeData.servers
+                : serverList;
+        if (sourceServers.isEmpty()) return;
+
+        List<Server> filtered = sortServersByPriority(languageManager.filterServers(sourceServers));
 
         if (filtered.equals(serverList) && filtered.size() == serverList.size()) {
             return;
         }
 
+        attemptedAutoServerIndexes.clear();
+        serverRetryCount = 0;
         serverList.clear();
         serverList.addAll(filtered);
         serverAdapter.notifyDataSetChanged();
@@ -2859,34 +2744,15 @@ private void adjustControlSizesForOrientation() {
     }
 
     private void injectJKAnimePopupBlockOnly(WebView view) {
-        if (view == null) return;
-        String js = "(function(){try{window.open=function(){return null;};window.confirm=function(){return true;};window.alert=function(){};window.prompt=function(){return '';};document.addEventListener('click',function(e){var t=e.target;if(!t) return;var a=t.closest?t.closest('a'):null;if(a){var h=(a.getAttribute('href')||'').toLowerCase();if(h.includes('casino')||h.includes('bet')||h.includes('click')||h.includes('track')||h.includes('popads')){e.preventDefault();e.stopPropagation();return;}}},true);setTimeout(function(){try{document.querySelectorAll('video').forEach(function(v){v.removeAttribute('controls');try{var p=v.play();if(p&&p.catch){p.catch(function(){});}}catch(e){}});}catch(e){}},800);setTimeout(function(){try{document.querySelectorAll('video').forEach(function(v){try{var p=v.play();if(p&&p.catch){p.catch(function(){});}}catch(e){}});}catch(e){}},2000);}catch(e){}})();";
-        view.evaluateJavascript(js, null);
+        WebPlayerScriptProvider.injectJKAnimePopupBlockOnly(view);
     }
 
     private void injectAggressiveAdBlock(WebView view, String pageUrl) {
-        if (view == null) return;
-        String lowerUrl = pageUrl == null ? "" : pageUrl.toLowerCase();
-        boolean fileMoonLike = lowerUrl.contains("filemoon") || lowerUrl.contains("moonplayer") || lowerUrl.contains("f75s.com");
-        if (isJKAnimeDirectUrl(lowerUrl)) return;
-
-        String badKeywords = fileMoonLike
-                ? "['doubleclick','googlesyndication','googleadservices','adservice','adsterra','popads','popcash','clickadu','onclk','popunder','casino','bet','slot']"
-                : "['doubleclick','googlesyndication','googleadservices','adservice','adsterra','popads','popcash','clickadu','onclk','popunder','banner','redirect','track','casino','bet','slot']";
-
-        String js = "(function(){try{var bad=" + badKeywords + ";function isBad(u){if(!u)return false;u=(u+'').toLowerCase();for(var i=0;i<bad.length;i++){if(u.indexOf(bad[i])>=0)return true;}return false;}window.open=function(){return null;};try{Object.defineProperty(window,'open',{value:function(){return null;},writable:false,configurable:false});}catch(e){}document.querySelectorAll('a[target=\\\"_blank\\\"]').forEach(function(a){a.removeAttribute('target');});function stopEvt(e){var t=e.target;var a=t&&t.closest?t.closest('a,button,[onclick],[data-href],[data-url]'):null;var href='';var oc='';if(a){href=(a.getAttribute('href')||a.getAttribute('data-href')||a.getAttribute('data-url')||'');oc=(a.getAttribute('onclick')||'');}var cls=((a&&a.className)||'')+'';if(isBad(href)||isBad(oc)||isBad(cls)){e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();return false;}}document.addEventListener('click',stopEvt,true);document.addEventListener('touchstart',stopEvt,true);document.addEventListener('mousedown',stopEvt,true);var sel='iframe[src*=\\\"ad\\\"],iframe[src*=\\\"doubleclick\\\"],iframe[src*=\\\"googlesyndication\\\"],iframe[src*=\\\"pop\\\"],.voe-ad,#voe-ad,[class*=\\\"voe-ad\\\"],[id*=\\\"voe-ad\\\"],.ad_container,.ad-container,[class*=\\\"ad-banner\\\"],[class*=\\\"banner-container\\\"],[class*=\\\"adsbox\\\"],[class*=\\\"ad-box\\\"],[id*=\\\"banner\\\"],[id*=\\\"ad-box\\\"],[id*=\\\"ad_container\\\"],[id*=\\\"ad-banner\\\"],[id=\\\"ad\\\"],[id=\\\"ads\\\"],[id=\\\"overlayads\\\"],.jw-ad,.jw-ad-container,.jw-ad-break,.jw-advertising,.jw-plugin-advertising,.jw-ad-ui,.jw-ad-topbar,.jw-skip';function kill(){try{document.querySelectorAll(sel).forEach(function(el){if(el&&(el.tagName==='VIDEO'||el.querySelector('video')||el.querySelector('iframe[src*=\\\"f75s\\\"]')||el.querySelector('media-player'))){return;}try{el.remove();}catch(e){}});}catch(e){}try{if(typeof jwplayer!=='undefined'){try{var jw=jwplayer();if(jw&&typeof jw.pauseAd==='function')jw.pauseAd();if(jw&&typeof jw.skipAd==='function')jw.skipAd();}catch(e){}}}catch(e){}try{document.querySelectorAll('a').forEach(function(a){var h=(a.getAttribute('href')||'');if(isBad(h)){a.removeAttribute('href');a.style.pointerEvents='none';}});}catch(e){}}kill();if(!window.__adblkIv){var __adblkCnt=0;window.__adblkIv=setInterval(function(){kill();__adblkCnt++;if(__adblkCnt>=18){clearInterval(window.__adblkIv);window.__adblkIv=null;}},1200);}if(!window.__adblkObs){window.__adblkObs=new MutationObserver(function(){kill();});window.__adblkObs.observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style','id','onclick','href']});}}catch(e){}})();";
-
-        view.evaluateJavascript(js, null);
+        WebPlayerScriptProvider.injectAggressiveAdBlock(view, pageUrl);
     }
 
     private void injectJavaScriptToKillMessages(WebView view) {
-        String css = ".spin,.spin *,.spin-hidden,[class*=\"spin\"],img.icon,img[class*=\"icon\"],#jw-loader,#jw-loader *,.guestMode,.guestMode *,#a .jw-display-icon-container,#a .jw-display-icon-container *,#a .jw-display,#a .jw-display *,#a .jw-controls,#a .jw-controls *,.jw-controlbar,.jw-controls,.jw-controls *,.jw-display-icon-container,.jw-display-icon-display,.jw-icon-display,.jw-display,.jw-button-container,.jw-nextup-container,.jw-logo,.jw-title,.jw-captions,.jw-overlays,.jw-preview,.jw-preview *,.jw-state-paused .jw-display-icon-container,.jw-state-paused .jw-display-icon-display,.jw-state-idle .jw-display-icon-container,.jw-state-buffering .jw-display-icon-container,.jw-flag-user-inactive .jw-display-icon-container,.jw-flag-user-active .jw-display-icon-container,.vjs-control-bar,.vjs-loading-spinner,.vjs-error-display,.vjs-modal-dialog,.vjs-menu,.vjs-text-track-display,.vjs-poster,.plyr__controls,.plyr__control,.plyr__control--overlaid,.plyr__menu,.plyr__progress,.plyr__volume,.plyr--full-ui .plyr__controls,.plyr__captions,.plyr__tooltip,.fp-controls,.fp-ui,.fp-bar,.controlBar,.control-bar,.player-controls,.video-controls,.media-controls,.volume-control,.fullscreen-btn,.bottom-controls,.top-controls,.control-panel,.dplayer-mobile-play,.dplayer-pause-icon,.dplayer-play-icon,.dplayer-controller,media-control,media-controls,media-time,media-volume-range,media-mute-button,vds-controls,[class*=\"jw-display\"],[class*=\"display-icon\"],video::-webkit-media-controls,video::-webkit-media-controls-panel,video::-webkit-media-controls-timeline,video::-webkit-media-controls-current-time-display,video::-webkit-media-controls-time-remaining-display,video::-webkit-media-controls-mute-button,video::-webkit-media-controls-volume-slider,video::-webkit-media-controls-fullscreen-button{display:none!important;visibility:hidden!important;opacity:0!important;pointer-events:none!important;height:0!important;max-height:0!important;width:0!important;max-width:0!important;overflow:hidden!important;transform:translateY(100%)!important;}video{object-fit:contain!important;max-width:100vw!important;max-height:100vh!important;transform:none!important;}html,body{overflow:hidden!important;background:#000!important;}";
-
-        String escapedCss = css.replace("\\", "\\\\").replace("'", "\\'").replace("\"", "\\\"");
-
-        String js = "(function(){try{window.confirm=function(){return true;};window.alert=function(){};window.prompt=function(){return '';};window.open=function(){return null;};var s=document.getElementById('kcs_v2');if(!s){s=document.createElement('style');s.id='kcs_v2';s.textContent='" + escapedCss + "';document.head.appendChild(s);}function k(){try{if(typeof jwplayer!=='undefined'){try{jwplayer().setControls(false);}catch(e){}try{if(jwplayer.getInstances){jwplayer.getInstances().forEach(function(inst){try{inst.setControls(false);}catch(e){}});}}catch(e){}}}catch(e){}document.querySelectorAll('.spin,[class*=\"spin\"],img.icon,#jw-loader,.guestMode,.jw-display-icon-container,.jw-display-icon-display,.jw-controls,.jw-controlbar').forEach(function(el){el.style.setProperty('display','none','important');el.style.setProperty('visibility','hidden','important');el.style.setProperty('opacity','0','important');el.style.setProperty('pointer-events','none','important');});document.querySelectorAll('video').forEach(function(v){v.removeAttribute('controls');v.controls=false;v.style.cssText=v.style.cssText;});document.querySelectorAll('body>*').forEach(function(el){if(['SCRIPT','STYLE','VIDEO','IFRAME','MEDIA-PLAYER','MEDIA-PROVIDER'].indexOf(el.tagName)>=0)return;if(el.querySelector('video')||el.querySelector('iframe')||el.querySelector('media-player'))return;var c=window.getComputedStyle(el),b=c.backgroundColor||'';if((c.position==='fixed'||c.position==='absolute')&&parseInt(c.zIndex||0)>10&&(b==='rgb(0, 0, 0)'||b.startsWith('rgba(0, 0, 0')||b.startsWith('rgba(0,0,0'))){el.style.display='none!important';el.style.visibility='hidden';}});document.querySelectorAll('*').forEach(function(el){if(el.tagName==='VIDEO'||el.tagName==='IFRAME'||el.tagName==='MEDIA-PLAYER'||el.tagName==='MEDIA-PROVIDER')return;if(el.querySelector('video')||el.querySelector('iframe')||el.querySelector('media-player'))return;var c=window.getComputedStyle(el);if((c.position==='fixed'||c.position==='absolute')&&parseInt(c.zIndex||0)>999){el.style.display='none';el.style.visibility='hidden';}});document.querySelectorAll('[class*=overlay],[class*=control],[class*=Control],[class*=toolbar],[class*=Toolbar],[class*=display-icon],[class*=jw-display]').forEach(function(el){if(el.tagName==='VIDEO'||el.tagName==='IFRAME'||el.tagName==='MEDIA-PLAYER'||el.tagName==='MEDIA-PROVIDER')return;if(el.querySelector('video')||el.querySelector('iframe')||el.querySelector('media-player'))return;var c=window.getComputedStyle(el);if(c.position==='fixed'||c.position==='absolute'||c.display!=='none'){el.style.setProperty('display','none','important');el.style.setProperty('visibility','hidden','important');el.style.setProperty('opacity','0','important');el.style.setProperty('pointer-events','none','important');}});document.querySelectorAll('video,iframe,media-player').forEach(function(v){var p=v.parentElement;while(p&&p!==document.body&&p!==document.documentElement){var cs=window.getComputedStyle(p);if(cs.display==='none'||cs.visibility==='hidden'||cs.opacity==='0'||parseInt(cs.height)===0){p.style.setProperty('display','block','important');p.style.setProperty('visibility','visible','important');p.style.setProperty('opacity','1','important');p.style.setProperty('height','auto','important');p.style.setProperty('max-height','none','important');p.style.setProperty('overflow','visible','important');p.style.setProperty('transform','none','important');}p=p.parentElement;}});if(!document.getElementById('kcs_v2')){var s2=document.createElement('style');s2.id='kcs_v2';s2.textContent='" + escapedCss + "';document.head.appendChild(s2);}}k();if(!window._obsKcs){window._obsKcs=new MutationObserver(function(muts){muts.forEach(function(m){if(m.addedNodes.length>0)k();if(m.type==='attributes'&&m.attributeName==='controls'){if(m.target.tagName==='VIDEO'){m.target.removeAttribute('controls');m.target.controls=false;}}});});window._obsKcs.observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['controls','class','style','hidden']});}if(!window._ivKcs){var cnt=0;window._ivKcs=setInterval(function(){k();cnt++;if(cnt>=8){clearInterval(window._ivKcs);window._ivKcs=null;}},2500);}}catch(e){console.log('kcs err:',e);}})();";
-
-        view.evaluateJavascript(js, null);
+        WebPlayerScriptProvider.injectJavaScriptToKillMessages(view);
     }
 
     private void ensureWebPlaybackStarts(WebView view) {
@@ -3008,41 +2874,11 @@ private void adjustControlSizesForOrientation() {
     }
 
     private void injectByseEmbedMode(WebView view) {
-        if (view == null) return;
-        String js = "(function(){try{" +
-                "if(document.documentElement&&!document.documentElement.classList.contains('video-embed-mode')){document.documentElement.classList.add('video-embed-mode');}" +
-                "if(document.body&&!document.body.classList.contains('video-embed-mode')){document.body.classList.add('video-embed-mode');}" +
-                "var st=document.getElementById('__byse_embed_fix');if(!st){st=document.createElement('style');st.id='__byse_embed_fix';document.head.appendChild(st);}" +
-                "st.textContent='html,body,#root{margin:0!important;padding:0!important;width:100%!important;height:100%!important;overflow:hidden!important;background:#000!important;}iframe{width:100%!important;height:100%!important;border:none!important;}';" +
-                "function fixIframes(){document.querySelectorAll('iframe').forEach(function(ifr){var a=ifr.getAttribute('allow')||'';if(!a.includes('autoplay')){ifr.setAttribute('allow',(a?a+'; ':'')+'autoplay *; fullscreen *');}});}fixIframes();" +
-                "if(!window.__byseObs){window.__byseObs=new MutationObserver(fixIframes);window.__byseObs.observe(document.documentElement,{childList:true,subtree:true});}" +
-                "function unlockGateAndPlay(){" +
-                "  var gateBtns=document.querySelectorAll('.captcha-gate__play,.captcha-gate button,button[class*=\"captcha\"],[class*=\"captcha-gate\"] button');" +
-                "  gateBtns.forEach(function(gb){try{gb.click();}catch(e){}try{gb.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}));}catch(e){}});" +
-                "  if(typeof jwplayer!=='undefined'){try{var jw=jwplayer();if(jw&&typeof jw.play==='function'){jw.setMute(false);jw.play(true);}}catch(e){}}" +
-                "  document.querySelectorAll('video').forEach(function(v){try{v.muted=false;v.defaultMuted=false;v.autoplay=true;var pr=v.play();if(pr&&pr.catch)pr.catch(function(){});}catch(e){}});" +
-                "  var pbtns=document.querySelectorAll('.jw-display-icon-display,.jw-display-icon-container,.play,.play-btn,.play-button,[class*=\"play\"],button[title*=\"Play\" i],button[aria-label*=\"Play\" i],.vjs-big-play-button,.dplayer-mobile-play');" +
-                "  pbtns.forEach(function(b){try{b.click();}catch(e){}try{b.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}));}catch(e){}});" +
-                "}" +
-                "unlockGateAndPlay();setTimeout(unlockGateAndPlay,200);setTimeout(unlockGateAndPlay,500);setTimeout(unlockGateAndPlay,1000);setTimeout(unlockGateAndPlay,1800);setTimeout(unlockGateAndPlay,2800);" +
-                "}catch(e){}})();";
-        view.evaluateJavascript(js, null);
+        WebPlayerScriptProvider.injectByseEmbedMode(view);
     }
 
     private void injectServerSpecificStyles(WebView view, String embedUrl) {
-        if (view == null || embedUrl == null) return;
-        String lower = embedUrl.toLowerCase();
-        if (lower.contains("voe") || lower.contains("jamesbornmain")) {
-            String js = "try{var style=document.getElementById('voe_clean_css');if(!style){style=document.createElement('style');style.id='voe_clean_css';document.head.appendChild(style);}" +
-                    "style.textContent='video{width:100%!important;height:100%!important;object-fit:contain!important;}.spin,.spin *,.spin-hidden,[class*=\"spin\"],img.icon,#jw-loader,#jw-loader *,.guestMode,.guestMode *,.jw-display-icon-container,.jw-display-icon-container *,.jw-display-icon-display,.jw-icon-display,.jw-display,.jw-controls,.jw-controls *,.jw-controlbar,.jw-controlbar *,[class*=\"banner\"],[id*=\"banner\"],.voe-ad,#voe-ad,[class*=\"voe-ad\"],[id*=\"voe-ad\"],.ad_container,.ad-container,[class*=\"ad-\"],[id*=\"ad-\"],[class*=\"-ad\"],[id*=\"-ad\"],iframe[src*=\"ad\"],iframe[src*=\"pop\"],#overlayads,.overlayads,.jw-ad,.jw-ad-container,.jw-ad-break,.jw-advertising,.jw-plugin-advertising,.jw-ad-ui,.jw-ad-topbar,.jw-skip{display:none!important;visibility:hidden!important;opacity:0!important;pointer-events:none!important;width:0!important;height:0!important;z-index:-9999!important;}';" +
-                    "window.google=window.google||{};window.google.ima={AdDisplayContainer:function(){return{initialize:function(){}};},AdsLoader:function(){return{addEventListener:function(){},requestAds:function(){}};},AdsManagerLoadedEvent:{Type:{ADS_MANAGER_LOADED:'ADS_MANAGER_LOADED'}},AdsRequest:function(){},ViewMode:{NORMAL:'NORMAL',FULLSCREEN:'FULLSCREEN'}};" +
-                    "function killVoeAds(){if(typeof jwplayer!=='undefined'){try{var jw=jwplayer();if(jw){if(typeof jw.pauseAd==='function')jw.pauseAd();if(typeof jw.skipAd==='function')jw.skipAd();}}catch(e){}}document.querySelectorAll('.jw-ad,.jw-ad-container,.jw-ad-break,.jw-advertising,.jw-ad-ui,.jw-skip,.voe-ad,#voe-ad').forEach(function(el){try{el.remove();}catch(e){}});}killVoeAds();if(!window._voeAdIv){window._voeAdIv=setInterval(killVoeAds,1000);}" +
-                    "}catch(e){}";
-            view.evaluateJavascript(js, null);
-        } else if (lower.contains("mp4upload")) {
-            String js = "try{var ad=document.getElementById('overlayads');if(ad)ad.remove();var style=document.getElementById('mp4_clean_css');if(!style){style=document.createElement('style');style.id='mp4_clean_css';document.head.appendChild(style);}style.textContent='#overlayads,.overlayads{display:none!important;pointer-events:none!important;}video{width:100%!important;height:100%!important;object-fit:contain!important;}';}catch(e){}";
-            view.evaluateJavascript(js, null);
-        }
+        WebPlayerScriptProvider.injectServerSpecificStyles(view, embedUrl);
     }
 
     private void startWebPlaybackProbe() {
@@ -3101,39 +2937,21 @@ private void adjustControlSizesForOrientation() {
     }
 
     private boolean isDomainAllowed(String host) {
-        if (host == null) return false;
-        host = host.toLowerCase();
-        if (ALLOWED_DOMAINS.contains(host)) return true;
-        for (String a : ALLOWED_DOMAINS) if (host.endsWith("." + a)) return true;
-        return false;
+        return WebPlayerScriptProvider.isDomainAllowed(host);
     }
 
     private boolean isAdDomain(String host) {
-        if (host == null || host.isEmpty()) return false;
-        host = host.toLowerCase();
-        if (BLOCKED_AD_DOMAINS.contains(host)) return true;
-        for (String d : BLOCKED_AD_DOMAINS) { if (host.equals(d) || host.endsWith("." + d)) return true; }
-        return false;
+        return WebPlayerScriptProvider.isAdDomain(host);
     }
 
     private boolean isCurrentServerMoonLike() {
         if (currentServerIndex < 0 || currentServerIndex >= serverList.size()) return false;
-        try {
-            Server s = serverList.get(currentServerIndex);
-            String name = s.getNombre() == null ? "" : s.getNombre().toLowerCase();
-            String url = s.getEmbedUrl() == null ? "" : s.getEmbedUrl().toLowerCase();
-            return name.contains("moon") || name.contains("descargar") || url.contains("filemoon") || url.contains("moonplayer") || url.contains("f75s.com");
-        } catch (Exception e) { return false; }
+        return EpisodeServerResolver.isMoonLikeServer(serverList.get(currentServerIndex));
     }
 
     private boolean isCurrentServerVoeLike() {
         if (currentServerIndex < 0 || currentServerIndex >= serverList.size()) return false;
-        try {
-            Server s = serverList.get(currentServerIndex);
-            String name = s.getNombre() == null ? "" : s.getNombre().toLowerCase();
-            String url = s.getEmbedUrl() == null ? "" : s.getEmbedUrl().toLowerCase();
-            return name.contains("voe") || url.contains("voe") || url.contains("jamesbornmain");
-        } catch (Exception e) { return false; }
+        return EpisodeServerResolver.isVoeLikeServer(serverList.get(currentServerIndex));
     }
 
   private void displayAnimeInfo() {
@@ -3158,243 +2976,36 @@ private void adjustControlSizesForOrientation() {
     setupEpisodeNavButtons();
 }
 
-    private CachedEpisodeData getCachedEpisodeData(String url) {
-        if (url == null || url.isEmpty()) return null;
-        String cacheKey = normalizeEpisodeCacheKey(url);
-        if (cacheKey.isEmpty()) return null;
-        // (a) Memoria primero — siempre rápido
-        synchronized (EPISODE_DATA_CACHE) {
-            CachedEpisodeData cached = EPISODE_DATA_CACHE.get(cacheKey);
-            if (cached != null) {
-                if (System.currentTimeMillis() - cached.savedAtMs <= EPISODE_CACHE_TTL_MS)
-                    return cached;
-                EPISODE_DATA_CACHE.remove(cacheKey);
-            }
-        }
-
-        // (b) Disco — para AV1 directo o flujo JK->AV1, evita petición de red al abrir la app
-        if (isAnimeAV1Source() || shouldTryAnimeAv1BeforeJk(url)) {
-            JKAnimeScraper.EpisodeData diskData = loadEpisodeDiskCache(cacheKey);
-            if (diskData != null) {
-                // Calentar memoria para accesos subsiguientes en la misma sesión
-                CachedEpisodeData cached = new CachedEpisodeData(diskData, System.currentTimeMillis(), true);
-                synchronized (EPISODE_DATA_CACHE) {
-                    EPISODE_DATA_CACHE.put(cacheKey, cached);
-                }
-                Log.d(TAG, "AV1 disk cache hit: " + cacheKey);
-                return cached;
-            }
-        }
-        return null;
+    private EpisodeCacheManager.CachedEpisodeData getCachedEpisodeData(String url) {
+        boolean allowDisk = isAnimeAV1Source() || shouldTryAnimeAv1BeforeJk(url);
+        return EpisodeCacheManager.getCachedEpisodeData(this, url, allowDisk);
     }
 
     private void cacheEpisodeData(String url, JKAnimeScraper.EpisodeData data, boolean fromAv1) {
-        if (url == null || url.isEmpty() || data == null) return;
-        String cacheKey = normalizeEpisodeCacheKey(url);
-        if (cacheKey.isEmpty()) return;
-        synchronized (EPISODE_DATA_CACHE) {
-            EPISODE_DATA_CACHE.put(cacheKey, new CachedEpisodeData(data, System.currentTimeMillis(), fromAv1));
-        }
-        // Persistir en disco solo para AV1 (las otras fuentes usan HTTP cache de Jsoup)
-        if (fromAv1) {
-            saveEpisodeDiskCache(cacheKey, data);
-        }
+        EpisodeCacheManager.cacheEpisodeData(this, url, data, fromAv1);
     }
 
-    /**
-     * Guarda la lista de servidores AV1 de un episodio en SharedPreferences (JSON).
-     * Se llama desde el hilo de fondo del executor, no bloquea la UI.
-     */
     private void saveEpisodeDiskCache(String url, JKAnimeScraper.EpisodeData data) {
-        try {
-            org.json.JSONArray serversJson = new org.json.JSONArray();
-            for (Server s : data.servers) {
-                org.json.JSONObject sj = new org.json.JSONObject();
-                sj.put("name", s.getNombre()   != null ? s.getNombre()   : "");
-                sj.put("url",  s.getEmbedUrl() != null ? s.getEmbedUrl() : "");
-                serversJson.put(sj);
-            }
-            org.json.JSONObject entry = new org.json.JSONObject();
-            entry.put("servers",   serversJson);
-            if (data.availableLanguages != null) {
-                org.json.JSONArray langCodes = new org.json.JSONArray();
-                for (AudioLanguage al : data.availableLanguages) {
-                    langCodes.put(al.getCode());
-                }
-                entry.put("languages", langCodes);
-            }
-            entry.put("titulo",    data.titulo != null ? data.titulo : "");
-            entry.put("savedAt",   System.currentTimeMillis());
-            entry.put("_cacheVersion", EPISODE_DISK_CACHE_VERSION);
-
-            String cacheKey = normalizeEpisodeCacheKey(url);
-            getSharedPreferences(EPISODE_DISK_CACHE_PREFS, MODE_PRIVATE)
-                    .edit()
-                    .putString(cacheKey, entry.toString())
-                    .apply();
-            Log.d(TAG, "AV1 disk cache saved: " + url + " (" + data.servers.size() + " servers)");
-        } catch (Exception e) {
-            Log.w(TAG, "saveEpisodeDiskCache failed: " + e.getMessage());
-        }
+        EpisodeCacheManager.saveEpisodeDiskCache(this, url, data);
     }
 
-    /**
-     * Lee la caché de disco para un episodio AV1. Devuelve null si expiró o no existe.
-     */
     private JKAnimeScraper.EpisodeData loadEpisodeDiskCache(String url) {
-        try {
-            String cacheKey = normalizeEpisodeCacheKey(url);
-            String raw = getSharedPreferences(EPISODE_DISK_CACHE_PREFS, MODE_PRIVATE)
-                    .getString(cacheKey, null);
-            if (raw == null) return null;
-
-            org.json.JSONObject entry = new org.json.JSONObject(raw);
-            long savedAt = entry.optLong("savedAt", 0L);
-            int version = entry.optInt("_cacheVersion", 0);
-            if (version != EPISODE_DISK_CACHE_VERSION) {
-                getSharedPreferences(EPISODE_DISK_CACHE_PREFS, MODE_PRIVATE)
-                        .edit().remove(cacheKey).apply();
-                return null;
-            }
-            if (System.currentTimeMillis() - savedAt > EPISODE_DISK_CACHE_TTL_MS) {
-                getSharedPreferences(EPISODE_DISK_CACHE_PREFS, MODE_PRIVATE)
-                        .edit().remove(cacheKey).apply();
-                return null;
-            }
-
-            JKAnimeScraper.EpisodeData data = new JKAnimeScraper.EpisodeData();
-            data.titulo   = entry.optString("titulo", "");
-            data.servers  = new ArrayList<>();
-            data.availableLanguages = new ArrayList<>();
-
-            if (entry.has("languages")) {
-                org.json.JSONArray langCodes = entry.getJSONArray("languages");
-                for (int i = 0; i < langCodes.length(); i++) {
-                    String code = langCodes.getString(i);
-                    if ("es".equals(code)) data.availableLanguages.add(PlayerLanguageManager.createSpanish());
-                    else if ("ja".equals(code)) data.availableLanguages.add(PlayerLanguageManager.createJapanese());
-                }
-            } else if (entry.optBoolean("isLatino", false)) {
-                data.availableLanguages.add(PlayerLanguageManager.createSpanish());
-            } else {
-                data.availableLanguages.add(PlayerLanguageManager.createJapanese());
-            }
-
-            org.json.JSONArray serversJson = entry.getJSONArray("servers");
-            for (int i = 0; i < serversJson.length(); i++) {
-                org.json.JSONObject sj = serversJson.getJSONObject(i);
-                data.servers.add(new Server(sj.getString("name"),
-                        sj.getString("url").replace("player.zilla-networks.com/play/", "player.zilla-networks.com/m3u8/")));
-            }
-            return data;
-        } catch (Exception e) {
-            Log.w(TAG, "loadEpisodeDiskCache failed: " + e.getMessage());
-            return null;
-        }
+        return EpisodeCacheManager.loadEpisodeDiskCache(this, url);
     }
 
     public static void prewarmAV1EpisodeCache(
             android.content.Context context,
             String episodeUrl,
             ExecutorService backgroundExecutor) {
-
-        if (context == null || backgroundExecutor == null || episodeUrl == null || episodeUrl.isEmpty()) return;
-        String cacheKey = normalizeEpisodeCacheKey(episodeUrl);
-        if (cacheKey.isEmpty()) return;
-
-        // Verificar si ya hay caché en disco vigente — no refetch innecesario
-        try {
-            String raw = context.getSharedPreferences(EPISODE_DISK_CACHE_PREFS, android.content.Context.MODE_PRIVATE)
-                    .getString(cacheKey, null);
-            if (raw != null) {
-                org.json.JSONObject entry = new org.json.JSONObject(raw);
-                long savedAt = entry.optLong("savedAt", 0L);
-                int version = entry.optInt("_cacheVersion", 0);
-                if (version == EPISODE_DISK_CACHE_VERSION && System.currentTimeMillis() - savedAt < EPISODE_DISK_CACHE_TTL_MS) {
-                    Log.d("EpisodeDetailActivity", "Prewarm skip (disk cache fresh): " + cacheKey);
-                    return;
-                }
-            }
-        } catch (Exception ignored) {}
-
-        synchronized (PREWARM_IN_FLIGHT) {
-            if (!PREWARM_IN_FLIGHT.add(cacheKey)) {
-                Log.d("EpisodeDetailActivity", "Prewarm skip (in-flight): " + cacheKey);
-                return;
-            }
-        }
-
-        // Caché expirada o inexistente → fetch en background silencioso
-        backgroundExecutor.execute(() -> {
-            try {
-                Log.d("EpisodeDetailActivity", "Prewarm AV1: " + cacheKey);
-                AnimeAV1Scraper.EpisodeData av1Data = AnimeAV1Scraper.getEpisodeData(episodeUrl);
-                if (av1Data == null || av1Data.servers == null || av1Data.servers.isEmpty()) return;
-
-                // Serializar a disco directamente (sin instancia de Activity)
-                org.json.JSONArray serversJson = new org.json.JSONArray();
-                for (Server s : av1Data.servers) {
-                    org.json.JSONObject sj = new org.json.JSONObject();
-                    sj.put("name", s.getNombre()   != null ? s.getNombre()   : "");
-                    sj.put("url",  s.getEmbedUrl() != null ? s.getEmbedUrl() : "");
-                    serversJson.put(sj);
-                }
-                org.json.JSONObject entry = new org.json.JSONObject();
-                entry.put("servers",  serversJson);
-                if (av1Data.availableLanguages != null) {
-                    org.json.JSONArray langCodes = new org.json.JSONArray();
-                    for (AudioLanguage al : av1Data.availableLanguages) {
-                        langCodes.put(al.getCode());
-                    }
-                    entry.put("languages", langCodes);
-                }
-                entry.put("titulo",   av1Data.titulo != null ? av1Data.titulo : "");
-                entry.put("savedAt",  System.currentTimeMillis());
-                entry.put("_cacheVersion", EPISODE_DISK_CACHE_VERSION);
-
-                context.getSharedPreferences(EPISODE_DISK_CACHE_PREFS, android.content.Context.MODE_PRIVATE)
-                        .edit()
-                        .putString(cacheKey, entry.toString())
-                        .apply();
-
-                Log.d("EpisodeDetailActivity", "Prewarm AV1 OK: " + cacheKey
-                        + " (" + av1Data.servers.size() + " servers)");
-            } catch (Exception e) {
-                Log.w("EpisodeDetailActivity", "Prewarm AV1 failed: " + e.getMessage());
-            } finally {
-                synchronized (PREWARM_IN_FLIGHT) {
-                    PREWARM_IN_FLIGHT.remove(cacheKey);
-                }
-            }
-        });
+        EpisodeCacheManager.prewarmAV1EpisodeCache(context, episodeUrl, backgroundExecutor);
     }
 
     private static String normalizeEpisodeCacheKey(String url) {
-        return WatchedManager.normalize(url);
+        return EpisodeCacheManager.normalizeEpisodeCacheKey(url);
     }
 
     private void evictExpiredDiskCache() {
-        executor.execute(() -> {
-            try {
-                android.content.SharedPreferences prefs =
-                        getSharedPreferences(EPISODE_DISK_CACHE_PREFS, MODE_PRIVATE);
-                android.content.SharedPreferences.Editor editor = prefs.edit();
-                long now = System.currentTimeMillis();
-                int removed = 0;
-                for (Map.Entry<String, ?> entry : prefs.getAll().entrySet()) {
-                    try {
-                        org.json.JSONObject obj = new org.json.JSONObject((String) entry.getValue());
-                        if (now - obj.optLong("savedAt", 0L) > EPISODE_DISK_CACHE_TTL_MS) {
-                            editor.remove(entry.getKey());
-                            removed++;
-                        }
-                    } catch (Exception ignored) {}
-                }
-                if (removed > 0) { editor.apply(); Log.d(TAG, "Disk cache evicted: " + removed + " entries"); }
-            } catch (Exception e) {
-                Log.w(TAG, "evictExpiredDiskCache failed: " + e.getMessage());
-            }
-        });
+        EpisodeCacheManager.evictExpiredDiskCache(this);
     }
 
     private void applyEpisodeData(JKAnimeScraper.EpisodeData data) {
@@ -3490,6 +3101,7 @@ private void adjustControlSizesForOrientation() {
         CachedEpisodeData cached = getCachedEpisodeData(episodeUrl);
         if (cached != null) {
             mainHandler.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
                 currentEpisodeUsesAv1Data = cached.fromAv1;
                 currentEpisodeData = cached.data;
                 applyEpisodeData(cached.data);
@@ -3504,6 +3116,7 @@ private void adjustControlSizesForOrientation() {
                 cacheEpisodeData(episodeUrl, data, fetchResult.usedAnimeAv1);
                 // store original data for dialogs/heuristics and then apply
                 mainHandler.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
                     currentEpisodeUsesAv1Data = fetchResult.usedAnimeAv1;
                     currentEpisodeData = data;
                     applyEpisodeData(data);
@@ -3511,6 +3124,7 @@ private void adjustControlSizesForOrientation() {
             } catch (Exception e) {
                 Log.e(TAG, "Error loading episode data", e);
                 mainHandler.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
                     progressBar.setVisibility(View.GONE);
                     tvServersLabel.setText(R.string.no_servers);
                     tvLoadingStatus.setText("Error: " + e.getMessage());
@@ -3716,7 +3330,7 @@ private void adjustControlSizesForOrientation() {
         if (currentEpisodeNumber <= 0 || animeBaseUrl.isEmpty()) return;
         String nextUrl = buildEpisodeUrl(currentEpisodeNumber + 1);
         if (getCachedEpisodeData(nextUrl) != null) return;
-        executor.execute(() -> {
+        com.example.anime.AnimeApp.APP_IO.execute(() -> {
             try {
                 EpisodeFetchResult nextFetch = fetchEpisodeDataBySource(nextUrl);
                 cacheEpisodeData(nextUrl, nextFetch.data, nextFetch.usedAnimeAv1);
@@ -3728,104 +3342,25 @@ private void adjustControlSizesForOrientation() {
     }
 
     private List<Server> sortServersByPriority(List<Server> servers) {
-        List<Server> sorted = new ArrayList<>();
-        List<Server> remaining = new ArrayList<>(servers);
-
-        // Para AnimeAV1: ordenar segÃƒÂºn preferencia de idioma
-        if (isCurrentEpisodeAv1Playback()) {
-            List<Server> preferred = new ArrayList<>();
-            List<Server> other = new ArrayList<>();
-            String langCode = languageManager != null ? languageManager.getCurrentLanguage() : "es";
-            for (Server s : servers) {
-                if (PlayerLanguageManager.serverMatchesLanguage(s, langCode)) {
-                    preferred.add(s);
-                    Log.d(TAG, "sortServersByPriority found preferred: " + s.getNombre());
-                } else {
-                    other.add(s);
-                }
-            }
-            preferred.sort((a, b) -> Integer.compare(getAv1ServerPriority(a), getAv1ServerPriority(b)));
-            other.sort((a, b) -> Integer.compare(getAv1ServerPriority(a), getAv1ServerPriority(b)));
-            sorted.addAll(preferred);
-            sorted.addAll(other);
-            Log.d(TAG, "sortServersByPriority: Total=" + sorted.size() + ", preferred count=" + preferred.size());
-            return sorted;
-        }
-
-        // Para otras fuentes, usar la prioridad original
-        for (String priority : SERVER_PRIORITY) {
-            for (int i = remaining.size() - 1; i >= 0; i--) {
-                Server s = remaining.get(i);
-                if (s.getNombre() != null && s.getNombre().equalsIgnoreCase(priority)) {
-                    sorted.add(s);
-                    remaining.remove(i);
-                }
-            }
-        }
-        sorted.addAll(remaining);
-        return sorted;
+        String langCode = languageManager != null ? languageManager.getCurrentLanguage() : "es";
+        return EpisodeServerResolver.sortServersByPriority(servers, isCurrentEpisodeAv1Playback(), langCode);
     }
 
     private int getAv1ServerPriority(Server server) {
-        if (server == null) return Integer.MAX_VALUE;
-        String name = server.getNombre() == null ? "" : server.getNombre().toLowerCase();
-        String url = server.getEmbedUrl() == null ? "" : server.getEmbedUrl().toLowerCase();
-
-        // 0: HLS / Zilla
-        if (name.contains("hls") || url.contains(".m3u8") || url.contains("zilla-networks") || url.contains("player.zilla")) return 0;
-        // 1: VOE (secundario - reproducción fluida)
-        if (name.contains("voe") || url.contains("voe") || url.contains("jamesbornmain")) return 1;
-        // 2: Mp4Upload (tercero)
-        if (name.contains("mp4upload") || url.contains("mp4upload")) return 2;
-        // 3: PixelDrain
-        if (name.contains("pixel") || name.contains("pdrain") || url.contains("pixeldrain")) return 3;
-        // 4: UPNShare
-        if (name.contains("upnshare") || url.contains("upnshare") || url.contains("uns.bio")) return 4;
-        // 5: Mega
-        if (name.contains("mega") || url.contains("mega.nz") || url.contains("mega.co") || url.contains("mega.io")) return 5;
-        // 10: Otros (Byse, etc.)
-        return 10;
+        return EpisodeServerResolver.getAv1ServerPriority(server);
     }
 
     private boolean isFastStartPreferredServer(Server server) {
-        if (server == null) return false;
-        if (isCurrentEpisodeAv1Playback()) {
-            return isAv1HlsServer(server);
-        }
-        // JK-like providers benefit from WebView-first start and optional Exo upgrade.
-        return isJkLikeServer(server);
+        return EpisodeServerResolver.isFastStartPreferredServer(server, isCurrentEpisodeAv1Playback());
     }
 
     private int findPreferredAv1HlsIndex(List<Server> servers) {
-        if (servers == null || servers.isEmpty()) return -1;
-
-        if (languageManager != null) {
-            String langCode = languageManager.getCurrentLanguage();
-            for (int i = 0; i < servers.size(); i++) {
-                Server server = servers.get(i);
-                if (isAv1HlsServer(server) && PlayerLanguageManager.serverMatchesLanguage(server, langCode)) {
-                    return i;
-                }
-            }
-        }
-
-        for (int i = 0; i < servers.size(); i++) {
-            if (isAv1HlsServer(servers.get(i))) return i;
-        }
-        return -1;
+        String langCode = languageManager != null ? languageManager.getCurrentLanguage() : null;
+        return EpisodeServerResolver.findPreferredAv1HlsIndex(servers, langCode);
     }
 
     private boolean isAv1HlsServer(@Nullable Server server) {
-        if (server == null) return false;
-        String name = server.getNombre() == null ? "" : server.getNombre().toLowerCase();
-        String url = server.getEmbedUrl() == null ? "" : server.getEmbedUrl().toLowerCase();
-        return name.contains("hls")
-                || url.contains(".m3u8")
-                || url.contains("master.m3u8")
-                || url.contains("index.m3u8")
-                || url.contains("/hls/")
-                || url.contains("zilla-networks")
-                || url.contains("player.zilla");
+        return EpisodeServerResolver.isAv1HlsServer(server);
     }
 
     private void autoPlayBestServer() {
@@ -3931,6 +3466,7 @@ private void adjustControlSizesForOrientation() {
 
     private void playServer(int position) {
         if (position < 0 || position >= serverList.size()) {
+            stopLoadingAnimation();
             tvLoadingStatus.setText(R.string.all_servers_failed); tvCurrentServer.setText(R.string.all_servers_failed);
             tvCurrentServer.setTextColor(getColor(R.color.error)); loadingOverlay.setVisibility(View.VISIBLE); progressPlayer.setVisibility(View.GONE); return;
         }
@@ -4009,12 +3545,13 @@ private void adjustControlSizesForOrientation() {
                             (server.getNombre().contains("Streamwish") || server.getNombre().contains("VOE"));
                     if (canAutoSwitchToExo) {
                         webViewPlayer.postDelayed(() -> {
-                            if (!isPlaying && pageLoadedSuccessfully) {
+                            if (currentServerIndex == requestedPosition && !isPlaying && pageLoadedSuccessfully) {
                                 executor.execute(() -> {
                                     String retryUrl = null;
                                     try { retryUrl = JKAnimeScraper.extractDirectVideoUrl(server.getEmbedUrl()); } catch (Exception ignored) {}
                                     final String fru = retryUrl;
                                     mainHandler.post(() -> {
+                                        if (currentServerIndex != requestedPosition || isPlaying || isFinishing() || isDestroyed()) return;
                                         if (isDirectPlayableVideoUrl(fru)) {
                                             playWithExoPlayer(fru);
                                         }
@@ -4472,6 +4009,7 @@ private void adjustControlSizesForOrientation() {
                 attemptRuntimeFallbackToJk();
                 return;
             }
+            stopLoadingAnimation();
             tvLoadingStatus.setText(R.string.all_servers_failed); tvCurrentServer.setText(R.string.all_servers_failed);
             tvCurrentServer.setTextColor(getColor(R.color.error)); loadingOverlay.setVisibility(View.VISIBLE); progressPlayer.setVisibility(View.GONE);
             Toast.makeText(this, R.string.all_servers_failed, Toast.LENGTH_LONG).show();
@@ -4526,6 +4064,7 @@ private void adjustControlSizesForOrientation() {
                         currentServerIndex = 0;
                         playServer(0);
                     } else {
+                        stopLoadingAnimation();
                         tvLoadingStatus.setText(R.string.all_servers_failed);
                         tvCurrentServer.setText(R.string.all_servers_failed);
                         tvCurrentServer.setTextColor(getColor(R.color.error));
@@ -4536,6 +4075,7 @@ private void adjustControlSizesForOrientation() {
                 Log.w(TAG, "Fallo al conectar con servidor de respaldo JKAnime: " + e.getMessage());
                 mainHandler.post(() -> {
                     if (isFinishing() || isDestroyed()) return;
+                    stopLoadingAnimation();
                     tvLoadingStatus.setText(R.string.all_servers_failed);
                     tvCurrentServer.setText(R.string.all_servers_failed);
                     tvCurrentServer.setTextColor(getColor(R.color.error));
@@ -5097,9 +4637,21 @@ private void adjustControlSizesForOrientation() {
         }
         if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE && !isDestroyed() && !isFinishing()) {
             final String episodeUrl = animeItem != null ? animeItem.getDetailUrl() : null;
+            if (lastKnownWebCurrentTimeSec > 0f) {
+                saveProgressMsForUrl((long) (lastKnownWebCurrentTimeSec * 1000f), episodeUrl);
+            }
+            final java.util.concurrent.atomic.AtomicBoolean finishedCalled = new java.util.concurrent.atomic.AtomicBoolean(false);
+            Runnable fallbackFinish = () -> {
+                if (finishedCalled.compareAndSet(false, true) && !isDestroyed() && !isFinishing()) {
+                    syncCloudPlaybackProgress(true);
+                    finish();
+                }
+            };
+            mainHandler.postDelayed(fallbackFinish, 350L);
             webViewPlayer.evaluateJavascript("(function(){try{var v=document.querySelector('video');if(!v)return '0,0,0';var c=isFinite(v.currentTime)?Math.floor(v.currentTime*1000):0;var d=isFinite(v.duration)?Math.floor(v.duration*1000):0;var e=v.ended?1:0;return c+','+d+','+e;}catch(e){return '0,0,0';}})();",
                     value -> {
-                        if (isDestroyed() || isFinishing()) return;
+                        mainHandler.removeCallbacks(fallbackFinish);
+                        if (!finishedCalled.compareAndSet(false, true) || isDestroyed() || isFinishing()) return;
                         try {
                             if (value != null && !"null".equals(value)) {
                                 String clean = value.replace("\"", "");
@@ -5170,6 +4722,7 @@ private void adjustControlSizesForOrientation() {
 
     @Override protected void onPause() {
         isActivityPaused = true;
+        stopLoadingAnimation();
         stopTimeUpdater(); stopCountdownTicker(); progressSaveHandler.removeCallbacks(progressSaver); super.onPause();
         stopExoStallMonitor();
         cancelExoLongBufferingCheck();
@@ -5366,17 +4919,25 @@ private void adjustControlSizesForOrientation() {
 
     @Override protected void onDestroy() {
         ContinueWatchingTracker.setPlaybackSessionActive(false);
+        stopLoadingAnimation();
         stopTimeUpdater(); stopCountdownTicker(); progressSaveHandler.removeCallbacks(progressSaver);
         stopExoStallMonitor();
+        cancelExoLongBufferingCheck();
         webViewEndHandler.removeCallbacksAndMessages(null); nextEpisodeCountdownHandler.removeCallbacksAndMessages(null);
+        webViewProgressHandler.removeCallbacksAndMessages(null);
         webPlaybackProbeHandler.removeCallbacksAndMessages(null);
-        mainHandler.removeCallbacks(revealPlaybackRunnable);
-        mainHandler.removeCallbacks(singleTapRunnable);
+        mainHandler.removeCallbacksAndMessages(null);
         controlsHandler.removeCallbacksAndMessages(null);  // FIX: Limpiar controlsHandler callbacks
         timeHandler.removeCallbacksAndMessages(null);      // FIX: Limpiar timeHandler callbacks
         timeoutHandler.removeCallbacksAndMessages(null);   // FIX: Limpiar timeoutHandler callbacks
         cancelTimeout();
-        if (webViewPlayer != null) { ViewGroup p = (ViewGroup) webViewPlayer.getParent(); if (p != null) p.removeView(webViewPlayer); webViewPlayer.stopLoading(); webViewPlayer.destroy(); }
+        if (webViewPlayer != null) {
+            try { webViewPlayer.removeJavascriptInterface("Android"); } catch (Exception ignored) {}
+            ViewGroup p = (ViewGroup) webViewPlayer.getParent();
+            if (p != null) p.removeView(webViewPlayer);
+            webViewPlayer.stopLoading();
+            webViewPlayer.destroy();
+        }
         if (exoPlayer != null) {
             if (exoPlayerView != null) exoPlayerView.setPlayer(null);
             exoPlayer.release();
