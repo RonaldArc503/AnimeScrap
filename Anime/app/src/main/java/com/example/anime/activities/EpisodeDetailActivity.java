@@ -424,6 +424,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     @Nullable
     private Runnable webFullscreenRunnable;
     private boolean ultraStableWebViewMode = true;
+    private boolean skipOpeningToastShown = false;
 
     private LinearLayout layoutNextEpisodeOverlay;
     private TextView tvNextEpisodeLabel;
@@ -1290,7 +1291,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
                     final long finalRetryPos = retryPos;
                     Log.w(TAG, "ExoPlayer error en stream activo. Reintentando reconexión (" + exoErrorRetryCount + "/" + MAX_EXO_ERROR_RETRIES + ") en " + finalRetryPos + "ms");
                     runOnUiThread(() -> {
-                        Toast.makeText(EpisodeDetailActivity.this, "Reconectando servidor...", Toast.LENGTH_SHORT).show();
                         if (currentExoVideoUrl != null && !currentExoVideoUrl.isEmpty()) {
                             retryExoPlayback(currentExoVideoUrl, finalRetryPos, true);
                         } else {
@@ -1592,7 +1592,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private void fallbackToWebView() {
         if (currentServerIndex >= 0 && currentServerIndex < serverList.size()) {
             String embedUrl = serverList.get(currentServerIndex).getEmbedUrl();
-            Toast.makeText(this, "Cambiando modo de reproduccion...", Toast.LENGTH_SHORT).show();
             stopExoStallMonitor();
             if (exoPlayer != null) {
                 if (exoPlayerView != null) exoPlayerView.setPlayer(null);
@@ -1866,6 +1865,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     nextEpisodeOverlayShown = false;
     autoEnterFullscreenPending = true;
     episodeMarkedWatched = false;
+    skipOpeningToastShown = false;
     nextEpisodeAvailable = null;
     nextEpisodeAvailabilityUrl = "";
     nextEpisodeAvailabilityCheckInFlight = false;
@@ -1946,7 +1946,14 @@ public class EpisodeDetailActivity extends AppCompatActivity
         }
 
         btnPlayPause.setOnClickListener(v -> { togglePlayPause(); startControlsTimer(); });
-        if (btnSkipOpening != null) btnSkipOpening.setOnClickListener(v -> { seekBy(87000); Toast.makeText(this, "Opening saltado OP", Toast.LENGTH_SHORT).show(); startControlsTimer(); });
+        if (btnSkipOpening != null) btnSkipOpening.setOnClickListener(v -> {
+            seekBy(87000);
+            if (!skipOpeningToastShown) {
+                skipOpeningToastShown = true;
+                Toast.makeText(this, "Opening saltado OP", Toast.LENGTH_SHORT).show();
+            }
+            startControlsTimer();
+        });
         btnRewind.setOnClickListener(v -> { seekBy(-10000); startControlsTimer(); });
         btnForward.setOnClickListener(v -> { seekBy(10000); startControlsTimer(); });
 
