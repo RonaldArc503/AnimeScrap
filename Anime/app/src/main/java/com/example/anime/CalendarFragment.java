@@ -28,7 +28,9 @@ import com.example.anime.models.AnimeSchedule;
 import com.example.anime.network.ScheduleScraper;
 import com.example.anime.network.ScheduleWebRenderer;
 import com.example.anime.repository.CacheRepository;
+import com.example.anime.utils.BroadcastScheduleResolver;
 import com.example.anime.utils.GsonInstance;
+import com.facebook.shimmer.ShimmerFrameLayout;
 import com.google.android.material.tabs.TabLayout;
 import com.google.gson.reflect.TypeToken;
 
@@ -67,6 +69,7 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
     private SwipeRefreshLayout swipeRefreshCalendar;
     private RecyclerView rvCalendarDays;
     private ProgressBar progressCalendar;
+    private ShimmerFrameLayout shimmerCalendarGrid;
     private LinearLayout layoutEmptyState;
 
     private CalendarAnimeAdapter animeAdapter;
@@ -127,6 +130,7 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
         swipeRefreshCalendar = view.findViewById(R.id.swipeRefreshCalendar);
         rvCalendarDays = view.findViewById(R.id.rvCalendarDays);
         progressCalendar = view.findViewById(R.id.progressCalendar);
+        shimmerCalendarGrid = view.findViewById(R.id.shimmerCalendarGrid);
         layoutEmptyState = view.findViewById(R.id.layoutEmptyState);
 
         swipeRefreshCalendar.setColorSchemeResources(
@@ -213,10 +217,28 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
      * 3) Si la caché tiene más de 24h -> Solicita actualización en segundo plano sin bloquear.
      * 4) Si no hay ninguna caché -> Muestra spinner y solicita scraping.
      */
+    private void setCalendarLoading(boolean loading) {
+        if (progressCalendar != null) {
+            progressCalendar.setVisibility(View.GONE);
+        }
+        if (shimmerCalendarGrid != null) {
+            if (loading) {
+                shimmerCalendarGrid.setVisibility(View.VISIBLE);
+                shimmerCalendarGrid.startShimmer();
+                if (rvCalendarDays != null) rvCalendarDays.setVisibility(View.GONE);
+                if (layoutEmptyState != null) layoutEmptyState.setVisibility(View.GONE);
+            } else {
+                shimmerCalendarGrid.stopShimmer();
+                shimmerCalendarGrid.setVisibility(View.GONE);
+            }
+        }
+    }
+
     private void loadScheduleFast() {
         // Nivel 1: Caché en memoria
         if (sMemoryScheduleCache != null && !sMemoryScheduleCache.isEmpty()) {
             Log.d(TAG, "L1 Cache HIT: Renderizando calendario desde memoria (0ms)");
+            setCalendarLoading(false);
             applySchedule(sMemoryScheduleCache, false);
             triggerBackgroundPreload(sMemoryScheduleCache);
 
@@ -256,7 +278,7 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
                         mainHandler.post(() -> {
                             if (!isAdded()) return;
                             Log.d(TAG, "L2 Room HIT: Renderizando calendario desde base de datos local");
-                            progressCalendar.setVisibility(View.GONE);
+                            setCalendarLoading(false);
                             applySchedule(finalMap, false);
                             triggerBackgroundPreload(finalMap);
                         });
@@ -276,7 +298,7 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
             // Nivel 3: Primera ejecución sin ninguna caché previa
             mainHandler.post(() -> {
                 if (!isAdded()) return;
-                progressCalendar.setVisibility(View.VISIBLE);
+                setCalendarLoading(true);
                 fetchScheduleFromNetwork(false);
             });
         });
@@ -311,7 +333,7 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
                     mainHandler.post(() -> {
                         if (!isAdded()) return;
                         isNetworkLoading = false;
-                        progressCalendar.setVisibility(View.GONE);
+                        setCalendarLoading(false);
                         swipeRefreshCalendar.setRefreshing(false);
                         applySchedule(schedule, true);
                         triggerBackgroundPreload(schedule);
@@ -328,14 +350,16 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
                 mainHandler.post(() -> {
                     if (!isAdded()) return;
                     isNetworkLoading = false;
-                    progressCalendar.setVisibility(View.GONE);
                     swipeRefreshCalendar.setRefreshing(false);
 
                     // Si ya teníamos datos cacheados, no romper la experiencia
                     if (fullScheduleMap == null || fullScheduleMap.isEmpty()) {
                         tryWebRendererFallback(isManualRefresh);
-                    } else if (isManualRefresh) {
-                        Toast.makeText(requireContext(), "No se pudo actualizar: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+                    } else {
+                        setCalendarLoading(false);
+                        if (isManualRefresh) {
+                            Toast.makeText(requireContext(), "No se pudo actualizar: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+                        }
                     }
                 });
             }
@@ -354,7 +378,7 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
                     public void onResult(Map<String, List<AnimeSchedule>> groupedSchedule, String rawHtml) {
                         if (!isAdded()) return;
                         isNetworkLoading = false;
-                        progressCalendar.setVisibility(View.GONE);
+                        setCalendarLoading(false);
                         swipeRefreshCalendar.setRefreshing(false);
 
                         int total = getTotalScheduleItems(groupedSchedule);
@@ -380,7 +404,7 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
                     public void onError(Exception e) {
                         if (!isAdded()) return;
                         isNetworkLoading = false;
-                        progressCalendar.setVisibility(View.GONE);
+                        setCalendarLoading(false);
                         swipeRefreshCalendar.setRefreshing(false);
                         handleEmptyStateIfNeeded();
                         if (isManualRefresh) {
@@ -415,6 +439,7 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
 
     private void applySchedule(Map<String, List<AnimeSchedule>> schedule, boolean animate) {
         fullScheduleMap = schedule;
+        BroadcastScheduleResolver.populateFromScheduleMap(schedule);
         int todayIndex = getTodayIndex();
         int initialDay = resolveInitialDayIndex(todayIndex);
 
@@ -607,6 +632,13 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
         intent.putExtra("animeItem", anime);
         intent.putExtra("fuente", "jkanime");
         intent.putExtra("preferSource", "animeav1");
+        if (currentDayIndex >= 0 && currentDayIndex < DAYS.length) {
+            String day = BroadcastScheduleResolver.normalizeDayName(DAYS[currentDayIndex]);
+            if (day != null) {
+                intent.putExtra("broadcastDay", day);
+                BroadcastScheduleResolver.saveBroadcastDayToFirestore(requireContext(), anime.getDetailUrl(), anime.getTitulo(), day);
+            }
+        }
         startActivity(intent);
     }
 
@@ -621,6 +653,9 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
     @Override
     public void onDestroyView() {
         super.onDestroyView();
+        if (shimmerCalendarGrid != null) {
+            shimmerCalendarGrid.stopShimmer();
+        }
         // Limpiar animaciones pendientes para prevenir fugas de vista
         if (rvCalendarDays != null) {
             rvCalendarDays.animate().cancel();

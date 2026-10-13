@@ -36,8 +36,10 @@ import org.json.JSONObject;
 public class LocalPersistenceManager {
 
     private static final String TAG = "LocalPersistenceManager";
-    private static final long CONTINUE_SYNC_MIN_INTERVAL_MS = 30_000L;
-    private static final long CONTINUE_SYNC_MIN_PROGRESS_DELTA_MS = 15_000L;
+    private static final long CONTINUE_SYNC_MIN_INTERVAL_MS = 180_000L;
+    private static final long CONTINUE_SYNC_MIN_PROGRESS_DELTA_MS = 120_000L;
+    private static final long HISTORY_SYNC_MIN_INTERVAL_MS = 180_000L;
+    private static final long HISTORY_SYNC_MIN_PROGRESS_DELTA_MS = 120_000L;
     private static final String PREFS_MIGRATION = "local_persistence_migration";
     private static final String KEY_LEGACY_MIGRATION_V1 = "legacy_user_data_to_room_v1";
     private static volatile LocalPersistenceManager INSTANCE;
@@ -48,6 +50,9 @@ public class LocalPersistenceManager {
     private final Map<String, Long> lastContinueSyncAtMs = new ConcurrentHashMap<>();
     private final Map<String, Long> lastContinueSyncProgressMs = new ConcurrentHashMap<>();
     private final Map<String, Integer> lastContinueSyncEpisode = new ConcurrentHashMap<>();
+    private final Map<String, Long> lastHistorySyncAtMs = new ConcurrentHashMap<>();
+    private final Map<String, Long> lastHistorySyncProgressMs = new ConcurrentHashMap<>();
+    private final Map<String, Integer> lastHistorySyncEpisode = new ConcurrentHashMap<>();
 
     // In-memory L1 cache to serve 0ms UI reads without blocking or violating Room main-thread rules
     private final Map<String, ContinueWatchingEntity> continueWatchingCache = new ConcurrentHashMap<>();
@@ -55,6 +60,7 @@ public class LocalPersistenceManager {
     private final Map<String, Long> episodeDurationCache = new ConcurrentHashMap<>();
     private final Map<String, Boolean> watchedEpisodeCache = new ConcurrentHashMap<>();
     private final Map<String, Boolean> favoriteCache = new ConcurrentHashMap<>();
+    private final java.util.Set<String> favoriteCanonicalKeys = ConcurrentHashMap.newKeySet();
 
     private SyncEngine syncEngine;
 
@@ -112,10 +118,9 @@ public class LocalPersistenceManager {
 
             List<FavoriteAnimeEntity> favList = database.favoriteAnimeDao().getAll();
             favoriteCache.clear();
+            favoriteCanonicalKeys.clear();
             for (FavoriteAnimeEntity fav : favList) {
-                if (fav != null && fav.getAnimeId() != null) {
-                    favoriteCache.put(fav.getAnimeId(), true);
-                }
+                registerFavoriteKeys(fav);
             }
 
             List<WatchedEpisodeEntity> watchedList = database.watchedEpisodeDao().getAll();
@@ -405,9 +410,43 @@ public class LocalPersistenceManager {
     // FAVORITOS
     // ============================================================
 
+    private void registerFavoriteKeys(FavoriteAnimeEntity fav) {
+        if (fav == null) return;
+        if (fav.getAnimeId() != null && !fav.getAnimeId().trim().isEmpty()) {
+            String id = fav.getAnimeId().trim().toLowerCase(java.util.Locale.ROOT);
+            favoriteCache.put(fav.getAnimeId(), true);
+            favoriteCanonicalKeys.add(id);
+        }
+        String url = fav.getDetailUrl();
+        String title = fav.getTitulo();
+        if (url != null && !url.trim().isEmpty()) {
+            String normUrl = WatchedManager.normalize(url);
+            if (!normUrl.isEmpty()) {
+                favoriteCanonicalKeys.add(normUrl.toLowerCase(java.util.Locale.ROOT));
+                favoriteCanonicalKeys.add(FirestoreService.normalizeUrlToId(normUrl));
+            }
+            String slug = com.example.anime.utils.CanonicalAnimeUtil.extractSlugFromUrl(url);
+            if (!slug.isEmpty()) {
+                favoriteCanonicalKeys.add(slug.toLowerCase(java.util.Locale.ROOT));
+                favoriteCanonicalKeys.add("canon_" + slug.toLowerCase(java.util.Locale.ROOT).replace("-", "_"));
+            }
+        }
+        if (title != null && !title.trim().isEmpty()) {
+            String canonId = com.example.anime.utils.CanonicalAnimeUtil.getCanonicalAnimeId(title, url);
+            if (!canonId.isEmpty()) {
+                favoriteCanonicalKeys.add(canonId.toLowerCase(java.util.Locale.ROOT));
+            }
+            String cleanTitle = com.example.anime.utils.CanonicalAnimeUtil.normalizeAnimeTitle(title)
+                    .toLowerCase(java.util.Locale.ROOT);
+            if (!cleanTitle.isEmpty()) {
+                favoriteCanonicalKeys.add(cleanTitle);
+            }
+        }
+    }
+
     public void addFavorite(FavoriteAnimeEntity entity) {
-        if (entity != null && entity.getAnimeId() != null) {
-            favoriteCache.put(entity.getAnimeId(), true);
+        if (entity != null) {
+            registerFavoriteKeys(entity);
         }
         if (isMainThread()) {
             executeAsync(() -> addFavorite(entity));
@@ -424,6 +463,7 @@ public class LocalPersistenceManager {
     public void removeFavorite(String animeId) {
         if (animeId != null) {
             favoriteCache.remove(animeId);
+            favoriteCanonicalKeys.remove(animeId.toLowerCase(java.util.Locale.ROOT));
         }
         if (isMainThread()) {
             executeAsync(() -> removeFavorite(animeId));
@@ -433,16 +473,69 @@ public class LocalPersistenceManager {
         getSyncEngine().enqueueOperation(new SyncOperation(
                 SyncOperation.TYPE_FAVORITE, SyncOperation.ACTION_DELETE,
                 animeId, null, 0));
+        refreshMemoryCacheSync();
+    }
+
+    public void removeFavoriteCanonical(String title, String url) {
+        if (isMainThread()) {
+            executeAsync(() -> removeFavoriteCanonical(title, url));
+            return;
+        }
+        try {
+            List<FavoriteAnimeEntity> all = database.favoriteAnimeDao().getAll();
+            for (FavoriteAnimeEntity f : all) {
+                if (f != null && com.example.anime.utils.CanonicalAnimeUtil.isSameAnime(
+                        f.getTitulo(), f.getDetailUrl(), title, url)) {
+                    database.favoriteAnimeDao().deleteById(f.getAnimeId());
+                    getSyncEngine().enqueueOperation(new SyncOperation(
+                            SyncOperation.TYPE_FAVORITE, SyncOperation.ACTION_DELETE,
+                            f.getAnimeId(), null, 0));
+                }
+            }
+            refreshMemoryCacheSync();
+        } catch (Exception e) {
+            Log.w(TAG, "Error removing favorite canonical: " + e.getMessage());
+        }
     }
 
     public boolean isFavorite(String animeId) {
-        if (animeId == null) return false;
+        if (animeId == null || animeId.trim().isEmpty()) return false;
+        String cleanId = animeId.trim().toLowerCase(java.util.Locale.ROOT);
+        if (favoriteCanonicalKeys.contains(cleanId)) return true;
         Boolean cached = favoriteCache.get(animeId);
         if (cached != null) return cached;
         if (isMainThread()) return false;
         boolean exists = database.favoriteAnimeDao().exists(animeId);
-        favoriteCache.put(animeId, exists);
+        if (exists) {
+            favoriteCache.put(animeId, true);
+            favoriteCanonicalKeys.add(cleanId);
+        }
         return exists;
+    }
+
+    public boolean isFavoriteCanonical(String title, String url) {
+        if ((title == null || title.trim().isEmpty()) && (url == null || url.trim().isEmpty())) return false;
+        
+        // 1. Consulta en RAM L1 (0ms sin bloquear UI)
+        if (url != null && !url.trim().isEmpty()) {
+            String normUrl = WatchedManager.normalize(url).toLowerCase(java.util.Locale.ROOT);
+            if (favoriteCanonicalKeys.contains(normUrl)) return true;
+            String urlId = FirestoreService.normalizeUrlToId(url);
+            if (favoriteCanonicalKeys.contains(urlId)) return true;
+            String slug = com.example.anime.utils.CanonicalAnimeUtil.extractSlugFromUrl(url);
+            if (!slug.isEmpty()) {
+                if (favoriteCanonicalKeys.contains(slug.toLowerCase(java.util.Locale.ROOT))) return true;
+                if (favoriteCanonicalKeys.contains("canon_" + slug.toLowerCase(java.util.Locale.ROOT).replace("-", "_"))) return true;
+            }
+        }
+        if (title != null && !title.trim().isEmpty()) {
+            String canonId = com.example.anime.utils.CanonicalAnimeUtil.getCanonicalAnimeId(title, url);
+            if (!canonId.isEmpty() && favoriteCanonicalKeys.contains(canonId.toLowerCase(java.util.Locale.ROOT))) return true;
+            String cleanTitle = com.example.anime.utils.CanonicalAnimeUtil.normalizeAnimeTitle(title)
+                    .toLowerCase(java.util.Locale.ROOT);
+            if (favoriteCanonicalKeys.contains(cleanTitle)) return true;
+        }
+        return false;
     }
 
     public List<FavoriteAnimeEntity> getFavorites() {
@@ -459,6 +552,7 @@ public class LocalPersistenceManager {
             database.favoriteAnimeDao().deleteAll();
             database.favoriteAnimeDao().insertAll(entities);
         });
+        refreshMemoryCacheSync();
     }
 
     // ============================================================
@@ -471,11 +565,16 @@ public class LocalPersistenceManager {
      * WatchedHistoryManager.addWatchedEpisode()
      */
     public void saveProgress(WatchHistoryEntity entity) {
+        saveProgress(entity, false);
+    }
+
+    public void saveProgress(WatchHistoryEntity entity, boolean forceCloudSync) {
         if (isMainThread()) {
-            executeAsync(() -> saveProgress(entity));
+            executeAsync(() -> saveProgress(entity, forceCloudSync));
             return;
         }
-        entity.setUpdatedAt(System.currentTimeMillis());
+        long now = System.currentTimeMillis();
+        entity.setUpdatedAt(now);
 
         // Limpiar cualquier entrada duplicada del mismo anime con ID diferente (ej. legacy vs canónico o JKAnime vs AV1)
         try {
@@ -498,6 +597,7 @@ public class LocalPersistenceManager {
                                 entity.setProgressPercent(h.getProgressPercent());
                             }
                             database.watchHistoryDao().deleteById(h.getAnimeId());
+                            clearHistorySyncState(h.getAnimeId());
                             getSyncEngine().enqueueOperation(new SyncOperation(
                                     SyncOperation.TYPE_HISTORY, SyncOperation.ACTION_DELETE,
                                     h.getAnimeId(), null, 0));
@@ -544,9 +644,12 @@ public class LocalPersistenceManager {
             entity.setVersion(1);
             database.watchHistoryDao().insert(entity);
         }
-        getSyncEngine().enqueueOperation(new SyncOperation(
-                SyncOperation.TYPE_HISTORY, SyncOperation.ACTION_SET,
-                entity.getAnimeId(), null, 0));
+        if (forceCloudSync || shouldEnqueueHistorySync(entity, existing, now)) {
+            getSyncEngine().enqueueOperation(new SyncOperation(
+                    SyncOperation.TYPE_HISTORY, SyncOperation.ACTION_SET,
+                    entity.getAnimeId(), null, 0));
+            rememberHistorySyncState(entity, now);
+        }
     }
 
     /**
@@ -737,6 +840,10 @@ public class LocalPersistenceManager {
     // ============================================================
 
     public void saveContinueWatching(ContinueWatchingEntity entity) {
+        saveContinueWatching(entity, false);
+    }
+
+    public void saveContinueWatching(ContinueWatchingEntity entity, boolean forceCloudSync) {
         if (entity == null) return;
         if (entity.getAnimeId() != null) {
             continueWatchingCache.put(entity.getAnimeId(), entity);
@@ -751,7 +858,7 @@ public class LocalPersistenceManager {
             }
         }
         if (isMainThread()) {
-            executeAsync(() -> saveContinueWatching(entity));
+            executeAsync(() -> saveContinueWatching(entity, forceCloudSync));
             return;
         }
         String cleanEpisodeUrl = WatchedManager.cleanUrl(entity.getEpisodeUrl());
@@ -861,7 +968,7 @@ public class LocalPersistenceManager {
             database.continueWatchingDao().insert(entity);
         }
 
-        if (shouldEnqueueContinueSync(entity, existing, now)) {
+        if (forceCloudSync || shouldEnqueueContinueSync(entity, existing, now)) {
             getSyncEngine().enqueueOperation(new SyncOperation(
                     SyncOperation.TYPE_CONTINUE, SyncOperation.ACTION_SET,
                     entity.getAnimeId(), null, 0));
@@ -1157,6 +1264,13 @@ public class LocalPersistenceManager {
         episodeDurationCache.clear();
         watchedEpisodeCache.clear();
         favoriteCache.clear();
+        favoriteCanonicalKeys.clear();
+        lastContinueSyncAtMs.clear();
+        lastContinueSyncProgressMs.clear();
+        lastContinueSyncEpisode.clear();
+        lastHistorySyncAtMs.clear();
+        lastHistorySyncProgressMs.clear();
+        lastHistorySyncEpisode.clear();
         Log.d(TAG, "All user data cleared after flush");
     }
 
@@ -1214,6 +1328,46 @@ public class LocalPersistenceManager {
         lastContinueSyncAtMs.remove(animeId);
         lastContinueSyncProgressMs.remove(animeId);
         lastContinueSyncEpisode.remove(animeId);
+    }
+
+    private boolean shouldEnqueueHistorySync(WatchHistoryEntity entity,
+                                             WatchHistoryEntity previous,
+                                             long now) {
+        if (entity == null) return false;
+        String animeId = entity.getAnimeId();
+        if (animeId == null || animeId.trim().isEmpty()) return true;
+
+        if (previous == null) return true;
+        if (previous.isCompleted() != entity.isCompleted()) return true;
+        if (previous.getEpisodeNumber() != entity.getEpisodeNumber()) return true;
+        if (!sameNormalizedEpisodeUrl(previous.getLastEpisodeUrl(), entity.getLastEpisodeUrl())) return true;
+
+        Long lastAt = lastHistorySyncAtMs.get(animeId);
+        Long lastProgress = lastHistorySyncProgressMs.get(animeId);
+        Integer lastEpisode = lastHistorySyncEpisode.get(animeId);
+
+        if (lastAt == null || lastProgress == null || lastEpisode == null) return true;
+        if (lastEpisode != entity.getEpisodeNumber()) return true;
+
+        long progressDelta = Math.abs(entity.getProgressMs() - lastProgress);
+        if (progressDelta >= HISTORY_SYNC_MIN_PROGRESS_DELTA_MS) return true;
+
+        return (now - lastAt) >= HISTORY_SYNC_MIN_INTERVAL_MS;
+    }
+
+    private void rememberHistorySyncState(WatchHistoryEntity entity, long now) {
+        String animeId = entity != null ? entity.getAnimeId() : null;
+        if (animeId == null || animeId.trim().isEmpty()) return;
+        lastHistorySyncAtMs.put(animeId, now);
+        lastHistorySyncProgressMs.put(animeId, entity.getProgressMs());
+        lastHistorySyncEpisode.put(animeId, entity.getEpisodeNumber());
+    }
+
+    private void clearHistorySyncState(String animeId) {
+        if (animeId == null || animeId.trim().isEmpty()) return;
+        lastHistorySyncAtMs.remove(animeId);
+        lastHistorySyncProgressMs.remove(animeId);
+        lastHistorySyncEpisode.remove(animeId);
     }
 
     private boolean sameNormalizedEpisodeUrl(String left, String right) {

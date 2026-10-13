@@ -215,12 +215,19 @@ public class AnimeAdapter extends RecyclerView.Adapter<AnimeAdapter.AnimeViewHol
 
     private AnimeItem getBaseAnimeItem(AnimeItem item) {
         if (item == null) return null;
-        if (item.isAnime()) return item;
-        String baseUrl = getAnimeBaseUrl(item.getDetailUrl());
+        String rawUrl = item.getDetailUrl();
+        String baseUrl = getAnimeBaseUrl(rawUrl);
+        boolean isEpisodeUrl = rawUrl != null && !rawUrl.equals(baseUrl);
+        boolean hasEpisodeLabel = item.getEpisodio() != null && !item.getEpisodio().trim().isEmpty();
+
+        if (item.isAnime() && !isEpisodeUrl && !hasEpisodeLabel) {
+            return item;
+        }
+
         AnimeItem base = new AnimeItem();
         base.setTitulo(item.getTitulo());
         base.setImagenUrl(item.getImagenUrl());
-        base.setDetailUrl(baseUrl != null && !baseUrl.isEmpty() ? baseUrl : item.getDetailUrl());
+        base.setDetailUrl(baseUrl != null && !baseUrl.isEmpty() ? baseUrl : rawUrl);
         base.setEpisodio("");
         base.setSinopsis(item.getSinopsis());
         base.setAnime(true);

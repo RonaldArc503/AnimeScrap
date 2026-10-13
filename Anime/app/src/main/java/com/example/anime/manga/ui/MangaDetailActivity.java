@@ -30,6 +30,7 @@ import com.example.anime.manga.models.MangaDetail;
 import com.example.anime.manga.models.MangaFavorite;
 import com.example.anime.manga.models.MangaProgress;
 import com.example.anime.manga.network.MangaDexRepository;
+import com.facebook.shimmer.ShimmerFrameLayout;
 import com.google.android.material.button.MaterialButton;
 
 import java.util.ArrayList;
@@ -57,6 +58,7 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
     private TextView tvChaptersHeader;
     private TextView tvChaptersEmpty;
     private ProgressBar pbChaptersLoading;
+    private ShimmerFrameLayout shimmerChapters;
 
     private RecyclerView rvChapters;
     private MangaChapterAdapter chapterAdapter;
@@ -115,6 +117,7 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
         tvChaptersHeader = findViewById(R.id.tvChaptersHeader);
         tvChaptersEmpty = findViewById(R.id.tvChaptersEmpty);
         pbChaptersLoading = findViewById(R.id.pbChaptersLoading);
+        shimmerChapters = findViewById(R.id.shimmerChapters);
 
         rvChapters = findViewById(R.id.rvMangaChapters);
         rvChapters.setLayoutManager(new LinearLayoutManager(this));
@@ -171,6 +174,24 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
         }
     }
 
+    private void setChaptersLoading(boolean loading) {
+        if (pbChaptersLoading != null) {
+            pbChaptersLoading.setVisibility(loading && !chapterList.isEmpty() ? View.VISIBLE : View.GONE);
+        }
+        if (shimmerChapters != null) {
+            if (loading && chapterList.isEmpty()) {
+                shimmerChapters.setVisibility(View.VISIBLE);
+                shimmerChapters.startShimmer();
+                if (rvChapters != null) rvChapters.setVisibility(View.GONE);
+                if (tvChaptersEmpty != null) tvChaptersEmpty.setVisibility(View.GONE);
+            } else {
+                shimmerChapters.stopShimmer();
+                shimmerChapters.setVisibility(View.GONE);
+                if (rvChapters != null) rvChapters.setVisibility(View.VISIBLE);
+            }
+        }
+    }
+
     private void loadData() {
         // Cargar lista de capítulos inicialmente
         loadChapters(null);
@@ -193,14 +214,12 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
     }
 
     private void loadChapters(List<String> altTitles) {
-        pbChaptersLoading.setVisibility(View.VISIBLE);
-        tvChaptersEmpty.setText("Cargando capítulos...");
-        tvChaptersEmpty.setVisibility(View.VISIBLE);
+        setChaptersLoading(true);
 
         hybridRepository.getHybridChapters(mangaId, mangaTitle, altTitles, new com.example.anime.manga.network.HybridMangaRepository.Callback<List<MangaChapter>>() {
             @Override
             public void onSuccess(List<MangaChapter> chapters) {
-                pbChaptersLoading.setVisibility(View.GONE);
+                setChaptersLoading(false);
                 chapterList.clear();
                 if (chapters != null && !chapters.isEmpty()) {
                     chapterList.addAll(chapters);
@@ -218,10 +237,12 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
 
             @Override
             public void onError(Exception error) {
-                pbChaptersLoading.setVisibility(View.GONE);
-                tvChaptersEmpty.setText("Error al cargar capítulos. Toca para reintentar.");
-                tvChaptersEmpty.setOnClickListener(v -> loadData());
-                tvChaptersEmpty.setVisibility(View.VISIBLE);
+                setChaptersLoading(false);
+                if (chapterList.isEmpty()) {
+                    tvChaptersEmpty.setText("Error al cargar capítulos. Toca para reintentar.");
+                    tvChaptersEmpty.setOnClickListener(v -> loadData());
+                    tvChaptersEmpty.setVisibility(View.VISIBLE);
+                }
             }
         });
     }

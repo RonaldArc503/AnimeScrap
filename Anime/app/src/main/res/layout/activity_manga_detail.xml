@@ -263,6 +263,11 @@
 
             </LinearLayout>
 
+            <include
+                android:id="@+id/shimmerChapters"
+                layout="@layout/shimmer_chapters_list"
+                android:visibility="gone" />
+
             <TextView
                 android:id="@+id/tvChaptersEmpty"
                 android:layout_width="match_parent"
@@ -271,6 +276,7 @@
                 android:padding="24dp"
                 android:textColor="@color/text_secondary"
                 android:textSize="13sp"
+                android:visibility="gone"
                 android:text="Cargando capítulos en español..." />
 
             <androidx.recyclerview.widget.RecyclerView

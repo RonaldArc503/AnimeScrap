@@ -6,6 +6,7 @@ import android.content.SharedPreferences;
 import com.example.anime.data.local.LocalPersistenceManager;
 import com.example.anime.data.local.entity.FavoriteAnimeEntity;
 import com.example.anime.models.AnimeItem;
+import com.example.anime.utils.CanonicalAnimeUtil;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -34,16 +35,18 @@ public class FavoritesManager {
         return WatchedManager.normalize(base);
     }
 
-    /** Agrega un anime a favoritos (ignora duplicados por URL normalizada). */
+    /** Agrega un anime a favoritos (ignora duplicados canónicos y por URL). */
     public static void addFavorite(Context ctx, AnimeItem item) {
         if (ctx == null || item == null) return;
         String rawUrl = item.getDetailUrl();
         if (rawUrl == null || rawUrl.trim().isEmpty()) return;
         String normUrl = normalizeAnimeUrl(rawUrl);
-        if (normUrl.isEmpty()) return;
+        if (normUrl.isEmpty()) normUrl = rawUrl.trim();
+
+        String title = item.getTitulo() != null ? item.getTitulo() : "";
 
         AnimeItem toSave = new AnimeItem();
-        toSave.setTitulo(item.getTitulo() != null ? item.getTitulo() : "");
+        toSave.setTitulo(title);
         toSave.setImagenUrl(item.getImagenUrl() != null ? item.getImagenUrl() : "");
         toSave.setDetailUrl(normUrl);
         toSave.setEpisodio(item.getEpisodio() != null ? item.getEpisodio() : "");
@@ -54,7 +57,9 @@ public class FavoritesManager {
         List<AnimeItem> list = getFavorites(ctx);
         boolean exists = false;
         for (AnimeItem f : list) {
-            if (normUrl.equals(normalizeAnimeUrl(f.getDetailUrl()))) {
+            if (f == null) continue;
+            if (normUrl.equals(normalizeAnimeUrl(f.getDetailUrl()))
+                    || CanonicalAnimeUtil.isSameAnime(f.getTitulo(), f.getDetailUrl(), title, normUrl)) {
                 exists = true;
                 break;
             }
@@ -64,9 +69,10 @@ public class FavoritesManager {
             save(ctx, list);
         }
 
-        // BRIDGE: Guardar también en Room para que SyncManager pueda sincronizar
+        // BRIDGE: Guardar también en Room para que SyncManager pueda sincronizar a Firestore
         try {
-            String animeId = LocalPersistenceManager.normalizeUrlToId(normUrl);
+            String canonId = CanonicalAnimeUtil.getCanonicalAnimeId(title, normUrl);
+            String animeId = (!canonId.isEmpty()) ? canonId : LocalPersistenceManager.normalizeUrlToId(normUrl);
             FavoriteAnimeEntity entity = new FavoriteAnimeEntity(
                     animeId,
                     toSave.getTitulo(),
@@ -82,49 +88,75 @@ public class FavoritesManager {
         }
     }
 
-    /** Quita un anime de favoritos por URL normalizada. */
+    /** Quita un anime de favoritos por URL normalizada o identidad canónica. */
     public static void removeFavorite(Context ctx, AnimeItem item) {
         if (ctx == null || item == null) return;
         String rawUrl = item.getDetailUrl();
         if (rawUrl == null || rawUrl.trim().isEmpty()) return;
-        String normUrl = normalizeAnimeUrl(rawUrl);
-        if (normUrl.isEmpty()) return;
+        String normalized = normalizeAnimeUrl(rawUrl);
+        final String normUrl = !normalized.isEmpty() ? normalized : rawUrl.trim();
+        final String title = item.getTitulo() != null ? item.getTitulo() : "";
 
         List<AnimeItem> list = getFavorites(ctx);
-        boolean changed = list.removeIf(f -> normUrl.equals(normalizeAnimeUrl(f.getDetailUrl())));
+        boolean changed = list.removeIf(f -> {
+            if (f == null) return false;
+            return normUrl.equals(normalizeAnimeUrl(f.getDetailUrl()))
+                    || CanonicalAnimeUtil.isSameAnime(f.getTitulo(), f.getDetailUrl(), title, normUrl);
+        });
         if (changed) {
             save(ctx, list);
         }
 
-        // BRIDGE: Eliminar también de Room
+        // BRIDGE: Eliminar también de Room (tanto por ID Canónico como por ID de URL)
         try {
-            String animeId = LocalPersistenceManager.normalizeUrlToId(normUrl);
+            String canonId = CanonicalAnimeUtil.getCanonicalAnimeId(title, normUrl);
+            String urlId = LocalPersistenceManager.normalizeUrlToId(normUrl);
             LocalPersistenceManager persistence = LocalPersistenceManager.getInstance(ctx);
-            persistence.executeAsync(() -> persistence.removeFavorite(animeId));
+            persistence.executeAsync(() -> {
+                if (!canonId.isEmpty()) persistence.removeFavorite(canonId);
+                if (!urlId.isEmpty() && !urlId.equals(canonId)) persistence.removeFavorite(urlId);
+                persistence.removeFavoriteCanonical(title, normUrl);
+            });
         } catch (Exception e) {
             android.util.Log.w("FavoritesManager", "Bridge remove from Room failed: " + e.getMessage());
         }
     }
 
-    /** Devuelve true si el anime ya está en favoritos. */
+    /** Devuelve true si el anime ya está en favoritos (con soporte multi-fuente y canónico). */
     public static boolean isFavorite(Context ctx, AnimeItem item) {
         if (ctx == null || item == null) return false;
         String rawUrl = item.getDetailUrl();
-        if (rawUrl == null || rawUrl.trim().isEmpty()) return false;
+        String title = item.getTitulo();
         String normUrl = normalizeAnimeUrl(rawUrl);
-        if (normUrl.isEmpty()) return false;
+        if (normUrl.isEmpty() && rawUrl != null) normUrl = rawUrl.trim();
 
-        // Consulta ultra-rápida en la caché en memoria de Room (L1)
+        // 1. Consulta ultra-rápida (0ms en RAM) en la caché canónica L1 de Room
         try {
-            String animeId = LocalPersistenceManager.normalizeUrlToId(normUrl);
-            if (LocalPersistenceManager.getInstance(ctx).isFavorite(animeId)) {
+            LocalPersistenceManager lpm = LocalPersistenceManager.getInstance(ctx);
+            if (lpm.isFavoriteCanonical(title, normUrl)) {
+                return true;
+            }
+            if (!normUrl.isEmpty()) {
+                String animeId = LocalPersistenceManager.normalizeUrlToId(normUrl);
+                if (lpm.isFavorite(animeId)) {
+                    return true;
+                }
+            }
+            String canonId = CanonicalAnimeUtil.getCanonicalAnimeId(title, normUrl);
+            if (!canonId.isEmpty() && lpm.isFavorite(canonId)) {
                 return true;
             }
         } catch (Exception ignored) {}
 
-        // Consulta en lista de SharedPreferences
+        // 2. Consulta en lista de SharedPreferences con coincidencia canónica y de URL
         for (AnimeItem f : getFavorites(ctx)) {
-            if (normUrl.equals(normalizeAnimeUrl(f.getDetailUrl()))) return true;
+            if (f == null) continue;
+            if (!normUrl.isEmpty() && normUrl.equals(normalizeAnimeUrl(f.getDetailUrl()))) {
+                return true;
+            }
+            if (CanonicalAnimeUtil.isSameAnime(f.getTitulo(), f.getDetailUrl(), title, normUrl)) {
+                return true;
+            }
         }
         return false;
     }

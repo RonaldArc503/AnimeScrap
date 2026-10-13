@@ -177,6 +177,18 @@ public final class BroadcastScheduleResolver {
                                                 @Nullable String title, @Nullable String detailUrl) {
         // 1. Caché en memoria rápida
         String cached = RESOLVED_DAYS_CACHE.get(animeId);
+        if (cached == null && title != null && !title.isEmpty()) {
+            String cleanTitle = CanonicalAnimeUtil.normalizeAnimeTitle(title);
+            if (!cleanTitle.isEmpty()) {
+                cached = RESOLVED_DAYS_CACHE.get("title_" + cleanTitle.toLowerCase(Locale.ROOT));
+            }
+        }
+        if (cached == null && detailUrl != null && !detailUrl.isEmpty()) {
+            String slug = CanonicalAnimeUtil.extractSlugFromUrl(detailUrl);
+            if (!slug.isEmpty()) {
+                cached = RESOLVED_DAYS_CACHE.get(slug);
+            }
+        }
         if (cached != null) return cached;
 
         // 2. Room ContinueWatchingEntity
@@ -185,7 +197,7 @@ public final class BroadcastScheduleResolver {
             if (entity != null && entity.getBroadcastDay() != null && !entity.getBroadcastDay().isEmpty()) {
                 String norm = normalizeDayName(entity.getBroadcastDay());
                 if (norm != null) {
-                    RESOLVED_DAYS_CACHE.put(animeId, norm);
+                    onDayResolved(ctx, animeId, title, detailUrl, norm);
                     return norm;
                 }
             }
@@ -196,6 +208,7 @@ public final class BroadcastScheduleResolver {
         // 3. Calendario en memoria de CalendarFragment (L1)
         Map<String, List<AnimeSchedule>> memMap = com.example.anime.CalendarFragment.getMemoryScheduleCache();
         if (memMap != null && !memMap.isEmpty()) {
+            populateFromScheduleMap(memMap);
             String day = matchDayFromMap(memMap, title, detailUrl);
             if (day != null) {
                 onDayResolved(ctx, animeId, title, detailUrl, day);
@@ -214,6 +227,7 @@ public final class BroadcastScheduleResolver {
                 java.lang.reflect.Type type = new TypeToken<Map<String, List<AnimeSchedule>>>() {}.getType();
                 Map<String, List<AnimeSchedule>> map = GsonInstance.getInstance().fromJson(sched.jsonScheduleData, type);
                 if (map != null) {
+                    populateFromScheduleMap(map);
                     String day = matchDayFromMap(map, title, detailUrl);
                     if (day != null) {
                         onDayResolved(ctx, animeId, title, detailUrl, day);
@@ -229,6 +243,37 @@ public final class BroadcastScheduleResolver {
         }
 
         return null;
+    }
+
+    /**
+     * Llena la memoria caché con todos los animes del horario semanal
+     * para que cualquier resolución por título, ID canónico o slug sea inmediata a 0ms.
+     */
+    public static void populateFromScheduleMap(@Nullable Map<String, List<AnimeSchedule>> schedule) {
+        if (schedule == null || schedule.isEmpty()) return;
+        for (Map.Entry<String, List<AnimeSchedule>> entry : schedule.entrySet()) {
+            String dayKey = entry.getKey();
+            String normDay = normalizeDayName(dayKey);
+            if (normDay == null || entry.getValue() == null) continue;
+
+            for (AnimeSchedule item : entry.getValue()) {
+                if (item == null) continue;
+                if (item.title != null && !item.title.trim().isEmpty()) {
+                    String cleanTitle = CanonicalAnimeUtil.normalizeAnimeTitle(item.title);
+                    if (!cleanTitle.isEmpty()) {
+                        RESOLVED_DAYS_CACHE.put("title_" + cleanTitle.toLowerCase(Locale.ROOT), normDay);
+                    }
+                }
+                String canonId = CanonicalAnimeUtil.getCanonicalAnimeId(item.title, item.detailUrl);
+                if (!canonId.isEmpty()) {
+                    RESOLVED_DAYS_CACHE.put(canonId, normDay);
+                }
+                String slug = CanonicalAnimeUtil.extractSlugFromUrl(item.detailUrl);
+                if (!slug.isEmpty()) {
+                    RESOLVED_DAYS_CACHE.put(slug, normDay);
+                }
+            }
+        }
     }
 
     @Nullable
@@ -255,6 +300,18 @@ public final class BroadcastScheduleResolver {
     private static void onDayResolved(@NonNull Context ctx, @NonNull String animeId,
                                       @Nullable String title, @Nullable String detailUrl, @NonNull String normDay) {
         RESOLVED_DAYS_CACHE.put(animeId, normDay);
+        if (title != null && !title.isEmpty()) {
+            String cleanTitle = CanonicalAnimeUtil.normalizeAnimeTitle(title);
+            if (!cleanTitle.isEmpty()) {
+                RESOLVED_DAYS_CACHE.put("title_" + cleanTitle.toLowerCase(Locale.ROOT), normDay);
+            }
+        }
+        if (detailUrl != null && !detailUrl.isEmpty()) {
+            String slug = CanonicalAnimeUtil.extractSlugFromUrl(detailUrl);
+            if (!slug.isEmpty()) {
+                RESOLVED_DAYS_CACHE.put(slug, normDay);
+            }
+        }
         LocalPersistenceManager.getInstance(ctx).updateContinueWatchingBroadcastDay(animeId, normDay);
         saveBroadcastDayToFirestore(ctx, detailUrl, title, normDay);
         Log.d(TAG, "Día de emisión resuelto desde calendario: " + title + " -> " + normDay);

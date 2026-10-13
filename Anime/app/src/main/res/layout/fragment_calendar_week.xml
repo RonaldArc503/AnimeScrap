@@ -122,6 +122,12 @@
                 android:padding="6dp"
                 android:scrollbarThumbVertical="@null" />
 
+            <!-- Skeleton Loading Grid (cuando no hay caché previa) -->
+            <include
+                android:id="@+id/shimmerCalendarGrid"
+                layout="@layout/shimmer_calendar_grid"
+                android:visibility="gone" />
+
             <!-- Indicador de carga inicial (solo si no hay caché en absoluto) -->
             <ProgressBar
                 android:id="@+id/progressCalendar"

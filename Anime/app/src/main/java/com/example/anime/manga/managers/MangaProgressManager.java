@@ -43,6 +43,10 @@ public class MangaProgressManager {
 
     private static final String FIRESTORE_PROGRESS_COLLECTION = "manga_continue_reading";
     private static final String FIRESTORE_READ_CHAPTERS_COLLECTION = "manga_read_chapters";
+    private static final long CLOUD_PROGRESS_SYNC_INTERVAL_MS = 180_000L; // 3 minutos
+    private static final long CLOUD_FETCH_TTL_MS = 15 * 60 * 1000L; // 15 minutos
+    private static final String KEY_LAST_CONTINUE_SYNC_PREFIX = "last_continue_sync_";
+    private static final String KEY_LAST_READ_SYNC_PREFIX = "last_read_sync_";
 
     public static final int MODE_VERTICAL = 0;   // Cascada / Webtoon
     public static final int MODE_HORIZONTAL = 1; // Paginado
@@ -54,6 +58,12 @@ public class MangaProgressManager {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final Map<String, MangaProgress> memoryCache = new LinkedHashMap<>();
     private final Map<String, Set<String>> readChaptersCache = new HashMap<>();
+    private final Map<String, Long> lastCloudProgressSyncAtMs = new HashMap<>();
+    private final Map<String, String> lastCloudProgressChapterId = new HashMap<>();
+    private final List<Runnable> pendingSyncCallbacks = new ArrayList<>();
+    private boolean syncInFlight = false;
+    private long lastFullCloudFetchAtMs = 0L;
+    private String lastSyncedUid = null;
 
     private MangaProgressManager(Context context) {
         this.prefs = context.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
@@ -116,12 +126,21 @@ public class MangaProgressManager {
     }
 
     /**
-     * Guarda o actualiza el progreso de lectura de un manga (Local + Cloud Firestore).
+     * Guarda o actualiza el progreso de lectura de un manga (Local + Cloud Firestore con throttle).
      */
     public synchronized void saveProgress(MangaProgress progress) {
+        saveProgress(progress, false);
+    }
+
+    /**
+     * Guarda o actualiza el progreso de lectura de un manga.
+     * @param forceCloudSync true al pausar/salir del lector o cambiar de capítulo; false al pasar página.
+     */
+    public synchronized void saveProgress(MangaProgress progress, boolean forceCloudSync) {
         if (progress == null || progress.getMangaId() == null || progress.getMangaId().isEmpty()) return;
 
-        MangaProgress existing = memoryCache.get(progress.getMangaId());
+        String mangaId = progress.getMangaId();
+        MangaProgress existing = memoryCache.get(mangaId);
         if (existing != null) {
             if ((progress.getCoverUrl() == null || progress.getCoverUrl().isEmpty())
                     && existing.getCoverUrl() != null && !existing.getCoverUrl().isEmpty()) {
@@ -131,14 +150,15 @@ public class MangaProgressManager {
                     && existing.getMangaTitle() != null && !existing.getMangaTitle().isEmpty()) {
                 progress.setMangaTitle(existing.getMangaTitle());
             }
-            memoryCache.remove(progress.getMangaId());
+            memoryCache.remove(mangaId);
         }
 
-        progress.setLastReadTimestamp(System.currentTimeMillis());
+        long now = System.currentTimeMillis();
+        progress.setLastReadTimestamp(now);
 
         // Colocar al frente como el más reciente
         Map<String, MangaProgress> updated = new LinkedHashMap<>();
-        updated.put(progress.getMangaId(), progress);
+        updated.put(mangaId, progress);
         for (Map.Entry<String, MangaProgress> entry : memoryCache.entrySet()) {
             if (updated.size() >= MAX_PROGRESS_ITEMS) break;
             updated.put(entry.getKey(), entry.getValue());
@@ -151,11 +171,25 @@ public class MangaProgressManager {
         // Si se llegó a la última página o más del 80%, marcar capítulo como leído
         if (progress.getTotalPages() > 0 && (progress.getCurrentPage() >= progress.getTotalPages()
                 || (progress.getTotalPages() > 3 && progress.getCurrentPage() >= (progress.getTotalPages() - 1)))) {
-            markChapterRead(progress.getMangaId(), progress.getChapterId(), progress.getChapterNumber());
+            markChapterRead(mangaId, progress.getChapterId(), progress.getChapterNumber());
         }
 
-        // Sincronizar en Firestore
-        syncProgressToCloud(progress);
+        // Sincronizar en Firestore solo cuando corresponde (evita 1 escritura por página)
+        if (forceCloudSync || shouldSyncProgressToCloud(mangaId, progress.getChapterId(), now)) {
+            lastCloudProgressSyncAtMs.put(mangaId, now);
+            if (progress.getChapterId() != null) {
+                lastCloudProgressChapterId.put(mangaId, progress.getChapterId());
+            }
+            syncProgressToCloud(progress);
+        }
+    }
+
+    private boolean shouldSyncProgressToCloud(String mangaId, String chapterId, long now) {
+        Long lastSyncAt = lastCloudProgressSyncAtMs.get(mangaId);
+        String lastChapterId = lastCloudProgressChapterId.get(mangaId);
+        if (lastSyncAt == null) return true;
+        if (chapterId != null && !chapterId.equals(lastChapterId)) return true;
+        return (now - lastSyncAt) >= CLOUD_PROGRESS_SYNC_INTERVAL_MS;
     }
 
     /**
@@ -178,6 +212,8 @@ public class MangaProgressManager {
      */
     public synchronized void removeProgress(String mangaId) {
         if (mangaId == null) return;
+        lastCloudProgressSyncAtMs.remove(mangaId);
+        lastCloudProgressChapterId.remove(mangaId);
         if (memoryCache.remove(mangaId) != null) {
             persistLocalCache();
         }
@@ -194,7 +230,7 @@ public class MangaProgressManager {
     }
 
     /**
-     * Registra un capítulo como leído (Local + Cloud Firestore)
+     * Registra un capítulo como leído (Local + Cloud Firestore, idempotente)
      */
     public synchronized void markChapterRead(String mangaId, String chapterId, String chapterNumber) {
         if (mangaId == null || chapterId == null || chapterId.isEmpty()) return;
@@ -205,7 +241,10 @@ public class MangaProgressManager {
             set = new HashSet<>(prefs.getStringSet(key, new HashSet<>()));
             readChaptersCache.put(mangaId, set);
         }
-        set.add(chapterId);
+        // Idempotencia: si ya estaba marcado como leído localmente, no reescribir en disco ni en Firestore
+        if (!set.add(chapterId)) {
+            return;
+        }
 
         String key = PREF_READ_CHAPTERS_PREFIX + mangaId;
         prefs.edit().putStringSet(key, new HashSet<>(set)).apply();
@@ -285,7 +324,7 @@ public class MangaProgressManager {
     }
 
     /**
-     * Sincronización bidireccional desde Cloud Firestore hacia almacenamiento local
+     * Sincronización incremental desde Cloud Firestore hacia almacenamiento local con TTL y Mutex.
      */
     public void syncFromFirestore(Runnable onComplete) {
         FirebaseUser user = FirebaseAuth.getInstance().getCurrentUser();
@@ -294,15 +333,41 @@ public class MangaProgressManager {
             return;
         }
 
+        String uid = user.getUid();
+        long now = System.currentTimeMillis();
+
+        synchronized (this) {
+            if (uid.equals(lastSyncedUid) && !syncInFlight && (now - lastFullCloudFetchAtMs) < CLOUD_FETCH_TTL_MS) {
+                if (onComplete != null) mainHandler.post(onComplete);
+                return;
+            }
+            if ( onComplete != null) {
+                pendingSyncCallbacks.add(onComplete);
+            }
+            if (syncInFlight) {
+                return;
+            }
+            syncInFlight = true;
+            lastSyncedUid = uid;
+        }
+
         try {
             FirebaseFirestore db = FirebaseFirestore.getInstance();
-            String uid = user.getUid();
+            final String continueSyncKey = KEY_LAST_CONTINUE_SYNC_PREFIX + uid;
+            final String readSyncKey = KEY_LAST_READ_SYNC_PREFIX + uid;
+            long lastContinueSync = prefs.getLong(continueSyncKey, 0L);
+            long lastReadSync = prefs.getLong(readSyncKey, 0L);
 
-            // 1. Obtener progreso de lectura (manga_continue_reading)
-            db.collection("users").document(uid)
-                    .collection(FIRESTORE_PROGRESS_COLLECTION)
-                    .get()
+            com.google.firebase.firestore.Query continueQuery = db.collection("users").document(uid)
+                    .collection(FIRESTORE_PROGRESS_COLLECTION);
+            if (lastContinueSync > 0L && !memoryCache.isEmpty()) {
+                continueQuery = continueQuery.whereGreaterThan("lastReadTimestamp", lastContinueSync);
+            }
+
+            // 1. Obtener progreso de lectura incremental (manga_continue_reading)
+            continueQuery.get()
                     .addOnSuccessListener(querySnapshot -> {
+                        long maxContinueTs = lastContinueSync;
                         if (querySnapshot != null && !querySnapshot.isEmpty()) {
                             synchronized (MangaProgressManager.this) {
                                 boolean modified = false;
@@ -310,6 +375,9 @@ public class MangaProgressManager {
                                     try {
                                         MangaProgress cp = doc.toObject(MangaProgress.class);
                                         if (cp != null && cp.getMangaId() != null && !cp.getMangaId().isEmpty()) {
+                                            if (cp.getLastReadTimestamp() > maxContinueTs) {
+                                                maxContinueTs = cp.getLastReadTimestamp();
+                                            }
                                             MangaProgress lp = memoryCache.get(cp.getMangaId());
                                             if (lp == null || cp.getLastReadTimestamp() > lp.getLastReadTimestamp()) {
                                                 memoryCache.put(cp.getMangaId(), cp);
@@ -331,26 +399,37 @@ public class MangaProgressManager {
                                 }
                             }
                         }
+                        prefs.edit().putLong(continueSyncKey, Math.max(maxContinueTs, System.currentTimeMillis() - 5000L)).apply();
 
-                        // 2. Obtener capítulos leídos (manga_read_chapters)
-                        db.collection("users").document(uid)
-                                .collection(FIRESTORE_READ_CHAPTERS_COLLECTION)
-                                .get()
+                        // 2. Obtener capítulos leídos de forma incremental (manga_read_chapters)
+                        com.google.firebase.firestore.Query readQuery = db.collection("users").document(uid)
+                                .collection(FIRESTORE_READ_CHAPTERS_COLLECTION);
+                        if (lastReadSync > 0L) {
+                            readQuery = readQuery.whereGreaterThan("readAt", lastReadSync);
+                        }
+
+                        readQuery.get()
                                 .addOnSuccessListener(chSnapshot -> {
+                                    long maxReadTs = lastReadSync;
                                     if (chSnapshot != null && !chSnapshot.isEmpty()) {
                                         synchronized (MangaProgressManager.this) {
                                             for (DocumentSnapshot doc : chSnapshot.getDocuments()) {
                                                 try {
                                                     String mId = doc.getString("mangaId");
                                                     String cId = doc.getString("chapterId");
+                                                    Long readAt = doc.getLong("readAt");
+                                                    if (readAt != null && readAt > maxReadTs) {
+                                                        maxReadTs = readAt;
+                                                    }
                                                     if (mId != null && cId != null && !mId.isEmpty() && !cId.isEmpty()) {
                                                         Set<String> set = readChaptersCache.computeIfAbsent(mId, k -> {
                                                             String key = PREF_READ_CHAPTERS_PREFIX + mId;
                                                             return new HashSet<>(prefs.getStringSet(key, new HashSet<>()));
                                                         });
-                                                        set.add(cId);
-                                                        String key = PREF_READ_CHAPTERS_PREFIX + mId;
-                                                        prefs.edit().putStringSet(key, new HashSet<>(set)).apply();
+                                                        if (set.add(cId)) {
+                                                            String key = PREF_READ_CHAPTERS_PREFIX + mId;
+                                                            prefs.edit().putStringSet(key, new HashSet<>(set)).apply();
+                                                        }
                                                     }
                                                 } catch (Exception ex) {
                                                     Log.w(TAG, "Error procesando capítulo leído de Firestore", ex);
@@ -358,19 +437,33 @@ public class MangaProgressManager {
                                             }
                                         }
                                     }
-                                    if (onComplete != null) mainHandler.post(onComplete);
+                                    prefs.edit().putLong(readSyncKey, Math.max(maxReadTs, System.currentTimeMillis() - 5000L)).apply();
+                                    finishCloudSync(true);
                                 })
-                                .addOnFailureListener(e -> {
-                                    if (onComplete != null) mainHandler.post(onComplete);
-                                });
+                                .addOnFailureListener(e -> finishCloudSync(false));
                     })
                     .addOnFailureListener(e -> {
                         Log.w(TAG, "Error consultando manga_continue_reading de Firestore", e);
-                        if (onComplete != null) mainHandler.post(onComplete);
+                        finishCloudSync(false);
                     });
         } catch (Exception e) {
             Log.w(TAG, "Error general sincronizando manga progress", e);
-            if (onComplete != null) mainHandler.post(onComplete);
+            finishCloudSync(false);
+        }
+    }
+
+    private void finishCloudSync(boolean success) {
+        List<Runnable> callbacks;
+        synchronized (this) {
+            syncInFlight = false;
+            if (success) {
+                lastFullCloudFetchAtMs = System.currentTimeMillis();
+            }
+            callbacks = new ArrayList<>(pendingSyncCallbacks);
+            pendingSyncCallbacks.clear();
+        }
+        for (Runnable cb : callbacks) {
+            if (cb != null) mainHandler.post(cb);
         }
     }
 

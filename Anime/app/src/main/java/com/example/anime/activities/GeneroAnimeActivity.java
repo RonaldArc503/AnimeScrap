@@ -25,6 +25,7 @@ import com.example.anime.managers.RecommendationManager;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.network.AnimeAV1Scraper;
 import com.example.anime.network.JikanApiClient;
+import com.facebook.shimmer.ShimmerFrameLayout;
 import com.google.android.material.appbar.MaterialToolbar;
 
 import java.util.ArrayList;
@@ -49,6 +50,7 @@ public class GeneroAnimeActivity extends AppCompatActivity {
     private RecyclerView rvAnimes;
     private ProgressBar progressBar;
     private ProgressBar progressPaging;
+    private ShimmerFrameLayout shimmerGeneroGrid;
     private GeneroAdapter adapter;
     private final List<AnimeItem> animeList = new ArrayList<>();
 
@@ -93,6 +95,7 @@ public class GeneroAnimeActivity extends AppCompatActivity {
 
         progressBar = findViewById(R.id.progressBar);
         progressPaging = findViewById(R.id.progressPaging);
+        shimmerGeneroGrid = findViewById(R.id.shimmerGeneroGrid);
         rvAnimes = findViewById(R.id.rvAnimes);
 
         GridLayoutManager glm = new GridLayoutManager(this, 3);
@@ -143,15 +146,30 @@ public class GeneroAnimeActivity extends AppCompatActivity {
         return currentPage < totalPages;
     }
 
+    private void setInitialLoading(boolean loading) {
+        if (progressBar != null) progressBar.setVisibility(View.GONE);
+        if (shimmerGeneroGrid != null) {
+            if (loading) {
+                shimmerGeneroGrid.setVisibility(View.VISIBLE);
+                shimmerGeneroGrid.startShimmer();
+                if (rvAnimes != null) rvAnimes.setVisibility(View.GONE);
+            } else {
+                shimmerGeneroGrid.stopShimmer();
+                shimmerGeneroGrid.setVisibility(View.GONE);
+                if (rvAnimes != null) rvAnimes.setVisibility(View.VISIBLE);
+            }
+        }
+    }
+
     private void loadInitial() {
-        progressBar.setVisibility(View.VISIBLE);
+        setInitialLoading(true);
         executor.execute(() -> {
             try {
                 if (isModulePopular()) {
                     totalPages = POPULAR_MAX_PAGES;
                     List<AnimeItem> pageItems = loadPopularItems(1);
                     mainHandler.post(() -> {
-                        progressBar.setVisibility(View.GONE);
+                        setInitialLoading(false);
                         int inserted = appendUnique(pageItems);
                         if (inserted == 0) {
                             totalPages = 1;
@@ -167,7 +185,7 @@ public class GeneroAnimeActivity extends AppCompatActivity {
                             : new ArrayList<>();
                     totalPages = 1;
                     mainHandler.post(() -> {
-                        progressBar.setVisibility(View.GONE);
+                        setInitialLoading(false);
                         int inserted = appendUnique(items);
                         if (inserted == 0) {
                             Toast.makeText(this, "Aun no hay recomendaciones suficientes", Toast.LENGTH_SHORT).show();
@@ -181,7 +199,7 @@ public class GeneroAnimeActivity extends AppCompatActivity {
                 for (AnimeItem item : items) item.setFuente("animeav1");
 
                 mainHandler.post(() -> {
-                    progressBar.setVisibility(View.GONE);
+                    setInitialLoading(false);
                     totalPages = pages;
                     int inserted = appendUnique(items);
                     if (inserted == 0) {
@@ -190,7 +208,7 @@ public class GeneroAnimeActivity extends AppCompatActivity {
                 });
             } catch (Exception e) {
                 mainHandler.post(() -> {
-                    progressBar.setVisibility(View.GONE);
+                    setInitialLoading(false);
                     Toast.makeText(this, "Error: " + e.getMessage(), Toast.LENGTH_LONG).show();
                 });
             }

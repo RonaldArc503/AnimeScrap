@@ -114,7 +114,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private static final String PREF_KEY_SUCCESS_SERVER_URL_PREFIX = "success_server_url_";
     private static final String PREF_KEY_SUCCESS_SERVER_NAME_PREFIX = "success_server_name_";
     private static final String TAG = "EpisodeDetail";
-    private static final long CLOUD_PROGRESS_SYNC_MIN_INTERVAL_MS = 15000L;
+    private static final long CLOUD_PROGRESS_SYNC_MIN_INTERVAL_MS = 180_000L;
     private static final long PLAYBACK_REVEAL_DELAY_MS = 300L;
     private static final long SERVER_PRELOAD_DELAY_MS = 200L;
     private static final String PREF_ULTRA_STABLE_WEBVIEW = "pref_ultra_stable_webview";
@@ -4722,11 +4722,15 @@ private void adjustControlSizesForOrientation() {
             if (lastKnownWebCurrentTimeSec > 0f) saveProgressMsForUrl((long)(lastKnownWebCurrentTimeSec * 1000f), episodeUrl);
             saveWebViewProgress(episodeUrl);
         }
-        // Guardar también en LocalPersistenceManager unificado para sync cloud
-        saveProgressToLocalPersistence(episodeUrl);
+        // Guardar también en LocalPersistenceManager unificado y forzar encolado para sync cloud en eventos de snapshot (pausa/cierre/cambio)
+        saveProgressToLocalPersistence(episodeUrl, true);
     }
 
     private void saveProgressToLocalPersistence(String episodeUrl) {
+        saveProgressToLocalPersistence(episodeUrl, false);
+    }
+
+    private void saveProgressToLocalPersistence(String episodeUrl, boolean forceCloudSync) {
         if (!managersInitialized || animeItem == null || episodeUrl == null) return;
         try {
             long progressMs = getSavedProgressMsForUrl(episodeUrl);
@@ -4783,18 +4787,16 @@ private void adjustControlSizesForOrientation() {
                 localPersistenceManager.executeAsync(() -> {
                     boolean alreadyWatched = legacyWatched
                             || localPersistenceManager.isEpisodeWatched(cleanEpisodeUrl);
-                    localPersistenceManager.saveProgress(historyEntity);
+                    localPersistenceManager.saveProgress(historyEntity, forceCloudSync);
                     if (alreadyWatched) {
                         localPersistenceManager.removeContinueWatching(animeId);
                     } else {
-                        localPersistenceManager.saveContinueWatching(cwEntity);
+                        localPersistenceManager.saveContinueWatching(cwEntity, forceCloudSync);
                     }
-                    try {
-                        com.example.anime.data.sync.SyncEngine.getInstance(getApplicationContext()).processQueue();
-                    } catch (Exception ignored) {}
+                    syncCloudPlaybackProgress(forceCloudSync);
                 });
 
-                Log.d(TAG, "Progress snapshot queued for Room: " + cleanEpisodeUrl + " ms=" + progressMs);
+                Log.d(TAG, "Progress snapshot queued for Room: " + cleanEpisodeUrl + " ms=" + progressMs + " forceCloud=" + forceCloudSync);
             }
         } catch (Exception e) {
             Log.w(TAG, "Error saving progress to LocalPersistenceManager: " + e.getMessage());
@@ -5144,7 +5146,8 @@ private void adjustControlSizesForOrientation() {
 
     private void syncCloudPlaybackProgress(boolean force) {
         long now = System.currentTimeMillis();
-        if (!force && (now - lastCloudProgressSyncAt) < CLOUD_PROGRESS_SYNC_MIN_INTERVAL_MS) return;
+        long minInterval = force ? 2000L : CLOUD_PROGRESS_SYNC_MIN_INTERVAL_MS;
+        if ((now - lastCloudProgressSyncAt) < minInterval) return;
         lastCloudProgressSyncAt = now;
         if (!cloudSyncInFlight.compareAndSet(false, true)) return;
         cloudSyncExecutor.execute(() -> {

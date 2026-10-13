@@ -5,6 +5,7 @@ import android.os.Bundle;
 import android.widget.Button;
 import android.widget.Toast;
 
+import androidx.activity.OnBackPressedCallback;
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.example.anime.R;
@@ -21,21 +22,41 @@ public class NoInternetActivity extends AppCompatActivity {
         if (btnRetry != null) {
             btnRetry.setOnClickListener(v -> tryReconnect());
         }
+
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (NetworkUtils.isInternetAvailable(NoInternetActivity.this)) {
+                    onConnectionRestored();
+                } else {
+                    moveTaskToBack(true);
+                }
+            }
+        });
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         if (NetworkUtils.isInternetAvailable(this)) {
-            navigateToSplash();
+            onConnectionRestored();
         }
     }
 
     private void tryReconnect() {
         if (NetworkUtils.isInternetAvailable(this)) {
-            navigateToSplash();
+            onConnectionRestored();
         } else {
             Toast.makeText(this, R.string.no_internet_still_offline, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void onConnectionRestored() {
+        if (!isTaskRoot()) {
+            finish();
+            overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
+        } else {
+            navigateToSplash();
         }
     }
 
@@ -43,6 +64,7 @@ public class NoInternetActivity extends AppCompatActivity {
         Intent intent = new Intent(this, SplashActivity.class);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
         startActivity(intent);
+        overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
         finish();
     }
 }

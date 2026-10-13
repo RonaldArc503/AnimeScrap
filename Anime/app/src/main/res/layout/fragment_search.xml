@@ -205,6 +205,11 @@
             android:layout_height="match_parent"
             android:visibility="gone">
 
+            <include
+                android:id="@+id/shimmerSearch"
+                layout="@layout/shimmer_search_list"
+                android:visibility="gone" />
+
             <ProgressBar
                 android:id="@+id/progress"
                 android:layout_width="wrap_content"

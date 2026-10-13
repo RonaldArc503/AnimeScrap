@@ -138,6 +138,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     private TextView tvErrorMessage;
     private MaterialButton btnRetry;
     private ShimmerFrameLayout shimmerRecent;
+    private ShimmerFrameLayout shimmerCarouselHero;
 
     // Secciones existentes
     private LinearLayout sectionContinueWatching;
@@ -173,6 +174,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     private ContinueWatchingAdapter adapterContinue;
     private AnimeAdapter adapterRecent;
     private final List<AnimeAdapter> activeSectionAdapters = new ArrayList<>();
+    private final List<ShimmerFrameLayout> activeSectionShimmers = new ArrayList<>();
     private LocalJsonCacheManager localJsonCache;
     private RecommendationManager recommendationManager;
     private AnimeSourceResolver animeSourceResolver;
@@ -244,6 +246,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         tvErrorMessage          = view.findViewById(R.id.tvErrorMessage);
         btnRetry                = view.findViewById(R.id.btnRetry);
         shimmerRecent           = view.findViewById(R.id.shimmerRecent);
+        shimmerCarouselHero     = view.findViewById(R.id.shimmerCarouselHero);
 
         sectionContinueWatching = view.findViewById(R.id.sectionContinueWatching);
         sectionRecent           = view.findViewById(R.id.sectionRecent);
@@ -381,6 +384,11 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         }
         checkPendingEpisodesAvailability();
         if (genreContainer != null) {
+            for (ShimmerFrameLayout s : activeSectionShimmers) {
+                if (s != null) s.stopShimmer();
+            }
+            activeSectionShimmers.clear();
+            activeSectionAdapters.clear();
             genreContainer.removeAllViews();
         }
         boolean freshRecentCache = !forceRefresh && loadCachedRecents();
@@ -422,11 +430,16 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
 
     private static final class HomeSectionBinding {
         final LinearLayout section;
+        final ShimmerFrameLayout shimmer;
+        final RecyclerView recyclerView;
         final List<AnimeItem> sectionItems;
         final AnimeAdapter adapter;
 
-        HomeSectionBinding(LinearLayout section, List<AnimeItem> sectionItems, AnimeAdapter adapter) {
+        HomeSectionBinding(LinearLayout section, ShimmerFrameLayout shimmer, RecyclerView recyclerView,
+                           List<AnimeItem> sectionItems, AnimeAdapter adapter) {
             this.section = section;
+            this.shimmer = shimmer;
+            this.recyclerView = recyclerView;
             this.sectionItems = sectionItems;
             this.adapter = adapter;
         }
@@ -559,9 +572,14 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         genreContainer.addView(binding.section);
 
         CacheSnapshot cacheSnapshot = getGenreCacheSnapshot(cacheKey, ttlMs, forceRefresh, true);
-        if (cacheSnapshot != null && cacheSnapshot.items != null) {
+        final boolean hasCachedItems = cacheSnapshot != null && cacheSnapshot.items != null && !cacheSnapshot.items.isEmpty();
+        if (hasCachedItems) {
             replaceAdapterItems(binding.sectionItems, binding.adapter, cacheSnapshot.items);
-            binding.section.setVisibility(cacheSnapshot.items.isEmpty() ? View.GONE : View.VISIBLE);
+            setSectionLoading(binding, false);
+            binding.section.setVisibility(View.VISIBLE);
+        } else {
+            setSectionLoading(binding, true);
+            binding.section.setVisibility(View.VISIBLE);
         }
 
         // Stale-while-revalidate: si hay cache (aunque esté vencido), mostrar primero y refrescar en fondo.
@@ -577,19 +595,38 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                 putGenreCache(cacheKey, normalized, ttlMs);
                 mainHandler.post(() -> {
                     if (!isAdded()) return;
+                    setSectionLoading(binding, false);
                     replaceAdapterItems(binding.sectionItems, binding.adapter, normalized);
                     binding.section.setVisibility(normalized.isEmpty() ? View.GONE : View.VISIBLE);
                 });
             } catch (Exception e) {
                 Log.e("HomeFragment", "Error loading dynamic module " + title, e);
                 mainHandler.post(() -> {
+                    if (!isAdded()) return;
+                    setSectionLoading(binding, false);
                     // Si no hay cache visible, ocultar. Si ya mostramos cache, mantenerla.
-                    if (isAdded() && (cacheSnapshot == null || cacheSnapshot.items == null || cacheSnapshot.items.isEmpty())) {
+                    if (!hasCachedItems) {
                         binding.section.setVisibility(View.GONE);
                     }
                 });
             }
         });
+    }
+
+    private void setSectionLoading(HomeSectionBinding binding, boolean loading) {
+        if (binding == null) return;
+        if (binding.shimmer != null) {
+            if (loading) {
+                binding.shimmer.setVisibility(View.VISIBLE);
+                binding.shimmer.startShimmer();
+            } else {
+                binding.shimmer.stopShimmer();
+                binding.shimmer.setVisibility(View.GONE);
+            }
+        }
+        if (binding.recyclerView != null) {
+            binding.recyclerView.setVisibility(loading ? View.GONE : View.VISIBLE);
+        }
     }
 
     private HomeSectionBinding createHomeSection(String title, int accentColor, @Nullable Runnable onSeeMore) {
@@ -633,12 +670,18 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
 
         section.addView(header);
 
+        ShimmerFrameLayout shimmer = (ShimmerFrameLayout) LayoutInflater.from(ctx)
+                .inflate(R.layout.shimmer_row, section, false);
+        section.addView(shimmer);
+        activeSectionShimmers.add(shimmer);
+
         RecyclerView rv = new RecyclerView(ctx);
         rv.setLayoutParams(new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         rv.setPadding(dpToPx(12), 0, dpToPx(12), 0);
         rv.setClipToPadding(false);
         rv.setItemAnimator(null);
+        rv.setVisibility(View.GONE);
 
         List<AnimeItem> sectionList = new ArrayList<>();
         AnimeAdapter sectionAdapter = new AnimeAdapter(ctx, sectionList, this);
@@ -656,7 +699,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         section.addView(divider);
 
         activeSectionAdapters.add(sectionAdapter);
-        return new HomeSectionBinding(section, sectionList, sectionAdapter);
+        return new HomeSectionBinding(section, shimmer, rv, sectionList, sectionAdapter);
     }
 
     private void openModuleSeeMore(String moduleType, String title) {
@@ -761,79 +804,27 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         if (!isAdded() || genreContainer == null) return;
         Context ctx = requireContext();
 
-        LinearLayout section = new LinearLayout(ctx);
-        section.setOrientation(LinearLayout.VERTICAL);
-        section.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-
-        // Header con título y "Ver más"
-        LinearLayout header = new LinearLayout(ctx);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dpToPx(16), dpToPx(14), dpToPx(16), dpToPx(10));
-
-        View bar = new View(ctx);
-        LinearLayout.LayoutParams barP = new LinearLayout.LayoutParams(dpToPx(4), dpToPx(20));
-        barP.setMarginEnd(dpToPx(10));
-        bar.setLayoutParams(barP);
-        bar.setBackgroundColor(0xFF4CAF50); // Color verde para AnimeAV1
-        header.addView(bar);
-
-        TextView tvNombre = new TextView(ctx);
-        LinearLayout.LayoutParams tvP = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        tvNombre.setLayoutParams(tvP);
-        tvNombre.setText(nombre);
-        tvNombre.setTextColor(0xFFFFFFFF);
-        tvNombre.setTextSize(16);
-        tvNombre.setTypeface(tvNombre.getTypeface(), Typeface.BOLD);
-        header.addView(tvNombre);
-
-        TextView tvVerMas = new TextView(ctx);
-        tvVerMas.setText("Ver más ▶");
-        tvVerMas.setTextColor(0xFF4CAF50);
-        tvVerMas.setTextSize(13);
-        tvVerMas.setPadding(dpToPx(8), dpToPx(4), 0, dpToPx(4));
-        tvVerMas.setOnClickListener(v -> {
+        HomeSectionBinding binding = createHomeSection(nombre, 0xFF4CAF50, () -> {
+            if (!isAdded()) return;
             Intent intent = new Intent(ctx, com.example.anime.activities.GeneroAnimeActivity.class);
             intent.putExtra(com.example.anime.activities.GeneroAnimeActivity.EXTRA_GENERO_SLUG, slug);
             intent.putExtra(com.example.anime.activities.GeneroAnimeActivity.EXTRA_GENERO_NOMBRE, nombre);
             startActivity(intent);
         });
-        header.addView(tvVerMas);
-        section.addView(header);
-
-        // RecyclerView horizontal
-        RecyclerView rv = new RecyclerView(ctx);
-        rv.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        rv.setPadding(dpToPx(12), 0, dpToPx(12), 0);
-        rv.setClipToPadding(false);
-        rv.setItemAnimator(null);
-        List<AnimeItem> sectionList = new ArrayList<>();
-        AnimeAdapter sectionAdapter = new AnimeAdapter(ctx, sectionList, this);
-        LinearLayoutManager llm = new LinearLayoutManager(ctx, LinearLayoutManager.HORIZONTAL, false);
-        rv.setLayoutManager(llm);
-        rv.setAdapter(sectionAdapter);
-        activeSectionAdapters.add(sectionAdapter);
-        section.addView(rv);
-
-        View divider = new View(ctx);
-        LinearLayout.LayoutParams divP = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(1));
-        divP.setMargins(dpToPx(16), dpToPx(12), dpToPx(16), 0);
-        divider.setLayoutParams(divP);
-        divider.setBackgroundColor(0xFF2A2A45);
-        section.addView(divider);
-
-        genreContainer.addView(section);
+        genreContainer.addView(binding.section);
 
         // Cargar 16 items con cache por género.
         String cacheKey = "animeav1:" + slug;
         CacheSnapshot cacheSnapshot = getGenreCacheSnapshot(cacheKey, HOME_GENRE_CACHE_TTL_MS, forceRefresh, true);
-        if (cacheSnapshot != null && cacheSnapshot.items != null) {
-            replaceAdapterItems(sectionList, sectionAdapter, cacheSnapshot.items);
-            section.setVisibility(cacheSnapshot.items.isEmpty() ? View.GONE : View.VISIBLE);
+        final boolean hasCachedItems = cacheSnapshot != null && cacheSnapshot.items != null && !cacheSnapshot.items.isEmpty();
+        if (hasCachedItems) {
+            replaceAdapterItems(binding.sectionItems, binding.adapter, cacheSnapshot.items);
+            setSectionLoading(binding, false);
+            binding.section.setVisibility(View.VISIBLE);
             Log.d("HomeFragment", "AV1 cache hit " + slug + " -> " + cacheSnapshot.items.size() + " fresh=" + cacheSnapshot.fresh);
+        } else {
+            setSectionLoading(binding, true);
+            binding.section.setVisibility(View.VISIBLE);
         }
 
         if (!forceRefresh && cacheSnapshot != null && cacheSnapshot.fresh) {
@@ -850,13 +841,18 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                 putGenreCache(cacheKey, items, HOME_GENRE_CACHE_TTL_MS);
                 mainHandler.post(() -> {
                     if (!isAdded()) return;
-                    replaceAdapterItems(sectionList, sectionAdapter, items);
-                    section.setVisibility(items.isEmpty() ? View.GONE : View.VISIBLE);
+                    setSectionLoading(binding, false);
+                    replaceAdapterItems(binding.sectionItems, binding.adapter, items);
+                    binding.section.setVisibility(items.isEmpty() ? View.GONE : View.VISIBLE);
                 });
             } catch (Exception e) {
                 Log.e("HomeFragment", "Error loading AnimeAV1 " + nombre, e);
                 mainHandler.post(() -> {
-                    if (isAdded()) section.setVisibility(View.GONE);
+                    if (!isAdded()) return;
+                    setSectionLoading(binding, false);
+                    if (!hasCachedItems) {
+                        binding.section.setVisibility(View.GONE);
+                    }
                 });
             }
         });
@@ -879,79 +875,27 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         if (!isAdded() || genreContainer == null) return;
         Context ctx = requireContext();
 
-        LinearLayout section = new LinearLayout(ctx);
-        section.setOrientation(LinearLayout.VERTICAL);
-        section.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-
-        // Header con título y "Ver más"
-        LinearLayout header = new LinearLayout(ctx);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dpToPx(16), dpToPx(14), dpToPx(16), dpToPx(10));
-
-        View bar = new View(ctx);
-        LinearLayout.LayoutParams barP = new LinearLayout.LayoutParams(dpToPx(4), dpToPx(20));
-        barP.setMarginEnd(dpToPx(10));
-        bar.setLayoutParams(barP);
-        bar.setBackgroundColor(0xFFFF4500);
-        header.addView(bar);
-
-        TextView tvNombre = new TextView(ctx);
-        LinearLayout.LayoutParams tvP = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        tvNombre.setLayoutParams(tvP);
-        tvNombre.setText(nombre);
-        tvNombre.setTextColor(0xFFFFFFFF);
-        tvNombre.setTextSize(16);
-        tvNombre.setTypeface(tvNombre.getTypeface(), Typeface.BOLD);
-        header.addView(tvNombre);
-
-        TextView tvVerMas = new TextView(ctx);
-        tvVerMas.setText("Ver más ▶");
-        tvVerMas.setTextColor(0xFFFF4500);
-        tvVerMas.setTextSize(13);
-        tvVerMas.setPadding(dpToPx(8), dpToPx(4), 0, dpToPx(4));
-        tvVerMas.setOnClickListener(v -> {
+        HomeSectionBinding binding = createHomeSection(nombre, 0xFFFF4500, () -> {
+            if (!isAdded()) return;
             Intent intent = new Intent(ctx, com.example.anime.activities.GeneroAnimeActivity.class);
             intent.putExtra(com.example.anime.activities.GeneroAnimeActivity.EXTRA_GENERO_SLUG, slug);
             intent.putExtra(com.example.anime.activities.GeneroAnimeActivity.EXTRA_GENERO_NOMBRE, nombre);
             startActivity(intent);
         });
-        header.addView(tvVerMas);
-        section.addView(header);
-
-        // RecyclerView horizontal
-        RecyclerView rv = new RecyclerView(ctx);
-        rv.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        rv.setPadding(dpToPx(12), 0, dpToPx(12), 0);
-        rv.setClipToPadding(false);
-        rv.setItemAnimator(null);
-        List<AnimeItem> sectionList = new ArrayList<>();
-        AnimeAdapter sectionAdapter = new AnimeAdapter(ctx, sectionList, this);
-        LinearLayoutManager llm = new LinearLayoutManager(ctx, LinearLayoutManager.HORIZONTAL, false);
-        rv.setLayoutManager(llm);
-        rv.setAdapter(sectionAdapter);
-        activeSectionAdapters.add(sectionAdapter);
-        section.addView(rv);
-
-        View divider = new View(ctx);
-        LinearLayout.LayoutParams divP = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(1));
-        divP.setMargins(dpToPx(16), dpToPx(12), dpToPx(16), 0);
-        divider.setLayoutParams(divP);
-        divider.setBackgroundColor(0xFF2A2A45);
-        section.addView(divider);
-
-        genreContainer.addView(section);
+        genreContainer.addView(binding.section);
 
         // Cargar 16 items con cache por género.
         String cacheKey = "animev1:" + slug;
         CacheSnapshot cacheSnapshot = getGenreCacheSnapshot(cacheKey, HOME_GENRE_CACHE_TTL_MS, forceRefresh, true);
-        if (cacheSnapshot != null && cacheSnapshot.items != null) {
-            replaceAdapterItems(sectionList, sectionAdapter, cacheSnapshot.items);
-            section.setVisibility(cacheSnapshot.items.isEmpty() ? View.GONE : View.VISIBLE);
+        final boolean hasCachedItems = cacheSnapshot != null && cacheSnapshot.items != null && !cacheSnapshot.items.isEmpty();
+        if (hasCachedItems) {
+            replaceAdapterItems(binding.sectionItems, binding.adapter, cacheSnapshot.items);
+            setSectionLoading(binding, false);
+            binding.section.setVisibility(View.VISIBLE);
             Log.d("HomeFragment", "V1 cache hit " + slug + " -> " + cacheSnapshot.items.size() + " fresh=" + cacheSnapshot.fresh);
+        } else {
+            setSectionLoading(binding, true);
+            binding.section.setVisibility(View.VISIBLE);
         }
 
         if (!forceRefresh && cacheSnapshot != null && cacheSnapshot.fresh) {
@@ -965,11 +909,18 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                 putGenreCache(cacheKey, items, HOME_GENRE_CACHE_TTL_MS);
                 mainHandler.post(() -> {
                     if (!isAdded()) return;
-                    replaceAdapterItems(sectionList, sectionAdapter, items);
-                    section.setVisibility(items.isEmpty() ? View.GONE : View.VISIBLE);
+                    setSectionLoading(binding, false);
+                    replaceAdapterItems(binding.sectionItems, binding.adapter, items);
+                    binding.section.setVisibility(items.isEmpty() ? View.GONE : View.VISIBLE);
                 });
             } catch (Exception e) {
-                mainHandler.post(() -> { if (isAdded()) section.setVisibility(View.GONE); });
+                mainHandler.post(() -> {
+                    if (!isAdded()) return;
+                    setSectionLoading(binding, false);
+                    if (!hasCachedItems) {
+                        binding.section.setVisibility(View.GONE);
+                    }
+                });
             }
         });
     }
@@ -982,6 +933,21 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         if (url == null || url.trim().isEmpty()) return false;
         if (url.contains("pandrama.online") || url.contains("animev1.com")) return false;
         return url.startsWith("http://") || url.startsWith("https://");
+    }
+
+    private void setCarouselLoading(boolean loading) {
+        if (shimmerCarouselHero != null) {
+            if (loading) {
+                shimmerCarouselHero.setVisibility(View.VISIBLE);
+                shimmerCarouselHero.startShimmer();
+            } else {
+                shimmerCarouselHero.stopShimmer();
+                shimmerCarouselHero.setVisibility(View.GONE);
+            }
+        }
+        if (vpCarousel != null) {
+            vpCarousel.setVisibility(loading ? View.INVISIBLE : View.VISIBLE);
+        }
     }
 
     private void loadCarouselBanners(boolean forceRefresh) {
@@ -1004,6 +970,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
             carouselItems.clear();
             carouselItems.addAll(copyAnimeItems(HOME_CAROUSEL_MEM_CACHE));
             if (carouselAdapter != null) carouselAdapter.notifyDataSetChanged();
+            setCarouselLoading(false);
             initCarouselPosition();
             Log.d("HomeFragment", "Carousel cache hit: " + carouselItems.size());
             return;
@@ -1046,6 +1013,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                 carouselItems.clear();
                 carouselItems.addAll(copyAnimeItems(cachedItems));
                 if (carouselAdapter != null) carouselAdapter.notifyDataSetChanged();
+                setCarouselLoading(false);
                 initCarouselPosition();
                 Log.d("HomeFragment", "Carousel cache hit (disk): " + cachedItems.size()
                         + " fresh=" + diskCarouselEntry.isFresh());
@@ -1059,6 +1027,8 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         if (!shouldRefreshFromNetwork) {
             return;
         }
+
+        setCarouselLoading(carouselItems.isEmpty());
 
         executor.execute(() -> {
             try {
@@ -1174,6 +1144,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                     carouselItems.addAll(featured);
                     mainHandler.post(() -> {
                         if (carouselAdapter != null) carouselAdapter.notifyDataSetChanged();
+                        setCarouselLoading(false);
                         if (vpCarousel != null && !featured.isEmpty()) {
                             int count = featured.size();
                             int center = (Integer.MAX_VALUE / 2) - ((Integer.MAX_VALUE / 2) % count) + (currentReal % count);
@@ -1185,9 +1156,11 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                     Log.d("HomeFragment", "Carousel cargado: " + featured.size() + " animes de Jikan + AnimeAV1");
                 } else {
                     Log.w("HomeFragment", "No se pudieron obtener animes para el carrusel");
+                    mainHandler.post(() -> setCarouselLoading(false));
                 }
             } catch (Exception e) {
                 Log.e("HomeFragment", "Error general cargando carrusel", e);
+                mainHandler.post(() -> setCarouselLoading(false));
             }
         });
     }
@@ -2245,6 +2218,9 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         if (!forceRefresh && hasFreshCachedUi) {
             Log.d("HomeFragment", "Skipping recent network fetch: cache is fresh");
             setRecentLoading(false);
+            if (!listRecent.isEmpty() && isAdded()) {
+                syncRecentEpisodesToContinueWatching(new ArrayList<>(listRecent));
+            }
             return;
         }
 
@@ -2447,7 +2423,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
 
     private void showLoading(boolean show) {
         if (!show && swipeRefresh != null) swipeRefresh.setRefreshing(false);
-        progressBar.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (progressBar != null) progressBar.setVisibility(View.GONE);
     }
 
     private void handleError(Exception e) {
@@ -2571,6 +2547,11 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     @Override public void onDestroyView() {
         super.onDestroyView();
         stopCarouselAutoScroll();
+        if (shimmerCarouselHero != null) shimmerCarouselHero.stopShimmer();
+        if (shimmerRecent != null) shimmerRecent.stopShimmer();
+        for (ShimmerFrameLayout shimmer : activeSectionShimmers) {
+            if (shimmer != null) shimmer.stopShimmer();
+        }
     }
 
     @Override

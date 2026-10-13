@@ -684,6 +684,22 @@ public final class ContinueWatchingTracker {
 
         TRACKER_EXECUTOR.execute(() -> {
             try {
+                // 1. Actualizar el conteo conocido e invalidar cachés obsoletas para TODOS los recientes de portada
+                for (AnimeItem recent : recentItems) {
+                    if (recent == null || recent.getDetailUrl() == null) continue;
+                    String cleanEpUrl = WatchedManager.cleanUrl(recent.getDetailUrl());
+                    if (cleanEpUrl.isEmpty()) continue;
+                    int epNum = WatchedManager.extractEpisodeNumber(cleanEpUrl);
+                    if (epNum <= 0 && recent.getEpisodio() != null) {
+                        epNum = WatchedManager.extractEpisodeNumber(recent.getEpisodio());
+                    }
+                    if (epNum <= 0) continue;
+                    String epBase = WatchedManager.getAnimeBaseUrl(cleanEpUrl);
+                    if (!epBase.isEmpty()) {
+                        invalidateStaleDetailCacheIfNeeded(ctx, epBase, epNum);
+                    }
+                }
+
                 List<FollowedAnime> followed = getFollowedAnimes(ctx);
                 if (followed.isEmpty()) return;
 
@@ -703,10 +719,15 @@ public final class ContinueWatchingTracker {
 
                     for (FollowedAnime fa : followed) {
                         if (fa.maxWatchedEpisode <= 0 || epNum <= fa.maxWatchedEpisode) continue;
-                        if (epNum != fa.maxWatchedEpisode + 1) continue;
 
                         boolean match = epBase.equals(fa.detailUrl)
                                 || CanonicalAnimeUtil.isSameAnime(fa.titulo, fa.detailUrl, recent.getTitulo(), cleanEpUrl);
+
+                        if (match) {
+                            invalidateStaleDetailCacheIfNeeded(ctx, fa.detailUrl, epNum);
+                        }
+
+                        if (epNum != fa.maxWatchedEpisode + 1) continue;
 
                         if (match) {
                             if (CompletedManager.isCompleted(ctx, fa.detailUrl)) continue;
@@ -757,6 +778,66 @@ public final class ContinueWatchingTracker {
         });
     }
 
+    private static void invalidateStaleDetailCacheIfNeeded(Context ctx, String detailUrl, int minExpectedEpisode) {
+        if (ctx == null || detailUrl == null || detailUrl.isEmpty() || minExpectedEpisode <= 0) return;
+        try {
+            String normalizedUrl = normalizeDetailUrlForCache(detailUrl);
+            List<String> candidateUrls = new ArrayList<>();
+            candidateUrls.add(normalizedUrl);
+
+            String slug = CanonicalAnimeUtil.extractSlugFromUrl(normalizedUrl);
+            if (!slug.isEmpty()) {
+                String jkUrl = "https://jkanime.net/" + slug + "/";
+                String av1Url = "https://animeav1.com/media/" + slug + "/";
+                if (!candidateUrls.contains(jkUrl)) candidateUrls.add(jkUrl);
+                if (!candidateUrls.contains(av1Url)) candidateUrls.add(av1Url);
+            }
+
+            CacheRepository repo = CacheRepository.getInstance(ctx);
+            for (String candidateUrl : candidateUrls) {
+                int currentKnown = WatchedManager.getLastKnownEpisodeCount(ctx, candidateUrl);
+                if (minExpectedEpisode > currentKnown) {
+                    WatchedManager.setLastKnownEpisodeCount(ctx, candidateUrl, minExpectedEpisode);
+                }
+
+                CachedAnimeDetail diskCached = repo.peekAnimeDetail(candidateUrl);
+                if (diskCached != null && diskCached.jsonData != null && !diskCached.jsonData.isEmpty()) {
+                    AnimeDetail cachedDetail = GsonInstance.getInstance().fromJson(diskCached.jsonData, AnimeDetail.class);
+                    int cachedMaxEp = getMaxEpisodeNumber(cachedDetail);
+                    if (cachedMaxEp < minExpectedEpisode) {
+                        Log.d(TAG, "Invalidating stale detail cache for " + candidateUrl
+                                + " (cachedMax=" + cachedMaxEp + ", recentEp=" + minExpectedEpisode + ")");
+                        repo.deleteAnimeDetail(candidateUrl);
+                        repo.deleteEpisodeList(candidateUrl);
+                        JKAnimeScraper.invalidateDetailCache(candidateUrl);
+                        AnimeDetailActivity.invalidateMemoryDetailCache(candidateUrl);
+                    }
+                } else {
+                    JKAnimeScraper.invalidateDetailCache(candidateUrl);
+                    AnimeDetailActivity.invalidateMemoryDetailCache(candidateUrl);
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Error invalidating stale detail cache for " + detailUrl + ": " + e.getMessage());
+        }
+    }
+
+    private static int getMaxEpisodeNumber(@Nullable AnimeDetail detail) {
+        if (detail == null || detail.getSeasons() == null) return 0;
+        int maxEp = 0;
+        for (Season season : detail.getSeasons()) {
+            if (season == null || season.getEpisodes() == null) continue;
+            for (Episode ep : season.getEpisodes()) {
+                if (ep == null) continue;
+                int num = ep.getEpisodeNumberInt() > 0
+                        ? ep.getEpisodeNumberInt()
+                        : WatchedManager.extractEpisodeNumber(ep.getDetailUrl());
+                if (num > maxEp) maxEp = num;
+            }
+        }
+        return maxEp;
+    }
+
     // ─────────────────────────────────────────────────────────────
     //  Fetch seguro con Caché de AnimeDetail
     // ─────────────────────────────────────────────────────────────
@@ -774,12 +855,18 @@ public final class ContinueWatchingTracker {
                 if (diskCached != null && diskCached.isValid() && diskCached.jsonData != null && !diskCached.jsonData.isEmpty()) {
                     AnimeDetail diskDetail = GsonInstance.getInstance().fromJson(diskCached.jsonData, AnimeDetail.class);
                     if (diskDetail != null && diskDetail.getSeasons() != null && !diskDetail.getSeasons().isEmpty()) {
-                        return diskDetail;
+                        int cachedMax = getMaxEpisodeNumber(diskDetail);
+                        int knownMax = WatchedManager.getLastKnownEpisodeCount(ctx, normalizedUrl);
+                        if (knownMax <= cachedMax) {
+                            return diskDetail;
+                        }
                     }
                 }
             } catch (Exception e) {
                 Log.w(TAG, "Error checking CacheRepository for " + detailUrl + ": " + e.getMessage());
             }
+        } else {
+            JKAnimeScraper.invalidateDetailCache(detailUrl);
         }
 
         // 2. Fetch remoto según scraper
@@ -797,6 +884,7 @@ public final class ContinueWatchingTracker {
             if (detail != null && detail.getSeasons() != null && !detail.getSeasons().isEmpty()) {
                 // Guardar en CacheRepository para uso instantáneo en AnimeDetailActivity
                 try {
+                    AnimeDetailActivity.invalidateMemoryDetailCache(normalizedUrl);
                     CacheRepository.getInstance(ctx).cacheAnimeDetail(
                             normalizedUrl,
                             detail.getTitle() != null ? detail.getTitle() : "",

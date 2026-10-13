@@ -35,16 +35,21 @@ public class CachedAnimeDetail {
     }
     
     @Ignore
-    
     public CachedAnimeDetail(String detailUrl, String title, String posterUrl, 
                              String synopsis, String jsonData, String source) {
+        this(detailUrl, title, posterUrl, synopsis, jsonData, source, System.currentTimeMillis());
+    }
+
+    @Ignore
+    public CachedAnimeDetail(String detailUrl, String title, String posterUrl, 
+                             String synopsis, String jsonData, String source, long cachedAt) {
         this.detailUrl = detailUrl;
         this.title = title;
         this.posterUrl = posterUrl;
         this.synopsis = synopsis;
         this.jsonData = jsonData;
         this.source = source;
-        this.cachedAt = System.currentTimeMillis();
+        this.cachedAt = cachedAt > 0 ? cachedAt : System.currentTimeMillis();
     }
     
     public boolean isExpired() {

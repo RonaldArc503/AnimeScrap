@@ -142,6 +142,10 @@
                 android:layout_height="190dp"
                 android:layout_marginBottom="16dp">
 
+                <include
+                    android:id="@+id/shimmerMangaBanner"
+                    layout="@layout/shimmer_manga_banner" />
+
                 <androidx.viewpager2.widget.ViewPager2
                     android:id="@+id/vpMangaBanner"
                     android:layout_width="match_parent"
@@ -172,6 +176,10 @@
                 android:paddingEnd="16dp"
                 android:layout_marginBottom="4dp" />
 
+            <include
+                android:id="@+id/shimmerPopularManga"
+                layout="@layout/shimmer_manga_row" />
+
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/rvPopularManga"
                 android:layout_width="match_parent"
@@ -180,7 +188,8 @@
                 android:clipToPadding="false"
                 android:paddingStart="8dp"
                 android:paddingEnd="12dp"
-                android:layout_marginBottom="16dp" />
+                android:layout_marginBottom="16dp"
+                android:visibility="gone" />
 
             <!-- Carrusel 2: En Emisión -->
             <TextView
@@ -195,6 +204,10 @@
                 android:paddingEnd="16dp"
                 android:layout_marginBottom="4dp" />
 
+            <include
+                android:id="@+id/shimmerOngoingManga"
+                layout="@layout/shimmer_manga_row" />
+
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/rvOngoingManga"
                 android:layout_width="match_parent"
@@ -203,7 +216,8 @@
                 android:clipToPadding="false"
                 android:paddingStart="8dp"
                 android:paddingEnd="12dp"
-                android:layout_marginBottom="16dp" />
+                android:layout_marginBottom="16dp"
+                android:visibility="gone" />
 
             <!-- Carrusel 3: Mejor Valorados -->
             <TextView
@@ -218,6 +232,10 @@
                 android:paddingEnd="16dp"
                 android:layout_marginBottom="4dp" />
 
+            <include
+                android:id="@+id/shimmerTopRatedManga"
+                layout="@layout/shimmer_manga_row" />
+
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/rvTopRatedManga"
                 android:layout_width="match_parent"
@@ -226,7 +244,8 @@
                 android:clipToPadding="false"
                 android:paddingStart="8dp"
                 android:paddingEnd="12dp"
-                android:layout_marginBottom="16dp" />
+                android:layout_marginBottom="16dp"
+                android:visibility="gone" />
 
             <!-- Carrusel 4: Recién Añadidos -->
             <TextView
@@ -241,6 +260,10 @@
                 android:paddingEnd="16dp"
                 android:layout_marginBottom="4dp" />
 
+            <include
+                android:id="@+id/shimmerRecentManga"
+                layout="@layout/shimmer_manga_row" />
+
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/rvRecentManga"
                 android:layout_width="match_parent"
@@ -249,7 +272,8 @@
                 android:clipToPadding="false"
                 android:paddingStart="8dp"
                 android:paddingEnd="12dp"
-                android:layout_marginBottom="16dp" />
+                android:layout_marginBottom="16dp"
+                android:visibility="gone" />
 
         </LinearLayout>
 

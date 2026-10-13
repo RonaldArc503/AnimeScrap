@@ -1714,6 +1714,7 @@ public class JKAnimeScraper implements AnimeSource {
             for (int page = 1; page <= 80; page++) {
                 String ajaxUrl = BASE_URL + "ajax/episodes/" + animeId + "/" + page;
 
+                final boolean preferPost = !csrfToken.isEmpty();
                 org.jsoup.Connection.Response response = HumanRequestExecutor.executeJsoup(ajaxUrl, () -> {
                     org.jsoup.Connection baseRequest = configureConnection(ajaxUrl)
                             .header("Accept", "application/json, text/javascript, */*; q=0.01")
@@ -1725,41 +1726,55 @@ public class JKAnimeScraper implements AnimeSource {
                             .ignoreContentType(true)
                             .followRedirects(true)
                             .cookies(cookies)
-                            .method(org.jsoup.Connection.Method.GET);
+                            .method(preferPost ? org.jsoup.Connection.Method.POST : org.jsoup.Connection.Method.GET);
                     if (!csrfToken.isEmpty()) {
                         baseRequest.header("X-CSRF-TOKEN", csrfToken);
+                        if (preferPost) {
+                            baseRequest.data("_token", csrfToken);
+                        }
                     }
                     return baseRequest;
                 });
+                if (response.cookies() != null && !response.cookies().isEmpty()) {
+                    cookies.putAll(response.cookies());
+                }
                 String responseBody = response.body() != null ? response.body() : "";
 
                 String responseLower = responseBody.toLowerCase();
-                boolean needsPost = response.statusCode() == 419
+                boolean needsFallback = response.statusCode() == 419
                     || response.statusCode() == 403
                     || response.statusCode() == 405
                     || responseLower.contains("page expired")
-                    || responseLower.contains("supported methods: post")
-                    || responseLower.contains("get method is not supported");
+                    || responseLower.contains("supported methods:")
+                    || responseLower.contains("method is not supported");
 
-                if (needsPost) {
+                if (needsFallback) {
+                    final org.jsoup.Connection.Method fallbackMethod = preferPost
+                            ? org.jsoup.Connection.Method.GET
+                            : org.jsoup.Connection.Method.POST;
                     response = HumanRequestExecutor.executeJsoup(ajaxUrl, () -> {
-                    org.jsoup.Connection postRequest = configureConnection(ajaxUrl)
-                        .header("Accept", "application/json, text/javascript, */*; q=0.01")
-                        .header("X-Requested-With", "XMLHttpRequest")
-                        .header("Referer", detailUrl)
-                        .header("Origin", "https://jkanime.net")
-                        .timeout(TIMEOUT_MS)
-                        .ignoreHttpErrors(true)
-                        .ignoreContentType(true)
-                        .followRedirects(true)
-                        .cookies(cookies)
-                        .method(org.jsoup.Connection.Method.POST);
-                    if (!csrfToken.isEmpty()) {
-                        postRequest.header("X-CSRF-TOKEN", csrfToken)
-                            .data("_token", csrfToken);
-                    }
-                    return postRequest;
+                        org.jsoup.Connection fallbackRequest = configureConnection(ajaxUrl)
+                            .header("Accept", "application/json, text/javascript, */*; q=0.01")
+                            .header("X-Requested-With", "XMLHttpRequest")
+                            .header("Referer", detailUrl)
+                            .header("Origin", "https://jkanime.net")
+                            .timeout(TIMEOUT_MS)
+                            .ignoreHttpErrors(true)
+                            .ignoreContentType(true)
+                            .followRedirects(true)
+                            .cookies(cookies)
+                            .method(fallbackMethod);
+                        if (!csrfToken.isEmpty()) {
+                            fallbackRequest.header("X-CSRF-TOKEN", csrfToken);
+                            if (fallbackMethod == org.jsoup.Connection.Method.POST) {
+                                fallbackRequest.data("_token", csrfToken);
+                            }
+                        }
+                        return fallbackRequest;
                     });
+                    if (response.cookies() != null && !response.cookies().isEmpty()) {
+                        cookies.putAll(response.cookies());
+                    }
                     responseBody = response.body() != null ? response.body() : "";
                 }
 
@@ -2131,6 +2146,19 @@ public class JKAnimeScraper implements AnimeSource {
             detailCacheTime.clear();
             episodeCache.clear();
             episodeCacheTime.clear();
+        } finally {
+            cacheLock.writeLock().unlock();
+        }
+    }
+
+    public static void invalidateDetailCache(String detailUrl) {
+        if (detailUrl == null || detailUrl.isEmpty()) return;
+        String normalized = ensureTrailingSlash(detailUrl);
+        cacheLock.writeLock().lock();
+        try {
+            detailCache.remove(normalized);
+            detailCacheTime.remove(normalized);
+            Log.d(TAG, "Invalidated detail cache for: " + normalized);
         } finally {
             cacheLock.writeLock().unlock();
         }

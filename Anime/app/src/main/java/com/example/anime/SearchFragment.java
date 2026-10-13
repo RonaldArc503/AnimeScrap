@@ -41,6 +41,7 @@ import com.example.anime.repository.CacheRepository;
 import com.example.anime.utils.CanonicalAnimeUtil;
 import com.example.anime.utils.GsonInstance;
 import com.example.anime.utils.SmartSearchQueryResolver;
+import com.facebook.shimmer.ShimmerFrameLayout;
 import com.google.gson.reflect.TypeToken;
 
 import java.util.ArrayList;
@@ -76,6 +77,7 @@ public class SearchFragment extends Fragment implements
     private RecyclerView rvHistory;
     private RecyclerView rvResults;
     private ProgressBar progress;
+    private ShimmerFrameLayout shimmerSearch;
     private TextView tvEmpty;
     private TextView tvClearHistory;
 
@@ -149,6 +151,7 @@ public class SearchFragment extends Fragment implements
         rvResults = view.findViewById(R.id.rvResults);
 
         progress = view.findViewById(R.id.progress);
+        shimmerSearch = view.findViewById(R.id.shimmerSearch);
         tvEmpty = view.findViewById(R.id.tvEmpty);
         tvClearHistory = view.findViewById(R.id.tvClearHistory);
 
@@ -299,7 +302,7 @@ public class SearchFragment extends Fragment implements
                     rawItems.clear();
                     displayItems.clear();
                     resultsAdapter.notifyDataSetChanged();
-                    progress.setVisibility(View.GONE);
+                    setSearchLoading(false);
                     tvEmpty.setVisibility(View.GONE);
 
                     loadHistoryData();
@@ -413,6 +416,21 @@ public class SearchFragment extends Fragment implements
     //  BÚSQUEDA INTELIGENTE CON RESOLVER MULTI-CANDIDATOS & ANILIST
     // =========================================================================
 
+    private void setSearchLoading(boolean loading) {
+        if (progress != null) progress.setVisibility(View.GONE);
+        if (shimmerSearch != null) {
+            if (loading) {
+                shimmerSearch.setVisibility(View.VISIBLE);
+                shimmerSearch.startShimmer();
+                if (rvResults != null) rvResults.setVisibility(View.GONE);
+            } else {
+                shimmerSearch.stopShimmer();
+                shimmerSearch.setVisibility(View.GONE);
+                if (rvResults != null) rvResults.setVisibility(View.VISIBLE);
+            }
+        }
+    }
+
     private void doSearch(String q) {
         final int token = ++activeSearchToken;
 
@@ -420,6 +438,7 @@ public class SearchFragment extends Fragment implements
             rawItems.clear();
             displayItems.clear();
             resultsAdapter.notifyDataSetChanged();
+            setSearchLoading(false);
             tvEmpty.setVisibility(View.GONE);
             return;
         }
@@ -432,13 +451,14 @@ public class SearchFragment extends Fragment implements
         String cacheKey = q.toLowerCase(Locale.ROOT);
         List<AnimeItem> memoryCached = queryCache.get(cacheKey);
         if (memoryCached != null) {
+            setSearchLoading(false);
             rawItems.clear();
             rawItems.addAll(memoryCached);
             applyFiltersAndRefreshUI();
             return;
         }
 
-        progress.setVisibility(View.VISIBLE);
+        setSearchLoading(true);
         tvEmpty.setVisibility(View.GONE);
         rawItems.clear();
         displayItems.clear();
@@ -515,7 +535,7 @@ public class SearchFragment extends Fragment implements
             final List<AnimeItem> finalResults = resultsToShow;
             mainHandler.post(() -> {
                 if (!isAdded() || token != activeSearchToken) return;
-                progress.setVisibility(View.GONE);
+                setSearchLoading(false);
 
                 queryCache.put(cacheKey, new ArrayList<>(finalResults));
                 rawItems.clear();

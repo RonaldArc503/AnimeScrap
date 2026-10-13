@@ -20,7 +20,29 @@ public class WatchedManager {
     private static final String KEY   = "watched_urls";
     private static final String KEY_CANONICAL = "watched_canonical_episodes";
 
+    private static final String KEY_BACKFILL_V2 = "canonical_backfill_done_v2";
+
     private WatchedManager() {}
+
+    public static Set<String> buildCanonicalKeysForEpisode(String animeTitle, String cleanUrl, int epNumber) {
+        Set<String> keys = new HashSet<>();
+        int ep = epNumber > 0 ? epNumber : extractEpisodeNumber(cleanUrl);
+        if (ep <= 0) return keys;
+
+        String canonByTitleAndUrl = com.example.anime.utils.CanonicalAnimeUtil.getCanonicalAnimeId(animeTitle, cleanUrl);
+        if (!canonByTitleAndUrl.isEmpty()) {
+            String key = com.example.anime.utils.CanonicalAnimeUtil.getCanonicalEpisodeKey(canonByTitleAndUrl, ep);
+            if (!key.isEmpty()) keys.add(key);
+        }
+
+        String canonByUrlOnly = com.example.anime.utils.CanonicalAnimeUtil.getCanonicalAnimeId(null, cleanUrl);
+        if (!canonByUrlOnly.isEmpty()) {
+            String key = com.example.anime.utils.CanonicalAnimeUtil.getCanonicalEpisodeKey(canonByUrlOnly, ep);
+            if (!key.isEmpty()) keys.add(key);
+        }
+
+        return keys;
+    }
 
     public static void markWatched(Context ctx, String url) {
         markWatched(ctx, url, null);
@@ -36,16 +58,15 @@ public class WatchedManager {
         Set<String> watched = new HashSet<>(prefs.getStringSet(KEY, new HashSet<>()));
         boolean changed = watched.add(norm);
 
-        // Guardar clave canónica de episodio unificada (ej. canon_shingeki_no_kyojin#ep_4)
+        // Guardar claves canónicas de episodio unificadas (por título y por slug de URL)
         int epNumber = extractEpisodeNumber(clean);
-        String canonId = com.example.anime.utils.CanonicalAnimeUtil.getCanonicalAnimeId(animeTitle, clean);
-        if (!canonId.isEmpty() && epNumber > 0) {
-            String canonKey = com.example.anime.utils.CanonicalAnimeUtil.getCanonicalEpisodeKey(canonId, epNumber);
+        Set<String> newCanonKeys = buildCanonicalKeysForEpisode(animeTitle, clean, epNumber);
+        if (!newCanonKeys.isEmpty()) {
             Set<String> canonWatched = new HashSet<>(prefs.getStringSet(KEY_CANONICAL, new HashSet<>()));
-            if (canonWatched.add(canonKey)) {
+            if (canonWatched.addAll(newCanonKeys)) {
                 prefs.edit().putStringSet(KEY_CANONICAL, canonWatched).apply();
                 changed = true;
-                Log.d(TAG, "Marked canonical watched: " + canonKey);
+                Log.d(TAG, "Marked canonical watched: " + newCanonKeys);
             }
         }
 
@@ -118,15 +139,22 @@ public class WatchedManager {
             return true;
         }
 
+        try {
+            if (ctx != null && LocalPersistenceManager.getInstance(ctx).isEpisodeWatched(clean)) {
+                return true;
+            }
+        } catch (Exception ignored) {}
+
         // Verificar coincidencia canónica entre fuentes (AnimeAV1 y JKAnime)
         int epNumber = extractEpisodeNumber(clean);
         if (epNumber > 0) {
-            String canonId = com.example.anime.utils.CanonicalAnimeUtil.getCanonicalAnimeId(animeTitle, clean);
-            if (!canonId.isEmpty()) {
-                String canonKey = com.example.anime.utils.CanonicalAnimeUtil.getCanonicalEpisodeKey(canonId, epNumber);
+            Set<String> candidateKeys = buildCanonicalKeysForEpisode(animeTitle, clean, epNumber);
+            if (!candidateKeys.isEmpty()) {
                 Set<String> canonWatched = getCanonicalWatchedKeys(ctx);
-                if (canonWatched.contains(canonKey)) {
-                    return true;
+                for (String key : candidateKeys) {
+                    if (canonWatched.contains(key)) {
+                        return true;
+                    }
                 }
             }
         }
@@ -148,11 +176,10 @@ public class WatchedManager {
                 | watched.remove(url);
 
         int epNumber = extractEpisodeNumber(clean);
-        String canonId = com.example.anime.utils.CanonicalAnimeUtil.getCanonicalAnimeId(animeTitle, clean);
-        if (!canonId.isEmpty() && epNumber > 0) {
-            String canonKey = com.example.anime.utils.CanonicalAnimeUtil.getCanonicalEpisodeKey(canonId, epNumber);
+        Set<String> keysToRemove = buildCanonicalKeysForEpisode(animeTitle, clean, epNumber);
+        if (!keysToRemove.isEmpty()) {
             Set<String> canonWatched = new HashSet<>(prefs.getStringSet(KEY_CANONICAL, new HashSet<>()));
-            if (canonWatched.remove(canonKey)) {
+            if (canonWatched.removeAll(keysToRemove)) {
                 prefs.edit().putStringSet(KEY_CANONICAL, canonWatched).apply();
                 changed = true;
             }
@@ -170,35 +197,40 @@ public class WatchedManager {
     private static volatile boolean backfillDone = false;
 
     private static void ensureCanonicalBackfill(Context ctx) {
-        if (backfillDone || ctx == null) return;
+        if (ctx == null) return;
+        SharedPreferences prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        Set<String> legacyUrls = prefs.getStringSet(KEY, new HashSet<>());
+        if (legacyUrls == null || legacyUrls.isEmpty()) {
+            // No bloquear backfillDone si aún no se han descargado/restaurado las URLs desde la nube
+            return;
+        }
+        Set<String> existingCanon = prefs.getStringSet(KEY_CANONICAL, new HashSet<>());
+        boolean needsHeal = existingCanon == null || existingCanon.isEmpty();
+        if (backfillDone && !needsHeal) return;
+
         synchronized (WatchedManager.class) {
-            if (backfillDone) return;
-            SharedPreferences prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-            boolean alreadyMigrated = prefs.getBoolean("canonical_backfill_done", false);
-            if (!alreadyMigrated) {
-                Set<String> legacyUrls = prefs.getStringSet(KEY, new HashSet<>());
-                if (legacyUrls != null && !legacyUrls.isEmpty()) {
-                    Set<String> canonicalKeys = new HashSet<>(prefs.getStringSet(KEY_CANONICAL, new HashSet<>()));
-                    int added = 0;
-                    for (String url : legacyUrls) {
-                        if (url == null || url.trim().isEmpty()) continue;
-                        int epNumber = extractEpisodeNumber(url);
-                        if (epNumber > 0) {
-                            String canonId = com.example.anime.utils.CanonicalAnimeUtil.getCanonicalAnimeId(null, url);
-                            if (!canonId.isEmpty()) {
-                                String key = com.example.anime.utils.CanonicalAnimeUtil.getCanonicalEpisodeKey(canonId, epNumber);
-                                if (canonicalKeys.add(key)) {
-                                    added++;
-                                }
+            if (backfillDone && !needsHeal) return;
+            boolean alreadyMigrated = prefs.getBoolean(KEY_BACKFILL_V2, false);
+            if (!alreadyMigrated || needsHeal) {
+                Set<String> canonicalKeys = new HashSet<>(existingCanon != null ? existingCanon : new HashSet<>());
+                int added = 0;
+                for (String url : legacyUrls) {
+                    if (url == null || url.trim().isEmpty()) continue;
+                    int epNumber = extractEpisodeNumber(url);
+                    if (epNumber > 0) {
+                        for (String key : buildCanonicalKeysForEpisode(null, url, epNumber)) {
+                            if (canonicalKeys.add(key)) {
+                                added++;
                             }
                         }
                     }
-                    if (added > 0) {
-                        prefs.edit().putStringSet(KEY_CANONICAL, canonicalKeys).apply();
-                        Log.d(TAG, "Retroactive canonical backfill: " + added + " episodes migrated.");
-                    }
                 }
-                prefs.edit().putBoolean("canonical_backfill_done", true).apply();
+                SharedPreferences.Editor editor = prefs.edit();
+                if (added > 0) {
+                    editor.putStringSet(KEY_CANONICAL, canonicalKeys);
+                    Log.d(TAG, "Retroactive canonical backfill: " + added + " keys migrated.");
+                }
+                editor.putBoolean(KEY_BACKFILL_V2, true).apply();
             }
             backfillDone = true;
         }
@@ -218,13 +250,25 @@ public class WatchedManager {
                 .getStringSet(KEY, new HashSet<>()));
     }
 
-    /** Reemplaza el set de episodios vistos con datos remotos. */
+    /** Reemplaza el set de episodios vistos con datos remotos y reconstruye claves canónicas. */
     public static void replaceWatchedUrls(Context ctx, Set<String> watchedUrls) {
         Set<String> safeSet = watchedUrls == null ? new HashSet<>() : new HashSet<>(watchedUrls);
+        Set<String> canonicalKeys = new HashSet<>(
+                ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getStringSet(KEY_CANONICAL, new HashSet<>()));
+        for (String url : safeSet) {
+            if (url == null || url.trim().isEmpty()) continue;
+            int epNumber = extractEpisodeNumber(url);
+            if (epNumber > 0) {
+                canonicalKeys.addAll(buildCanonicalKeysForEpisode(null, url, epNumber));
+            }
+        }
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit()
                 .putStringSet(KEY, safeSet)
+                .putStringSet(KEY_CANONICAL, canonicalKeys)
+                .putBoolean(KEY_BACKFILL_V2, !safeSet.isEmpty())
                 .apply();
+        backfillDone = !safeSet.isEmpty();
     }
 
     // ─────────────────────────────────────────────────────────────
@@ -394,13 +438,27 @@ public class WatchedManager {
         if (ctx == null || animeBaseUrl == null || animeBaseUrl.trim().isEmpty()) return 0;
         String cleanTargetBase = getAnimeBaseUrl(animeBaseUrl);
         if (cleanTargetBase.isEmpty()) return 0;
+        String targetCanonId = com.example.anime.utils.CanonicalAnimeUtil.getCanonicalAnimeId(null, cleanTargetBase);
         Set<String> watched = getWatchedUrls(ctx);
         int max = 0;
         for (String w : watched) {
             String base = getAnimeBaseUrl(w);
-            if (!base.isEmpty() && base.equals(cleanTargetBase)) {
+            if (!base.isEmpty() && (base.equalsIgnoreCase(cleanTargetBase)
+                    || (!targetCanonId.isEmpty() && targetCanonId.equals(
+                            com.example.anime.utils.CanonicalAnimeUtil.getCanonicalAnimeId(null, base))))) {
                 int ep = extractEpisodeNumber(w);
                 if (ep > max) max = ep;
+            }
+        }
+        if (!targetCanonId.isEmpty()) {
+            String prefix = targetCanonId + "#ep_";
+            for (String canonKey : getCanonicalWatchedKeys(ctx)) {
+                if (canonKey != null && canonKey.startsWith(prefix)) {
+                    try {
+                        int ep = Integer.parseInt(canonKey.substring(prefix.length()));
+                        if (ep > max) max = ep;
+                    } catch (Exception ignored) {}
+                }
             }
         }
         return max;

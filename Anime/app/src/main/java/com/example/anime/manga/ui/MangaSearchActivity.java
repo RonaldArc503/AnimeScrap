@@ -24,6 +24,7 @@ import com.example.anime.R;
 import com.example.anime.manga.adapters.MangaGridAdapter;
 import com.example.anime.manga.models.MangaItem;
 import com.example.anime.manga.network.MangaDexRepository;
+import com.facebook.shimmer.ShimmerFrameLayout;
 
 import java.util.List;
 
@@ -32,6 +33,7 @@ public class MangaSearchActivity extends AppCompatActivity implements MangaGridA
     private EditText etQuery;
     private ImageButton btnClear;
     private ProgressBar pbLoading;
+    private ShimmerFrameLayout shimmerMangaSearch;
     private TextView tvMessage;
     private RecyclerView rvResults;
     private MangaGridAdapter adapter;
@@ -54,6 +56,7 @@ public class MangaSearchActivity extends AppCompatActivity implements MangaGridA
         etQuery = findViewById(R.id.etMangaSearchQuery);
         btnClear = findViewById(R.id.btnClearSearch);
         pbLoading = findViewById(R.id.pbSearchLoading);
+        shimmerMangaSearch = findViewById(R.id.shimmerMangaSearch);
         tvMessage = findViewById(R.id.tvSearchMessage);
         rvResults = findViewById(R.id.rvMangaSearchResults);
 
@@ -64,6 +67,7 @@ public class MangaSearchActivity extends AppCompatActivity implements MangaGridA
         btnClear.setOnClickListener(v -> {
             etQuery.setText("");
             adapter.setItems(null);
+            setSearchLoading(false);
             tvMessage.setVisibility(View.VISIBLE);
             tvMessage.setText("Escribe el nombre de un manga para buscar");
         });
@@ -96,13 +100,28 @@ public class MangaSearchActivity extends AppCompatActivity implements MangaGridA
         etQuery.requestFocus();
     }
 
+    private void setSearchLoading(boolean loading) {
+        if (pbLoading != null) pbLoading.setVisibility(View.GONE);
+        if (shimmerMangaSearch != null) {
+            if (loading) {
+                shimmerMangaSearch.setVisibility(View.VISIBLE);
+                shimmerMangaSearch.startShimmer();
+                if (rvResults != null) rvResults.setVisibility(View.GONE);
+            } else {
+                shimmerMangaSearch.stopShimmer();
+                shimmerMangaSearch.setVisibility(View.GONE);
+                if (rvResults != null) rvResults.setVisibility(View.VISIBLE);
+            }
+        }
+    }
+
     private void debounceSearch(String query) {
         if (searchRunnable != null) {
             debounceHandler.removeCallbacks(searchRunnable);
         }
         if (query.isEmpty()) {
             adapter.setItems(null);
-            pbLoading.setVisibility(View.GONE);
+            setSearchLoading(false);
             tvMessage.setVisibility(View.VISIBLE);
             tvMessage.setText("Escribe el nombre de un manga para buscar");
             return;
@@ -115,13 +134,13 @@ public class MangaSearchActivity extends AppCompatActivity implements MangaGridA
     private void performSearch(String query) {
         if (query.isEmpty()) return;
 
-        pbLoading.setVisibility(View.VISIBLE);
+        setSearchLoading(true);
         tvMessage.setVisibility(View.GONE);
 
         repository.searchManga(query, 30, 0, new MangaDexRepository.Callback<List<MangaItem>>() {
             @Override
             public void onSuccess(List<MangaItem> result) {
-                pbLoading.setVisibility(View.GONE);
+                setSearchLoading(false);
                 if (result == null || result.isEmpty()) {
                     adapter.setItems(null);
                     tvMessage.setVisibility(View.VISIBLE);
@@ -134,7 +153,7 @@ public class MangaSearchActivity extends AppCompatActivity implements MangaGridA
 
             @Override
             public void onError(Exception error) {
-                pbLoading.setVisibility(View.GONE);
+                setSearchLoading(false);
                 tvMessage.setVisibility(View.VISIBLE);
                 tvMessage.setText("Error al buscar. Revisa tu conexión a internet.");
             }

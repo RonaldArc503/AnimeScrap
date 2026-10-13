@@ -605,10 +605,14 @@ public class MangaReaderActivity extends AppCompatActivity {
             }
         }
 
-        saveCurrentProgress();
+        saveCurrentProgress(false);
     }
 
     private void saveCurrentProgress() {
+        saveCurrentProgress(false);
+    }
+
+    private void saveCurrentProgress(boolean forceCloudSync) {
         if (mangaId == null || chapterId == null || progressManager == null) return;
         MangaProgress progress = new MangaProgress(
                 mangaId,
@@ -620,7 +624,7 @@ public class MangaReaderActivity extends AppCompatActivity {
                 currentPage,
                 totalPages
         );
-        progressManager.saveProgress(progress);
+        progressManager.saveProgress(progress, forceCloudSync);
     }
 
     private void updateChapterControlsState() {
@@ -1249,7 +1253,7 @@ public class MangaReaderActivity extends AppCompatActivity {
                 progressManager.markChapterRead(mangaId, chapterId, chapterNumber);
             }
         }
-        saveCurrentProgress();
+        saveCurrentProgress(true);
     }
 
     @Override

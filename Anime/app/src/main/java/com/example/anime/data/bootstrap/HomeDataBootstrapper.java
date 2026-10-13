@@ -66,11 +66,12 @@ public class HomeDataBootstrapper {
 
         executor.execute(() -> {
             try {
-                // 1. Sincronizar datos de usuario (favoritos, historial en Room)
+                // 1. Sincronizar datos de usuario (favoritos, historial y vistos en Room/SP)
                 postProgress(mainHandler, listener, 20, "Sincronizando tu perfil y favoritos...");
-                SyncManager.getInstance(appContext).syncOnLogin(null);
+                CountDownLatch userSyncLatch = new CountDownLatch(1);
+                SyncManager.getInstance(appContext).syncOnLogin(userSyncLatch::countDown);
 
-                // 2. Intentar descargar el catálogo global consolidado de Firestore
+                // 2. Intentar descargar el catálogo global consolidado de Firestore en paralelo
                 postProgress(mainHandler, listener, 40, "Consultando catálogo anime...");
                 CountDownLatch firestoreLatch = new CountDownLatch(1);
                 AtomicBoolean firestoreSuccess = new AtomicBoolean(false);
@@ -91,13 +92,14 @@ public class HomeDataBootstrapper {
                 });
 
                 firestoreLatch.await(3000, TimeUnit.MILLISECONDS);
+                userSyncLatch.await(4000, TimeUnit.MILLISECONDS);
 
                 if (firestoreSuccess.get()) {
-                    // Catálogo obtenido al instante desde Firestore
+                    // Catálogo y datos del usuario obtenidos desde Firestore
                     postProgress(mainHandler, listener, 90, "Optimizando carátulas e imágenes...");
-                    Thread.sleep(400);
+                    Thread.sleep(250);
                     postProgress(mainHandler, listener, 100, "¡Catálogo preparado!");
-                    Thread.sleep(300);
+                    Thread.sleep(200);
                     safeComplete.run();
                     return;
                 }

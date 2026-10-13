@@ -81,11 +81,16 @@ public class CacheRepository {
 
     public void cacheAnimeDetail(String detailUrl, String title, String posterUrl,
                                  String synopsis, String jsonData, String source) {
+        cacheAnimeDetail(detailUrl, title, posterUrl, synopsis, jsonData, source, System.currentTimeMillis());
+    }
+
+    public void cacheAnimeDetail(String detailUrl, String title, String posterUrl,
+                                 String synopsis, String jsonData, String source, long cachedAt) {
         try {
             CachedAnimeDetail cached = new CachedAnimeDetail(detailUrl, title, posterUrl,
-                    synopsis, jsonData, source);
+                    synopsis, jsonData, source, cachedAt);
             database.cachedAnimeDetailDao().insert(cached);
-            Log.d(TAG, "Cached anime detail: " + detailUrl);
+            Log.d(TAG, "Cached anime detail: " + detailUrl + " (at=" + cached.cachedAt + ")");
         } catch (Exception e) {
             Log.e(TAG, "Error caching anime detail: " + e.getMessage());
         }
@@ -94,8 +99,14 @@ public class CacheRepository {
     public void cacheAnimeDetailAsync(String detailUrl, String title, String posterUrl,
                                       String synopsis, String jsonData, String source,
                                       Runnable onComplete) {
+        cacheAnimeDetailAsync(detailUrl, title, posterUrl, synopsis, jsonData, source, System.currentTimeMillis(), onComplete);
+    }
+
+    public void cacheAnimeDetailAsync(String detailUrl, String title, String posterUrl,
+                                      String synopsis, String jsonData, String source,
+                                      long cachedAt, Runnable onComplete) {
         ioExecutor.execute(() -> {
-            cacheAnimeDetail(detailUrl, title, posterUrl, synopsis, jsonData, source);
+            cacheAnimeDetail(detailUrl, title, posterUrl, synopsis, jsonData, source, cachedAt);
             if (onComplete != null) onComplete.run();
         });
     }

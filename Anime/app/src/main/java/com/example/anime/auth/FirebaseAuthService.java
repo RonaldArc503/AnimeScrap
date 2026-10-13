@@ -103,6 +103,16 @@ public class FirebaseAuthService {
                             loadUserFromFirestore(firebaseUser.getUid(), listener);
                         }
                     } else {
+                        Exception firstException = task.getException();
+                        if (firstException instanceof com.google.firebase.FirebaseTooManyRequestsException
+                                || firstException instanceof com.google.firebase.FirebaseNetworkException
+                                || firstException instanceof com.google.firebase.auth.FirebaseAuthInvalidUserException) {
+                            String errorMsg = firstException.getMessage() != null
+                                    ? firstException.getMessage() : "Login failed";
+                            Log.e(TAG, "Login error (no fallback): " + errorMsg);
+                            listener.onError(errorMsg);
+                            return;
+                        }
                         // Fallback transparente para cuentas preexistentes sin hash
                         firebaseAuth.signInWithEmailAndPassword(email, password)
                                 .addOnCompleteListener(fallbackTask -> {

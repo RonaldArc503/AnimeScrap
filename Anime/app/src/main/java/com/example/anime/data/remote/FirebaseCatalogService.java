@@ -46,11 +46,14 @@ public class FirebaseCatalogService {
     private static final String PREFS_CATALOG_SYNC = "firebase_catalog_sync";
     private static final String KEY_LAST_CONTRIBUTION = "last_contribution_ts";
 
-    private static final long FIRESTORE_FRESHNESS_TTL_MS = 45 * 60 * 1000L; // 45 minutos
+    private static final long FIRESTORE_FRESHNESS_TTL_MS = 45 * 60 * 1000L; // 45 minutos base
     private static final long CLIENT_COOLDOWN_MS = 60 * 60 * 1000L; // 1 hora entre envíos por cliente
+    private static final long MAX_RANDOM_JITTER_MS = 8 * 60 * 1000L; // 0-8 min de jitter anti-Thundering Herd
 
     private static volatile FirebaseCatalogService INSTANCE;
     private final FirebaseFirestore firestore;
+    private final long clientJitterMs = (long) (Math.random() * MAX_RANDOM_JITTER_MS);
+    private volatile long lastKnownRemoteUpdatedAtMs = 0L;
 
     private static final Type ANIME_LIST_TYPE = new TypeToken<List<AnimeItem>>() {}.getType();
 
@@ -95,6 +98,9 @@ public class FirebaseCatalogService {
                 try {
                     HomeCatalogData data = parseDocumentSnapshot(doc);
                     if (data != null && (!data.carousel.isEmpty() || !data.recents.isEmpty())) {
+                        if (data.updatedAt > 0L) {
+                            lastKnownRemoteUpdatedAtMs = Math.max(lastKnownRemoteUpdatedAtMs, data.updatedAt);
+                        }
                         Log.d(TAG, "Catálogo descargado exitosamente desde Firestore (" + data.recents.size() + " recientes, " + data.carousel.size() + " carrusel)");
                         callback.onSuccess(data);
                         return;
@@ -189,7 +195,7 @@ public class FirebaseCatalogService {
      * Alimenta el catálogo centralizado en Firestore si cumple con los criterios de validación:
      * - No enviar datos incompletos.
      * - Cooldown local de 1 hora por dispositivo para evitar consumo excesivo.
-     * - Comprobación de frescura en Firestore (solo escribe si el catálogo remoto tiene > 45 min).
+     * - Comprobación en memoria + Jitter aleatorio antes de golpear Firestore (evita Thundering Herd).
      */
     public void saveHomeCatalogIfEligible(Context context, HomeCatalogData data) {
         if (context == null || data == null) return;
@@ -201,10 +207,17 @@ public class FirebaseCatalogService {
         SharedPreferences prefs = context.getApplicationContext().getSharedPreferences(PREFS_CATALOG_SYNC, Context.MODE_PRIVATE);
         long lastContribution = prefs.getLong(KEY_LAST_CONTRIBUTION, 0L);
         long now = System.currentTimeMillis();
+        long effectiveFreshnessTtl = FIRESTORE_FRESHNESS_TTL_MS + clientJitterMs;
 
-        // Evitar múltiples envíos del mismo cliente
+        // Evitar múltiples envíos o lecturas de verificación del mismo cliente
         if (now - lastContribution < CLIENT_COOLDOWN_MS) {
             Log.d(TAG, "Cliente en cooldown para alimentar catálogo (" + ((now - lastContribution) / 60000) + "m transcurridos).");
+            return;
+        }
+
+        // Si ya conocemos por lectura previa que el catálogo remoto sigue fresco, omitir el .get() a Firestore
+        if (lastKnownRemoteUpdatedAtMs > 0L && (now - lastKnownRemoteUpdatedAtMs) < effectiveFreshnessTtl) {
+            Log.d(TAG, "Catálogo remoto conocido en memoria aún fresco, omitiendo lectura de verificación.");
             return;
         }
 
@@ -212,9 +225,13 @@ public class FirebaseCatalogService {
         docRef.get().addOnSuccessListener(snapshot -> {
             if (snapshot.exists()) {
                 Long remoteUpdatedAt = snapshot.getLong("updatedAt");
-                if (remoteUpdatedAt != null && (now - remoteUpdatedAt) < FIRESTORE_FRESHNESS_TTL_MS) {
-                    Log.d(TAG, "Catálogo remoto en Firestore aún fresco (< 45 min), no requiere actualización.");
-                    return;
+                if (remoteUpdatedAt != null) {
+                    lastKnownRemoteUpdatedAtMs = Math.max(lastKnownRemoteUpdatedAtMs, remoteUpdatedAt);
+                    if ((now - remoteUpdatedAt) < effectiveFreshnessTtl) {
+                        prefs.edit().putLong(KEY_LAST_CONTRIBUTION, now).apply();
+                        Log.d(TAG, "Catálogo remoto en Firestore aún fresco (< 45m + jitter), no requiere actualización.");
+                        return;
+                    }
                 }
             }
 
@@ -243,6 +260,7 @@ public class FirebaseCatalogService {
 
             docRef.set(map, SetOptions.merge())
                     .addOnSuccessListener(aVoid -> {
+                        lastKnownRemoteUpdatedAtMs = now;
                         prefs.edit().putLong(KEY_LAST_CONTRIBUTION, now).apply();
                         Log.d(TAG, "¡Catálogo global de Firestore actualizado exitosamente por este usuario!");
                     })

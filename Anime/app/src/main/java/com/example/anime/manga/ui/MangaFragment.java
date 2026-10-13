@@ -28,6 +28,7 @@ import com.example.anime.manga.models.MangaFavorite;
 import com.example.anime.manga.models.MangaItem;
 import com.example.anime.manga.models.MangaProgress;
 import com.example.anime.manga.network.MangaDexRepository;
+import com.facebook.shimmer.ShimmerFrameLayout;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -55,9 +56,20 @@ public class MangaFragment extends Fragment implements
 
     // Banner destacado
     private ViewPager2 vpBanner;
+    private ShimmerFrameLayout shimmerBanner;
     private MangaBannerAdapter bannerAdapter;
 
-    // Carruseles
+    // Carruseles y sus Shimmers independientes
+    private RecyclerView rvPopular;
+    private RecyclerView rvOngoing;
+    private RecyclerView rvTopRated;
+    private RecyclerView rvRecent;
+
+    private ShimmerFrameLayout shimmerPopular;
+    private ShimmerFrameLayout shimmerOngoing;
+    private ShimmerFrameLayout shimmerTopRated;
+    private ShimmerFrameLayout shimmerRecent;
+
     private MangaCardAdapter popularAdapter;
     private MangaCardAdapter ongoingAdapter;
     private MangaCardAdapter topRatedAdapter;
@@ -87,11 +99,17 @@ public class MangaFragment extends Fragment implements
         layoutMangaFavorites = view.findViewById(R.id.layoutMangaFavorites);
         rvMangaFavorites = view.findViewById(R.id.rvMangaFavorites);
         vpBanner = view.findViewById(R.id.vpMangaBanner);
+        shimmerBanner = view.findViewById(R.id.shimmerMangaBanner);
 
-        RecyclerView rvPopular = view.findViewById(R.id.rvPopularManga);
-        RecyclerView rvOngoing = view.findViewById(R.id.rvOngoingManga);
-        RecyclerView rvTopRated = view.findViewById(R.id.rvTopRatedManga);
-        RecyclerView rvRecent = view.findViewById(R.id.rvRecentManga);
+        rvPopular = view.findViewById(R.id.rvPopularManga);
+        rvOngoing = view.findViewById(R.id.rvOngoingManga);
+        rvTopRated = view.findViewById(R.id.rvTopRatedManga);
+        rvRecent = view.findViewById(R.id.rvRecentManga);
+
+        shimmerPopular = view.findViewById(R.id.shimmerPopularManga);
+        shimmerOngoing = view.findViewById(R.id.shimmerOngoingManga);
+        shimmerTopRated = view.findViewById(R.id.shimmerTopRatedManga);
+        shimmerRecent = view.findViewById(R.id.shimmerRecentManga);
 
         // Configuración de layouts horizontales
         setupHorizontalRecycler(rvContinueReading);
@@ -152,6 +170,21 @@ public class MangaFragment extends Fragment implements
         rv.setHasFixedSize(false);
     }
 
+    private void setCarouselSectionLoading(ShimmerFrameLayout shimmer, View contentView, boolean loading) {
+        if (shimmer != null) {
+            if (loading) {
+                shimmer.setVisibility(View.VISIBLE);
+                shimmer.startShimmer();
+            } else {
+                shimmer.stopShimmer();
+                shimmer.setVisibility(View.GONE);
+            }
+        }
+        if (contentView != null) {
+            contentView.setVisibility(loading ? View.GONE : View.VISIBLE);
+        }
+    }
+
     private void updateContinueReading() {
         if (progressManager == null || !isAdded()) return;
         List<MangaProgress> list = progressManager.getAllProgress();
@@ -179,8 +212,25 @@ public class MangaFragment extends Fragment implements
     }
 
     private void loadAllCarousels() {
-        if (!swipeRefresh.isRefreshing()) {
-            pbLoading.setVisibility(View.VISIBLE);
+        if (pbLoading != null) {
+            pbLoading.setVisibility(View.GONE);
+        }
+
+        // Mostrar Skeleton Loading individualmente si la sección aún no tiene datos cargados
+        if (bannerAdapter == null || bannerAdapter.getItemCount() == 0) {
+            setCarouselSectionLoading(shimmerBanner, vpBanner, true);
+        }
+        if (popularAdapter == null || popularAdapter.getItemCount() == 0) {
+            setCarouselSectionLoading(shimmerPopular, rvPopular, true);
+        }
+        if (ongoingAdapter == null || ongoingAdapter.getItemCount() == 0) {
+            setCarouselSectionLoading(shimmerOngoing, rvOngoing, true);
+        }
+        if (topRatedAdapter == null || topRatedAdapter.getItemCount() == 0) {
+            setCarouselSectionLoading(shimmerTopRated, rvTopRated, true);
+        }
+        if (recentAdapter == null || recentAdapter.getItemCount() == 0) {
+            setCarouselSectionLoading(shimmerRecent, rvRecent, true);
         }
 
         updateContinueReading();
@@ -197,15 +247,21 @@ public class MangaFragment extends Fragment implements
         repository.getPopularManga(15, 0, new MangaDexRepository.Callback<List<MangaItem>>() {
             @Override
             public void onSuccess(List<MangaItem> result) {
+                if (!isAdded()) return;
                 popularAdapter.setItems(result);
                 if (result != null && result.size() >= 3) {
                     bannerAdapter.setItems(result.subList(0, Math.min(5, result.size())));
                 }
+                setCarouselSectionLoading(shimmerBanner, vpBanner, false);
+                setCarouselSectionLoading(shimmerPopular, rvPopular, false);
                 finishLoading();
             }
 
             @Override
             public void onError(Exception error) {
+                if (!isAdded()) return;
+                setCarouselSectionLoading(shimmerBanner, vpBanner, false);
+                setCarouselSectionLoading(shimmerPopular, rvPopular, false);
                 finishLoading();
             }
         });
@@ -214,11 +270,15 @@ public class MangaFragment extends Fragment implements
         repository.getOngoingManga(15, 0, new MangaDexRepository.Callback<List<MangaItem>>() {
             @Override
             public void onSuccess(List<MangaItem> result) {
+                if (!isAdded()) return;
                 ongoingAdapter.setItems(result);
+                setCarouselSectionLoading(shimmerOngoing, rvOngoing, false);
             }
 
             @Override
             public void onError(Exception error) {
+                if (!isAdded()) return;
+                setCarouselSectionLoading(shimmerOngoing, rvOngoing, false);
             }
         });
 
@@ -226,11 +286,15 @@ public class MangaFragment extends Fragment implements
         repository.getTopRatedManga(15, 0, new MangaDexRepository.Callback<List<MangaItem>>() {
             @Override
             public void onSuccess(List<MangaItem> result) {
+                if (!isAdded()) return;
                 topRatedAdapter.setItems(result);
+                setCarouselSectionLoading(shimmerTopRated, rvTopRated, false);
             }
 
             @Override
             public void onError(Exception error) {
+                if (!isAdded()) return;
+                setCarouselSectionLoading(shimmerTopRated, rvTopRated, false);
             }
         });
 
@@ -238,11 +302,15 @@ public class MangaFragment extends Fragment implements
         repository.getRecentManga(15, 0, new MangaDexRepository.Callback<List<MangaItem>>() {
             @Override
             public void onSuccess(List<MangaItem> result) {
+                if (!isAdded()) return;
                 recentAdapter.setItems(result);
+                setCarouselSectionLoading(shimmerRecent, rvRecent, false);
             }
 
             @Override
             public void onError(Exception error) {
+                if (!isAdded()) return;
+                setCarouselSectionLoading(shimmerRecent, rvRecent, false);
             }
         });
     }
@@ -250,6 +318,16 @@ public class MangaFragment extends Fragment implements
     private void finishLoading() {
         if (swipeRefresh != null) swipeRefresh.setRefreshing(false);
         if (pbLoading != null) pbLoading.setVisibility(View.GONE);
+    }
+
+    @Override
+    public void onDestroyView() {
+        super.onDestroyView();
+        if (shimmerBanner != null) shimmerBanner.stopShimmer();
+        if (shimmerPopular != null) shimmerPopular.stopShimmer();
+        if (shimmerOngoing != null) shimmerOngoing.stopShimmer();
+        if (shimmerTopRated != null) shimmerTopRated.stopShimmer();
+        if (shimmerRecent != null) shimmerRecent.stopShimmer();
     }
 
     @Override
