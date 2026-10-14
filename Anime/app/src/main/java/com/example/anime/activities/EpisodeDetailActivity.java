@@ -79,6 +79,7 @@ import com.example.anime.network.TrustAllOkHttpClient;
 import com.example.anime.models.AudioLanguage;
 import com.example.anime.player.AudioTrackHelper;
 import com.example.anime.player.EpisodeLanguageDialogHelper;
+import com.example.anime.player.EpisodeNextOverlayController;
 import com.example.anime.player.LanguageSelectorDialog;
 import com.example.anime.player.PlayerLanguageManager;
 import com.example.anime.utils.AudioOptimizer;
@@ -321,13 +322,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private boolean autoNextTriggered = false;
     private boolean finalEpisodeReturnTriggered = false;
     private boolean episodeMarkedWatched = false;
-    private boolean nextEpisodeOverlayShown = false;
-    private int localCountdownRemaining = -1;
-    /** Last value rendered by the overlay; prevents redundant UI updates between probes. */
-    private int lastOverlayRemainingSecond = -1;
     /** Real WebView sample, used only to increase probe cadence near the overlay threshold. */
     private long lastConfirmedWebRemainingMs = -1L;
-    private Runnable countdownRunnable;
     @Nullable
     private Boolean nextEpisodeAvailable = null;
     private String nextEpisodeAvailabilityUrl = "";
@@ -387,9 +383,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private boolean ultraStableWebViewMode = true;
     private boolean skipOpeningToastShown = false;
 
-    private LinearLayout layoutNextEpisodeOverlay;
-    private TextView tvNextEpisodeLabel;
-    private TextView tvNextEpisodeCountdown;
+    private EpisodeNextOverlayController nextOverlayController;
     private ImageView ivSeekFeedbackLeft;
     private ImageView ivSeekFeedbackRight;
 
@@ -546,17 +540,15 @@ public class EpisodeDetailActivity extends AppCompatActivity
         progressBar = findViewById(R.id.progressBar);
         rvServers = findViewById(R.id.rvServers);
 
-        layoutNextEpisodeOverlay = findViewById(R.id.layoutNextEpisodeOverlay);
-        tvNextEpisodeLabel = findViewById(R.id.tvNextEpisodeLabel);
-        tvNextEpisodeCountdown = findViewById(R.id.tvNextEpisodeCountdown);
+        nextOverlayController = new EpisodeNextOverlayController(
+                findViewById(R.id.layoutNextEpisodeOverlay),
+                findViewById(R.id.tvNextEpisodeLabel),
+                findViewById(R.id.tvNextEpisodeCountdown),
+                this::isCurrentPlayerAdvancing,
+                () -> checkAndNavigateNext(false)
+        );
         ivSeekFeedbackLeft = findViewById(R.id.ivSeekFeedbackLeft);
         ivSeekFeedbackRight = findViewById(R.id.ivSeekFeedbackRight);
-        if (layoutNextEpisodeOverlay != null) {
-            layoutNextEpisodeOverlay.setOnClickListener(v -> {
-                hideNextEpisodeOverlay();
-                checkAndNavigateNext(false);
-            });
-        }
 
         playerTouchOverlay = findViewById(R.id.playerTouchOverlay);
         customControlsContainer = findViewById(R.id.customControlsContainer);
@@ -881,7 +873,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
                         syncNextEpisodeUi();
                         HomeFragment.removeFromHistory(this, animeItem);
                         // Ocultar overlay si estaba visible (el siguiente episodio no existe)
-                        if (nextEpisodeOverlayShown) {
+                        if (isNextEpisodeOverlayShown()) {
                             hideNextEpisodeOverlay();
                         }
                         Log.d(TAG, "Continuar viendo → ep siguiente no disponible aún, pending guardado");
@@ -1655,7 +1647,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
     runtimeFallbackAttempted = false;
     pageLoadedSuccessfully = false; autoNextTriggered = false;
     finalEpisodeReturnTriggered = false;
-    nextEpisodeOverlayShown = false;
     autoEnterFullscreenPending = true;
     episodeMarkedWatched = false;
     skipOpeningToastShown = false;
@@ -2136,79 +2127,37 @@ private void adjustControlSizesForOrientation() {
         return false;
     }
 
+    private boolean isNextEpisodeOverlayShown() {
+        return nextOverlayController != null && nextOverlayController.isShown();
+    }
+
     private void startCountdownTicker() {
-        stopCountdownTicker();
-        countdownRunnable = new Runnable() {
-            @Override
-            public void run() {
-                if (!nextEpisodeOverlayShown || isActivityPaused) return;
-                boolean advancing = isCurrentPlayerAdvancing();
-                if (advancing && localCountdownRemaining > 0) {
-                    localCountdownRemaining--;
-                    updateNextEpisodeCountdown(localCountdownRemaining);
-                }
-                if (nextEpisodeOverlayShown && localCountdownRemaining > 0) {
-                    mainHandler.postDelayed(this, 1000);
-                }
-            }
-        };
-        mainHandler.postDelayed(countdownRunnable, 1000);
+        if (nextOverlayController != null) {
+            nextOverlayController.startCountdownTicker();
+        }
     }
 
     private void stopCountdownTicker() {
-        if (countdownRunnable != null) {
-            mainHandler.removeCallbacks(countdownRunnable);
-            countdownRunnable = null;
+        if (nextOverlayController != null) {
+            nextOverlayController.stopCountdownTicker();
         }
     }
 
     private void showNextEpisodeOverlay(int secondsRemaining) {
-        if (nextEpisodeOverlayShown || currentEpisodeNumber <= 0 || animeBaseUrl.isEmpty()) return;
-        if (Boolean.FALSE.equals(nextEpisodeAvailable)) return;
-        nextEpisodeOverlayShown = true;
-        localCountdownRemaining = secondsRemaining;
-        lastOverlayRemainingSecond = secondsRemaining;
-        runOnUiThread(() -> {
-            if (layoutNextEpisodeOverlay != null) {
-                layoutNextEpisodeOverlay.setVisibility(View.VISIBLE);
-                tvNextEpisodeLabel.setText("Siguiente episodio");
-                tvNextEpisodeCountdown.setText(secondsRemaining + "s");
-            }
-        });
-        startCountdownTicker();
-    }
-
-    private void updateNextEpisodeCountdown(int secondsRemaining) {
-        if (lastOverlayRemainingSecond == secondsRemaining) return;
-        lastOverlayRemainingSecond = secondsRemaining;
-        runOnUiThread(() -> { if (tvNextEpisodeCountdown != null && layoutNextEpisodeOverlay != null && layoutNextEpisodeOverlay.getVisibility() == View.VISIBLE) tvNextEpisodeCountdown.setText(secondsRemaining + "s"); });
+        if (nextOverlayController != null) {
+            nextOverlayController.show(secondsRemaining, currentEpisodeNumber, animeBaseUrl, nextEpisodeAvailable);
+        }
     }
 
     private void hideNextEpisodeOverlay() {
-        nextEpisodeOverlayShown = false;
-        localCountdownRemaining = -1;
-        lastOverlayRemainingSecond = -1;
-        stopCountdownTicker();
-        runOnUiThread(() -> { if (layoutNextEpisodeOverlay != null) layoutNextEpisodeOverlay.setVisibility(View.GONE); });
+        if (nextOverlayController != null) {
+            nextOverlayController.hide();
+        }
     }
 
     private void syncOverlayForRemainingMs(long remainingMs) {
-        if (remainingMs <= 0L || remainingMs > 100_000L) {
-            if (nextEpisodeOverlayShown) hideNextEpisodeOverlay();
-            return;
-        }
-        if (Boolean.FALSE.equals(nextEpisodeAvailable)) {
-            if (nextEpisodeOverlayShown) hideNextEpisodeOverlay();
-            return;
-        }
-        int remainingSeconds = (int) ((remainingMs + 999L) / 1000L);
-        if (!nextEpisodeOverlayShown) {
-            showNextEpisodeOverlay(remainingSeconds);
-        } else {
-            if (localCountdownRemaining <= 0 || Math.abs(localCountdownRemaining - remainingSeconds) > 2) {
-                localCountdownRemaining = remainingSeconds;
-                updateNextEpisodeCountdown(remainingSeconds);
-            }
+        if (nextOverlayController != null) {
+            nextOverlayController.syncOverlayForRemainingMs(remainingMs, currentEpisodeNumber, animeBaseUrl, nextEpisodeAvailable);
         }
     }
 
@@ -2243,7 +2192,6 @@ private void adjustControlSizesForOrientation() {
         lastKnownWebPaused = true;
         lastWebPlaybackProgressAt = 0L;
         lastConfirmedWebRemainingMs = -1L;
-        lastOverlayRemainingSecond = -1;
         stopCountdownTicker();
     }
 
@@ -3269,7 +3217,7 @@ private void adjustControlSizesForOrientation() {
         webBootstrapGeneration++;
         mainHandler.removeCallbacks(revealPlaybackRunnable);
         attemptedAutoServerIndexes.add(position);
-        currentServerIndex = position; isPlaying = false; isUserPaused = false; exoErrorRetryCount = 0; pageLoadedSuccessfully = false; autoNextTriggered = false; nextEpisodeOverlayShown = false;
+        currentServerIndex = position; isPlaying = false; isUserPaused = false; exoErrorRetryCount = 0; pageLoadedSuccessfully = false; autoNextTriggered = false;
         currentServerStartedAtMs = System.currentTimeMillis();
         autoplayGestureSent = false; autoplayKickCount = 0;
         audioUnlocked = false;
@@ -4538,8 +4486,8 @@ private void adjustControlSizesForOrientation() {
                 startWebViewProgressMonitor();
             }, 800);
         }
-        if (nextEpisodeOverlayShown && localCountdownRemaining > 0) {
-            startCountdownTicker();
+        if (nextOverlayController != null) {
+            nextOverlayController.onResume(isActivityPaused);
         }
     }
 
