@@ -78,6 +78,7 @@ import com.example.anime.network.TrustAllOkHttpClient;
 import com.example.anime.models.AudioLanguage;
 import com.example.anime.player.AudioTrackHelper;
 import com.example.anime.player.EpisodeControlsBinder;
+import com.example.anime.player.EpisodeCrossSourceResolver;
 import com.example.anime.player.EpisodeLanguageDialogHelper;
 import com.example.anime.player.EpisodeNextOverlayController;
 import com.example.anime.player.EpisodePlaybackStorageHelper;
@@ -339,12 +340,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private SyncManager syncManager;
     private boolean managersInitialized = false;
     private final AnimeSourceResolver av1SourceResolver = new AnimeSourceResolver();
-    @Nullable
-    private String resolvedAv1BaseUrlForCurrentJkAnime;
-    private boolean av1ResolutionAttemptedForCurrentJkAnime = false;
-    @Nullable
-    private String resolvedJkBaseUrlForCurrentAv1Anime;
-    private boolean jkResolutionAttemptedForCurrentAv1Anime = false;
+    private final EpisodeCrossSourceResolver crossSourceResolver = new EpisodeCrossSourceResolver();
     private boolean runtimeFallbackAttempted = false;
     private boolean currentEpisodeUsesAv1Data = false;
 
@@ -2722,101 +2718,16 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     @Nullable
     private String resolveJkEpisodeUrlForAv1Episode(String av1EpisodeUrl) {
-        int episodeNumber = WatchedManager.extractEpisodeNumber(av1EpisodeUrl);
-        if (episodeNumber <= 0 && animeItem != null) {
-            episodeNumber = WatchedManager.extractEpisodeNumber(animeItem.getDetailUrl());
-        }
-        if (episodeNumber <= 0) return null;
-
-        if (resolvedJkBaseUrlForCurrentAv1Anime != null && !resolvedJkBaseUrlForCurrentAv1Anime.isEmpty()) {
-            return resolvedJkBaseUrlForCurrentAv1Anime + "/" + episodeNumber + "/";
-        }
-
-        if (jkResolutionAttemptedForCurrentAv1Anime) {
-            String directSlug = com.example.anime.utils.CanonicalAnimeUtil.extractSlugFromUrl(av1EpisodeUrl);
-            return directSlug.isEmpty() ? null : "https://jkanime.net/" + directSlug + "/" + episodeNumber + "/";
-        }
-        jkResolutionAttemptedForCurrentAv1Anime = true;
-
-        String animeTitle = animeItem != null ? animeItem.getTitulo() : null;
-        if (animeTitle != null && !animeTitle.trim().isEmpty()) {
-            String cleanTitle = com.example.anime.utils.CanonicalAnimeUtil.normalizeAnimeTitle(animeTitle);
-            try {
-                List<AnimeItem> jkResults = JKAnimeScraper.searchAnime(cleanTitle);
-                if (jkResults != null && !jkResults.isEmpty()) {
-                    for (AnimeItem candidate : jkResults) {
-                        if (candidate == null || candidate.getDetailUrl() == null) continue;
-                        if (com.example.anime.utils.CanonicalAnimeUtil.isSameAnime(candidate.getTitulo(), candidate.getDetailUrl(), animeTitle, av1EpisodeUrl)) {
-                            String baseUrl = WatchedManager.getAnimeBaseUrl(candidate.getDetailUrl());
-                            if (baseUrl.endsWith("/")) baseUrl = baseUrl.substring(0, baseUrl.length() - 1);
-                            resolvedJkBaseUrlForCurrentAv1Anime = baseUrl;
-                            return resolvedJkBaseUrlForCurrentAv1Anime + "/" + episodeNumber + "/";
-                        }
-                    }
-                }
-            } catch (Exception e) {
-                Log.w(TAG, "Error buscando en JKAnime para fallback: " + e.getMessage());
-            }
-        }
-
-        String directSlug = com.example.anime.utils.CanonicalAnimeUtil.extractSlugFromUrl(av1EpisodeUrl);
-        if (!directSlug.isEmpty()) {
-            resolvedJkBaseUrlForCurrentAv1Anime = "https://jkanime.net/" + directSlug;
-            return resolvedJkBaseUrlForCurrentAv1Anime + "/" + episodeNumber + "/";
-        }
-
-        return null;
+        return crossSourceResolver.resolveJkEpisodeUrlForAv1Episode(av1EpisodeUrl, animeItem);
     }
 
     @Nullable
     private String resolveAnimeAv1EpisodeUrlForJkEpisode(String jkEpisodeUrl) {
-        int episodeNumber = WatchedManager.extractEpisodeNumber(jkEpisodeUrl);
-        if (episodeNumber <= 0 && animeItem != null) {
-            episodeNumber = WatchedManager.extractEpisodeNumber(animeItem.getDetailUrl());
-        }
-        if (episodeNumber <= 0) return null;
-
-        if (resolvedAv1BaseUrlForCurrentJkAnime != null && !resolvedAv1BaseUrlForCurrentJkAnime.isEmpty()) {
-            return resolvedAv1BaseUrlForCurrentJkAnime + "/" + episodeNumber;
-        }
-
-        if (av1ResolutionAttemptedForCurrentJkAnime) {
-            return null;
-        }
-        av1ResolutionAttemptedForCurrentJkAnime = true;
-
-        String animeTitle = animeItem != null ? animeItem.getTitulo() : null;
-        if (animeTitle == null || animeTitle.trim().isEmpty()) return null;
-
-        AnimeItem resolved = av1SourceResolver.resolvePreferAnimeAV1(animeTitle);
-        if (resolved == null || resolved.getDetailUrl() == null || resolved.getDetailUrl().trim().isEmpty()) {
-            return null;
-        }
-
-        String resolvedUrl = resolved.getDetailUrl().trim();
-        String resolvedSource = resolved.getFuente() != null ? resolved.getFuente().toLowerCase().trim() : "";
-        boolean looksAv1 = "animeav1".equals(resolvedSource) || resolvedUrl.contains("animeav1.com/media/");
-        if (!looksAv1) return null;
-
-        if (resolvedUrl.endsWith("/")) {
-            resolvedUrl = resolvedUrl.substring(0, resolvedUrl.length() - 1);
-        }
-        resolvedAv1BaseUrlForCurrentJkAnime = resolvedUrl;
-        return resolvedAv1BaseUrlForCurrentJkAnime + "/" + episodeNumber;
+        return crossSourceResolver.resolveAnimeAv1EpisodeUrlForJkEpisode(jkEpisodeUrl, animeItem, av1SourceResolver);
     }
 
     private JKAnimeScraper.EpisodeData mapAnimeAV1EpisodeData(AnimeAV1Scraper.EpisodeData source) {
-        JKAnimeScraper.EpisodeData mapped = new JKAnimeScraper.EpisodeData();
-        if (source == null) {
-            mapped.servers = new ArrayList<>();
-            mapped.availableLanguages = new ArrayList<>();
-            return mapped;
-        }
-
-        mapped.titulo = source.titulo;
-        mapped.servers = source.servers != null ? source.servers : new ArrayList<>();
-        mapped.availableLanguages = source.availableLanguages != null ? source.availableLanguages : new ArrayList<>();
-        return mapped;
+        return EpisodeCrossSourceResolver.mapAnimeAV1EpisodeData(source);
     }
 
     private void prefetchNextEpisode() {
