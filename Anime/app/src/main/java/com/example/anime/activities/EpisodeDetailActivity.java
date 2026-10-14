@@ -80,6 +80,7 @@ import com.example.anime.models.AudioLanguage;
 import com.example.anime.player.AudioTrackHelper;
 import com.example.anime.player.EpisodeLanguageDialogHelper;
 import com.example.anime.player.EpisodeNextOverlayController;
+import com.example.anime.player.EpisodePlaybackStorageHelper;
 import com.example.anime.player.LanguageSelectorDialog;
 import com.example.anime.player.PlayerLanguageManager;
 import com.example.anime.utils.AudioOptimizer;
@@ -114,11 +115,11 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private String animeBaseUrl = "";
     private String animeEpisodeUrlSuffix = "/";
 
-    private static final String PREFS_NAME = "video_progress";
-    private static final String PREF_KEY_PROGRESS_MS_PREFIX = "progress_ms_";
-    private static final String PREF_KEY_PROGRESS_SEC_PREFIX = "progress_sec_";
-    private static final String PREF_KEY_SUCCESS_SERVER_URL_PREFIX = "success_server_url_";
-    private static final String PREF_KEY_SUCCESS_SERVER_NAME_PREFIX = "success_server_name_";
+    private static final String PREFS_NAME = EpisodePlaybackStorageHelper.PREFS_NAME;
+
+
+
+
     private static final String TAG = "EpisodeDetail";
     private static final long CLOUD_PROGRESS_SYNC_MIN_INTERVAL_MS = 180_000L;
     private static final long PLAYBACK_REVEAL_DELAY_MS = 300L;
@@ -3957,20 +3958,13 @@ private void adjustControlSizesForOrientation() {
 
     private int dpToPx(int dp) { return (int)(dp * getResources().getDisplayMetrics().density); }
 
-    private String getProgressMsKey() { String ei = getNormalizedEpisodeIdentity(); if (ei == null) return null; return PREF_KEY_PROGRESS_MS_PREFIX + ei; }
-    private String getProgressMsKey(String detailUrl) { String ei = getNormalizedEpisodeIdentity(detailUrl); if (ei == null) return null; return PREF_KEY_PROGRESS_MS_PREFIX + ei; }
-    private String getProgressSecKey() { String ei = getNormalizedEpisodeIdentity(); if (ei == null) return null; return PREF_KEY_PROGRESS_SEC_PREFIX + ei; }
-    private String getProgressSecKey(String detailUrl) { String ei = getNormalizedEpisodeIdentity(detailUrl); if (ei == null) return null; return PREF_KEY_PROGRESS_SEC_PREFIX + ei; }
+    private String getProgressMsKey() { return EpisodePlaybackStorageHelper.getProgressMsKey(animeItem != null ? animeItem.getDetailUrl() : null); }
+    private String getProgressMsKey(String detailUrl) { return EpisodePlaybackStorageHelper.getProgressMsKey(detailUrl); }
+    private String getProgressSecKey() { return EpisodePlaybackStorageHelper.getProgressSecKey(animeItem != null ? animeItem.getDetailUrl() : null); }
+    private String getProgressSecKey(String detailUrl) { return EpisodePlaybackStorageHelper.getProgressSecKey(detailUrl); }
 
-    private String getNormalizedEpisodeIdentity() { if (animeItem == null || animeItem.getDetailUrl() == null) return null; return getNormalizedEpisodeIdentity(animeItem.getDetailUrl()); }
-    private String getNormalizedEpisodeIdentity(String detailUrl) {
-        if (detailUrl == null) return null;
-        String clean = detailUrl.trim();
-        int qIndex = clean.indexOf('?'); if (qIndex >= 0) clean = clean.substring(0, qIndex);
-        int hIndex = clean.indexOf('#'); if (hIndex >= 0) clean = clean.substring(0, hIndex);
-        while (clean.endsWith("/")) clean = clean.substring(0, clean.length() - 1);
-        return clean;
-    }
+    private String getNormalizedEpisodeIdentity() { return EpisodePlaybackStorageHelper.getNormalizedEpisodeIdentity(animeItem != null ? animeItem.getDetailUrl() : null); }
+    private String getNormalizedEpisodeIdentity(String detailUrl) { return EpisodePlaybackStorageHelper.getNormalizedEpisodeIdentity(detailUrl); }
 
     private String getAnimeBaseUrl(String url) {
         return WatchedManager.getAnimeBaseUrl(url);
@@ -4107,101 +4101,30 @@ private void adjustControlSizesForOrientation() {
     }
 
     private String getSuccessfulServerUrlKey() {
-        if (animeItem == null || animeItem.getDetailUrl() == null) return null;
-        String cleanUrl = WatchedManager.cleanUrl(animeItem.getDetailUrl());
-        return PREF_KEY_SUCCESS_SERVER_URL_PREFIX + (!cleanUrl.isEmpty() ? cleanUrl : animeItem.getDetailUrl());
+        return EpisodePlaybackStorageHelper.getSuccessfulServerUrlKey(animeItem != null ? animeItem.getDetailUrl() : null);
     }
 
     private String getSuccessfulServerNameKey() {
-        if (animeItem == null || animeItem.getDetailUrl() == null) return null;
-        String cleanUrl = WatchedManager.cleanUrl(animeItem.getDetailUrl());
-        return PREF_KEY_SUCCESS_SERVER_NAME_PREFIX + (!cleanUrl.isEmpty() ? cleanUrl : animeItem.getDetailUrl());
+        return EpisodePlaybackStorageHelper.getSuccessfulServerNameKey(animeItem != null ? animeItem.getDetailUrl() : null);
     }
 
     private String normalizeServerUrl(String url) {
-        if (url == null) return "";
-        String clean = url.trim().toLowerCase();
-        int q = clean.indexOf('?'); if (q >= 0) clean = clean.substring(0, q);
-        int h = clean.indexOf('#'); if (h >= 0) clean = clean.substring(0, h);
-        while (clean.endsWith("/")) clean = clean.substring(0, clean.length() - 1);
-        return clean;
+        return EpisodePlaybackStorageHelper.normalizeServerUrl(url);
     }
 
     private void saveSuccessfulServerPreference() {
         if (animeItem == null || currentServerIndex < 0 || currentServerIndex >= serverList.size()) return;
-        String urlKey = getSuccessfulServerUrlKey();
-        String nameKey = getSuccessfulServerNameKey();
-        if (urlKey == null || nameKey == null) return;
-        Server server = serverList.get(currentServerIndex);
-        String embedUrl = server.getEmbedUrl() == null ? "" : server.getEmbedUrl();
-        String name = server.getNombre() == null ? "" : server.getNombre();
-        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
-                .putString(urlKey, embedUrl)
-                .putString(nameKey, name)
-                .apply();
-        Log.d(TAG, "saveSuccessfulServerPreference: Servidor exitoso guardado para episodio [" + animeItem.getDetailUrl() + "] -> pos=" + currentServerIndex + ", nombre=" + name + ", embedUrl=" + embedUrl);
+        EpisodePlaybackStorageHelper.saveSuccessfulServerPreference(this, animeItem.getDetailUrl(), serverList.get(currentServerIndex));
     }
 
     private void clearSuccessfulServerPreference() {
         if (animeItem == null) return;
-        String urlKey = getSuccessfulServerUrlKey();
-        String nameKey = getSuccessfulServerNameKey();
-        android.content.SharedPreferences.Editor editor = getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit();
-        if (urlKey != null) editor.remove(urlKey);
-        if (nameKey != null) editor.remove(nameKey);
-        if (animeItem.getDetailUrl() != null) {
-            editor.remove(PREF_KEY_SUCCESS_SERVER_URL_PREFIX + animeItem.getDetailUrl());
-            editor.remove(PREF_KEY_SUCCESS_SERVER_NAME_PREFIX + animeItem.getDetailUrl());
-        }
-        editor.apply();
-        Log.d(TAG, "clearSuccessfulServerPreference: Servidor exitoso limpiado para episodio [" + animeItem.getDetailUrl() + "]");
+        EpisodePlaybackStorageHelper.clearSuccessfulServerPreference(this, animeItem.getDetailUrl());
     }
 
     private int getSavedSuccessfulServerIndex() {
         if (animeItem == null || serverList.isEmpty()) return -1;
-        String urlKey = getSuccessfulServerUrlKey();
-        String nameKey = getSuccessfulServerNameKey();
-        if (urlKey == null || nameKey == null) return -1;
-        android.content.SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        String savedUrl = prefs.getString(urlKey, "");
-        String savedName = prefs.getString(nameKey, "");
-        if (savedUrl.isEmpty() && (savedName == null || savedName.trim().isEmpty()) && animeItem.getDetailUrl() != null) {
-            savedUrl = prefs.getString(PREF_KEY_SUCCESS_SERVER_URL_PREFIX + animeItem.getDetailUrl(), "");
-            savedName = prefs.getString(PREF_KEY_SUCCESS_SERVER_NAME_PREFIX + animeItem.getDetailUrl(), "");
-        }
-        if (savedUrl.isEmpty() && (savedName == null || savedName.trim().isEmpty())) {
-            return -1;
-        }
-
-        // 1. Comparación por URL normalizada
-        String normalizedSavedUrl = normalizeServerUrl(savedUrl);
-        if (!normalizedSavedUrl.isEmpty()) {
-            for (int i = 0; i < serverList.size(); i++) {
-                String embed = serverList.get(i).getEmbedUrl();
-                if (normalizedSavedUrl.equals(normalizeServerUrl(embed))) return i;
-            }
-        }
-
-        // 2. Comparación por nombre exacto
-        if (savedName != null && !savedName.trim().isEmpty()) {
-            for (int i = 0; i < serverList.size(); i++) {
-                String name = serverList.get(i).getNombre();
-                if (name != null && name.equalsIgnoreCase(savedName)) return i;
-            }
-
-            // 3. Comparación por nombre base (ej. "Mp4Upload" en "Mp4Upload (Japones Subtitulado)")
-            String baseSavedName = savedName.split("\\(")[0].trim().toLowerCase();
-            if (!baseSavedName.isEmpty()) {
-                for (int i = 0; i < serverList.size(); i++) {
-                    String name = serverList.get(i).getNombre();
-                    if (name != null) {
-                        String baseName = name.split("\\(")[0].trim().toLowerCase();
-                        if (baseSavedName.equals(baseName)) return i;
-                    }
-                }
-            }
-        }
-        return -1;
+        return EpisodePlaybackStorageHelper.getSavedSuccessfulServerIndex(this, animeItem.getDetailUrl(), serverList);
     }
 
     private void saveProgressMs(long progressMs) { saveProgressMsForUrl(progressMs, animeItem != null ? animeItem.getDetailUrl() : null); }
@@ -4212,30 +4135,19 @@ private void adjustControlSizesForOrientation() {
         String cleanDetailUrl = WatchedManager.cleanUrl(detailUrl != null ? detailUrl : "");
         if (cleanDetailUrl.isEmpty()) return;
 
-        String msKey  = getProgressMsKey(cleanDetailUrl);
-        String secKey = getProgressSecKey(cleanDetailUrl);
-        if (msKey == null || secKey == null) return;
-        long previousMs = getSavedProgressMsForUrl(cleanDetailUrl);
-        if (previousMs <= 0L && progressMs < ContinueWatchingManager.MIN_CONTINUE_PROGRESS_MS) {
-            return;
-        }
-        if (previousMs > 0L && progressMs == previousMs) {
+        boolean saved = EpisodePlaybackStorageHelper.saveProgressMsToPreferences(this, progressMs, cleanDetailUrl);
+        if (saved) {
             lastSavedPlaybackPositionMs = progressMs;
-            return;
+            if (shouldBridgeContinueWatchingToHistory(cleanDetailUrl, progressMs)) {
+                HomeFragment.saveToHistory(this, animeItem);
+            }
+            syncCloudPlaybackProgress(false);
+        } else {
+            long previousMs = getSavedProgressMsForUrl(cleanDetailUrl);
+            if (previousMs > 0L && progressMs == previousMs) {
+                lastSavedPlaybackPositionMs = progressMs;
+            }
         }
-
-        float seconds = progressMs / 1000f;
-        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-                .edit()
-                .putLong(msKey, progressMs)
-                .putFloat(secKey, seconds)
-                .putFloat(cleanDetailUrl, seconds)  // clave legacy por URL directa
-                .apply();
-        lastSavedPlaybackPositionMs = progressMs;
-        if (shouldBridgeContinueWatchingToHistory(cleanDetailUrl, progressMs)) {
-            HomeFragment.saveToHistory(this, animeItem);
-        }
-        syncCloudPlaybackProgress(false);
     }
 
     private boolean shouldBridgeContinueWatchingToHistory(String cleanDetailUrl, long progressMs) {
@@ -4266,19 +4178,8 @@ private void adjustControlSizesForOrientation() {
 
     private void clearProgressForUrl(String detailUrl) {
         if (detailUrl == null || detailUrl.trim().isEmpty()) return;
-        String cleanUrl = WatchedManager.cleanUrl(detailUrl);
-        String msKey = getProgressMsKey(!cleanUrl.isEmpty() ? cleanUrl : detailUrl);
-        String secKey = getProgressSecKey(!cleanUrl.isEmpty() ? cleanUrl : detailUrl);
-        if (msKey == null || secKey == null) return;
-        android.content.SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        prefs.edit().remove(msKey).remove(secKey).remove(detailUrl)
-                .remove(PREF_KEY_SUCCESS_SERVER_URL_PREFIX + detailUrl)
-                .remove(PREF_KEY_SUCCESS_SERVER_NAME_PREFIX + detailUrl)
-                .remove(PREF_KEY_SUCCESS_SERVER_URL_PREFIX + cleanUrl)
-                .remove(PREF_KEY_SUCCESS_SERVER_NAME_PREFIX + cleanUrl)
-                .apply();
+        EpisodePlaybackStorageHelper.clearProgressForUrl(this, detailUrl);
         syncCloudPlaybackProgress(true);
-        Log.d(TAG, "Progress cleared for: " + detailUrl);
     }
 
     private long getSavedProgressMs() {
@@ -4287,52 +4188,13 @@ private void adjustControlSizesForOrientation() {
     }
 
     private long getSavedProgressMsForUrl(String episodeUrl) {
-        if (episodeUrl == null) return 0L;
-        // Limpiar URL antes de buscar la clave
-        String detailUrl = WatchedManager.cleanUrl(episodeUrl);
-        if (detailUrl.isEmpty()) return 0L;
-
-        if (replayFromStartRequested && animeItem != null) {
-            String currentEpisodeUrl = WatchedManager.cleanUrl(animeItem.getDetailUrl());
-            if (!currentEpisodeUrl.isEmpty() && currentEpisodeUrl.equals(detailUrl)) {
-                return 0L;
-            }
-        }
-
-        android.content.SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        String msKey = getProgressMsKey(detailUrl);
-        if (msKey != null) { long ms = prefs.getLong(msKey, 0L); if (ms > 0) return ms; }
-
-        // Legacy fallback
-        long legacyMs = prefs.getLong(PREF_KEY_PROGRESS_MS_PREFIX + detailUrl, 0L);
-        if (legacyMs > 0) return legacyMs;
-
-        String secKey = getProgressSecKey(detailUrl);
-        float seconds = secKey != null ? prefs.getFloat(secKey, 0f) : 0f;
-        if (seconds <= 0f) seconds = prefs.getFloat(PREF_KEY_PROGRESS_SEC_PREFIX + detailUrl, 0f);
-        if (seconds <= 0f) seconds = prefs.getFloat(detailUrl, 0f);
-        if (seconds > 0f) return (long)(seconds * 1000f);
-
-        // Fallback al animeItem si viene con progreso (ej. de ContinueWatching de cloud)
-        if (animeItem != null && animeItem.getProgressMs() > 0L) {
-            String currentEp = WatchedManager.cleanUrl(animeItem.getDetailUrl());
-            if (currentEp.equals(detailUrl)) {
-                return animeItem.getProgressMs();
-            }
-        }
-
-        // Fallback a LocalPersistenceManager (Room/Memoria sincronizado con la nube)
-        try {
-            if (localPersistenceManager != null) {
-                long roomMs = localPersistenceManager.getEpisodeProgressMs(detailUrl);
-                if (roomMs > 0L) {
-                    if (msKey != null) prefs.edit().putLong(msKey, roomMs).apply();
-                    return roomMs;
-                }
-            }
-        } catch (Exception ignored) {}
-
-        return 0L;
+        return EpisodePlaybackStorageHelper.getSavedProgressMsForUrl(
+                this,
+                episodeUrl,
+                replayFromStartRequested,
+                animeItem,
+                localPersistenceManager
+        );
     }
 
     private void persistProgressAndFinish() {
@@ -4800,36 +4662,11 @@ private void adjustControlSizesForOrientation() {
         webViewEndHandler.postDelayed(checker[0], 500);
     }
 
-    // =========================================================================
-    //  TRACKING DE PROGRESO MANUAL (SALTO DE EPISODIO >90% -> 5%)
-    // =========================================================================
-    private static final String PREF_PENDING_WATCH = "PendingWatchedPrefs";
-    private static final String KEY_PENDING_URL = "pending_url";
-    private static final String KEY_PENDING_TITLE = "pending_title";
-
     private void savePendingWatchedEpisode(String url, String title) {
-        if (url == null || url.trim().isEmpty()) return;
-        getSharedPreferences(PREF_PENDING_WATCH, MODE_PRIVATE).edit()
-                .putString(KEY_PENDING_URL, url)
-                .putString(KEY_PENDING_TITLE, title)
-                .apply();
+        EpisodePlaybackStorageHelper.savePendingWatchedEpisode(this, url, title);
     }
 
     private void checkAndMarkPendingWatchedEpisode() {
-        SharedPreferences prefs = getSharedPreferences(PREF_PENDING_WATCH, MODE_PRIVATE);
-        String pendingUrl = prefs.getString(KEY_PENDING_URL, null);
-        if (pendingUrl != null) {
-            String pendingTitle = prefs.getString(KEY_PENDING_TITLE, animeItem != null ? animeItem.getTitulo() : "Anime");
-            WatchedManager.markWatched(this, pendingUrl, pendingTitle);
-            prefs.edit().remove(KEY_PENDING_URL).remove(KEY_PENDING_TITLE).apply();
-            Log.d(TAG, "Episodio anterior marcado como visto tras alcanzar 5% del nuevo.");
-        }
+        EpisodePlaybackStorageHelper.checkAndMarkPendingWatchedEpisode(this, animeItem != null ? animeItem.getTitulo() : "Anime");
     }
 }
-
-
-
-
-
-
-
