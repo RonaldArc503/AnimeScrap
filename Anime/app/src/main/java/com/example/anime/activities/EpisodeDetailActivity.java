@@ -81,6 +81,7 @@ import com.example.anime.player.AudioTrackHelper;
 import com.example.anime.player.EpisodeLanguageDialogHelper;
 import com.example.anime.player.EpisodeNextOverlayController;
 import com.example.anime.player.EpisodePlaybackStorageHelper;
+import com.example.anime.player.EpisodeUrlHelper;
 import com.example.anime.player.LanguageSelectorDialog;
 import com.example.anime.player.PlayerLanguageManager;
 import com.example.anime.utils.AudioOptimizer;
@@ -414,19 +415,11 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private boolean isAnimeV1Source() {
-        if (animeItem == null) return false;
-        String fuente = animeItem.getFuente() != null ? animeItem.getFuente().toLowerCase().trim() : "";
-        if ("animev1".equals(fuente)) return true;
-        String url = animeItem.getDetailUrl();
-        return url != null && url.contains("animev1.com");
+        return EpisodeUrlHelper.isAnimeV1Source(animeItem);
     }
 
     private boolean isAnimeAV1Source() {
-        if (animeItem == null) return false;
-        String fuente = animeItem.getFuente() != null ? animeItem.getFuente().toLowerCase().trim() : "";
-        if ("animeav1".equals(fuente)) return true;
-        String url = animeItem.getDetailUrl();
-        return url != null && url.contains("animeav1.com");
+        return EpisodeUrlHelper.isAnimeAV1Source(animeItem);
     }
 
     @Override
@@ -1503,59 +1496,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private void parseEpisodeUrl() {
         if (animeItem == null) return;
-        String url = animeItem.getDetailUrl();
-        if (url == null) { currentEpisodeNumber = -1; animeBaseUrl = ""; animeEpisodeUrlSuffix = "/"; return; }
-        try {
-            String cleanUrl = url.trim();
-            int qIndex = cleanUrl.indexOf('?'); if (qIndex >= 0) cleanUrl = cleanUrl.substring(0, qIndex);
-            int hIndex = cleanUrl.indexOf('#'); if (hIndex >= 0) cleanUrl = cleanUrl.substring(0, hIndex);
-            if (!cleanUrl.endsWith("/")) cleanUrl += "/";
-
-            // AnimeAV1: /media/slug/number
-            java.util.regex.Matcher av1Matcher = java.util.regex.Pattern
-                    .compile("^(https?://animeav1\\.com/media/[^/]+/)(\\d+)/?$", java.util.regex.Pattern.CASE_INSENSITIVE)
-                    .matcher(cleanUrl);
-            if (av1Matcher.find()) {
-                animeBaseUrl = av1Matcher.group(1);
-                currentEpisodeNumber = Integer.parseInt(av1Matcher.group(2));
-                animeEpisodeUrlSuffix = "/";
-                Log.d(TAG, "Parse AnimeAV1 OK. base=" + animeBaseUrl + ", ep=" + currentEpisodeNumber);
-                return;
-            }
-
-            java.util.regex.Matcher latinoMatcher = java.util.regex.Pattern
-                    .compile("^(https?://[^/]+/anime/.+?-(?:capitulo|episodio)-)(\\d+)(/?)$", java.util.regex.Pattern.CASE_INSENSITIVE)
-                    .matcher(cleanUrl);
-            if (latinoMatcher.find()) {
-                animeBaseUrl = latinoMatcher.group(1);
-                currentEpisodeNumber = Integer.parseInt(latinoMatcher.group(2));
-                animeEpisodeUrlSuffix = latinoMatcher.group(3).isEmpty() ? "/" : latinoMatcher.group(3);
-                Log.d(TAG, "Parse LatinoYT OK. base=" + animeBaseUrl + ", ep=" + currentEpisodeNumber);
-                return;
-            }
-
-            java.util.regex.Matcher v1Matcher = java.util.regex.Pattern
-                    .compile("^(https?://animev1\\.com/ver/.+-)([0-9]+)(/?)$", java.util.regex.Pattern.CASE_INSENSITIVE)
-                    .matcher(cleanUrl);
-            if (v1Matcher.find()) {
-                animeBaseUrl = v1Matcher.group(1);
-                currentEpisodeNumber = Integer.parseInt(v1Matcher.group(2));
-                animeEpisodeUrlSuffix = v1Matcher.group(3).isEmpty() ? "/" : v1Matcher.group(3);
-                Log.d(TAG, "Parse AnimeV1 OK. base=" + animeBaseUrl + ", ep=" + currentEpisodeNumber);
-                return;
-            }
-
-            String trimmed = cleanUrl.endsWith("/") ? cleanUrl.substring(0, cleanUrl.length() - 1) : cleanUrl;
-            int lastSlash = trimmed.lastIndexOf('/');
-            String epStr = trimmed.substring(lastSlash + 1);
-            currentEpisodeNumber = Integer.parseInt(epStr);
-            animeBaseUrl = trimmed.substring(0, lastSlash + 1);
-            animeEpisodeUrlSuffix = "/";
-            Log.d(TAG, "Parse JKAnime OK. base=" + animeBaseUrl + ", ep=" + currentEpisodeNumber);
-        } catch (Exception e) {
-            currentEpisodeNumber = -1; animeBaseUrl = ""; animeEpisodeUrlSuffix = "/";
-            Log.e(TAG, "No se pudo parsear URL: " + url);
-        }
+        EpisodeUrlHelper.ParsedEpisodeUrl parsed = EpisodeUrlHelper.parseEpisodeUrl(animeItem.getDetailUrl());
+        animeBaseUrl = parsed.baseUrl;
+        currentEpisodeNumber = parsed.episodeNumber;
+        animeEpisodeUrlSuffix = parsed.urlSuffix;
     }
 
     private void showLanguageSheet() {
@@ -1603,7 +1547,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private String buildEpisodeUrl(int episodeNumber) {
-        return animeBaseUrl + episodeNumber + animeEpisodeUrlSuffix;
+        return EpisodeUrlHelper.buildEpisodeUrl(animeBaseUrl, episodeNumber, animeEpisodeUrlSuffix);
     }
 
     private void returnToOriginAfterFinalEpisode() {
@@ -2951,20 +2895,7 @@ private void adjustControlSizesForOrientation() {
     }
 
     private boolean shouldTryAnimeAv1BeforeJk(String episodeUrl) {
-        if (episodeUrl == null || episodeUrl.trim().isEmpty()) return false;
-        String lowerUrl = episodeUrl.toLowerCase();
-
-        boolean isJkEpisode = lowerUrl.contains("jkanime.net")
-                || lowerUrl.contains("jkdesu.com")
-                || lowerUrl.contains("jkdesa.com")
-                || lowerUrl.contains("jkplayers.com")
-                || lowerUrl.contains("playmudos.com");
-
-        if (!isJkEpisode) return false;
-
-        if (animeItem == null) return true;
-        String fuente = animeItem.getFuente() != null ? animeItem.getFuente().toLowerCase().trim() : "";
-        return fuente.isEmpty() || "jkanime".equals(fuente);
+        return EpisodeUrlHelper.shouldTryAnimeAv1BeforeJk(episodeUrl, animeItem);
     }
 
     @Nullable
@@ -3422,17 +3353,7 @@ private void adjustControlSizesForOrientation() {
     }
 
     private String prepareEmbedUrlForAutoplay(String url) {
-        try {
-            String lower = url == null ? "" : url.toLowerCase();
-            if (lower.contains("latinoyt.com/new/play/one.php")) return url;
-            if (lower.contains("uns.bio") || lower.contains("upnshare")) return url;
-            boolean moonLike = lower.contains("filemoon") || lower.contains("moonplayer") || lower.contains("f75s");
-            boolean isVoe = lower.contains("voe") || lower.contains("jamesbornmain");
-            Uri uri = Uri.parse(url);
-            Uri.Builder b = uri.buildUpon().appendQueryParameter("autoplay", "1").appendQueryParameter("playsinline", "1").appendQueryParameter("autostart", "1");
-            if (!moonLike && !isVoe) b.appendQueryParameter("muted", "1");
-            return b.build().toString();
-        } catch (Exception e) { return url; }
+        return EpisodeUrlHelper.prepareEmbedUrlForAutoplay(url);
     }
 
     private void forceWebAudioUnmuteOnce() {
@@ -3447,32 +3368,11 @@ private void adjustControlSizesForOrientation() {
     }
 
     private boolean isLatinoYTSource() {
-        if (animeItem == null) return false;
-        String fuente = animeItem.getFuente() != null ? animeItem.getFuente().toLowerCase() : "";
-        if ("latinoyt".equals(fuente)) return true;
-        String url = animeItem.getDetailUrl();
-        return url != null && url.toLowerCase().contains("latinoyt.com");
+        return EpisodeUrlHelper.isLatinoYTSource(animeItem);
     }
 
     private java.util.Map<String, String> buildPlaybackHeaders(String embedUrl) {
-        java.util.Map<String, String> headers = new java.util.HashMap<>();
-        headers.put("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
-        headers.put("Accept-Language", "es-419,es;q=0.9,en;q=0.8");
-        String referer = "https://jkanime.net/"; String origin = "https://jkanime.net";
-        try {
-            if (animeItem != null && animeItem.getDetailUrl() != null && !animeItem.getDetailUrl().isEmpty()) {
-                Uri detailUri = Uri.parse(animeItem.getDetailUrl());
-                String host = detailUri.getHost(); String scheme = detailUri.getScheme() == null ? "https" : detailUri.getScheme();
-                if (host != null && !host.isEmpty()) { origin = scheme + "://" + host; referer = origin + "/"; }
-            }
-        } catch (Exception ignored) {}
-        if (embedUrl != null) {
-            String lower = embedUrl.toLowerCase();
-            if (lower.contains("latinoyt.com") || lower.contains("burstcloud")) { referer = "https://latinoyt.com/"; origin = "https://latinoyt.com"; }
-            else if (lower.contains("animev1.com")) { referer = "https://animev1.com/"; origin = "https://animev1.com"; }
-        }
-        headers.put("Referer", referer); headers.put("Origin", origin);
-        return headers;
+        return EpisodeUrlHelper.buildPlaybackHeaders(animeItem != null ? animeItem.getDetailUrl() : null, embedUrl);
     }
 
     private void playWithExoPlayer(String videoUrl) {
@@ -3967,7 +3867,7 @@ private void adjustControlSizesForOrientation() {
     private String getNormalizedEpisodeIdentity(String detailUrl) { return EpisodePlaybackStorageHelper.getNormalizedEpisodeIdentity(detailUrl); }
 
     private String getAnimeBaseUrl(String url) {
-        return WatchedManager.getAnimeBaseUrl(url);
+        return EpisodeUrlHelper.getAnimeBaseUrl(url);
     }
 
     private void saveCurrentProgressSnapshot() {
@@ -4474,18 +4374,7 @@ private void adjustControlSizesForOrientation() {
 
     private String getCurrentServerDirectUrl() {
         if (currentServerIndex < 0 || currentServerIndex >= serverList.size()) return null;
-        Server server = serverList.get(currentServerIndex);
-        String embedUrl = server.getEmbedUrl();
-        if (embedUrl == null || embedUrl.isEmpty()) return null;
-        try {
-            boolean latinoSource = isLatinoYTSource();
-            String lower = embedUrl.toLowerCase();
-            if (lower.contains(".m3u8") || lower.contains(".mp4") || lower.contains(".webm")) return embedUrl;
-            if (!latinoSource && (lower.contains("jkanime") || lower.contains("jkplayers") || lower.contains("playmudos") || lower.contains("jkdesu"))) return embedUrl;
-            return embedUrl;
-        } catch (Exception e) {
-            return embedUrl;
-        }
+        return EpisodeUrlHelper.getCurrentServerDirectUrl(serverList.get(currentServerIndex), isLatinoYTSource());
     }
 
     @Override protected void onDestroy() {
