@@ -84,6 +84,7 @@ import com.example.anime.player.EpisodeNextOverlayController;
 import com.example.anime.player.EpisodePlaybackStorageHelper;
 import com.example.anime.player.EpisodePlayerGestureController;
 import com.example.anime.player.EpisodeUrlHelper;
+import com.example.anime.player.ExoPlayerStallMonitor;
 import com.example.anime.player.LanguageSelectorDialog;
 import com.example.anime.player.PlayerLanguageManager;
 import com.example.anime.utils.AudioOptimizer;
@@ -137,20 +138,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private static final long SERVER_TIMEOUT_BASE_MS = 5000;
     private static final long SERVER_TIMEOUT_SLOW_SERVERS_MS = 5000;
     private static final long SERVER_TIMEOUT_INCREMENT_MS = 500;
-    private static final long EXO_BUFFERING_BURST_WINDOW_MS = 20000L;
-    private static final int EXO_REBUFFER_THRESHOLD = 2;
-    private static final int EXO_STABILITY_MIN_BITRATE_BPS = 0;
-    private static final int EXO_STABILITY_MAX_BITRATE_BPS = 1500000;
-    private static final int EXO_STABILITY_STAGE2_MAX_BITRATE_BPS = 900000;
     // Increased from 2200 to 5000 for better quality on stable connections.
     // Previously caused aggressive downscaling to <=720p on mobile data.
     private static final int EXO_AUTO_MAX_BITRATE_KBPS = 3000;
-    private static final long EXO_STALL_CHECK_INTERVAL_MS = 2000L;
-    private static final long EXO_STALL_MIN_ELAPSED_MS = 5000L;
-    private static final long EXO_STALL_MIN_POSITION_ADVANCE_MS = 80L;
-    private static final long EXO_STALL_RESET_WINDOW_MS = 60000L;
-    private static final long EXO_LONG_BUFFERING_MS = 8000L;
-    private static final long EXO_LONG_BUFFERING_MIN_INTERVAL_MS = 20000L;
     private static final long WEB_JS_EVAL_STALE_MS = 2500L;
     private static final long WEB_PROGRESS_ACTIVE_INTERVAL_MS = 1000L;
     private static final long WEB_PROGRESS_IDLE_INTERVAL_MS = 3500L;
@@ -292,21 +282,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private int serverRetryCount = 0;
     private long exoPlayerPosition = 0;
     private boolean wasExoPlayerPlaying = false;
-    private long exoBufferingStartedAtMs = 0L;
-    private long exoLastBufferingAtMs = 0L;
-    private int exoRecentBufferingCount = 0;
-    private boolean exoLowBitrateFallbackApplied = false;
-    private int exoStabilityLevel = 0;
-    private final Handler exoStallHandler = new Handler(Looper.getMainLooper());
-    @Nullable
-    private Runnable exoStallRunnable;
-    private long exoLastObservedPositionMs = -1L;
-    private long exoLastObservedRealtimeMs = 0L;
-    private int exoStallRecoveryAttempts = 0;
-    private long exoLastRecoveryAtMs = 0L;
-    @Nullable
-    private Runnable exoLongBufferingRunnable;
-    private long lastExoLongBufferingAtMs = 0L;
+    private ExoPlayerStallMonitor stallMonitor;
 
     private EpisodePlayerGestureController gestureController;
     private boolean isFullscreenMode = false;
@@ -527,6 +503,47 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 this::isCurrentPlayerAdvancing,
                 () -> checkAndNavigateNext(false)
         );
+        stallMonitor = new ExoPlayerStallMonitor(this, new ExoPlayerStallMonitor.Callback() {
+            @Override
+            public androidx.media3.exoplayer.ExoPlayer getPlayer() {
+                return exoPlayer;
+            }
+
+            @Override
+            public androidx.media3.exoplayer.trackselection.DefaultTrackSelector getTrackSelector() {
+                return exoTrackSelector;
+            }
+
+            @Override
+            public boolean isSeeking() {
+                return isSeeking;
+            }
+
+            @Override
+            public boolean isPageLoadedSuccessfully() {
+                return pageLoadedSuccessfully;
+            }
+
+            @Override
+            public boolean isUserPaused() {
+                return isUserPaused;
+            }
+
+            @Override
+            public boolean isCurrentServerJkLike() {
+                return EpisodeDetailActivity.this.isCurrentServerJkLike();
+            }
+
+            @Override
+            public void onFallbackToWebView() {
+                fallbackToWebView();
+            }
+
+            @Override
+            public void onServerLoadFailed() {
+                EpisodeDetailActivity.this.onServerLoadFailed();
+            }
+        });
         ivSeekFeedbackLeft = findViewById(R.id.ivSeekFeedbackLeft);
         ivSeekFeedbackRight = findViewById(R.id.ivSeekFeedbackRight);
 
@@ -1043,32 +1060,12 @@ public class EpisodeDetailActivity extends AppCompatActivity
         player.addListener(new androidx.media3.common.Player.Listener() {
             @Override public void onPlaybackStateChanged(int state) {
                 if (state == androidx.media3.common.Player.STATE_BUFFERING) {
-                    if (exoBufferingStartedAtMs == 0L) {
-                        exoBufferingStartedAtMs = System.currentTimeMillis();
-                        Log.w(TAG, "ExoPlayer BUFFERING at " + player.getCurrentPosition() + "ms");
-                    }
-
-                    // Count only buffering events after playback has started.
-                    if (pageLoadedSuccessfully) {
-                        long now = System.currentTimeMillis();
-                        if ((now - exoLastBufferingAtMs) > EXO_BUFFERING_BURST_WINDOW_MS) exoRecentBufferingCount = 1;
-                        else exoRecentBufferingCount++;
-                        exoLastBufferingAtMs = now;
-
-                        if (exoStabilityLevel == 0 && exoRecentBufferingCount >= EXO_REBUFFER_THRESHOLD) {
-                            applyExoStabilityFallback();
-                        } else if (exoStabilityLevel == 1 && exoRecentBufferingCount >= (EXO_REBUFFER_THRESHOLD + 2)) {
-                            applyExoStabilityFallback();
-                        }
-
-                        scheduleExoLongBufferingCheck();
+                    if (stallMonitor != null) {
+                        stallMonitor.onBuffering();
                     }
                 } else if (state == androidx.media3.common.Player.STATE_READY) {
-                    cancelExoLongBufferingCheck();
-                    if (exoBufferingStartedAtMs > 0L) {
-                        long bufferingMs = System.currentTimeMillis() - exoBufferingStartedAtMs;
-                        Log.w(TAG, "ExoPlayer READY after buffering " + bufferingMs + "ms");
-                        exoBufferingStartedAtMs = 0L;
+                    if (stallMonitor != null) {
+                        stallMonitor.onReady();
                     }
 
                     if (!pageLoadedSuccessfully) {
@@ -1221,156 +1218,15 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void stopExoStallMonitor() {
-        if (exoStallRunnable != null) {
-            exoStallHandler.removeCallbacks(exoStallRunnable);
-        }
-        exoStallRunnable = null;
-        exoLastObservedPositionMs = -1L;
-        exoLastObservedRealtimeMs = 0L;
-        cancelExoLongBufferingCheck();
+        if (stallMonitor != null) stallMonitor.stop();
     }
 
     private void startExoStallMonitor() {
-        if (exoPlayer == null) return;
-        stopExoStallMonitor();
-        exoLastObservedPositionMs = exoPlayer.getCurrentPosition();
-        exoLastObservedRealtimeMs = System.currentTimeMillis();
-
-        exoStallRunnable = new Runnable() {
-            @Override
-            public void run() {
-                if (exoPlayer == null) return;
-
-                long now = System.currentTimeMillis();
-                if (exoLastRecoveryAtMs > 0L && (now - exoLastRecoveryAtMs) > EXO_STALL_RESET_WINDOW_MS) {
-                    exoStallRecoveryAttempts = 0;
-                }
-
-                long currentPosition = exoPlayer.getCurrentPosition();
-                long duration = exoPlayer.getDuration();
-                if (duration > 0 && duration != Long.MIN_VALUE && (duration - currentPosition) <= 2500) {
-                    exoLastObservedPositionMs = currentPosition;
-                    exoLastObservedRealtimeMs = now;
-                    exoStallHandler.postDelayed(this, EXO_STALL_CHECK_INTERVAL_MS);
-                    return;
-                }
-
-                boolean ready = exoPlayer.getPlaybackState() == androidx.media3.common.Player.STATE_READY;
-                boolean playing = exoPlayer.isPlaying();
-
-                if (ready && playing && !isSeeking && pageLoadedSuccessfully) {
-                    long elapsed = now - exoLastObservedRealtimeMs;
-                    long advanced = currentPosition - exoLastObservedPositionMs;
-                    if (elapsed >= EXO_STALL_MIN_ELAPSED_MS && advanced < EXO_STALL_MIN_POSITION_ADVANCE_MS) {
-                        recoverFromExoPlaybackStall();
-                        exoLastObservedPositionMs = exoPlayer != null ? exoPlayer.getCurrentPosition() : currentPosition;
-                        exoLastObservedRealtimeMs = now;
-                    } else if (advanced >= EXO_STALL_MIN_POSITION_ADVANCE_MS) {
-                        exoLastObservedPositionMs = currentPosition;
-                        exoLastObservedRealtimeMs = now;
-                    }
-                } else {
-                    exoLastObservedPositionMs = currentPosition;
-                    exoLastObservedRealtimeMs = now;
-                }
-
-                exoStallHandler.postDelayed(this, EXO_STALL_CHECK_INTERVAL_MS);
-            }
-        };
-
-        exoStallHandler.postDelayed(exoStallRunnable, EXO_STALL_CHECK_INTERVAL_MS);
-    }
-
-    private void recoverFromExoPlaybackStall() {
-        if (exoPlayer == null || isUserPaused || !exoPlayer.getPlayWhenReady()) return;
-        exoStallRecoveryAttempts++;
-        exoLastRecoveryAtMs = System.currentTimeMillis();
-        Log.w(TAG, "ExoPlayer stall detectado. Intento=" + exoStallRecoveryAttempts + " pos=" + exoPlayer.getCurrentPosition() + "ms");
-
-        if (exoStabilityLevel < 2) {
-            applyExoStabilityFallback();
-        }
-
-        try {
-            long currentPosition = exoPlayer.getCurrentPosition();
-            long duration = exoPlayer.getDuration();
-            if (duration > 0 && duration != Long.MIN_VALUE && currentPosition < duration - 500) {
-                exoPlayer.seekTo(currentPosition);
-            }
-            exoPlayer.setPlayWhenReady(true);
-        } catch (Exception e) {
-            Log.w(TAG, "Stall recovery failed: " + e.getMessage());
-        }
-    }
-
-    private void scheduleExoLongBufferingCheck() {
-        cancelExoLongBufferingCheck();
-        exoLongBufferingRunnable = () -> {
-            if (exoPlayer == null) return;
-            if (exoPlayer.getPlaybackState() != androidx.media3.common.Player.STATE_BUFFERING) return;
-            if (isUserPaused || !exoPlayer.getPlayWhenReady()) {
-                Log.d(TAG, "ExoPlayer long buffering check ignorado porque la reproducción está en pausa");
-                return;
-            }
-
-            long now = System.currentTimeMillis();
-            if ((now - lastExoLongBufferingAtMs) < EXO_LONG_BUFFERING_MIN_INTERVAL_MS) return;
-            lastExoLongBufferingAtMs = now;
-
-            if (exoStabilityLevel < 2) {
-                applyExoStabilityFallback();
-                mainHandler.postDelayed(exoLongBufferingRunnable, EXO_LONG_BUFFERING_MS);
-                return;
-            }
-
-            if (isCurrentServerJkLike()) {
-                Log.w(TAG, "ExoPlayer prolonged buffering on JK-like server: switching to WebView fallback");
-                fallbackToWebView();
-                return;
-            }
-
-            Log.w(TAG, "ExoPlayer prolonged buffering: switching server");
-            onServerLoadFailed();
-        };
-        mainHandler.postDelayed(exoLongBufferingRunnable, EXO_LONG_BUFFERING_MS);
+        if (stallMonitor != null) stallMonitor.start();
     }
 
     private void cancelExoLongBufferingCheck() {
-        if (exoLongBufferingRunnable != null) {
-            mainHandler.removeCallbacks(exoLongBufferingRunnable);
-            exoLongBufferingRunnable = null;
-        }
-    }
-
-    private void applyExoStabilityFallback() {
-        if (exoTrackSelector == null) return;
-        try {
-            if (exoStabilityLevel <= 0) {
-                exoTrackSelector.setParameters(exoTrackSelector.buildUponParameters()
-                        .setForceHighestSupportedBitrate(false)
-                        .setForceLowestBitrate(false)
-                        .setMinVideoBitrate(EXO_STABILITY_MIN_BITRATE_BPS)
-                        .setMaxVideoBitrate(EXO_STABILITY_MAX_BITRATE_BPS));
-                exoLowBitrateFallbackApplied = true;
-                exoStabilityLevel = 1;
-                Log.w(TAG, "ExoPlayer stability fallback L1 enabled. MaxBitrate=" + EXO_STABILITY_MAX_BITRATE_BPS + "bps");
-                runOnUiThread(() -> Toast.makeText(this, "Ajustando calidad para evitar trabas", Toast.LENGTH_SHORT).show());
-                return;
-            }
-
-            if (exoStabilityLevel == 1) {
-                exoTrackSelector.setParameters(exoTrackSelector.buildUponParameters()
-                        .setForceHighestSupportedBitrate(false)
-                        .setForceLowestBitrate(true)
-                        .setMinVideoBitrate(0)
-                        .setMaxVideoBitrate(EXO_STABILITY_STAGE2_MAX_BITRATE_BPS));
-                exoStabilityLevel = 2;
-                Log.w(TAG, "ExoPlayer stability fallback L2 enabled. MaxBitrate=" + EXO_STABILITY_STAGE2_MAX_BITRATE_BPS + "bps");
-                runOnUiThread(() -> Toast.makeText(this, "Modo ultra estable activado", Toast.LENGTH_SHORT).show());
-            }
-        } catch (Exception e) {
-            Log.w(TAG, "ExoPlayer stability fallback failed: " + e.getMessage());
-        }
+        if (stallMonitor != null) stallMonitor.cancelLongBufferingCheck();
     }
 
     private void setPlayPauseIcon(boolean isPlayingNow) {
@@ -3116,15 +2972,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
         isPlaying = false;
         isUserPaused = false;
         pageLoadedSuccessfully = false;
-        exoBufferingStartedAtMs = 0L;
-        exoLastBufferingAtMs = 0L;
-        exoRecentBufferingCount = 0;
-        exoLowBitrateFallbackApplied = false;
-        exoStabilityLevel = 0;
+        if (stallMonitor != null) stallMonitor.reset();
         exoTrackSelector = null;
-        exoStallRecoveryAttempts = 0;
-        exoLastRecoveryAtMs = 0L;
-        stopExoStallMonitor();
         webViewProgressHandler.removeCallbacksAndMessages(null);
         webViewEndHandler.removeCallbacksAndMessages(null);
         webPlaybackProbeHandler.removeCallbacksAndMessages(null);
@@ -4116,6 +3965,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         stopTimeUpdater(); stopCountdownTicker(); progressSaveHandler.removeCallbacks(progressSaver);
         stopExoStallMonitor();
         cancelExoLongBufferingCheck();
+        if (stallMonitor != null) stallMonitor.release();
         if (gestureController != null) gestureController.cancelPendingSingleTap();
         webViewEndHandler.removeCallbacksAndMessages(null); nextEpisodeCountdownHandler.removeCallbacksAndMessages(null);
         webViewProgressHandler.removeCallbacksAndMessages(null);
