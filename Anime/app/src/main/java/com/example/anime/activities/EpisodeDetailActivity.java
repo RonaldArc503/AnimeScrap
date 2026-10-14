@@ -77,6 +77,7 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource;
 import com.example.anime.network.TrustAllOkHttpClient;
 import com.example.anime.models.AudioLanguage;
 import com.example.anime.player.AudioTrackHelper;
+import com.example.anime.player.EpisodeControlsBinder;
 import com.example.anime.player.EpisodeLanguageDialogHelper;
 import com.example.anime.player.EpisodeNextOverlayController;
 import com.example.anime.player.EpisodePlaybackStorageHelper;
@@ -769,15 +770,19 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private void syncNextEpisodeUi() {
         runOnUiThread(() -> {
             boolean showNext = isNextEpisodeKnownAvailable();
+            EpisodeControlsBinder.updateNavButtonsState(
+                    btnPlayerPrevEpisode,
+                    btnPrevEpisode,
+                    btnPlayerNextEpisode,
+                    btnNextEpisode,
+                    currentEpisodeNumber,
+                    showNext
+            );
             if (btnNextEpisode != null) {
                 btnNextEpisode.setVisibility(View.VISIBLE);
-                btnNextEpisode.setEnabled(showNext);
-                btnNextEpisode.setAlpha(showNext ? 1.0f : 0.4f);
                 btnNextEpisode.setText("Siguiente");
             }
             if (btnPlayerNextEpisode != null) {
-                btnPlayerNextEpisode.setEnabled(showNext);
-                btnPlayerNextEpisode.setAlpha(showNext ? 1.0f : 0.4f);
                 btnPlayerNextEpisode.setVisibility(shouldShowPlayerNextEpisodeButton()
                         ? View.VISIBLE
                         : View.GONE);
@@ -1623,142 +1628,77 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
 
     private void setupCustomControls() {
-    if (customControlsContainer == null) customControlsContainer = findViewById(R.id.customControlsContainer);
-    if (customControlsContainer != null) {
-        btnPlayPause = findViewById(R.id.btnPlayPause);
-        btnSkipOpening = findViewById(R.id.btnSkipOpening);
-        btnRewind = findViewById(R.id.btnRewind);
-        btnForward = findViewById(R.id.btnForward);
-        tvCurrentTime = findViewById(R.id.tvCurrentTime);
-        tvTotalTime = findViewById(R.id.tvTotalTime);
-        seekBar = findViewById(R.id.seekBar);
+        if (customControlsContainer == null) customControlsContainer = findViewById(R.id.customControlsContainer);
+        if (customControlsContainer != null) {
+            btnPlayPause = findViewById(R.id.btnPlayPause);
+            btnSkipOpening = findViewById(R.id.btnSkipOpening);
+            btnRewind = findViewById(R.id.btnRewind);
+            btnForward = findViewById(R.id.btnForward);
+            tvCurrentTime = findViewById(R.id.tvCurrentTime);
+            tvTotalTime = findViewById(R.id.tvTotalTime);
+            seekBar = findViewById(R.id.seekBar);
 
-        // Ã¢Â­Â AJUSTAR TAMAÃƒâ€˜OS SEGÃƒÅ¡N ORIENTACIÃƒâ€œN
-        adjustControlSizesForOrientation();
+            adjustControlSizesForOrientation();
 
-        // Ã¢Â­Â Configurar visibilidad de botones de navegaciÃƒÂ³n en landscape
-        boolean isLandscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
-        if (btnPlayerBack != null) btnPlayerBack.setVisibility(View.VISIBLE);
-        if (btnPlayerPrevEpisode != null) {
-            btnPlayerPrevEpisode.setVisibility(View.VISIBLE);
-            boolean hasPrev = currentEpisodeNumber > 1;
-            btnPlayerPrevEpisode.setEnabled(hasPrev);
-            btnPlayerPrevEpisode.setAlpha(hasPrev ? 1.0f : 0.4f);
-        }
-        if (btnPlayerNextEpisode != null) {
-            btnPlayerNextEpisode.setVisibility(View.VISIBLE);
-            boolean showNext = isNextEpisodeKnownAvailable();
-            btnPlayerNextEpisode.setEnabled(showNext);
-            btnPlayerNextEpisode.setAlpha(showNext ? 1.0f : 0.4f);
-        }
+            if (btnPlayerBack != null) btnPlayerBack.setVisibility(View.VISIBLE);
+            syncNextEpisodeUi();
 
-        // BotÃƒÂ³n de ajustes/idioma
-        ImageButton btnSettings = findViewById(R.id.btnSettings);
-        if (btnSettings != null) btnSettings.setOnClickListener(v -> showLanguageSheet());
+            ImageButton btnSettings = findViewById(R.id.btnSettings);
+            ImageButton btnLanguage = findViewById(R.id.btnLanguage);
 
-        // BotÃƒÂ³n de cambio rÃƒÂ¡pido de idioma
-        ImageButton btnLanguage = findViewById(R.id.btnLanguage);
-        if (btnLanguage != null) {
-            btnLanguage.setOnClickListener(v -> showLanguageSheet());
-            btnLanguage.setContentDescription("Cambiar idioma de audio");
-        }
+            EpisodeControlsBinder.bindPlaybackControls(
+                    btnPlayPause,
+                    btnRewind,
+                    btnForward,
+                    btnSkipOpening,
+                    btnSettings,
+                    btnLanguage,
+                    seekBar,
+                    tvCurrentTime,
+                    new EpisodeControlsBinder.ControlCallbacks() {
+                        @Override public void onPlayPauseClicked() { togglePlayPause(); startControlsTimer(); }
+                        @Override public void onRewindClicked() { seekBy(-10000); startControlsTimer(); }
+                        @Override public void onForwardClicked() { seekBy(10000); startControlsTimer(); }
+                        @Override public void onSkipOpeningClicked() {
+                            seekBy(87000);
+                            if (!skipOpeningToastShown) {
+                                skipOpeningToastShown = true;
+                                Toast.makeText(EpisodeDetailActivity.this, "Opening saltado OP", Toast.LENGTH_SHORT).show();
+                            }
+                            startControlsTimer();
+                        }
+                        @Override public void onLanguageSheetRequested() { showLanguageSheet(); }
+                        @Override public void onSeekToPosition(long positionMs) { seekToPosition(positionMs); startControlsTimer(); }
+                        @Override public void onSeekTrackingStarted() { isSeeking = true; controlsHandler.removeCallbacks(hideControlsRunnable); }
+                        @Override public void onSeekProgressChanged(int progress, boolean fromUser) {}
+                        @Override public long getVideoDurationMs() { return EpisodeDetailActivity.this.getVideoDurationMs(); }
+                        @Override public String formatTime(long millis) { return EpisodeDetailActivity.this.formatTime(millis); }
+                    }
+            );
 
-        btnPlayPause.setOnClickListener(v -> { togglePlayPause(); startControlsTimer(); });
-        if (btnSkipOpening != null) btnSkipOpening.setOnClickListener(v -> {
-            seekBy(87000);
-            if (!skipOpeningToastShown) {
-                skipOpeningToastShown = true;
-                Toast.makeText(this, "Opening saltado OP", Toast.LENGTH_SHORT).show();
-            }
-            startControlsTimer();
-        });
-        btnRewind.setOnClickListener(v -> { seekBy(-10000); startControlsTimer(); });
-        btnForward.setOnClickListener(v -> { seekBy(10000); startControlsTimer(); });
+            hideControlsRunnable = () -> {
+                if (!isPlaying) return;
+                hidePlayerControlsImmediate();
+            };
 
-        seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
-                if (fromUser) { long totalMs = getVideoDurationMs(); if (totalMs > 0 && tvCurrentTime != null) tvCurrentTime.setText(formatTime(progress * totalMs / 1000)); }
-            }
-            @Override public void onStartTrackingTouch(SeekBar sb) { isSeeking = true; controlsHandler.removeCallbacks(hideControlsRunnable); }
-            @Override public void onStopTrackingTouch(SeekBar sb) {
-                isSeeking = false;
-                long totalMs = getVideoDurationMs();
-                if (totalMs > 0) seekToPosition(sb.getProgress() * totalMs / 1000);
-                startControlsTimer();
-            }
-        });
-
-        hideControlsRunnable = () -> {
-            if (!isPlaying) return;
             hidePlayerControlsImmediate();
-        };
-
-        hidePlayerControlsImmediate();
+        }
     }
-}
 
-// Ã¢Â­Â NUEVO MÃƒâ€°TODO: Ajustar tamaÃƒÂ±os segÃƒÂºn orientaciÃƒÂ³n
-private void adjustControlSizesForOrientation() {
-    boolean isLandscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
-    
-    if (isLandscape) {
-        // TamaÃƒÂ±os para LANDSCAPE (horizontal) - mÃƒÂ¡s grandes
-        if (btnSkipOpening != null) {
-            btnSkipOpening.getLayoutParams().width = dpToPx(54);
-            btnSkipOpening.getLayoutParams().height = dpToPx(54);
-            btnSkipOpening.setPadding(dpToPx(12), dpToPx(12), dpToPx(12), dpToPx(12));
-        }
-        if (btnRewind != null) {
-            btnRewind.getLayoutParams().width = dpToPx(54);
-            btnRewind.getLayoutParams().height = dpToPx(54);
-            btnRewind.setPadding(dpToPx(11), dpToPx(11), dpToPx(11), dpToPx(11));
-        }
-        if (btnPlayPause != null) {
-            btnPlayPause.getLayoutParams().width = dpToPx(76);
-            btnPlayPause.getLayoutParams().height = dpToPx(76);
-            btnPlayPause.setPadding(dpToPx(18), dpToPx(18), dpToPx(18), dpToPx(18));
-        }
-        if (btnForward != null) {
-            btnForward.getLayoutParams().width = dpToPx(54);
-            btnForward.getLayoutParams().height = dpToPx(54);
-            btnForward.setPadding(dpToPx(11), dpToPx(11), dpToPx(11), dpToPx(11));
-        }
-        // TamaÃƒÂ±os de texto
-        if (tvCurrentTime != null) tvCurrentTime.setTextSize(13);
-        if (tvTotalTime != null) tvTotalTime.setTextSize(13);
-    } else {
-        // TamaÃƒÂ±os para PORTRAIT (vertical) - mÃƒÂ¡s pequeÃƒÂ±os y proporcionados
-        if (btnSkipOpening != null) {
-            btnSkipOpening.getLayoutParams().width = dpToPx(40);
-            btnSkipOpening.getLayoutParams().height = dpToPx(40);
-            btnSkipOpening.setPadding(dpToPx(9), dpToPx(9), dpToPx(9), dpToPx(9));
-        }
-        if (btnRewind != null) {
-            btnRewind.getLayoutParams().width = dpToPx(40);
-            btnRewind.getLayoutParams().height = dpToPx(40);
-            btnRewind.setPadding(dpToPx(8), dpToPx(8), dpToPx(8), dpToPx(8));
-        }
-        if (btnPlayPause != null) {
-            btnPlayPause.getLayoutParams().width = dpToPx(56);
-            btnPlayPause.getLayoutParams().height = dpToPx(56);
-            btnPlayPause.setPadding(dpToPx(14), dpToPx(14), dpToPx(14), dpToPx(14));
-        }
-        if (btnForward != null) {
-            btnForward.getLayoutParams().width = dpToPx(40);
-            btnForward.getLayoutParams().height = dpToPx(40);
-            btnForward.setPadding(dpToPx(8), dpToPx(8), dpToPx(8), dpToPx(8));
-        }
-        // TamaÃƒÂ±os de texto mÃƒÂ¡s pequeÃƒÂ±os
-        if (tvCurrentTime != null) tvCurrentTime.setTextSize(11);
-        if (tvTotalTime != null) tvTotalTime.setTextSize(11);
+    private void adjustControlSizesForOrientation() {
+        boolean isLandscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+        float density = getResources().getDisplayMetrics().density;
+        EpisodeControlsBinder.adjustControlSizesForOrientation(
+                isLandscape,
+                density,
+                btnSkipOpening,
+                btnRewind,
+                btnPlayPause,
+                btnForward,
+                tvCurrentTime,
+                tvTotalTime
+        );
     }
-    
-    // Solicitar que se apliquen los cambios de layout
-    if (btnSkipOpening != null) btnSkipOpening.requestLayout();
-    if (btnRewind != null) btnRewind.requestLayout();
-    if (btnPlayPause != null) btnPlayPause.requestLayout();
-    if (btnForward != null) btnForward.requestLayout();
-}
 
     private void setupGestureDetector() {
         gestureController = new EpisodePlayerGestureController(
