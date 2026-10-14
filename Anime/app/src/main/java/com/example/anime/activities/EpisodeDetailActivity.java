@@ -10,7 +10,6 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
-import android.view.GestureDetector;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -81,6 +80,7 @@ import com.example.anime.player.AudioTrackHelper;
 import com.example.anime.player.EpisodeLanguageDialogHelper;
 import com.example.anime.player.EpisodeNextOverlayController;
 import com.example.anime.player.EpisodePlaybackStorageHelper;
+import com.example.anime.player.EpisodePlayerGestureController;
 import com.example.anime.player.EpisodeUrlHelper;
 import com.example.anime.player.LanguageSelectorDialog;
 import com.example.anime.player.PlayerLanguageManager;
@@ -306,18 +306,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private Runnable exoLongBufferingRunnable;
     private long lastExoLongBufferingAtMs = 0L;
 
-    private GestureDetector gestureDetector;
-    private float touchDownX = 0f;
-    private float touchDownY = 0f;
-    private long touchDownTime = 0L;
-    private boolean isPotentialTap = false;
-    private long lastTapTime = 0L;
-    private float lastTapX = 0f;
-    private float lastTapY = 0f;
-    private final Runnable singleTapRunnable = () -> {
-        lastTapTime = 0L;
-        toggleControls();
-    };
+    private EpisodePlayerGestureController gestureController;
     private boolean isFullscreenMode = false;
     private boolean autoEnterFullscreenPending = true;
 
@@ -1772,115 +1761,23 @@ private void adjustControlSizesForOrientation() {
 }
 
     private void setupGestureDetector() {
-        View.OnTouchListener touchListener = (v, event) -> handlePlayerTouch(v, event);
-
-        if (playerTouchOverlay != null) {
-            playerTouchOverlay.setOnTouchListener(touchListener);
-            playerTouchOverlay.setClickable(true);
-            playerTouchOverlay.setFocusable(true);
-        }
-
-        if (customControlsContainer != null) {
-            customControlsContainer.setOnTouchListener(touchListener);
-            customControlsContainer.setClickable(true);
-            customControlsContainer.setFocusable(true);
-        }
-    }
-
-    private boolean handlePlayerTouch(View v, MotionEvent event) {
-        int pointerCount = event.getPointerCount();
-        if (pointerCount > 1) {
-            isPotentialTap = false;
-            mainHandler.removeCallbacks(singleTapRunnable);
-            return true; // Bloqueo total de zoom con dos dedos en WebView y player
-        }
-
-        int action = event.getActionMasked();
-        float x = event.getX();
-        float y = event.getY();
-
-        switch (action) {
-            case MotionEvent.ACTION_DOWN:
-                touchDownX = x;
-                touchDownY = y;
-                touchDownTime = android.os.SystemClock.uptimeMillis();
-                isPotentialTap = true;
-                long timeSinceLastTap = touchDownTime - lastTapTime;
-                // Si este toque inicia dentro de la ventana de doble toque y cerca del anterior,
-                // cancelamos de inmediato el singleTapRunnable para que no se abran los controles.
-                if (timeSinceLastTap < 300
-                        && Math.abs(x - lastTapX) <= dpToPx(45)
-                        && Math.abs(y - lastTapY) <= dpToPx(45)) {
-                    mainHandler.removeCallbacks(singleTapRunnable);
-                }
-                return true;
-
-            case MotionEvent.ACTION_MOVE:
-                if (isPotentialTap) {
-                    float dx = Math.abs(x - touchDownX);
-                    float dy = Math.abs(y - touchDownY);
-                    if (dx > dpToPx(24) || dy > dpToPx(24)) {
-                        isPotentialTap = false;
+        gestureController = new EpisodePlayerGestureController(
+                playerContainer,
+                playerTouchOverlay,
+                customControlsContainer,
+                ivSeekFeedbackLeft,
+                ivSeekFeedbackRight,
+                new EpisodePlayerGestureController.GestureListener() {
+                    @Override public void onSingleTapToggleControls() { toggleControls(); }
+                    @Override public void onSingleTapHideControlsImmediate() { hidePlayerControlsImmediate(); }
+                    @Override public boolean areControlsVisible() {
+                        return controlsVisible && customControlsContainer != null && customControlsContainer.getVisibility() == View.VISIBLE;
                     }
+                    @Override public void onDoubleTapSeek(long millis, boolean forward) { seekBy(millis, false); }
+                    @Override public void onDoubleTapTogglePlayPause() { togglePlayPause(); }
                 }
-                return true;
-
-            case MotionEvent.ACTION_UP:
-                if (isPotentialTap) {
-                    long now = android.os.SystemClock.uptimeMillis();
-                    long duration = now - touchDownTime;
-                    float dx = Math.abs(x - touchDownX);
-                    float dy = Math.abs(y - touchDownY);
-
-                    if (duration < 500 && dx <= dpToPx(24) && dy <= dpToPx(24)) {
-                        boolean isDoubleTap = (now - lastTapTime) < 300
-                                && Math.abs(x - lastTapX) <= dpToPx(45)
-                                && Math.abs(y - lastTapY) <= dpToPx(45);
-
-                        if (isDoubleTap) {
-                            mainHandler.removeCallbacks(singleTapRunnable);
-                            lastTapTime = 0L;
-                            int width = playerContainer != null ? playerContainer.getWidth() : 0;
-                            if (width > 0 && x < width / 3f) {
-                                hidePlayerControlsImmediate();
-                                seekBy(-10000, false);
-                                showSeekFeedback(false);
-                            } else if (width > 0 && x > 2 * width / 3f) {
-                                hidePlayerControlsImmediate();
-                                seekBy(10000, false);
-                                showSeekFeedback(true);
-                            } else {
-                                hidePlayerControlsImmediate();
-                                togglePlayPause();
-                            }
-                        } else {
-                            lastTapTime = now;
-                            lastTapX = x;
-                            lastTapY = y;
-                            mainHandler.removeCallbacks(singleTapRunnable);
-
-                            boolean areControlsVisible = controlsVisible
-                                    && customControlsContainer != null
-                                    && customControlsContainer.getVisibility() == View.VISIBLE;
-
-                            if (areControlsVisible) {
-                                // Tap simple con controles visibles: ocultar controles de inmediato
-                                hidePlayerControlsImmediate();
-                            } else {
-                                // Tap simple con controles ocultos: esperar ventana de doble tap antes de mostrarlos
-                                mainHandler.postDelayed(singleTapRunnable, 280);
-                            }
-                        }
-                    }
-                }
-                isPotentialTap = false;
-                return true;
-
-            case MotionEvent.ACTION_CANCEL:
-                isPotentialTap = false;
-                return true;
-        }
-        return true;
+        );
+        gestureController.setupTouchListeners();
     }
 
     private void togglePlayPause() {
@@ -1941,24 +1838,9 @@ private void adjustControlSizesForOrientation() {
     }
 
     private void showSeekFeedback(boolean forward) {
-        ImageView target = forward ? ivSeekFeedbackRight : ivSeekFeedbackLeft;
-        if (target == null) return;
-        target.animate().cancel();
-        target.setVisibility(View.VISIBLE);
-        target.setAlpha(0f);
-        target.setScaleX(0.82f);
-        target.setScaleY(0.82f);
-        target.animate()
-                .alpha(1f)
-                .scaleX(1f)
-                .scaleY(1f)
-                .setDuration(110)
-                .withEndAction(() -> target.animate()
-                        .alpha(0f)
-                        .setDuration(180)
-                        .withEndAction(() -> target.setVisibility(View.GONE))
-                        .start())
-                .start();
+        if (gestureController != null) {
+            gestureController.showSeekFeedback(forward);
+        }
     }
 
     private void toggleControls() {
@@ -4383,6 +4265,7 @@ private void adjustControlSizesForOrientation() {
         stopTimeUpdater(); stopCountdownTicker(); progressSaveHandler.removeCallbacks(progressSaver);
         stopExoStallMonitor();
         cancelExoLongBufferingCheck();
+        if (gestureController != null) gestureController.cancelPendingSingleTap();
         webViewEndHandler.removeCallbacksAndMessages(null); nextEpisodeCountdownHandler.removeCallbacksAndMessages(null);
         webViewProgressHandler.removeCallbacksAndMessages(null);
         webPlaybackProbeHandler.removeCallbacksAndMessages(null);
