@@ -89,6 +89,7 @@ import com.example.anime.player.EpisodeVisualLoadingHelper;
 import com.example.anime.player.ExoPlayerStallMonitor;
 import com.example.anime.player.LanguageSelectorDialog;
 import com.example.anime.player.PlayerLanguageManager;
+import com.example.anime.player.WebPlaybackProbeController;
 import com.example.anime.utils.AudioOptimizer;
 import com.example.anime.utils.BufferOptimizer;
 import com.example.anime.utils.NextEpisodeValidator;
@@ -139,12 +140,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private static final long WEB_PROGRESS_ACTIVE_INTERVAL_MS = 1000L;
     private static final long WEB_PROGRESS_IDLE_INTERVAL_MS = 3500L;
     private static final long WEB_END_DETECTOR_INTERVAL_MS = 3000L;
-    private static final long WEB_PROBE_INTERVAL_MS = 1800L;
     private static final long WEB_BOOTSTRAP_VERIFY_INTERVAL_MS = 1500L;
     private static final long WEB_PROGRESS_ACTIVE_INTERVAL_ULTRA_MS = 1000L;
     private static final long WEB_PROGRESS_IDLE_INTERVAL_ULTRA_MS = 5000L;
     private static final long WEB_END_DETECTOR_INTERVAL_ULTRA_MS = 4000L;
-    private static final long WEB_PROBE_INTERVAL_ULTRA_MS = 2400L;
     private static final long WEB_BOOTSTRAP_VERIFY_INTERVAL_ULTRA_MS = 2000L;
     private static final long WEB_PLAYPAUSE_SYNC_DELAY_MS = 350L;
     private static final long WEB_PLAYPAUSE_SYNC_DELAY_ULTRA_MS = 900L;
@@ -278,9 +277,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private Boolean nextEpisodeAvailable = null;
     private String nextEpisodeAvailabilityUrl = "";
     private boolean nextEpisodeAvailabilityCheckInFlight = false;
-    private boolean autoplayGestureSent = false;
-    private int autoplayKickCount = 0;
-    private long lastAutoplayKickAtMs = 0L;
     private long lastWebPlaybackProgressAt = 0L;
     private float lastKnownWebCurrentTimeSec = 0f;
     private float lastKnownWebDurationSec = 0f;
@@ -303,10 +299,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private Handler webViewEndHandler = new Handler(Looper.getMainLooper());
     private Handler webViewProgressHandler = new Handler(Looper.getMainLooper());
     private Handler nextEpisodeCountdownHandler = new Handler(Looper.getMainLooper());
-    private Handler webPlaybackProbeHandler = new Handler(Looper.getMainLooper());
+    private WebPlaybackProbeController probeController;
     private long nextExoEndCheckTime = 0;
     private long nextWebViewEndCheckTime = 0;
-    private Runnable webPlaybackProbeRunnable;
     private boolean webJsEvalInFlight = false;
     private boolean isWebViewBusy = false;
     private long webJsEvalStartedAtMs = 0L;
@@ -383,6 +378,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         progressCoordinator = new EpisodeProgressSyncCoordinator(this, localPersistenceManager, createProgressSyncCallback());
         fullscreenController = new EpisodeFullscreenController(this, createFullscreenCallback());
         fullscreenController.bindViews(playerContainer, btnFullscreen, toolbar, scrollContent, btnPlayerBack, webViewPlayer, exoPlayerView);
+        probeController = new WebPlaybackProbeController(createWebPlaybackProbeCallback());
 
         // Defer non-critical initialization to reduce main thread blocking (fixes 1725ms onCreate)
         mainHandler.post(() -> {
@@ -929,10 +925,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private long getWebEndDetectorIntervalMs() {
         return ultraStableWebViewMode ? WEB_END_DETECTOR_INTERVAL_ULTRA_MS : WEB_END_DETECTOR_INTERVAL_MS;
-    }
-
-    private long getWebProbeIntervalMs() {
-        return ultraStableWebViewMode ? WEB_PROBE_INTERVAL_ULTRA_MS : WEB_PROBE_INTERVAL_MS;
     }
 
     private long getWebBootstrapVerifyIntervalMs() {
@@ -2160,14 +2152,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void forceWebAutoplayLoop(WebView view) {
-        if (view == null || isPlaying) return;
-        long now = System.currentTimeMillis();
-        if (now - lastAutoplayKickAtMs < 1200) return;
-        lastAutoplayKickAtMs = now;
-        view.evaluateJavascript(WebPlayerScriptProvider.SCRIPT_WEB_AUTOPLAY_LOOP, null);
-        if (autoplayKickCount < 3 && !isPlaying) {
-            autoplayKickCount++;
-            simulateUserTapOnWebViewCenter(false);
+        if (probeController != null) {
+            probeController.forceWebAutoplayLoop(view);
         }
     }
 
@@ -2180,52 +2166,17 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void startWebPlaybackProbe() {
-        webPlaybackProbeHandler.removeCallbacksAndMessages(null);
-        lastWebPlaybackProgressAt = 0L; lastKnownWebCurrentTimeSec = 0f;
+        lastWebPlaybackProgressAt = 0L;
+        lastKnownWebCurrentTimeSec = 0f;
+        if (probeController != null) {
+            probeController.startProbe(webViewPlayer);
+        }
+    }
 
-        webPlaybackProbeRunnable = new Runnable() {
-            @Override public void run() {
-                if (webViewPlayer == null || webViewPlayer.getVisibility() != View.VISIBLE || isPlaying || isUserPaused) return;
-                if (webViewPlayer.getHandler() == null) return;
-                if (!tryAcquireWebJsSlot()) {
-                    webPlaybackProbeHandler.postDelayed(webPlaybackProbeRunnable, getWebProbeIntervalMs());
-                    return;
-                }
-
-                try {
-                    webViewPlayer.evaluateJavascript(
-                            WebPlayerScriptProvider.SCRIPT_WEB_PLAYBACK_PROBE,
-                            result -> {
-                                releaseWebJsSlot();
-                                if (webViewPlayer == null || isPlaying || isUserPaused) return;
-                                String clean = result == null ? "" : result.replace("\"", "");
-                                String[] p = clean.split(",");
-                                String kind = p.length > 0 ? p[0] : "none";
-                                float current = 0f; int ready = 0; boolean playing = false;
-                                try { if (p.length > 1) current = Float.parseFloat(p[1]); if (p.length > 2) ready = Integer.parseInt(p[2]); if (p.length > 3) playing = "1".equals(p[3]); } catch (Exception ignored) {}
-
-                                if (current > lastKnownWebCurrentTimeSec + 0.1f) { lastKnownWebCurrentTimeSec = current; lastWebPlaybackProgressAt = System.currentTimeMillis(); }
-
-                                if (playing || current > 0.1f) { cancelTimeout(); onServerLoadSuccess(); startWebViewProgressMonitor(); startWebViewEndDetector(); return; }
-
-                                if (isCurrentServerMoonLike()) {
-                                    if (!lastKnownWebPaused && !isUserPaused) {
-                                        long now = System.currentTimeMillis();
-                                        if (now - currentServerStartedAtMs > 18000 && lastWebPlaybackProgressAt == 0L) { onServerLoadFailed(); return; }
-                                        if (lastWebPlaybackProgressAt > 0L && (now - lastWebPlaybackProgressAt) > 12000) { onServerLoadFailed(); return; }
-                                    }
-                                }
-                                if ("video".equals(kind) && ready >= 2 && !playing) forceWebAutoplayLoop(webViewPlayer);
-                                if ("iframe".equals(kind)) forceWebAutoplayLoop(webViewPlayer);
-                                webPlaybackProbeHandler.postDelayed(webPlaybackProbeRunnable, getWebProbeIntervalMs());
-                            });
-                } catch (Throwable t) {
-                    releaseWebJsSlot();
-                    webPlaybackProbeHandler.postDelayed(webPlaybackProbeRunnable, getWebProbeIntervalMs());
-                }
-            }
-        };
-        webPlaybackProbeHandler.postDelayed(webPlaybackProbeRunnable, getWebProbeIntervalMs());
+    public void cancelWebPlaybackProbe() {
+        if (probeController != null) {
+            probeController.cancelProbe();
+        }
     }
 
     private boolean isDomainAllowed(String host) {
@@ -2674,11 +2625,11 @@ public class EpisodeDetailActivity extends AppCompatActivity
         attemptedAutoServerIndexes.add(position);
         currentServerIndex = position; isPlaying = false; isUserPaused = false; exoErrorRetryCount = 0; pageLoadedSuccessfully = false; autoNextTriggered = false;
         currentServerStartedAtMs = System.currentTimeMillis();
-        autoplayGestureSent = false; autoplayKickCount = 0;
+        if (probeController != null) probeController.resetAutoplayState();
         audioUnlocked = false;
         lastKnownWebCurrentTimeSec = 0f; lastWebPlaybackProgressAt = 0L;
         if (fullscreenController != null) fullscreenController.resetWebFullscreenState();
-        webPlaybackProbeHandler.removeCallbacksAndMessages(null);
+        if (probeController != null) probeController.cancelProbe();
         currentPlaybackHost = "";
         hideNextEpisodeOverlay(); hidePlayerControlsImmediate();
         serverAdapter.setSelected(position);
@@ -2829,8 +2780,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
         boolean isJKNativeEmbed = isJKAnimeDirectUrl(embedUrl);
         if (isJKNativeEmbed) {
-            webViewPlayer.postDelayed(() -> { if (!isPlaying) { autoplayGestureSent = false; simulateUserTapOnWebViewCenter(false); if (webViewPlayer != null) forceJKAnimeAutoplay(webViewPlayer); } }, 1500);
-            webViewPlayer.postDelayed(() -> { if (!isPlaying) { autoplayGestureSent = false; simulateUserTapOnWebViewCenter(false); if (webViewPlayer != null) forceJKAnimeAutoplay(webViewPlayer); } }, 3000);
+            webViewPlayer.postDelayed(() -> { if (!isPlaying) { if (probeController != null) probeController.setAutoplayGestureSent(false); simulateUserTapOnWebViewCenter(false); if (webViewPlayer != null) forceJKAnimeAutoplay(webViewPlayer); } }, 1500);
+            webViewPlayer.postDelayed(() -> { if (!isPlaying) { if (probeController != null) probeController.setAutoplayGestureSent(false); simulateUserTapOnWebViewCenter(false); if (webViewPlayer != null) forceJKAnimeAutoplay(webViewPlayer); } }, 3000);
         }
 
         webViewPlayer.postDelayed(() -> webViewPlayer.evaluateJavascript(WebPlayerScriptProvider.SCRIPT_RESIZE_CONTAIN_VIDEO, null), 800);
@@ -2839,38 +2790,14 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void dispatchCenterTap() {
-        if (webViewPlayer == null || webViewPlayer.getVisibility() != View.VISIBLE) return;
-        try {
-            long downTime = android.os.SystemClock.uptimeMillis();
-            float w = webViewPlayer.getWidth();
-            float h = webViewPlayer.getHeight();
-            if (w <= 0 || h <= 0) {
-                android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-                w = dm.widthPixels;
-                h = dm.heightPixels * 0.35f;
-            }
-            float x = w / 2f; float y = h / 2f;
-            MotionEvent down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, x, y, 0);
-            MotionEvent up = MotionEvent.obtain(downTime, downTime + 60, MotionEvent.ACTION_UP, x, y, 0);
-            webViewPlayer.onTouchEvent(down);
-            webViewPlayer.onTouchEvent(up);
-            down.recycle(); up.recycle();
-        } catch (Throwable t) { Log.w(TAG, "dispatchCenterTap failed: " + t.getMessage()); }
+        if (probeController != null) {
+            probeController.dispatchCenterTap(webViewPlayer);
+        }
     }
 
     private void simulateUserTapOnWebViewCenter(boolean oneShot) {
-        if (webViewPlayer == null || webViewPlayer.getVisibility() != View.VISIBLE) return;
-        if (isPlaying) return;
-        if (oneShot && autoplayGestureSent) return;
-        if (oneShot) autoplayGestureSent = true;
-        dispatchCenterTap();
-        String host = currentPlaybackHost == null ? "" : currentPlaybackHost.toLowerCase();
-        if (host.contains("byse") || host.contains("uns.bio") || host.contains("upnshare")) {
-            mainHandler.postDelayed(() -> {
-                if (!isPlaying && webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
-                    dispatchCenterTap();
-                }
-            }, 350);
+        if (probeController != null) {
+            probeController.simulateUserTapOnWebViewCenter(webViewPlayer, oneShot);
         }
     }
 
@@ -2909,7 +2836,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         exoTrackSelector = null;
         webViewProgressHandler.removeCallbacksAndMessages(null);
         webViewEndHandler.removeCallbacksAndMessages(null);
-        webPlaybackProbeHandler.removeCallbacksAndMessages(null);
+        cancelWebPlaybackProbe();
         if (webViewPlayer != null) { webViewPlayer.setVisibility(View.GONE); try { webViewPlayer.onPause(); webViewPlayer.pauseTimers(); webViewPlayer.evaluateJavascript(WebPlayerScriptProvider.SCRIPT_STOP_MEDIA_ELEMENTS, null); } catch (Exception ignored) {} }
         if (exoPlayer != null) {
             if (exoPlayerView != null) exoPlayerView.setPlayer(null);
@@ -3128,7 +3055,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private void tryNextServer() {
         serverRetryCount++;
-        webPlaybackProbeHandler.removeCallbacksAndMessages(null);
+        cancelWebPlaybackProbe();
         int next = resolveNextServerIndex();
         if (next >= 0) playServer(next);
         else {
@@ -3603,6 +3530,35 @@ public class EpisodeDetailActivity extends AppCompatActivity
         };
     }
 
+    private WebPlaybackProbeController.ProbeCallback createWebPlaybackProbeCallback() {
+        return new WebPlaybackProbeController.ProbeCallback() {
+            @Override public boolean isPlaying() { return isPlaying; }
+            @Override public boolean isUserPaused() { return isUserPaused; }
+            @Override public boolean isLastKnownWebPaused() { return lastKnownWebPaused; }
+            @Override public boolean isUltraStableWebViewMode() { return ultraStableWebViewMode; }
+            @Override public boolean tryAcquireWebJsSlot() { return EpisodeDetailActivity.this.tryAcquireWebJsSlot(); }
+            @Override public void releaseWebJsSlot() { EpisodeDetailActivity.this.releaseWebJsSlot(); }
+            @Override public float getLastKnownWebCurrentTimeSec() { return lastKnownWebCurrentTimeSec; }
+            @Override public long getLastWebPlaybackProgressAt() { return lastWebPlaybackProgressAt; }
+            @Override public void onWebPlaybackProgress(float currentSec, long progressAtMs) {
+                lastKnownWebCurrentTimeSec = currentSec;
+                lastWebPlaybackProgressAt = progressAtMs;
+            }
+            @Override public boolean isCurrentServerMoonLike() { return EpisodeDetailActivity.this.isCurrentServerMoonLike(); }
+            @Override public long getCurrentServerStartedAtMs() { return currentServerStartedAtMs; }
+            @Nullable @Override public String getCurrentPlaybackHost() { return currentPlaybackHost; }
+            @Override public void onPlaybackStarted() {
+                cancelTimeout();
+                onServerLoadSuccess();
+                startWebViewProgressMonitor();
+                startWebViewEndDetector();
+            }
+            @Override public void onPlaybackStallTimeout() {
+                onServerLoadFailed();
+            }
+        };
+    }
+
     @Override protected void onPause() {
         isActivityPaused = true;
         stopLoadingAnimation();
@@ -3763,7 +3719,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         if (gestureController != null) gestureController.cancelPendingSingleTap();
         webViewEndHandler.removeCallbacksAndMessages(null); nextEpisodeCountdownHandler.removeCallbacksAndMessages(null);
         webViewProgressHandler.removeCallbacksAndMessages(null);
-        webPlaybackProbeHandler.removeCallbacksAndMessages(null);
+        if (probeController != null) probeController.release();
         mainHandler.removeCallbacksAndMessages(null);
         controlsHandler.removeCallbacksAndMessages(null);  // FIX: Limpiar controlsHandler callbacks
         timeHandler.removeCallbacksAndMessages(null);      // FIX: Limpiar timeHandler callbacks

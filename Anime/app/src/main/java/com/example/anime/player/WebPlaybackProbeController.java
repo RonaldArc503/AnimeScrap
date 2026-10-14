@@ -1,0 +1,218 @@
+package com.example.anime.player;
+
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
+import android.view.MotionEvent;
+import android.view.View;
+import android.webkit.WebView;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
+/**
+ * Controlador desacoplado para la sonda de reproducción y watchdog de inicio en WebView:
+ * - Sondeo periódico con SCRIPT_WEB_PLAYBACK_PROBE.
+ * - Disparo determinista de toques centrales (dispatchCenterTap) y bucle de kick autoplay (forceWebAutoplayLoop).
+ * - Detección de arranque en servidores tipo Moon/Streamwish y timeout de reproducción.
+ * - Coordinación de slots JS y temporizadores adaptativos.
+ *
+ * Extraído de EpisodeDetailActivity para modularización quirúrgica segura (Fase 14).
+ */
+public class WebPlaybackProbeController {
+
+    private static final String TAG = "WebPlaybackProbe";
+
+    public static final long WEB_PROBE_INTERVAL_MS = 1800L;
+    public static final long WEB_PROBE_INTERVAL_ULTRA_MS = 2400L;
+
+    public interface ProbeCallback {
+        boolean isPlaying();
+        boolean isUserPaused();
+        boolean isLastKnownWebPaused();
+        boolean isUltraStableWebViewMode();
+        boolean tryAcquireWebJsSlot();
+        void releaseWebJsSlot();
+        float getLastKnownWebCurrentTimeSec();
+        long getLastWebPlaybackProgressAt();
+        void onWebPlaybackProgress(float currentSec, long progressAtMs);
+        boolean isCurrentServerMoonLike();
+        long getCurrentServerStartedAtMs();
+        @Nullable String getCurrentPlaybackHost();
+        void onPlaybackStarted();
+        void onPlaybackStallTimeout();
+    }
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final ProbeCallback callback;
+    private Runnable probeRunnable;
+
+    private boolean autoplayGestureSent = false;
+    private int autoplayKickCount = 0;
+    private long lastAutoplayKickAtMs = 0L;
+
+    public WebPlaybackProbeController(@NonNull ProbeCallback callback) {
+        this.callback = callback;
+    }
+
+    public long getWebProbeIntervalMs() {
+        return callback.isUltraStableWebViewMode() ? WEB_PROBE_INTERVAL_ULTRA_MS : WEB_PROBE_INTERVAL_MS;
+    }
+
+    public void resetAutoplayState() {
+        autoplayGestureSent = false;
+        autoplayKickCount = 0;
+        lastAutoplayKickAtMs = 0L;
+    }
+
+    public void setAutoplayGestureSent(boolean sent) {
+        this.autoplayGestureSent = sent;
+    }
+
+    public boolean isAutoplayGestureSent() {
+        return autoplayGestureSent;
+    }
+
+    public void cancelProbe() {
+        handler.removeCallbacksAndMessages(null);
+    }
+
+    public void startProbe(@Nullable WebView webViewPlayer) {
+        cancelProbe();
+        if (webViewPlayer == null) return;
+
+        probeRunnable = new Runnable() {
+            @Override
+            public void run() {
+                if (webViewPlayer.getVisibility() != View.VISIBLE || callback.isPlaying() || callback.isUserPaused()) {
+                    return;
+                }
+                if (webViewPlayer.getHandler() == null) {
+                    return;
+                }
+                if (!callback.tryAcquireWebJsSlot()) {
+                    handler.postDelayed(probeRunnable, getWebProbeIntervalMs());
+                    return;
+                }
+
+                try {
+                    webViewPlayer.evaluateJavascript(
+                            WebPlayerScriptProvider.SCRIPT_WEB_PLAYBACK_PROBE,
+                            result -> {
+                                callback.releaseWebJsSlot();
+                                if (callback.isPlaying() || callback.isUserPaused()) return;
+
+                                String clean = result == null ? "" : result.replace("\"", "");
+                                String[] p = clean.split(",");
+                                String kind = p.length > 0 ? p[0] : "none";
+                                float current = 0f;
+                                int ready = 0;
+                                boolean playing = false;
+                                try {
+                                    if (p.length > 1) current = Float.parseFloat(p[1]);
+                                    if (p.length > 2) ready = Integer.parseInt(p[2]);
+                                    if (p.length > 3) playing = "1".equals(p[3]);
+                                } catch (Exception ignored) {}
+
+                                if (current > callback.getLastKnownWebCurrentTimeSec() + 0.1f) {
+                                    callback.onWebPlaybackProgress(current, System.currentTimeMillis());
+                                }
+
+                                if (playing || current > 0.1f) {
+                                    callback.onPlaybackStarted();
+                                    return;
+                                }
+
+                                if (callback.isCurrentServerMoonLike()) {
+                                    if (!callback.isLastKnownWebPaused() && !callback.isUserPaused()) {
+                                        long now = System.currentTimeMillis();
+                                        long startedAt = callback.getCurrentServerStartedAtMs();
+                                        long progressAt = callback.getLastWebPlaybackProgressAt();
+                                        if (now - startedAt > 18000 && progressAt == 0L) {
+                                            callback.onPlaybackStallTimeout();
+                                            return;
+                                        }
+                                        if (progressAt > 0L && (now - progressAt) > 12000) {
+                                            callback.onPlaybackStallTimeout();
+                                            return;
+                                        }
+                                    }
+                                }
+
+                                if ("video".equals(kind) && ready >= 2 && !playing) {
+                                    forceWebAutoplayLoop(webViewPlayer);
+                                }
+                                if ("iframe".equals(kind)) {
+                                    forceWebAutoplayLoop(webViewPlayer);
+                                }
+                                handler.postDelayed(probeRunnable, getWebProbeIntervalMs());
+                            });
+                } catch (Throwable t) {
+                    callback.releaseWebJsSlot();
+                    handler.postDelayed(probeRunnable, getWebProbeIntervalMs());
+                }
+            }
+        };
+
+        handler.postDelayed(probeRunnable, getWebProbeIntervalMs());
+    }
+
+    public void dispatchCenterTap(@Nullable WebView webViewPlayer) {
+        if (webViewPlayer == null || webViewPlayer.getVisibility() != View.VISIBLE) return;
+        try {
+            long downTime = android.os.SystemClock.uptimeMillis();
+            float w = webViewPlayer.getWidth();
+            float h = webViewPlayer.getHeight();
+            if (w <= 0 || h <= 0) {
+                android.util.DisplayMetrics dm = webViewPlayer.getContext().getResources().getDisplayMetrics();
+                w = dm.widthPixels;
+                h = dm.heightPixels * 0.35f;
+            }
+            float x = w / 2f;
+            float y = h / 2f;
+            MotionEvent down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, x, y, 0);
+            MotionEvent up = MotionEvent.obtain(downTime, downTime + 60, MotionEvent.ACTION_UP, x, y, 0);
+            webViewPlayer.onTouchEvent(down);
+            webViewPlayer.onTouchEvent(up);
+            down.recycle();
+            up.recycle();
+        } catch (Throwable t) {
+            Log.w(TAG, "dispatchCenterTap failed: " + t.getMessage());
+        }
+    }
+
+    public void simulateUserTapOnWebViewCenter(@Nullable WebView webViewPlayer, boolean oneShot) {
+        if (webViewPlayer == null || webViewPlayer.getVisibility() != View.VISIBLE) return;
+        if (callback.isPlaying()) return;
+        if (oneShot && autoplayGestureSent) return;
+        if (oneShot) autoplayGestureSent = true;
+
+        dispatchCenterTap(webViewPlayer);
+
+        String host = callback.getCurrentPlaybackHost();
+        String hostLower = host == null ? "" : host.toLowerCase();
+        if (hostLower.contains("byse") || hostLower.contains("uns.bio") || hostLower.contains("upnshare")) {
+            handler.postDelayed(() -> {
+                if (!callback.isPlaying() && webViewPlayer.getVisibility() == View.VISIBLE) {
+                    dispatchCenterTap(webViewPlayer);
+                }
+            }, 350);
+        }
+    }
+
+    public void forceWebAutoplayLoop(@Nullable WebView view) {
+        if (view == null || callback.isPlaying()) return;
+        long now = System.currentTimeMillis();
+        if (now - lastAutoplayKickAtMs < 1200) return;
+        lastAutoplayKickAtMs = now;
+        view.evaluateJavascript(WebPlayerScriptProvider.SCRIPT_WEB_AUTOPLAY_LOOP, null);
+        if (autoplayKickCount < 3 && !callback.isPlaying()) {
+            autoplayKickCount++;
+            simulateUserTapOnWebViewCenter(view, false);
+        }
+    }
+
+    public void release() {
+        cancelProbe();
+    }
+}
