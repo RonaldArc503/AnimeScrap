@@ -84,6 +84,7 @@ import com.example.anime.player.EpisodeNextOverlayController;
 import com.example.anime.player.EpisodePlaybackStorageHelper;
 import com.example.anime.player.EpisodePlayerGestureController;
 import com.example.anime.player.EpisodeUrlHelper;
+import com.example.anime.player.EpisodeVisualLoadingHelper;
 import com.example.anime.player.ExoPlayerStallMonitor;
 import com.example.anime.player.LanguageSelectorDialog;
 import com.example.anime.player.PlayerLanguageManager;
@@ -101,10 +102,6 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-
-import android.animation.ObjectAnimator;
-import android.animation.ValueAnimator;
-import android.graphics.drawable.GradientDrawable;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -269,15 +266,17 @@ public class EpisodeDetailActivity extends AppCompatActivity
     };
 
     private void hideLoadingOverlayNow() {
-        stopLoadingAnimation();
-        if (loadingOverlay != null) loadingOverlay.setVisibility(View.GONE);
-        if (progressPlayer != null) progressPlayer.setVisibility(View.GONE);
-        if (btnFullscreen != null) btnFullscreen.setVisibility(View.VISIBLE);
+        if (visualLoadingHelper != null) {
+            visualLoadingHelper.hideLoadingOverlay();
+        } else {
+            stopLoadingAnimation();
+            if (loadingOverlay != null) loadingOverlay.setVisibility(View.GONE);
+            if (progressPlayer != null) progressPlayer.setVisibility(View.GONE);
+            if (btnFullscreen != null) btnFullscreen.setVisibility(View.VISIBLE);
+        }
     }
 
-    private GradientDrawable loadingGradient;
-    private ValueAnimator gradientAnimator;
-    private ObjectAnimator pulseAnimator;
+    private EpisodeVisualLoadingHelper visualLoadingHelper;
 
     private int serverRetryCount = 0;
     private long exoPlayerPosition = 0;
@@ -495,6 +494,14 @@ public class EpisodeDetailActivity extends AppCompatActivity
         tvLatinoBadgeEpisode = findViewById(R.id.tvLatinoBadgeEpisode);
         progressBar = findViewById(R.id.progressBar);
         rvServers = findViewById(R.id.rvServers);
+
+        visualLoadingHelper = new EpisodeVisualLoadingHelper(
+                this,
+                loadingOverlay,
+                progressPlayer,
+                tvLoadingStatus,
+                btnFullscreen
+        );
 
         nextOverlayController = new EpisodeNextOverlayController(
                 findViewById(R.id.layoutNextEpisodeOverlay),
@@ -1629,12 +1636,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
         }
     }
 
-    private void showSeekFeedback(boolean forward) {
-        if (gestureController != null) {
-            gestureController.showSeekFeedback(forward);
-        }
-    }
-
     private void toggleControls() {
         if (customControlsContainer == null) return;
         boolean isCurrentlyVisible = controlsVisible && customControlsContainer.getVisibility() == View.VISIBLE;
@@ -1678,48 +1679,11 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void startLoadingAnimation() {
-        if (loadingOverlay == null) return;
-        if (loadingGradient == null) {
-            loadingGradient = new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xFF000000, 0xFF0a0a0a}
-            );
-            loadingGradient.setShape(GradientDrawable.RECTANGLE);
-            loadingOverlay.setBackground(loadingGradient);
-        }
-        stopLoadingAnimation();
-        gradientAnimator = ValueAnimator.ofFloat(0f, 1f);
-        gradientAnimator.setDuration(5000);
-        gradientAnimator.setRepeatCount(ValueAnimator.INFINITE);
-        gradientAnimator.setRepeatMode(ValueAnimator.REVERSE);
-        gradientAnimator.addUpdateListener(anim -> {
-            float f = (float) anim.getAnimatedValue();
-            int top = blendColors(0xFF000000, 0xFF1a1a1a, f);
-            int bot = blendColors(0xFF0a0a0a, 0xFF000000, f);
-            if (loadingGradient != null) loadingGradient.setColors(new int[]{top, bot});
-        });
-        gradientAnimator.start();
-        if (tvLoadingStatus != null) {
-            pulseAnimator = ObjectAnimator.ofFloat(tvLoadingStatus, "alpha", 0.4f, 1f);
-            pulseAnimator.setDuration(1200);
-            pulseAnimator.setRepeatCount(ValueAnimator.INFINITE);
-            pulseAnimator.setRepeatMode(ValueAnimator.REVERSE);
-            pulseAnimator.start();
-        }
+        if (visualLoadingHelper != null) visualLoadingHelper.startLoadingAnimation();
     }
 
     private void stopLoadingAnimation() {
-        if (gradientAnimator != null) { gradientAnimator.cancel(); gradientAnimator = null; }
-        if (pulseAnimator != null) { pulseAnimator.cancel(); pulseAnimator = null; }
-        if (tvLoadingStatus != null) tvLoadingStatus.setAlpha(1f);
-    }
-
-    private static int blendColors(int from, int to, float fraction) {
-        int a = (from >> 24 & 0xff) + (int) (((to >> 24 & 0xff) - (from >> 24 & 0xff)) * fraction);
-        int r = (from >> 16 & 0xff) + (int) (((to >> 16 & 0xff) - (from >> 16 & 0xff)) * fraction);
-        int g = (from >> 8 & 0xff) + (int) (((to >> 8 & 0xff) - (from >> 8 & 0xff)) * fraction);
-        int b = (from & 0xff) + (int) (((to & 0xff) - (from & 0xff)) * fraction);
-        return a << 24 | r << 16 | g << 8 | b;
+        if (visualLoadingHelper != null) visualLoadingHelper.stopLoadingAnimation();
     }
 
     private void hidePlayerControlsImmediate() {
@@ -3134,13 +3098,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void showResumeFeedback(long positionMs) {
-        if (isFinishing() || isDestroyed()) return;
-        mainHandler.post(() -> {
-            try {
-                String formatted = ContinueWatchingManager.formatTime(positionMs);
-                Toast.makeText(this, "▶ Reanudando en " + formatted, Toast.LENGTH_SHORT).show();
-            } catch (Exception ignored) {}
-        });
+        if (visualLoadingHelper != null) visualLoadingHelper.showResumeFeedback(positionMs);
     }
 
     private Map<String, String> buildExoPlayerHeaders(String videoUrl) {
@@ -3966,6 +3924,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         stopExoStallMonitor();
         cancelExoLongBufferingCheck();
         if (stallMonitor != null) stallMonitor.release();
+        if (visualLoadingHelper != null) visualLoadingHelper.release();
         if (gestureController != null) gestureController.cancelPendingSingleTap();
         webViewEndHandler.removeCallbacksAndMessages(null); nextEpisodeCountdownHandler.removeCallbacksAndMessages(null);
         webViewProgressHandler.removeCallbacksAndMessages(null);
