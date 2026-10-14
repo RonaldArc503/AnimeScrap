@@ -83,6 +83,7 @@ import com.example.anime.player.EpisodeLanguageDialogHelper;
 import com.example.anime.player.EpisodeNextOverlayController;
 import com.example.anime.player.EpisodePlaybackStorageHelper;
 import com.example.anime.player.EpisodePlayerGestureController;
+import com.example.anime.player.EpisodeServerTimeoutController;
 import com.example.anime.player.EpisodeUrlHelper;
 import com.example.anime.player.EpisodeVisualLoadingHelper;
 import com.example.anime.player.ExoPlayerStallMonitor;
@@ -132,9 +133,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
     public static final long EPISODE_DISK_CACHE_TTL_MS = EpisodeCacheManager.EPISODE_DISK_CACHE_TTL_MS;
     public static final int EPISODE_DISK_CACHE_VERSION = EpisodeCacheManager.EPISODE_DISK_CACHE_VERSION;
 
-    private static final long SERVER_TIMEOUT_BASE_MS = 5000;
-    private static final long SERVER_TIMEOUT_SLOW_SERVERS_MS = 5000;
-    private static final long SERVER_TIMEOUT_INCREMENT_MS = 500;
     // Increased from 2200 to 5000 for better quality on stable connections.
     // Previously caused aggressive downscaling to <=720p on mobile data.
     private static final int EXO_AUTO_MAX_BITRATE_KBPS = 3000;
@@ -252,8 +250,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private static final int MAX_EXO_ERROR_RETRIES = 2;
     private boolean pageLoadedSuccessfully = false;
     private final Set<Integer> attemptedAutoServerIndexes = new LinkedHashSet<>();
-    private Handler timeoutHandler = new Handler(Looper.getMainLooper());
-    private Runnable timeoutRunnable;
+    private EpisodeServerTimeoutController timeoutController;
     private View customView;
     private android.webkit.WebChromeClient.CustomViewCallback customViewCallback;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -549,6 +546,18 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override
             public void onServerLoadFailed() {
                 EpisodeDetailActivity.this.onServerLoadFailed();
+            }
+        });
+
+        timeoutController = new EpisodeServerTimeoutController(serverName -> {
+            if (!isPlaying && !isUserPaused && !pageLoadedSuccessfully) {
+                Log.w(TAG, "Timeout: " + serverName);
+                if (exoPlayer != null && isCurrentEpisodeAv1Playback()) {
+                    Log.w(TAG, "ExoPlayer timeout on AV1, falling back to WebView for: " + serverName);
+                    fallbackToWebView();
+                    return;
+                }
+                onServerLoadFailed();
             }
         });
         ivSeekFeedbackLeft = findViewById(R.id.ivSeekFeedbackLeft);
@@ -3249,41 +3258,18 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void startTimeout() {
-        cancelTimeout();
-        final boolean latinoSource = isLatinoYTSource();
-        long baseTimeout = latinoSource ? 5000L : 18000L;
-        String tempServerName = "";
-        try {
-            if (currentServerIndex >= 0 && currentServerIndex < serverList.size()) {
-                tempServerName = serverList.get(currentServerIndex).getNombre().toLowerCase();
-                if (tempServerName.contains("filemoon") || tempServerName.contains("streamwish") || tempServerName.contains("voe") || tempServerName.contains("moon")) baseTimeout = latinoSource ? 5000L : 25000L;
-                if (!latinoSource && (tempServerName.contains("moon") || tempServerName.contains("descargar"))) baseTimeout = Math.max(baseTimeout, 45000L);
-                if (tempServerName.contains("desu") || tempServerName.contains("magi") || tempServerName.contains("jklatino") || tempServerName.contains("jkanime player") || tempServerName.contains("jkplayer")) baseTimeout = Math.max(baseTimeout, 30000L);
-                if (tempServerName.contains("hls")) baseTimeout = Math.max(baseTimeout, 35000L);
-                if (tempServerName.contains("mp4upload")) baseTimeout = Math.max(baseTimeout, 32000L);
-            }
-        } catch (Exception e) { Log.e(TAG, "Error determining timeout: " + e.getMessage()); }
-
-        long timeoutCap = latinoSource ? 5500L : 65000L;
-        long timeoutIncrement = latinoSource ? 500L : 4000L;
-        long adaptiveTimeout = Math.min(timeoutCap, baseTimeout + (serverRetryCount * timeoutIncrement));
-        final String serverName = tempServerName; final long finalAdaptiveTimeout = adaptiveTimeout;
-        Log.d(TAG, "Timeout: " + finalAdaptiveTimeout + "ms retry#" + serverRetryCount + " server:" + serverName);
-        timeoutRunnable = () -> {
-            if (!isPlaying && !isUserPaused && !pageLoadedSuccessfully) {
-                Log.w(TAG, "Timeout: " + serverName);
-                if (exoPlayer != null && isCurrentEpisodeAv1Playback()) {
-                    Log.w(TAG, "ExoPlayer timeout on AV1, falling back to WebView for: " + serverName);
-                    fallbackToWebView();
-                    return;
-                }
-                onServerLoadFailed();
-            }
-        };
-        timeoutHandler.postDelayed(timeoutRunnable, adaptiveTimeout);
+        String serverName = (currentServerIndex >= 0 && currentServerIndex < serverList.size())
+                ? serverList.get(currentServerIndex).getNombre() : "";
+        if (timeoutController != null) {
+            timeoutController.startTimeout(serverName, isLatinoYTSource(), serverRetryCount);
+        }
     }
 
-    public void cancelTimeout() { if (timeoutRunnable != null) { timeoutHandler.removeCallbacks(timeoutRunnable); timeoutRunnable = null; } }
+    public void cancelTimeout() {
+        if (timeoutController != null) {
+            timeoutController.cancelTimeout();
+        }
+    }
 
     @Override public void onServerClick(Server server, int position) {
         cancelTimeout(); serverAdapter.setSelected(position); exoPlayerPosition = 0; wasExoPlayerPlaying = false;
@@ -3925,6 +3911,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         cancelExoLongBufferingCheck();
         if (stallMonitor != null) stallMonitor.release();
         if (visualLoadingHelper != null) visualLoadingHelper.release();
+        if (timeoutController != null) timeoutController.release();
         if (gestureController != null) gestureController.cancelPendingSingleTap();
         webViewEndHandler.removeCallbacksAndMessages(null); nextEpisodeCountdownHandler.removeCallbacksAndMessages(null);
         webViewProgressHandler.removeCallbacksAndMessages(null);
@@ -3932,7 +3919,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
         mainHandler.removeCallbacksAndMessages(null);
         controlsHandler.removeCallbacksAndMessages(null);  // FIX: Limpiar controlsHandler callbacks
         timeHandler.removeCallbacksAndMessages(null);      // FIX: Limpiar timeHandler callbacks
-        timeoutHandler.removeCallbacksAndMessages(null);   // FIX: Limpiar timeoutHandler callbacks
         cancelTimeout();
         if (webViewPlayer != null) {
             try { webViewPlayer.removeJavascriptInterface("Android"); } catch (Exception ignored) {}
