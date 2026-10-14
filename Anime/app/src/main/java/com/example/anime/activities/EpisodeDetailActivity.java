@@ -17,6 +17,7 @@ import android.view.WindowManager;
 import android.webkit.JsResult;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
+import android.webkit.ValueCallback;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -32,6 +33,7 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.media3.common.util.UnstableApi;
@@ -50,10 +52,8 @@ import com.example.anime.WatchedManager;
 import com.example.anime.adapters.ServerAdapter;
 import com.example.anime.auth.FirebaseAuthService;
 import com.example.anime.data.local.LocalPersistenceManager;
-import com.example.anime.data.local.entity.ContinueWatchingEntity;
-import com.example.anime.data.local.entity.WatchedEpisodeEntity;
-import com.example.anime.data.local.entity.WatchHistoryEntity;
-import com.example.anime.data.sync.SyncEngine;
+import com.example.anime.player.EpisodeFullscreenController;
+import com.example.anime.player.EpisodeProgressSyncCoordinator;
 import com.example.anime.data.sync.SyncManager;
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseUser;
@@ -123,7 +123,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
 
     private static final String TAG = "EpisodeDetail";
-    private static final long CLOUD_PROGRESS_SYNC_MIN_INTERVAL_MS = 180_000L;
     private static final long PLAYBACK_REVEAL_DELAY_MS = 300L;
     private static final long SERVER_PRELOAD_DELAY_MS = 200L;
     private static final String PREF_ULTRA_STABLE_WEBVIEW = "pref_ultra_stable_webview";
@@ -142,25 +141,18 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private static final long WEB_END_DETECTOR_INTERVAL_MS = 3000L;
     private static final long WEB_PROBE_INTERVAL_MS = 1800L;
     private static final long WEB_BOOTSTRAP_VERIFY_INTERVAL_MS = 1500L;
-    private static final long FULLSCREEN_REAPPLY_DEBOUNCE_MS = 1800L;
     private static final long WEB_PROGRESS_ACTIVE_INTERVAL_ULTRA_MS = 1000L;
     private static final long WEB_PROGRESS_IDLE_INTERVAL_ULTRA_MS = 5000L;
     private static final long WEB_END_DETECTOR_INTERVAL_ULTRA_MS = 4000L;
     private static final long WEB_PROBE_INTERVAL_ULTRA_MS = 2400L;
     private static final long WEB_BOOTSTRAP_VERIFY_INTERVAL_ULTRA_MS = 2000L;
-    private static final long FULLSCREEN_REAPPLY_DEBOUNCE_ULTRA_MS = 2500L;
-    private static final long WEB_FULLSCREEN_TRIGGER_MIN_INTERVAL_MS = 1400L;
-    private static final long WEB_FULLSCREEN_TRIGGER_MIN_INTERVAL_ULTRA_MS = 2600L;
     private static final long WEB_PLAYPAUSE_SYNC_DELAY_MS = 350L;
     private static final long WEB_PLAYPAUSE_SYNC_DELAY_ULTRA_MS = 900L;
     private static final long WEB_PROGRESS_AUTOSAVE_INTERVAL_MS = 8000L;
     private static final long WEB_PROGRESS_AUTOSAVE_INTERVAL_ULTRA_MS = 10000L;
     private static final long WEB_JS_MIN_INTERVAL_MS = 900L;
     private static final long WEB_JS_MIN_INTERVAL_ULTRA_MS = 1200L;
-    private static final long WEB_PROGRESS_SAVE_MIN_INTERVAL_MS = 5000L;
-    private static final long MIN_PROGRESS_DELTA_MS = 2000L;
-    private static final long CONTINUE_HISTORY_BRIDGE_MIN_INTERVAL_MS = 25_000L;
-    private static final long CONTINUE_HISTORY_BRIDGE_MIN_PROGRESS_DELTA_MS = 12_000L;
+    private static final long WEB_PROGRESS_SAVE_MIN_INTERVAL_MS = EpisodeProgressSyncCoordinator.WEB_PROGRESS_SAVE_MIN_INTERVAL_MS;
 
     private static final String USER_AGENT =
             "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
@@ -232,11 +224,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
         }
     };
 
-    private Handler progressSaveHandler = new Handler();
-    private Runnable progressSaver = new Runnable() {
-        @Override public void run() { saveCurrentProgressSnapshot(); progressSaveHandler.postDelayed(this, 1000); }
-    };
-
     private ServerAdapter serverAdapter;
     private List<Server> serverList;
     // Keep the original unfiltered episode data so dialogs and heuristics can inspect all servers
@@ -251,11 +238,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private boolean pageLoadedSuccessfully = false;
     private final Set<Integer> attemptedAutoServerIndexes = new LinkedHashSet<>();
     private EpisodeServerTimeoutController timeoutController;
-    private View customView;
-    private android.webkit.WebChromeClient.CustomViewCallback customViewCallback;
+    private EpisodeProgressSyncCoordinator progressCoordinator;
+    private EpisodeFullscreenController fullscreenController;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
-    private final ExecutorService cloudSyncExecutor = Executors.newSingleThreadExecutor();
-    private final java.util.concurrent.atomic.AtomicBoolean cloudSyncInFlight = new java.util.concurrent.atomic.AtomicBoolean(false);
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final Runnable revealPlaybackRunnable = () -> {
         if (!pageLoadedSuccessfully && !isPlaying) return;
@@ -303,7 +288,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
     /** Invalidates asynchronous timing callbacks when the active playback changes. */
     private long playbackTimingGeneration = 0L;
     private long webBootstrapGeneration = 0L;
-    private long lastCloudProgressSyncAt = 0L;
     private long currentServerStartedAtMs = 0L;
     private String currentPlaybackHost = "";
 
@@ -328,18 +312,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private long webJsEvalStartedAtMs = 0L;
     private long lastJsExecutionTime = 0L;
     private long lastWebProgressSaveAtMs = 0L;
-    private long lastSavedPlaybackPositionMs = -1L;
-    private long lastContinueHistoryBridgeAtMs = 0L;
-    private long lastContinueHistoryBridgeProgressMs = -1L;
-    private String lastContinueHistoryBridgeUrl = "";
     private boolean isActivityPaused = false;
     private boolean replayFromStartRequested = false;
     private boolean audioUnlocked = false;
-    private boolean lastAppliedWebFullscreenState = false;
-    private long lastFullscreenReapplyScheduledAtMs = 0L;
-    private long lastWebFullscreenTriggerAtMs = 0L;
-    @Nullable
-    private Runnable webFullscreenRunnable;
     private boolean ultraStableWebViewMode = true;
     private boolean skipOpeningToastShown = false;
 
@@ -398,12 +373,16 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
         setContentView(R.layout.activity_episode_detail);
         initViews();
+        setupToolbar();
 
         // Inicializar managers unificados AHORA (no en handler diferido) para
         // que saveProgressToLocalPersistence funcione desde el primer momento.
         localPersistenceManager = LocalPersistenceManager.getInstance(this);
         syncManager = SyncManager.getInstance(this);
         managersInitialized = true;
+        progressCoordinator = new EpisodeProgressSyncCoordinator(this, localPersistenceManager, createProgressSyncCallback());
+        fullscreenController = new EpisodeFullscreenController(this, createFullscreenCallback());
+        fullscreenController.bindViews(playerContainer, btnFullscreen, toolbar, scrollContent, btnPlayerBack, webViewPlayer, exoPlayerView);
 
         // Defer non-critical initialization to reduce main thread blocking (fixes 1725ms onCreate)
         mainHandler.post(() -> {
@@ -430,7 +409,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
         // Disk cache eviction is already async via executor, call it directly
         evictExpiredDiskCache();
 
-        setupToolbar();
         setupServerRecyclerView();
         setupWebView();
         setupCustomControls();
@@ -444,7 +422,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
         if (replayFromStartRequested) {
             exoPlayerPosition = 0L;
             wasExoPlayerPlaying = false;
-            lastSavedPlaybackPositionMs = -1L;
+            if (progressCoordinator != null) {
+                progressCoordinator.resetPlaybackPosition();
+            }
         }
 
         if (animeItem != null) {
@@ -465,13 +445,13 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void enterFullscreenOnEpisodeOpen() {
-        isFullscreenMode = true;
-        applyFullscreenLayout();
-        applyWebViewFullscreenStyles(true);
-        updateFullscreenButtonIcon();
+        if (fullscreenController != null) {
+            fullscreenController.enterFullscreenOnEpisodeOpen();
+        }
     }
 
     private void initViews() {
+        toolbar = findViewById(R.id.toolbar);
         btnPrevEpisode = findViewById(R.id.btnPrevEpisode);
         btnNextEpisode = findViewById(R.id.btnNextEpisode);
         playerContainer = findViewById(R.id.playerContainer);
@@ -926,23 +906,12 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private boolean shouldPersistProgress(long currentMs) {
-        if (currentMs <= 0) return false;
-        if (lastSavedPlaybackPositionMs < 0) return true;
-        return Math.abs(currentMs - lastSavedPlaybackPositionMs) >= MIN_PROGRESS_DELTA_MS;
+        return progressCoordinator != null && progressCoordinator.shouldPersistProgress(currentMs);
     }
 
     private boolean isProblematicWebFullscreenServer() {
         if (currentServerIndex < 0 || currentServerIndex >= serverList.size()) return false;
-        try {
-            Server s = serverList.get(currentServerIndex);
-            String name = s.getNombre() == null ? "" : s.getNombre().toLowerCase();
-            String url = s.getEmbedUrl() == null ? "" : s.getEmbedUrl().toLowerCase();
-            return name.contains("alpha") || name.contains("moon") || name.contains("streamwish")
-                    || url.contains("burstcloud") || url.contains("filemoon") || url.contains("f75s")
-                    || url.contains("streamwish") || url.contains("latinoyt.com/new/play/");
-        } catch (Exception ignored) {
-            return false;
-        }
+        return EpisodeFullscreenController.isProblematicWebFullscreenServer(serverList.get(currentServerIndex));
     }
 
     private long getWebProgressActiveIntervalMs() {
@@ -968,14 +937,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private long getWebBootstrapVerifyIntervalMs() {
         return ultraStableWebViewMode ? WEB_BOOTSTRAP_VERIFY_INTERVAL_ULTRA_MS : WEB_BOOTSTRAP_VERIFY_INTERVAL_MS;
-    }
-
-    private long getFullscreenReapplyDebounceMs() {
-        return ultraStableWebViewMode ? FULLSCREEN_REAPPLY_DEBOUNCE_ULTRA_MS : FULLSCREEN_REAPPLY_DEBOUNCE_MS;
-    }
-
-    private long getWebFullscreenTriggerMinIntervalMs() {
-        return ultraStableWebViewMode ? WEB_FULLSCREEN_TRIGGER_MIN_INTERVAL_ULTRA_MS : WEB_FULLSCREEN_TRIGGER_MIN_INTERVAL_MS;
     }
 
     private long getPlayPauseSyncDelayMs() {
@@ -1901,7 +1862,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private String formatTime(long ms) { long s=ms/1000,m=s/60,h=m/60; s%=60;m%=60; return h>0?String.format("%d:%02d:%02d",h,m,s):String.format("%02d:%02d",m,s); }
 
     private void setupToolbar() {
-        toolbar = findViewById(R.id.toolbar); setSupportActionBar(toolbar);
+        if (toolbar == null) toolbar = findViewById(R.id.toolbar);
+        setSupportActionBar(toolbar);
         if (getSupportActionBar() != null) getSupportActionBar().setDisplayHomeAsUpEnabled(true);
         toolbar.setNavigationOnClickListener(v -> getOnBackPressedDispatcher().onBackPressed());
     }
@@ -1948,9 +1910,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 }
             }
             @Override public void onHideCustomView() {
-                if (customViewCallback != null) {
-                    try { customViewCallback.onCustomViewHidden(); } catch (Exception ignored) {}
-                    customViewCallback = null;
+                if (fullscreenController != null) {
+                    fullscreenController.handleOnHideCustomView();
                 }
             }
             @Override public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, android.os.Message resultMsg) { return false; }
@@ -2716,9 +2677,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
         autoplayGestureSent = false; autoplayKickCount = 0;
         audioUnlocked = false;
         lastKnownWebCurrentTimeSec = 0f; lastWebPlaybackProgressAt = 0L;
-        lastAppliedWebFullscreenState = false;
+        if (fullscreenController != null) fullscreenController.resetWebFullscreenState();
         webPlaybackProbeHandler.removeCallbacksAndMessages(null);
-        if (webFullscreenRunnable != null) mainHandler.removeCallbacks(webFullscreenRunnable);
         currentPlaybackHost = "";
         hideNextEpisodeOverlay(); hidePlayerControlsImmediate();
         serverAdapter.setSelected(position);
@@ -3161,12 +3121,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void maybeAutoEnterFullscreen() {
-        if (!autoEnterFullscreenPending) return;
-        autoEnterFullscreenPending = false;
-        if (isFullscreenMode || getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE) {
-            isFullscreenMode = true; applyFullscreenLayout(); applyWebViewFullscreenStyles(true); triggerWebVideoFullscreenIfPossible(); updateFullscreenButtonIcon(); return;
+        if (fullscreenController != null) {
+            fullscreenController.maybeAutoEnterFullscreen();
         }
-        mainHandler.post(() -> { if (isFinishing() || isDestroyed()) return; toggleFullscreen(); });
     }
 
     private void tryNextServer() {
@@ -3285,101 +3242,56 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void toggleFullscreen() {
-        if (getResources().getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT) {
-            isFullscreenMode = true;
-            setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
-            applyFullscreenLayout(); applyWebViewFullscreenStyles(true); triggerWebVideoFullscreenIfPossible();
-            if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) { webViewPlayer.postDelayed(this::forceWebAudioUnmuteOnce, 450); webViewPlayer.postDelayed(this::forceWebAudioUnmuteOnce, 1200); }
-            updateFullscreenButtonIcon();
-        } else {
-            isFullscreenMode = false;
-            setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
-            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
-            getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
-            toolbar.setVisibility(View.VISIBLE); scrollContent.setVisibility(View.VISIBLE);
-            playerContainer.getLayoutParams().height = dpToPx(220); playerContainer.requestLayout();
-            applyWebViewFullscreenStyles(false);
-            if (btnPlayerBack != null && controlsVisible) btnPlayerBack.setVisibility(View.VISIBLE);
-            updateFullscreenButtonIcon();
+        if (fullscreenController != null) {
+            fullscreenController.toggleFullscreen();
         }
     }
 
     private void updateFullscreenButtonIcon() {
-        if (btnFullscreen == null) return;
-        btnFullscreen.setImageResource(isFullscreenMode ? R.drawable.ic_close_fullscreen : R.drawable.ic_full);
+        if (fullscreenController != null) {
+            fullscreenController.updateFullscreenButtonIcon();
+        }
     }
 
     private void triggerWebVideoFullscreenIfPossible() {
-        if (!isFullscreenMode || webViewPlayer == null || webViewPlayer.getVisibility() != View.VISIBLE) return;
-        applyWebViewFullscreenStyles(true);
+        if (fullscreenController != null) {
+            fullscreenController.triggerWebVideoFullscreenIfPossible();
+        }
     }
 
     private void applyWebViewFullscreenStyles(boolean fullscreen) {
-        if (webViewPlayer == null) return;
-        if (fullscreen) {
-            if (!isFullscreenMode || webViewPlayer.getVisibility() != View.VISIBLE) return;
-            if (!isProblematicWebFullscreenServer()) return;
-            if (lastAppliedWebFullscreenState) return;
-        } else if (!lastAppliedWebFullscreenState) {
-            return;
+        if (fullscreenController != null) {
+            fullscreenController.applyWebViewFullscreenStyles(fullscreen);
         }
-
-        if (!tryAcquireWebJsSlot()) return;
-
-        String js = fullscreen ? WebPlayerScriptProvider.SCRIPT_FULLSCREEN_ENTER : WebPlayerScriptProvider.SCRIPT_FULLSCREEN_EXIT;
-        final boolean finalFullscreen = fullscreen;
-        webViewPlayer.evaluateJavascript(js, value -> {
-            lastAppliedWebFullscreenState = finalFullscreen;
-            releaseWebJsSlot();
-        });
     }
 
     private void applyFullscreenLayout() {
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
-        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
-        toolbar.setVisibility(View.GONE); scrollContent.setVisibility(View.GONE);
-        ViewGroup.LayoutParams lp = playerContainer.getLayoutParams();
-        lp.width = ViewGroup.LayoutParams.MATCH_PARENT; lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
-        playerContainer.setLayoutParams(lp); playerContainer.requestLayout();
-        if (btnPlayerBack != null && controlsVisible) btnPlayerBack.setVisibility(View.VISIBLE);
+        if (fullscreenController != null) {
+            fullscreenController.applyFullscreenLayout();
+        }
     }
 
     private void scheduleFullscreenReapply() {
-        if (!isFullscreenMode) return;
-        long now = System.currentTimeMillis();
-        if ((now - lastFullscreenReapplyScheduledAtMs) < getFullscreenReapplyDebounceMs()) return;
-        lastFullscreenReapplyScheduledAtMs = now;
-        Runnable pass = () -> {
-            if (!isFullscreenMode || isFinishing() || isDestroyed()) return;
-            applyFullscreenLayout(); forcePlayerSurfacesToFullscreen();
-            if (exoPlayerView != null && exoPlayerView.getVisibility() == View.VISIBLE) { exoPlayerView.setResizeMode(androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT); exoPlayerView.requestLayout(); }
-            if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) { applyWebViewFullscreenStyles(true); triggerWebVideoFullscreenIfPossible(); if (isCurrentServerAlphaLike()) applyAlphaFullscreenHack(); }
-        };
-        mainHandler.post(pass);
+        if (fullscreenController != null) {
+            fullscreenController.scheduleFullscreenReapply();
+        }
     }
 
     private void forcePlayerSurfacesToFullscreen() {
-        if (playerContainer == null) return;
-        if (webViewPlayer != null) { ViewGroup.LayoutParams wlp = webViewPlayer.getLayoutParams(); if (wlp != null) { wlp.width = ViewGroup.LayoutParams.MATCH_PARENT; wlp.height = ViewGroup.LayoutParams.MATCH_PARENT; webViewPlayer.setLayoutParams(wlp); } webViewPlayer.requestLayout(); }
-        if (exoPlayerView != null) { ViewGroup.LayoutParams elp = exoPlayerView.getLayoutParams(); if (elp != null) { elp.width = ViewGroup.LayoutParams.MATCH_PARENT; elp.height = ViewGroup.LayoutParams.MATCH_PARENT; exoPlayerView.setLayoutParams(elp); } exoPlayerView.requestLayout(); }
+        if (fullscreenController != null) {
+            fullscreenController.forcePlayerSurfacesToFullscreen();
+        }
     }
 
     private boolean isCurrentServerAlphaLike() {
         if (currentServerIndex < 0 || currentServerIndex >= serverList.size()) return false;
-        try {
-            Server s = serverList.get(currentServerIndex);
-            String name = s.getNombre() == null ? "" : s.getNombre().toLowerCase();
-            String url = s.getEmbedUrl() == null ? "" : s.getEmbedUrl().toLowerCase();
-            return name.contains("alpha") || url.contains("latinoyt.com/new/play/") || url.contains("burstcloud");
-        } catch (Exception ignored) { return false; }
+        return EpisodeFullscreenController.isCurrentServerAlphaLike(serverList.get(currentServerIndex));
     }
 
     private void applyAlphaFullscreenHack() {
-        if (!isFullscreenMode || webViewPlayer == null || webViewPlayer.getVisibility() != View.VISIBLE) return;
-        if (!isCurrentServerAlphaLike()) return;
-        if (!tryAcquireWebJsSlot()) return;
-        String js = WebPlayerScriptProvider.SCRIPT_ALPHA_FULLSCREEN_FIX;
-        webViewPlayer.evaluateJavascript(js, value -> releaseWebJsSlot());
+        if (fullscreenController != null) {
+            fullscreenController.applyAlphaFullscreenHack();
+        }
     }
 
     private int dpToPx(int dp) { return (int)(dp * getResources().getDisplayMetrics().density); }
@@ -3397,15 +3309,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void saveCurrentProgressSnapshot() {
-        if (animeItem == null) return;
-        final String episodeUrl = animeItem.getDetailUrl();
-        if (exoPlayer != null) { try { long current = exoPlayer.getCurrentPosition(); if (current > 0) saveProgressMsForUrl(current, episodeUrl); } catch (Exception ignored) {} }
-        else if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
-            if (lastKnownWebCurrentTimeSec > 0f) saveProgressMsForUrl((long)(lastKnownWebCurrentTimeSec * 1000f), episodeUrl);
-            saveWebViewProgress(episodeUrl);
+        if (progressCoordinator != null) {
+            progressCoordinator.saveCurrentProgressSnapshot();
         }
-        // Guardar también en LocalPersistenceManager unificado y forzar encolado para sync cloud en eventos de snapshot (pausa/cierre/cambio)
-        saveProgressToLocalPersistence(episodeUrl, true);
     }
 
     private void saveProgressToLocalPersistence(String episodeUrl) {
@@ -3413,117 +3319,21 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void saveProgressToLocalPersistence(String episodeUrl, boolean forceCloudSync) {
-        if (!managersInitialized || animeItem == null || episodeUrl == null) return;
-        try {
-            long progressMs = getSavedProgressMsForUrl(episodeUrl);
-            if (progressMs > 0) {
-                String cleanEpisodeUrl = WatchedManager.cleanUrl(episodeUrl);
-                String animeBaseUrl = getAnimeBaseUrl(cleanEpisodeUrl);
-                String canonicalId = com.example.anime.utils.CanonicalAnimeUtil.getCanonicalAnimeId(
-                        animeItem != null ? animeItem.getTitulo() : null, cleanEpisodeUrl);
-                String animeId = !canonicalId.isEmpty() ? canonicalId
-                        : LocalPersistenceManager.normalizeUrlToId(animeBaseUrl);
-                boolean legacyWatched = WatchedManager.isWatched(this, cleanEpisodeUrl);
-
-                WatchHistoryEntity historyEntity = new WatchHistoryEntity(
-                        animeId,
-                        animeItem.getTitulo(),
-                        animeItem.getImagenUrl(),
-                        animeBaseUrl,
-                        animeItem.getFuente()
-                );
-                historyEntity.setProgressMs(progressMs);
-                historyEntity.setEpisodeNumber(currentEpisodeNumber);
-                historyEntity.setLastEpisodeUrl(cleanEpisodeUrl);
-                historyEntity.setLastEpisodeNumber(currentEpisodeNumber);
-                historyEntity.setWatchedAt(System.currentTimeMillis());
-                // También guardar ContinueWatching para que llegue a Firestore
-                com.example.anime.data.local.entity.ContinueWatchingEntity cwEntity =
-                        new com.example.anime.data.local.entity.ContinueWatchingEntity(
-                                animeId,
-                                animeItem.getTitulo(),
-                                animeItem.getImagenUrl(),
-                                cleanEpisodeUrl,
-                                animeItem.getFuente()
-                        );
-                cwEntity.setEpisodeUrl(cleanEpisodeUrl);
-                cwEntity.setEpisodeNumber(currentEpisodeNumber);
-                cwEntity.setProgressMs(progressMs);
-                cwEntity.setLastWatchedAt(System.currentTimeMillis());
-                long durationMs = getVideoDurationMs();
-                if (durationMs <= 0L) {
-                    durationMs = ContinueWatchingManager.getSavedDurationMs(this, cleanEpisodeUrl);
-                }
-                if (durationMs > 0L) {
-                    historyEntity.setDurationMs(durationMs);
-                    cwEntity.setDurationMs(durationMs);
-                    cwEntity.setProgressPercent((int) Math.min(100L, (progressMs * 100L) / durationMs));
-                    ContinueWatchingManager.saveDurationMs(this, cleanEpisodeUrl, durationMs);
-                }
-                // Si el episodio tiene flag de nuevo, preservarlo para que llegue a cloud
-                if (animeItem.isNewEpisode()) {
-                    cwEntity.setHasNewEpisode(true);
-                }
-                // Player snapshots run on UI; Room work remains ordered on the
-                // persistence executor so stale snapshots cannot overtake newer ones.
-                localPersistenceManager.executeAsync(() -> {
-                    boolean alreadyWatched = legacyWatched
-                            || localPersistenceManager.isEpisodeWatched(cleanEpisodeUrl);
-                    localPersistenceManager.saveProgress(historyEntity, forceCloudSync);
-                    if (alreadyWatched) {
-                        localPersistenceManager.removeContinueWatching(animeId);
-                    } else {
-                        localPersistenceManager.saveContinueWatching(cwEntity, forceCloudSync);
-                    }
-                    syncCloudPlaybackProgress(forceCloudSync);
-                });
-
-                Log.d(TAG, "Progress snapshot queued for Room: " + cleanEpisodeUrl + " ms=" + progressMs + " forceCloud=" + forceCloudSync);
-            }
-        } catch (Exception e) {
-            Log.w(TAG, "Error saving progress to LocalPersistenceManager: " + e.getMessage());
+        if (progressCoordinator != null) {
+            progressCoordinator.saveProgressToLocalPersistence(episodeUrl, forceCloudSync);
         }
     }
 
-    private void startProgressAutoSave() { 
-        final long autoSaveIntervalMs = getProgressAutosaveIntervalMs();
-        progressSaveHandler.removeCallbacks(progressSaver); 
-        progressSaver = new Runnable() {
-            @Override
-            public void run() {
-                // Solo guardar si hay reproducción real, no en pausa
-                if (isPlaying) {
-                    if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
-                        long currentMs = (long) (lastKnownWebCurrentTimeSec * 1000f);
-                        if (shouldPersistProgress(currentMs)) {
-                            saveProgressMsForUrl(currentMs, animeItem != null ? animeItem.getDetailUrl() : null);
-                            saveProgressToLocalPersistence(animeItem != null ? animeItem.getDetailUrl() : null);
-                        } else if (!webJsEvalInFlight && (System.currentTimeMillis() - lastWebPlaybackProgressAt) >= WEB_PROGRESS_SAVE_MIN_INTERVAL_MS) {
-                            saveWebViewProgress(animeItem != null ? animeItem.getDetailUrl() : null);
-                        }
-                    } else if (exoPlayer != null) {
-                        long pos = exoPlayer.getCurrentPosition();
-                        if (shouldPersistProgress(pos)) {
-                            saveProgressMs(pos);
-                            saveProgressToLocalPersistence(animeItem != null ? animeItem.getDetailUrl() : null);
-                        }
-                    }
-                    
-                    // --- NUEVO: Validar progreso para Episodio Anterior (5%) ---
-                    long dur = exoPlayer != null ? exoPlayer.getDuration() : (long)(lastKnownWebDurationSec * 1000f);
-                    long cur = exoPlayer != null ? exoPlayer.getCurrentPosition() : (long)(lastKnownWebCurrentTimeSec * 1000f);
-                    if (dur > 0 && cur > 0) {
-                        float pct = (float) cur / dur;
-                        if (pct >= 0.05f) {
-                            checkAndMarkPendingWatchedEpisode();
-                        }
-                    }
-                    // -------------------------------------------------------------
-                }
-                progressSaveHandler.postDelayed(this, autoSaveIntervalMs);
-            }
-        };
-        progressSaveHandler.postDelayed(progressSaver, autoSaveIntervalMs); 
+    private void startProgressAutoSave() {
+        if (progressCoordinator != null) {
+            progressCoordinator.startProgressAutoSave(getProgressAutosaveIntervalMs());
+        }
+    }
+
+    private void stopProgressAutoSave() {
+        if (progressCoordinator != null) {
+            progressCoordinator.stopProgressAutoSave();
+        }
     }
 
     private String getSuccessfulServerUrlKey() {
@@ -3553,130 +3363,38 @@ public class EpisodeDetailActivity extends AppCompatActivity
         return EpisodePlaybackStorageHelper.getSavedSuccessfulServerIndex(this, animeItem.getDetailUrl(), serverList);
     }
 
-    private void saveProgressMs(long progressMs) { saveProgressMsForUrl(progressMs, animeItem != null ? animeItem.getDetailUrl() : null); }
-
-    private void saveProgressMsForUrl(long progressMs, String detailUrl) {
-        if (progressMs < 0) return;
-        // Ã¢â€â‚¬Ã¢â€â‚¬ Limpiar URL antes de usar como clave Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
-        String cleanDetailUrl = WatchedManager.cleanUrl(detailUrl != null ? detailUrl : "");
-        if (cleanDetailUrl.isEmpty()) return;
-
-        boolean saved = EpisodePlaybackStorageHelper.saveProgressMsToPreferences(this, progressMs, cleanDetailUrl);
-        if (saved) {
-            lastSavedPlaybackPositionMs = progressMs;
-            if (shouldBridgeContinueWatchingToHistory(cleanDetailUrl, progressMs)) {
-                HomeFragment.saveToHistory(this, animeItem);
-            }
-            syncCloudPlaybackProgress(false);
-        } else {
-            long previousMs = getSavedProgressMsForUrl(cleanDetailUrl);
-            if (previousMs > 0L && progressMs == previousMs) {
-                lastSavedPlaybackPositionMs = progressMs;
-            }
+    private void saveProgressMs(long progressMs) {
+        if (progressCoordinator != null) {
+            progressCoordinator.saveProgressMs(progressMs);
         }
     }
 
-    private boolean shouldBridgeContinueWatchingToHistory(String cleanDetailUrl, long progressMs) {
-        if (animeItem == null || cleanDetailUrl == null || cleanDetailUrl.isEmpty()) return false;
-        String currentEpisodeUrl = WatchedManager.cleanUrl(animeItem.getDetailUrl());
-        if (!cleanDetailUrl.equals(currentEpisodeUrl)) return false;
-        if (progressMs < ContinueWatchingManager.MIN_CONTINUE_PROGRESS_MS) return false;
-
-        long now = System.currentTimeMillis();
-        boolean sameEpisode = cleanDetailUrl.equals(lastContinueHistoryBridgeUrl);
-        long progressDeltaMs = sameEpisode && lastContinueHistoryBridgeProgressMs >= 0L
-                ? Math.abs(progressMs - lastContinueHistoryBridgeProgressMs)
-                : Long.MAX_VALUE;
-
-        boolean shouldPersist = !sameEpisode
-                || lastContinueHistoryBridgeAtMs <= 0L
-                || progressDeltaMs >= CONTINUE_HISTORY_BRIDGE_MIN_PROGRESS_DELTA_MS
-                || (now - lastContinueHistoryBridgeAtMs) >= CONTINUE_HISTORY_BRIDGE_MIN_INTERVAL_MS;
-
-        if (shouldPersist) {
-            lastContinueHistoryBridgeUrl = cleanDetailUrl;
-            lastContinueHistoryBridgeProgressMs = progressMs;
-            lastContinueHistoryBridgeAtMs = now;
-            return true;
+    private void saveProgressMsForUrl(long progressMs, String detailUrl) {
+        if (progressCoordinator != null) {
+            progressCoordinator.saveProgressMsForUrl(progressMs, detailUrl);
         }
-        return false;
     }
 
     private void clearProgressForUrl(String detailUrl) {
-        if (detailUrl == null || detailUrl.trim().isEmpty()) return;
-        EpisodePlaybackStorageHelper.clearProgressForUrl(this, detailUrl);
-        syncCloudPlaybackProgress(true);
+        if (progressCoordinator != null) {
+            progressCoordinator.clearProgressForUrl(detailUrl);
+        }
     }
 
     private long getSavedProgressMs() {
-        if (animeItem == null || animeItem.getDetailUrl() == null) return 0L;
-        return getSavedProgressMsForUrl(animeItem.getDetailUrl());
+        return progressCoordinator != null ? progressCoordinator.getSavedProgressMs() : 0L;
     }
 
     private long getSavedProgressMsForUrl(String episodeUrl) {
-        return EpisodePlaybackStorageHelper.getSavedProgressMsForUrl(
-                this,
-                episodeUrl,
-                replayFromStartRequested,
-                animeItem,
-                localPersistenceManager
-        );
+        return progressCoordinator != null ? progressCoordinator.getSavedProgressMsForUrl(episodeUrl) : 0L;
     }
 
     private void persistProgressAndFinish() {
-        if (exoPlayer != null) {
-            try {
-                exoPlayerPosition = exoPlayer.getCurrentPosition();
-                long durationMs = exoPlayer.getDuration();
-                // Umbral a 100s como fallback; el marcado en tiempo real es el trigger principal
-                if (!episodeMarkedWatched && durationMs > 0
-                        && durationMs != androidx.media3.common.C.TIME_UNSET
-                        && (durationMs - exoPlayerPosition) <= 100_000L) {
-                    markCurrentEpisodeWatched();
-                }
-                saveProgressMs(exoPlayerPosition);
-            } catch (Exception ignored) {}
-            syncCloudPlaybackProgress(true);
+        if (progressCoordinator != null) {
+            progressCoordinator.persistProgressAndFinish();
+        } else {
+            finish();
         }
-        if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE && !isDestroyed() && !isFinishing()) {
-            final String episodeUrl = animeItem != null ? animeItem.getDetailUrl() : null;
-            if (lastKnownWebCurrentTimeSec > 0f) {
-                saveProgressMsForUrl((long) (lastKnownWebCurrentTimeSec * 1000f), episodeUrl);
-            }
-            final java.util.concurrent.atomic.AtomicBoolean finishedCalled = new java.util.concurrent.atomic.AtomicBoolean(false);
-            Runnable fallbackFinish = () -> {
-                if (finishedCalled.compareAndSet(false, true) && !isDestroyed() && !isFinishing()) {
-                    syncCloudPlaybackProgress(true);
-                    finish();
-                }
-            };
-            mainHandler.postDelayed(fallbackFinish, 350L);
-            webViewPlayer.evaluateJavascript(WebPlayerScriptProvider.SCRIPT_GET_VIDEO_PROGRESS_SNAPSHOT,
-                    value -> {
-                        mainHandler.removeCallbacks(fallbackFinish);
-                        if (!finishedCalled.compareAndSet(false, true) || isDestroyed() || isFinishing()) return;
-                        try {
-                            if (value != null && !"null".equals(value)) {
-                                String clean = value.replace("\"", "");
-                                String[] parts = clean.split(",");
-                                long ms = parts.length > 0 ? Long.parseLong(parts[0]) : 0L;
-                                long durationMs = parts.length > 1 ? Long.parseLong(parts[1]) : 0L;
-                                boolean ended = parts.length > 2 && "1".equals(parts[2]);
-                                // ended es el trigger principal; 100s como fallback
-                                if (!episodeMarkedWatched && (ended
-                                        || (durationMs > 0 && (durationMs - ms) <= 100_000L))) {
-                                    markCurrentEpisodeWatched();
-                                }
-                                if (ms > 0) saveProgressMsForUrl(ms, episodeUrl);
-                            }
-                        } catch (Exception ignored) {}
-                        syncCloudPlaybackProgress(true);
-                        finish();
-                    });
-            return;
-        }
-        syncCloudPlaybackProgress(true);
-        finish();
     }
 
     private void saveWebViewProgress() { saveWebViewProgress(animeItem != null ? animeItem.getDetailUrl() : null); }
@@ -3707,31 +3425,192 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void syncCloudPlaybackProgress(boolean force) {
-        long now = System.currentTimeMillis();
-        long minInterval = force ? 2000L : CLOUD_PROGRESS_SYNC_MIN_INTERVAL_MS;
-        if ((now - lastCloudProgressSyncAt) < minInterval) return;
-        lastCloudProgressSyncAt = now;
-        if (!cloudSyncInFlight.compareAndSet(false, true)) return;
-        cloudSyncExecutor.execute(() -> {
-            try {
-                SyncEngine.getInstance(getApplicationContext()).processQueue();
-            } catch (Exception e) {
-                Log.d(TAG, "Cloud sync skipped: " + e.getMessage());
-            } finally {
-                cloudSyncInFlight.set(false);
+        if (progressCoordinator != null) {
+            progressCoordinator.syncCloudPlaybackProgress(force);
+        }
+    }
+
+    private EpisodeFullscreenController.FullscreenCallback createFullscreenCallback() {
+        return new EpisodeFullscreenController.FullscreenCallback() {
+            @Override
+            public boolean isControlsVisible() {
+                return controlsVisible;
             }
-        });
+
+            @Override
+            public boolean isUltraStableWebViewMode() {
+                return ultraStableWebViewMode;
+            }
+
+            @Override
+            public boolean isWebPlayerVisible() {
+                return webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE;
+            }
+
+            @Override
+            public boolean tryAcquireWebJsSlot() {
+                return EpisodeDetailActivity.this.tryAcquireWebJsSlot();
+            }
+
+            @Override
+            public void releaseWebJsSlot() {
+                EpisodeDetailActivity.this.releaseWebJsSlot();
+            }
+
+            @Override
+            public boolean isProblematicWebFullscreenServer() {
+                return EpisodeDetailActivity.this.isProblematicWebFullscreenServer();
+            }
+
+            @Override
+            public boolean isCurrentServerAlphaLike() {
+                return EpisodeDetailActivity.this.isCurrentServerAlphaLike();
+            }
+
+            @Override
+            public void postWebAudioUnmute(long delayMs) {
+                if (webViewPlayer != null) {
+                    webViewPlayer.postDelayed(EpisodeDetailActivity.this::forceWebAudioUnmuteOnce, delayMs);
+                }
+            }
+
+            @Override
+            public boolean isActivityFinishingOrDestroyed() {
+                return isFinishing() || isDestroyed();
+            }
+
+            @Override
+            public void onFullscreenChanged(boolean isFullscreen) {
+                isFullscreenMode = isFullscreen;
+            }
+        };
+    }
+
+    private EpisodeProgressSyncCoordinator.SyncCallback createProgressSyncCallback() {
+        return new EpisodeProgressSyncCoordinator.SyncCallback() {
+            @Nullable
+            @Override
+            public AnimeItem getAnimeItem() {
+                return animeItem;
+            }
+
+            @Override
+            public int getCurrentEpisodeNumber() {
+                return currentEpisodeNumber;
+            }
+
+            @Override
+            public boolean isManagersInitialized() {
+                return managersInitialized;
+            }
+
+            @Override
+            public boolean isPlaying() {
+                return isPlaying;
+            }
+
+            @Override
+            public boolean isExoPlayerActive() {
+                return exoPlayer != null;
+            }
+
+            @Override
+            public boolean isWebPlayerActive() {
+                return webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE;
+            }
+
+            @Override
+            public long getExoPosition() {
+                return exoPlayer != null ? exoPlayer.getCurrentPosition() : 0L;
+            }
+
+            @Override
+            public long getExoDuration() {
+                return exoPlayer != null ? exoPlayer.getDuration() : 0L;
+            }
+
+            @Override
+            public float getWebCurrentTimeSec() {
+                return lastKnownWebCurrentTimeSec;
+            }
+
+            @Override
+            public float getWebDurationSec() {
+                return lastKnownWebDurationSec;
+            }
+
+            @Override
+            public boolean isWebJsEvalInFlight() {
+                return webJsEvalInFlight;
+            }
+
+            @Override
+            public long getLastWebPlaybackProgressAt() {
+                return lastWebPlaybackProgressAt;
+            }
+
+            @Override
+            public boolean isReplayFromStartRequested() {
+                return replayFromStartRequested;
+            }
+
+            @Override
+            public boolean isEpisodeMarkedWatched() {
+                return episodeMarkedWatched;
+            }
+
+            @Override
+            public long getVideoDurationMs() {
+                return EpisodeDetailActivity.this.getVideoDurationMs();
+            }
+
+            @Override
+            public void onBridgeToHistory(@NonNull AnimeItem item) {
+                HomeFragment.saveToHistory(EpisodeDetailActivity.this, item);
+            }
+
+            @Override
+            public void onThreshold5PercentReached() {
+                checkAndMarkPendingWatchedEpisode();
+            }
+
+            @Override
+            public void onMarkEpisodeWatched() {
+                markCurrentEpisodeWatched();
+            }
+
+            @Override
+            public void onSaveWebViewProgress(@Nullable String episodeUrl) {
+                saveWebViewProgress(episodeUrl);
+            }
+
+            @Override
+            public void evaluateWebJavascript(@NonNull String script, @NonNull ValueCallback<String> callback) {
+                if (webViewPlayer != null) {
+                    webViewPlayer.evaluateJavascript(script, callback);
+                }
+            }
+
+            @Override
+            public boolean isActivityFinishingOrDestroyed() {
+                return isFinishing() || isDestroyed();
+            }
+
+            @Override
+            public void finishActivity() {
+                finish();
+            }
+        };
     }
 
     @Override protected void onPause() {
         isActivityPaused = true;
         stopLoadingAnimation();
-        stopTimeUpdater(); stopCountdownTicker(); progressSaveHandler.removeCallbacks(progressSaver); super.onPause();
+        stopTimeUpdater(); stopCountdownTicker(); stopProgressAutoSave(); super.onPause();
         stopExoStallMonitor();
         cancelExoLongBufferingCheck();
         webViewEndHandler.removeCallbacksAndMessages(null);
         webViewProgressHandler.removeCallbacksAndMessages(null);
-        if (webFullscreenRunnable != null) mainHandler.removeCallbacks(webFullscreenRunnable);
         if (exoPlayer != null) { exoPlayerPosition = exoPlayer.getCurrentPosition(); wasExoPlayerPlaying = exoPlayer.isPlaying(); exoPlayer.pause(); }
         saveCurrentProgressSnapshot();
         syncCloudPlaybackProgress(true);
@@ -3800,70 +3679,37 @@ public class EpisodeDetailActivity extends AppCompatActivity
     @Override
     @SuppressLint("GestureBackNavigation")
     public void onBackPressed() {
-        if (customView != null) {
-            if (customViewCallback != null) customViewCallback.onCustomViewHidden();
-            ((FrameLayout) getWindow().getDecorView()).removeView(customView);
-            customView = null; customViewCallback = null;
-            webViewPlayer.setVisibility(View.VISIBLE); toolbar.setVisibility(View.VISIBLE); scrollContent.setVisibility(View.VISIBLE);
+        if (fullscreenController != null && fullscreenController.handleBackPressedCustomView()) {
             return;
         }
         persistProgressAndFinish();
     }
 @Override public void onConfigurationChanged(Configuration newConfig) {
     super.onConfigurationChanged(newConfig);
-    
-    // Ã¢Â­Â REAJUSTAR TAMAÃƒâ€˜OS DE CONTROLES AL ROTAR
     adjustControlSizesForOrientation();
-    
-    if (newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE) {
-        isFullscreenMode = true; 
-        playerContainer.getLayoutParams().height = ViewGroup.LayoutParams.MATCH_PARENT; 
-        playerContainer.requestLayout();
-        applyWebViewFullscreenStyles(true); 
-        updateFullscreenButtonIcon();
-        
-        if (controlsVisible) {
-            if (btnPlayerBack != null) btnPlayerBack.setVisibility(View.VISIBLE);
-            if (btnPlayerPrevEpisode != null) {
-                btnPlayerPrevEpisode.setVisibility(View.VISIBLE);
-                boolean hasPrev = currentEpisodeNumber > 1;
-                btnPlayerPrevEpisode.setEnabled(hasPrev);
-                btnPlayerPrevEpisode.setAlpha(hasPrev ? 1.0f : 0.4f);
-            }
-            if (btnPlayerNextEpisode != null) {
-                btnPlayerNextEpisode.setVisibility(View.VISIBLE);
-                boolean showNext = isNextEpisodeKnownAvailable();
-                btnPlayerNextEpisode.setEnabled(showNext);
-                btnPlayerNextEpisode.setAlpha(showNext ? 1.0f : 0.4f);
-            }
-        }
+    if (fullscreenController != null) {
+        fullscreenController.handleConfigurationChanged(newConfig);
     }
-    if (newConfig.orientation == Configuration.ORIENTATION_PORTRAIT) {
-        isFullscreenMode = false; 
-        if (playerContainer != null) {
-            playerContainer.getLayoutParams().height = dpToPx(220);
-            playerContainer.requestLayout();
-        }
-        applyWebViewFullscreenStyles(false); 
-        updateFullscreenButtonIcon();
-        
-        if (controlsVisible) {
-            if (btnPlayerBack != null) btnPlayerBack.setVisibility(View.VISIBLE);
-            if (btnPlayerPrevEpisode != null) {
-                btnPlayerPrevEpisode.setVisibility(View.VISIBLE);
-                boolean hasPrev = currentEpisodeNumber > 1;
-                btnPlayerPrevEpisode.setEnabled(hasPrev);
-                btnPlayerPrevEpisode.setAlpha(hasPrev ? 1.0f : 0.4f);
-            }
-            if (btnPlayerNextEpisode != null) {
-                btnPlayerNextEpisode.setVisibility(View.VISIBLE);
-                boolean showNext = isNextEpisodeKnownAvailable();
-                btnPlayerNextEpisode.setEnabled(showNext);
-                btnPlayerNextEpisode.setAlpha(showNext ? 1.0f : 0.4f);
-            }
-        }
+    if (controlsVisible) {
+        updatePlayerNavControlsVisibility();
     }
 }
+
+    private void updatePlayerNavControlsVisibility() {
+        if (btnPlayerBack != null) btnPlayerBack.setVisibility(View.VISIBLE);
+        if (btnPlayerPrevEpisode != null) {
+            btnPlayerPrevEpisode.setVisibility(View.VISIBLE);
+            boolean hasPrev = currentEpisodeNumber > 1;
+            btnPlayerPrevEpisode.setEnabled(hasPrev);
+            btnPlayerPrevEpisode.setAlpha(hasPrev ? 1.0f : 0.4f);
+        }
+        if (btnPlayerNextEpisode != null) {
+            btnPlayerNextEpisode.setVisibility(View.VISIBLE);
+            boolean showNext = isNextEpisodeKnownAvailable();
+            btnPlayerNextEpisode.setEnabled(showNext);
+            btnPlayerNextEpisode.setAlpha(showNext ? 1.0f : 0.4f);
+        }
+    }
 
     @Override protected void onStop() {
         super.onStop();
@@ -3906,12 +3752,14 @@ public class EpisodeDetailActivity extends AppCompatActivity
     @Override protected void onDestroy() {
         ContinueWatchingTracker.setPlaybackSessionActive(false);
         stopLoadingAnimation();
-        stopTimeUpdater(); stopCountdownTicker(); progressSaveHandler.removeCallbacks(progressSaver);
+        stopTimeUpdater(); stopCountdownTicker(); stopProgressAutoSave();
         stopExoStallMonitor();
         cancelExoLongBufferingCheck();
         if (stallMonitor != null) stallMonitor.release();
         if (visualLoadingHelper != null) visualLoadingHelper.release();
         if (timeoutController != null) timeoutController.release();
+        if (fullscreenController != null) fullscreenController.release();
+        if (progressCoordinator != null) progressCoordinator.release();
         if (gestureController != null) gestureController.cancelPendingSingleTap();
         webViewEndHandler.removeCallbacksAndMessages(null); nextEpisodeCountdownHandler.removeCallbacksAndMessages(null);
         webViewProgressHandler.removeCallbacksAndMessages(null);
@@ -3934,7 +3782,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
         if (audioOptimizer != null) {
             audioOptimizer.releaseAudioFocus();
         }
-        cloudSyncExecutor.shutdown();
         executor.shutdown();
         super.onDestroy();
     }
@@ -3949,21 +3796,15 @@ public class EpisodeDetailActivity extends AppCompatActivity
     public void reloadForNewEpisode(AnimeItem newItem) { animeItem = newItem; parseEpisodeUrl(); navigateToEpisode(currentEpisodeNumber); }
 
     public void enterWebViewFullscreen(View view, android.webkit.WebChromeClient.CustomViewCallback callback) {
-        if (customView != null) { callback.onCustomViewHidden(); return; }
-        customView = view; customViewCallback = callback;
-        toolbar.setVisibility(View.GONE); scrollContent.setVisibility(View.GONE);
-        FrameLayout dv = (FrameLayout) getWindow().getDecorView();
-        dv.addView(customView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        webViewPlayer.setVisibility(View.GONE);
+        if (fullscreenController != null) {
+            fullscreenController.enterWebViewFullscreen(view, callback);
+        }
     }
 
     public void exitWebViewFullscreen() {
-        if (customView == null) return;
-        toolbar.setVisibility(View.VISIBLE); scrollContent.setVisibility(View.VISIBLE);
-        ((FrameLayout) getWindow().getDecorView()).removeView(customView);
-        customView = null;
-        if (customViewCallback != null) { customViewCallback.onCustomViewHidden(); customViewCallback = null; }
-        webViewPlayer.setVisibility(View.VISIBLE);
+        if (fullscreenController != null) {
+            fullscreenController.exitWebViewFullscreen();
+        }
     }
 
     public void onServerLoadSuccess() {
