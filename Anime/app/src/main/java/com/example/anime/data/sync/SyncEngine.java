@@ -209,28 +209,40 @@ public class SyncEngine {
             Log.w(TAG, "Ignoring sync operation without an entity id");
             return;
         }
-        syncQueue.deleteByDataTypeAndEntity(operation.getDataType(), operation.getEntityId());
-        syncQueue.enqueue(operation);
-        if (networkObserver.isConnected()) {
-            processQueueDelayed();
-        }
+        executor.execute(() -> {
+            try {
+                syncQueue.deleteByDataTypeAndEntity(operation.getDataType(), operation.getEntityId());
+                syncQueue.enqueue(operation);
+                if (networkObserver.isConnected()) {
+                    processQueueDelayed();
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "Failed to enqueue sync operation: " + e.getMessage());
+            }
+        });
     }
 
     public void enqueueOperations(List<SyncOperation> operations) {
         if (operations == null || operations.isEmpty()) return;
-        int accepted = 0;
-        for (SyncOperation operation : operations) {
-            if (operation == null || operation.getEntityId() == null || operation.getEntityId().trim().isEmpty()) {
-                continue;
+        executor.execute(() -> {
+            try {
+                int accepted = 0;
+                for (SyncOperation operation : operations) {
+                    if (operation == null || operation.getEntityId() == null || operation.getEntityId().trim().isEmpty()) {
+                        continue;
+                    }
+                    syncQueue.deleteByDataTypeAndEntity(operation.getDataType(), operation.getEntityId());
+                    syncQueue.enqueue(operation);
+                    accepted++;
+                }
+                Log.d(TAG, "Enqueued " + accepted + " coalesced operations");
+                if (networkObserver.isConnected()) {
+                    processQueueDelayed();
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "Failed to enqueue sync operations: " + e.getMessage());
             }
-            syncQueue.deleteByDataTypeAndEntity(operation.getDataType(), operation.getEntityId());
-            syncQueue.enqueue(operation);
-            accepted++;
-        }
-        Log.d(TAG, "Enqueued " + accepted + " coalesced operations");
-        if (networkObserver.isConnected()) {
-            processQueueDelayed();
-        }
+        });
     }
 
     public void processQueue() {

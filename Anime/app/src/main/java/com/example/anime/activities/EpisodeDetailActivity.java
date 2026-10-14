@@ -78,6 +78,7 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource;
 import com.example.anime.network.TrustAllOkHttpClient;
 import com.example.anime.models.AudioLanguage;
 import com.example.anime.player.AudioTrackHelper;
+import com.example.anime.player.EpisodeLanguageDialogHelper;
 import com.example.anime.player.LanguageSelectorDialog;
 import com.example.anime.player.PlayerLanguageManager;
 import com.example.anime.utils.AudioOptimizer;
@@ -1466,6 +1467,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             }
             wasExoPlayerPlaying = false;
             exoTrackSelector = null;
+            audioTrackHelper = null;
             playWithWebView(embedUrl);
         }
     }
@@ -1564,91 +1566,14 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void showLanguageSheet() {
-        if (languageManager == null) return;
-
-        List<AudioLanguage> languages = new ArrayList<>();
-
-        // 1. Trust episode metadata first. Latino sources often expose one stream
-        // whose actual Exo track is unlabeled or mislabeled.
-        if (currentEpisodeData != null && currentEpisodeData.availableLanguages != null) {
-            for (AudioLanguage language : currentEpisodeData.availableLanguages) {
-                addLanguageOption(languages, language);
-            }
-        }
-
-        // 2. Detect from server language metadata/names as a fallback for cached
-        // or mixed-source episodes that did not carry availableLanguages.
-        if (currentEpisodeData != null && currentEpisodeData.servers != null) {
-            for (Server server : currentEpisodeData.servers) {
-                if (server.getLanguage() != null) {
-                    addLanguageOption(languages, server.getLanguage());
-                }
-
-                String name = server.getNombre() != null ? server.getNombre().toLowerCase() : "";
-                String url = server.getEmbedUrl() != null ? server.getEmbedUrl().toLowerCase() : "";
-                boolean looksSpanish = name.contains("dub") || name.contains("latino")
-                        || name.contains("espa") || name.contains("doblado")
-                        || url.contains("dub") || url.contains("latino");
-                if (looksSpanish) {
-                    addLanguageOption(languages, PlayerLanguageManager.createSpanish());
-                } else if (name.contains("sub")) {
-                    addLanguageOption(languages, PlayerLanguageManager.createJapanese());
-                }
-            }
-        }
-
-        // 3. Add actual Exo tracks when they are available, without letting a
-        // mislabeled active track hide the episode-level Latino option.
-        if (exoPlayer != null && audioTrackHelper != null) {
-            List<AudioLanguage> exoTracks = audioTrackHelper.getAvailableAudioTracks();
-            if (exoTracks != null) {
-                for (AudioLanguage language : exoTracks) {
-                    addLanguageOption(languages, language);
-                }
-            }
-        }
-
-        // 4. Ultimate fallback: at least show Japanese
-        if (languages.isEmpty()) {
-            languages.add(PlayerLanguageManager.createJapanese());
-        }
-
-        LanguageSelectorDialog dialog = new LanguageSelectorDialog(
-                languages, languageManager.getCurrentLanguage()
+        EpisodeLanguageDialogHelper.showLanguageSheet(
+                this,
+                getSupportFragmentManager(),
+                languageManager,
+                currentEpisodeData,
+                audioTrackHelper,
+                exoPlayer != null
         );
-        dialog.setOnLanguageSelectedListener(langCode -> {
-            if (langCode.equals(languageManager.getCurrentLanguage())) return;
-
-            boolean switched = false;
-            if (exoPlayer != null && audioTrackHelper != null) {
-                switched = audioTrackHelper.trySwitchLanguage(langCode);
-            }
-            if (!switched) {
-                languageManager.setLanguage(langCode, true);
-            } else {
-                languageManager.setLanguage(langCode, false);
-            }
-
-            String msg = PlayerLanguageManager.LANG_SPANISH.equals(langCode)
-                    ? "Cambiando a Espa\u00F1ol Latino..."
-                    : "Cambiando a Japon\u00E9s Subtitulado...";
-            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
-        });
-        dialog.show(getSupportFragmentManager(), "LanguageSelector");
-    }
-
-    private static boolean containsCode(List<AudioLanguage> languages, String code) {
-        for (AudioLanguage l : languages) {
-            if (l.getCode().equals(code)) return true;
-        }
-        return false;
-    }
-
-    private static void addLanguageOption(List<AudioLanguage> languages, AudioLanguage language) {
-        if (language == null || language.getCode() == null) return;
-        if (!containsCode(languages, language.getCode())) {
-            languages.add(language);
-        }
     }
 
     private void updateLanguageBadge() {
@@ -1666,9 +1591,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
         List<Server> sourceServers = (currentEpisodeData != null && currentEpisodeData.servers != null && !currentEpisodeData.servers.isEmpty())
                 ? currentEpisodeData.servers
                 : serverList;
-        if (sourceServers.isEmpty()) return;
+        if (sourceServers == null || sourceServers.isEmpty()) return;
 
         List<Server> filtered = sortServersByPriority(languageManager.filterServers(sourceServers));
+        if (filtered == null || filtered.isEmpty()) return;
 
         if (filtered.equals(serverList) && filtered.size() == serverList.size()) {
             return;
@@ -1737,7 +1663,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     nextEpisodeAvailabilityUrl = "";
     nextEpisodeAvailabilityCheckInFlight = false;
 
-    if (exoPlayer != null) { exoPlayer.release(); exoPlayer = null; }
+    if (exoPlayer != null) { exoPlayer.release(); exoPlayer = null; audioTrackHelper = null; }
     if (webViewPlayer != null) {
         webViewPlayer.loadUrl("about:blank");
         webViewPlayer.setInitialScale(0);
@@ -3468,6 +3394,7 @@ private void adjustControlSizesForOrientation() {
         }
         wasExoPlayerPlaying = false;
         exoTrackSelector = null;
+        audioTrackHelper = null;
         stopTimeUpdater();
         if (webViewPlayer == null) return;
         webBootstrapGeneration++;

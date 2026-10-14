@@ -66,14 +66,14 @@ public class LanguageSelectorDialog extends DialogFragment {
         }
 
         MaterialButton btnApply = view.findViewById(R.id.btnApplyLanguage);
-        btnApply.setOnClickListener(v -> dismiss());
+        btnApply.setOnClickListener(v -> dismissAllowingStateLoss());
 
         RecyclerView rvLanguages = view.findViewById(R.id.rvLanguages);
         rvLanguages.setLayoutManager(new LinearLayoutManager(getContext()));
         rvLanguages.setAdapter(new LanguageAdapter(availableLanguages, currentLanguageCode));
 
         View overlay = view.findViewById(R.id.overlayClose);
-        overlay.setOnClickListener(v -> dismiss());
+        overlay.setOnClickListener(v -> dismissAllowingStateLoss());
 
         return view;
     }
@@ -169,10 +169,14 @@ public class LanguageSelectorDialog extends DialogFragment {
             }
 
             holder.itemView.setOnClickListener(v -> {
+                dismissAllowingStateLoss();
                 if (listener != null) {
-                    listener.onLanguageSelected(lang.getCode());
+                    try {
+                        listener.onLanguageSelected(lang.getCode());
+                    } catch (Throwable t) {
+                        android.util.Log.e("LanguageSelectorDialog", "Error in onLanguageSelected: " + t.getMessage(), t);
+                    }
                 }
-                dismiss();
             });
 
             holder.itemView.setContentDescription(

@@ -38,22 +38,27 @@ public class AudioTrackHelper {
 
     public List<AudioLanguage> getAvailableAudioTracks() {
         List<AudioLanguage> tracks = new ArrayList<>();
-        Tracks currentTracks = player.getCurrentTracks();
-        if (currentTracks == null) return tracks;
+        if (player == null) return tracks;
+        try {
+            Tracks currentTracks = player.getCurrentTracks();
+            if (currentTracks == null) return tracks;
 
-        for (Tracks.Group group : currentTracks.getGroups()) {
-            if (group.getType() != C.TRACK_TYPE_AUDIO) continue;
-            for (int i = 0; i < group.length; i++) {
-                Format format = group.getTrackFormat(i);
-                String langCode = format.language;
-                if (langCode == null) continue;
+            for (Tracks.Group group : currentTracks.getGroups()) {
+                if (group.getType() != C.TRACK_TYPE_AUDIO) continue;
+                for (int i = 0; i < group.length; i++) {
+                    Format format = group.getTrackFormat(i);
+                    String langCode = format.language;
+                    if (langCode == null) continue;
 
-                String normalized = normalizeLanguageCode(langCode);
-                AudioLanguage lang = mapToAudioLanguage(normalized);
-                if (lang != null && !tracks.contains(lang)) {
-                    tracks.add(lang);
+                    String normalized = normalizeLanguageCode(langCode);
+                    AudioLanguage lang = mapToAudioLanguage(normalized);
+                    if (lang != null && !tracks.contains(lang)) {
+                        tracks.add(lang);
+                    }
                 }
             }
+        } catch (Throwable t) {
+            Log.w(TAG, "Error retrieving audio tracks from player: " + t.getMessage());
         }
 
         return tracks;
@@ -61,28 +66,32 @@ public class AudioTrackHelper {
 
     public boolean selectBestAudioTrack(String targetLangCode) {
         if (trackSelector == null) return false;
-
-        String normalizedTarget = normalizeLanguageCode(targetLangCode);
-        List<AudioLanguage> available = getAvailableAudioTracks();
-        boolean hasTargetTrack = false;
-        for (AudioLanguage lang : available) {
-            if (lang != null && normalizedTarget.equals(normalizeLanguageCode(lang.getCode()))) {
-                hasTargetTrack = true;
-                break;
+        try {
+            String normalizedTarget = normalizeLanguageCode(targetLangCode);
+            List<AudioLanguage> available = getAvailableAudioTracks();
+            boolean hasTargetTrack = false;
+            for (AudioLanguage lang : available) {
+                if (lang != null && normalizedTarget.equals(normalizeLanguageCode(lang.getCode()))) {
+                    hasTargetTrack = true;
+                    break;
+                }
             }
-        }
-        if (!hasTargetTrack) {
+            if (!hasTargetTrack) {
+                return false;
+            }
+
+            String langCode = PlayerLanguageManager.LANG_SPANISH.equals(normalizedTarget) ? "es" : "ja";
+            trackSelector.setParameters(
+                    trackSelector.buildUponParameters()
+                            .setPreferredAudioLanguage(langCode)
+            );
+
+            Log.d(TAG, "Switched preferred audio language to: " + targetLangCode);
+            return true;
+        } catch (Throwable t) {
+            Log.w(TAG, "Error selecting audio track: " + t.getMessage());
             return false;
         }
-
-        String langCode = PlayerLanguageManager.LANG_SPANISH.equals(normalizedTarget) ? "es" : "ja";
-        trackSelector.setParameters(
-                trackSelector.buildUponParameters()
-                        .setPreferredAudioLanguage(langCode)
-        );
-
-        Log.d(TAG, "Switched preferred audio language to: " + targetLangCode);
-        return true;
     }
 
     public boolean trySwitchLanguage(String langCode) {

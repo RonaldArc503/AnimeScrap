@@ -55,17 +55,21 @@ public class PlayerLanguageManager {
     }
 
     private void syncToFirestore(String languageCode) {
-        FirebaseUser user = FirebaseAuth.getInstance().getCurrentUser();
-        if (user == null) return;
-        FirebaseFirestore db = FirebaseFirestore.getInstance();
-        db.collection("users").document(user.getUid())
-                .update("preferences.audioLanguage", languageCode)
-                .addOnSuccessListener(aVoid -> Log.d(TAG, "Preference synced to Firestore: " + languageCode))
-                .addOnFailureListener(e -> Log.w(TAG, "Failed to sync preference to Firestore", e));
-        SyncOperation op = new SyncOperation(
-                SyncOperation.TYPE_PROFILE, SyncOperation.ACTION_SET,
-                user.getUid(), null, 1);
-        SyncEngine.getInstance(context).enqueueOperation(op);
+        try {
+            FirebaseUser user = FirebaseAuth.getInstance().getCurrentUser();
+            if (user == null) return;
+            FirebaseFirestore db = FirebaseFirestore.getInstance();
+            db.collection("users").document(user.getUid())
+                    .update("preferences.audioLanguage", languageCode)
+                    .addOnSuccessListener(aVoid -> Log.d(TAG, "Preference synced to Firestore: " + languageCode))
+                    .addOnFailureListener(e -> Log.w(TAG, "Failed to sync preference to Firestore", e));
+            SyncOperation op = new SyncOperation(
+                    SyncOperation.TYPE_PROFILE, SyncOperation.ACTION_SET,
+                    user.getUid(), null, 1);
+            SyncEngine.getInstance(context).enqueueOperation(op);
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to sync preference to Firestore: " + t.getMessage(), t);
+        }
     }
 
     public void loadFromFirestore(UserProfile profile) {
