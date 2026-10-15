@@ -84,6 +84,7 @@ import com.example.anime.player.EpisodeNextOverlayController;
 import com.example.anime.player.EpisodeNavigationCoordinator;
 import com.example.anime.player.EpisodePlaybackStorageHelper;
 import com.example.anime.player.EpisodePlayerGestureController;
+import com.example.anime.player.EpisodeServerPriorityManager;
 import com.example.anime.player.EpisodeServerTimeoutController;
 import com.example.anime.player.EpisodeUrlHelper;
 import com.example.anime.player.EpisodeVisualLoadingHelper;
@@ -128,8 +129,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private static final long PLAYBACK_REVEAL_DELAY_MS = 300L;
     private static final long SERVER_PRELOAD_DELAY_MS = 200L;
     private static final String PREF_ULTRA_STABLE_WEBVIEW = "pref_ultra_stable_webview";
-    private static final List<String> SERVER_PRIORITY = EpisodeServerResolver.SERVER_PRIORITY;
-    private static final List<String> LATINO_SERVER_FALLBACK_ORDER = Arrays.asList("alpha", "moon", "your", "descargar", "tera");
     public static final String EPISODE_DISK_CACHE_PREFS = EpisodeCacheManager.EPISODE_DISK_CACHE_PREFS;
     public static final long EPISODE_DISK_CACHE_TTL_MS = EpisodeCacheManager.EPISODE_DISK_CACHE_TTL_MS;
     public static final int EPISODE_DISK_CACHE_VERSION = EpisodeCacheManager.EPISODE_DISK_CACHE_VERSION;
@@ -2325,125 +2324,48 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private List<Server> sortServersByPriority(List<Server> servers) {
         String langCode = languageManager != null ? languageManager.getCurrentLanguage() : "es";
-        return EpisodeServerResolver.sortServersByPriority(servers, isCurrentEpisodeAv1Playback(), langCode);
+        return EpisodeServerPriorityManager.sortServersByPriority(servers, isCurrentEpisodeAv1Playback(), langCode);
     }
 
     private int getAv1ServerPriority(Server server) {
-        return EpisodeServerResolver.getAv1ServerPriority(server);
+        return EpisodeServerPriorityManager.getAv1ServerPriority(server);
     }
 
     private boolean isFastStartPreferredServer(Server server) {
-        return EpisodeServerResolver.isFastStartPreferredServer(server, isCurrentEpisodeAv1Playback());
+        return EpisodeServerPriorityManager.isFastStartPreferredServer(server, isCurrentEpisodeAv1Playback());
     }
 
     private int findPreferredAv1HlsIndex(List<Server> servers) {
         String langCode = languageManager != null ? languageManager.getCurrentLanguage() : null;
-        return EpisodeServerResolver.findPreferredAv1HlsIndex(servers, langCode);
+        return EpisodeServerPriorityManager.findPreferredAv1HlsIndex(servers, langCode);
     }
 
     private boolean isAv1HlsServer(@Nullable Server server) {
-        return EpisodeServerResolver.isAv1HlsServer(server);
+        return EpisodeServerPriorityManager.isAv1HlsServer(server);
     }
 
     private void autoPlayBestServer() {
         if (serverList.isEmpty()) return;
-
-        // Verificar si existe servidor exitoso guardado para este episodio que no haya fallado aún
         int savedIndex = getSavedSuccessfulServerIndex();
-        if (savedIndex >= 0 && savedIndex < serverList.size() && !attemptedAutoServerIndexes.contains(savedIndex)) {
-            Log.d(TAG, "autoPlayBestServer: usando servidor guardado exitoso (pos=" + savedIndex + ") -> " + serverList.get(savedIndex).getNombre());
-            playServer(savedIndex);
-            return;
-        }
-
-        // Para AnimeAV1: priorizar primero el idioma preferido del usuario
-        if (isCurrentEpisodeAv1Playback()) {
-            String langCode = languageManager != null ? languageManager.getCurrentLanguage() : "es";
-            int bestLangIndex = -1;
-            int bestLangPriority = Integer.MAX_VALUE;
-
-            for (int i = 0; i < serverList.size(); i++) {
-                if (attemptedAutoServerIndexes.contains(i)) continue;
-                Server s = serverList.get(i);
-                if (PlayerLanguageManager.serverMatchesLanguage(s, langCode)) {
-                    int p = getAv1ServerPriority(s);
-                    if (p < bestLangPriority) {
-                        bestLangPriority = p;
-                        bestLangIndex = i;
-                    }
-                }
-            }
-
-            if (bestLangIndex >= 0) {
-                Log.d(TAG, "autoPlayBestServer AV1: servidor en idioma " + langCode + " (pos=" + bestLangIndex + ", p=" + bestLangPriority + ") -> " + serverList.get(bestLangIndex).getNombre());
-                playServer(bestLangIndex);
-                return;
-            }
-
-            // Si no hay servidores en el idioma preferido, seleccionar el mejor de cualquier idioma
-            int bestOverallIndex = -1;
-            int bestOverallPriority = Integer.MAX_VALUE;
-            for (int i = 0; i < serverList.size(); i++) {
-                if (attemptedAutoServerIndexes.contains(i)) continue;
-                int p = getAv1ServerPriority(serverList.get(i));
-                if (p < bestOverallPriority) {
-                    bestOverallPriority = p;
-                    bestOverallIndex = i;
-                }
-            }
-            if (bestOverallIndex >= 0) {
-                Log.d(TAG, "autoPlayBestServer AV1: sin servidores en idioma " + langCode + ", usando pos=" + bestOverallIndex + " -> " + serverList.get(bestOverallIndex).getNombre());
-                playServer(bestOverallIndex);
-                return;
-            }
-            playServer(0);
-            return;
-        }
-
-        // Para LatinoYT
-        if (isLatinoYTSource()) {
-            int preferredIndex = findPreferredLatinoServerIndex(attemptedAutoServerIndexes);
-            playServer(preferredIndex >= 0 ? preferredIndex : 0);
-            return;
-        }
-
-        // Para otras fuentes
-        int fallbackIndex = 0;
-        for (int i = 0; i < serverList.size(); i++) {
-            if (!attemptedAutoServerIndexes.contains(i)) {
-                fallbackIndex = i;
-                break;
-            }
-        }
-        playServer(fallbackIndex);
-    }
-
-    private int findPreferredLatinoServerIndex(Set<Integer> excludedIndexes) {
-        if (serverList.isEmpty()) return -1;
-        for (String keyword : LATINO_SERVER_FALLBACK_ORDER) {
-            for (int i = 0; i < serverList.size(); i++) {
-                if (excludedIndexes != null && excludedIndexes.contains(i)) continue;
-                String name = serverList.get(i).getNombre();
-                if (name != null && name.toLowerCase().contains(keyword)) return i;
-            }
-        }
-        return -1;
+        String langCode = languageManager != null ? languageManager.getCurrentLanguage() : "es";
+        int targetIndex = EpisodeServerPriorityManager.resolveBestServerIndex(
+                serverList,
+                attemptedAutoServerIndexes,
+                savedIndex,
+                isCurrentEpisodeAv1Playback(),
+                langCode,
+                isLatinoYTSource()
+        );
+        playServer(targetIndex >= 0 ? targetIndex : 0);
     }
 
     private int resolveNextServerIndex() {
-        if (serverList.isEmpty()) return -1;
-        if (isLatinoYTSource()) { int preferred = findPreferredLatinoServerIndex(attemptedAutoServerIndexes); if (preferred >= 0) return preferred; }
-        int bestIndex = -1;
-        int bestPriority = Integer.MAX_VALUE;
-        for (int i = 0; i < serverList.size(); i++) {
-            if (attemptedAutoServerIndexes.contains(i)) continue;
-            int priority = isCurrentEpisodeAv1Playback() ? getAv1ServerPriority(serverList.get(i)) : i;
-            if (priority < bestPriority) {
-                bestPriority = priority;
-                bestIndex = i;
-            }
-        }
-        return bestIndex;
+        return EpisodeServerPriorityManager.resolveNextServerIndex(
+                serverList,
+                attemptedAutoServerIndexes,
+                isCurrentEpisodeAv1Playback(),
+                isLatinoYTSource()
+        );
     }
 
     private void playServer(int position) {
@@ -2547,29 +2469,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private boolean isDirectPlayableVideoUrl(String url) {
-        if (url == null || url.trim().isEmpty()) return false;
-        String lower = url.trim().toLowerCase();
-
-        if (lower.contains("pixeldrain.com/api/file/")) {
-            return true;
-        }
-
-        String base = lower;
-        int q = base.indexOf('?');
-        if (q >= 0) base = base.substring(0, q);
-        int h = base.indexOf('#');
-        if (h >= 0) base = base.substring(0, h);
-
-        if (base.endsWith(".css") || base.endsWith(".js") || base.endsWith(".json") ||
-                base.endsWith(".png") || base.endsWith(".jpg") || base.endsWith(".jpeg") ||
-                base.endsWith(".gif") || base.endsWith(".svg") || base.endsWith(".ico") ||
-                base.endsWith(".woff") || base.endsWith(".woff2") || base.endsWith(".ttf") ||
-                base.endsWith(".otf") || base.endsWith(".vtt") || base.endsWith(".srt")) {
-            return false;
-        }
-
-        return base.matches(".*\\.(m3u8|mp4|webm|mkv|mpd)$") ||
-                lower.contains("master.m3u8") || lower.contains("index.m3u8") || lower.contains("/hls/") || lower.contains("/m3u8/");
+        return EpisodeServerPriorityManager.isDirectPlayableVideoUrl(url);
     }
 
     private void playWithWebView(String embedUrl) {
