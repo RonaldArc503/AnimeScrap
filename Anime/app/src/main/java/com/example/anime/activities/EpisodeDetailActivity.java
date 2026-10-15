@@ -71,16 +71,13 @@ import com.example.anime.network.HumanRequestExecutor;
 import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.button.MaterialButton;
 
-import androidx.media3.datasource.okhttp.OkHttpDataSource;
-import androidx.media3.exoplayer.hls.HlsMediaSource;
-import androidx.media3.exoplayer.source.ProgressiveMediaSource;
-import com.example.anime.network.TrustAllOkHttpClient;
 import com.example.anime.models.AudioLanguage;
 import com.example.anime.player.AudioTrackHelper;
 import com.example.anime.player.EpisodeControlsBinder;
 import com.example.anime.player.EpisodeCrossSourceResolver;
 import com.example.anime.player.EpisodeDataLoader;
 import com.example.anime.player.EpisodeLanguageDialogHelper;
+import com.example.anime.player.EpisodeMediaSourceHelper;
 import com.example.anime.player.EpisodeNextOverlayController;
 import com.example.anime.player.EpisodeNavigationCoordinator;
 import com.example.anime.player.EpisodePlaybackStorageHelper;
@@ -93,6 +90,7 @@ import com.example.anime.player.ExoPlayerStallMonitor;
 import com.example.anime.player.LanguageSelectorDialog;
 import com.example.anime.player.PlayerLanguageManager;
 import com.example.anime.player.WebPlaybackProbeController;
+import com.example.anime.player.EpisodeWebPolicyManager;
 import com.example.anime.utils.AudioOptimizer;
 import com.example.anime.utils.BufferOptimizer;
 import com.example.anime.utils.NextEpisodeValidator;
@@ -136,7 +134,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     // Increased from 2200 to 5000 for better quality on stable connections.
     // Previously caused aggressive downscaling to <=720p on mobile data.
-    private static final int EXO_AUTO_MAX_BITRATE_KBPS = 3000;
+    private static final int EXO_AUTO_MAX_BITRATE_KBPS = EpisodeMediaSourceHelper.EXO_AUTO_MAX_BITRATE_KBPS;
     private static final long WEB_JS_EVAL_STALE_MS = 2500L;
     private static final long WEB_PROGRESS_ACTIVE_INTERVAL_MS = 1000L;
     private static final long WEB_PROGRESS_IDLE_INTERVAL_MS = 3500L;
@@ -313,14 +311,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private EpisodeNextOverlayController nextOverlayController;
     private ImageView ivSeekFeedbackLeft;
     private ImageView ivSeekFeedbackRight;
-
-    private static final Set<String> ALLOWED_DOMAINS = WebPlayerScriptProvider.ALLOWED_DOMAINS;
-    private static final Set<String> BLOCKED_AD_DOMAINS = WebPlayerScriptProvider.BLOCKED_AD_DOMAINS;
-
-    private boolean isHardAdUrl(String lower) {
-        return WebPlayerScriptProvider.isHardAdUrl(lower);
-    }
-
     private boolean isJKAnimeNativePlayer() {
         if (currentServerIndex < 0 || currentServerIndex >= serverList.size()) return false;
         return EpisodeServerResolver.isJkLikeServer(serverList.get(currentServerIndex));
@@ -1013,41 +1003,15 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private boolean shouldFallbackToWebViewOnExoError(@Nullable androidx.media3.common.PlaybackException error) {
-        if (error == null) return false;
-
-        int responseCode = extractHttpResponseCode(error);
-        if (responseCode != 401 && responseCode != 403 && responseCode != 429) {
-            return false;
-        }
-
-        if (isLatinoYTSource()) return true;
-        if (isCurrentEpisodeAv1Playback()) return true;
-
-        String currentUrl = "";
-        if (currentServerIndex >= 0 && currentServerIndex < serverList.size()) {
-            Server current = serverList.get(currentServerIndex);
-            if (current != null && current.getEmbedUrl() != null) {
-                currentUrl = current.getEmbedUrl().toLowerCase();
-            }
-        }
-
-        return currentUrl.contains("zilla-networks")
-                || currentUrl.contains("player.zilla")
-                || currentUrl.contains("mp4upload")
-                || currentUrl.contains("streamwish")
-                || currentUrl.contains("filemoon")
-                || currentUrl.contains("voe.");
-    }
-
-    private int extractHttpResponseCode(@Nullable Throwable throwable) {
-        Throwable cursor = throwable;
-        while (cursor != null) {
-            if (cursor instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
-                return ((androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) cursor).responseCode;
-            }
-            cursor = cursor.getCause();
-        }
-        return -1;
+        String currentUrl = (currentServerIndex >= 0 && currentServerIndex < serverList.size() && serverList.get(currentServerIndex) != null)
+                ? serverList.get(currentServerIndex).getEmbedUrl()
+                : null;
+        return EpisodeMediaSourceHelper.shouldFallbackToWebViewOnExoError(
+                error,
+                isLatinoYTSource(),
+                isCurrentEpisodeAv1Playback(),
+                currentUrl
+        );
     }
 
     private void stopExoStallMonitor() {
@@ -1086,22 +1050,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 return;
             }
 
-            OkHttpClient httpClient = TrustAllOkHttpClient.buildMediaClient(this);
-            Map<String, String> exoHeaders = buildExoPlayerHeaders(videoUrl);
-            OkHttpDataSource.Factory okHttpDataSourceFactory = new OkHttpDataSource.Factory(httpClient).setDefaultRequestProperties(exoHeaders);
-
-            String lowerUrl = videoUrl.toLowerCase();
-            boolean isHls = lowerUrl.contains("m3u8") || lowerUrl.contains("/hls");
-
-            androidx.media3.common.MediaItem mediaItem = new androidx.media3.common.MediaItem.Builder().setUri(Uri.parse(videoUrl)).build();
-            androidx.media3.exoplayer.source.MediaSource mediaSource;
-            if (isHls) {
-                mediaSource = new HlsMediaSource.Factory(okHttpDataSourceFactory).createMediaSource(mediaItem);
-            } else {
-                mediaSource = new ProgressiveMediaSource.Factory(okHttpDataSourceFactory).createMediaSource(mediaItem);
-            }
-
-            exoPlayer.setMediaSource(mediaSource);
+            exoPlayer.setMediaSource(EpisodeMediaSourceHelper.buildMediaSource(this, videoUrl, animeItem, USER_AGENT));
             exoPlayer.prepare();
             if (positionMs > 500) {
                 exoPlayer.seekTo(positionMs);
@@ -1757,16 +1706,16 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
         webViewPlayer.setWebViewClient(new WebViewClient() {
             @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
-                injectAggressiveAdBlock(view, url);
+                EpisodeWebPolicyManager.injectAggressiveAdBlock(view, url);
                 super.onPageStarted(view, url, favicon);
             }
             @Override public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
-                if (!isJKAnimeDirectUrl(url)) injectJavaScriptToKillMessages(view);
-                else injectJKAnimePopupBlockOnly(view);
-                injectAggressiveAdBlock(view, url);
-                injectByseEmbedMode(view);
-                injectServerSpecificStyles(view, url);
+                if (!isJKAnimeDirectUrl(url)) EpisodeWebPolicyManager.injectJavaScriptToKillMessages(view);
+                else EpisodeWebPolicyManager.injectJKAnimePopupBlockOnly(view);
+                EpisodeWebPolicyManager.injectAggressiveAdBlock(view, url);
+                EpisodeWebPolicyManager.injectByseEmbedMode(view);
+                EpisodeWebPolicyManager.injectServerSpecificStyles(view, url);
                 view.evaluateJavascript(WebPlayerScriptProvider.SCRIPT_VIEWPORT_AND_FULLSCREEN_PROTECTION, null);
                 view.evaluateJavascript(WebPlayerScriptProvider.SCRIPT_DETECT_DEAD_PAGE, r -> {
                     if (r != null && r.contains("dead")) {
@@ -1833,97 +1782,25 @@ public class EpisodeDetailActivity extends AppCompatActivity
             }
 
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                String url = request.getUrl().toString();
-                String host = request.getUrl().getHost();
-
-                String scheme = request.getUrl().getScheme();
-                if (scheme != null && !scheme.equalsIgnoreCase("http") && !scheme.equalsIgnoreCase("https") && !scheme.equalsIgnoreCase("about")) {
-                    Log.d(TAG, "Blocked external scheme navigation: " + url);
-                    return true;
+                if (request == null || request.getUrl() == null) return true;
+                EpisodeWebPolicyManager.NavigationResult result =
+                        EpisodeWebPolicyManager.evaluateNavigation(request.getUrl(), currentPlaybackHost, isCurrentServerVoeLike());
+                if (result.updatedPlaybackHost != null) {
+                    currentPlaybackHost = result.updatedPlaybackHost;
                 }
-
-                if (url.startsWith("blob:") || url.startsWith("data:")) return false;
-                if (url.contains(".m3u8") || url.contains(".mp4") || url.contains(".ts")) return false;
-                if (host == null) return true;
-
-                if (isAdDomain(host)) return true;
-
-                if (isDomainAllowed(host)) {
-                    return false;
-                }
-
-                if (!currentPlaybackHost.isEmpty() && (host.equalsIgnoreCase(currentPlaybackHost) || host.endsWith("." + currentPlaybackHost))) {
-                    return false;
-                }
-
-                String h = host.toLowerCase();
-                boolean isVoeServer = isCurrentServerVoeLike() || currentPlaybackHost.contains("voe") || currentPlaybackHost.contains("jamesbornmain");
-                if (isVoeServer && (url.contains("/e/") || url.contains("/download/") || url.contains("/hls/") || url.contains(".m3u8") || url.contains(".mp4"))) {
-                    currentPlaybackHost = h;
-                    return false;
-                }
-
-                if (h.contains("filemoon") || h.contains("moonplayer") || h.contains("f75s.com") || h.contains("voe") || h.contains("jamesbornmain") || h.contains("uns.bio") || h.contains("upnshare") || h.contains("byse") || h.contains("byselapuix") || h.contains("n1mwq.org")) {
-                    return false;
-                }
-
-                Log.d(TAG, "Navigation blocked (unauthorized ad domain): " + host + " -> " + url);
-                return true;
+                return result.shouldOverride;
             }
 
             @Nullable @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                String url = request.getUrl().toString();
-                String lower = url.toLowerCase();
-                String host = request.getUrl().getHost();
-                boolean fileMoonLike = isFileMoonLikeHost(host);
-                boolean isVoeOrUpnOrByse = host != null && (host.contains("voe") || host.contains("jamesbornmain") || host.contains("uns.bio") || host.contains("upnshare") || host.contains("byse") || host.contains("byselapuix"));
-
-                if (lower.startsWith("blob:") || lower.startsWith("data:")) return super.shouldInterceptRequest(view, request);
-                if (lower.contains(".m3u8") || lower.contains(".mp4") || lower.contains(".ts") || lower.contains("/hls") || lower.contains("/video")) return super.shouldInterceptRequest(view, request);
-                if (lower.contains("f75s.com/player") || lower.contains("provider.hlsjs") || lower.contains("jw8_26")) return super.shouldInterceptRequest(view, request);
-
-                // Bloquear SDKs de publicidad de video (Google IMA), rastreadores y popups
-                if (lower.contains("imasdk.googleapis.com") || lower.contains("/ima3.js") ||
-                        lower.contains("phruk.org") || lower.contains("ads-twitter.com") ||
-                        lower.contains("doubleclick.net") || lower.contains("googlesyndication.com")) {
-                    return new WebResourceResponse("application/javascript", "UTF-8", new java.io.ByteArrayInputStream("/* blocked ad */".getBytes()));
+                if (request == null) return super.shouldInterceptRequest(view, request);
+                WebResourceResponse blocked =
+                        EpisodeWebPolicyManager.shouldInterceptRequest(request.getUrl(), isCurrentServerMoonLike());
+                if (blocked != null) {
+                    return blocked;
                 }
-
-                if (host != null && isAdDomain(host)) {
-                    return new WebResourceResponse("text/plain", "UTF-8", new java.io.ByteArrayInputStream("".getBytes()));
-                }
-
-                if (isHardAdUrl(lower)) {
-                    return new WebResourceResponse("application/javascript", "UTF-8", new java.io.ByteArrayInputStream("/* blocked */".getBytes()));
-                }
-
-                if (isVoeOrUpnOrByse && (lower.contains("fingerprint") || lower.contains("datadome") || lower.contains("perimeterx") || lower.contains("engine") || lower.contains("loader") || lower.contains("app.js") || lower.contains("index-") || lower.contains("assets/") || lower.contains("/api/videos/"))) {
-                    return super.shouldInterceptRequest(view, request);
-                }
-
-                if (!isCurrentServerMoonLike() && !fileMoonLike) return super.shouldInterceptRequest(view, request);
-
                 return super.shouldInterceptRequest(view, request);
             }
         });
-    }
-
-    private boolean isFileMoonLikeHost(String host) {
-        if (host == null || host.isEmpty()) return false;
-        String h = host.toLowerCase();
-        return h.contains("filemoon") || h.contains("moonplayer") || h.contains("f75s.com");
-    }
-
-    private void injectJKAnimePopupBlockOnly(WebView view) {
-        WebPlayerScriptProvider.injectJKAnimePopupBlockOnly(view);
-    }
-
-    private void injectAggressiveAdBlock(WebView view, String pageUrl) {
-        WebPlayerScriptProvider.injectAggressiveAdBlock(view, pageUrl);
-    }
-
-    private void injectJavaScriptToKillMessages(WebView view) {
-        WebPlayerScriptProvider.injectJavaScriptToKillMessages(view);
     }
 
     private void ensureWebPlaybackStarts(WebView view) {
@@ -1996,14 +1873,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
         }
     }
 
-    private void injectByseEmbedMode(WebView view) {
-        WebPlayerScriptProvider.injectByseEmbedMode(view);
-    }
-
-    private void injectServerSpecificStyles(WebView view, String embedUrl) {
-        WebPlayerScriptProvider.injectServerSpecificStyles(view, embedUrl);
-    }
-
     private void startWebPlaybackProbe() {
         lastWebPlaybackProgressAt = 0L;
         lastKnownWebCurrentTimeSec = 0f;
@@ -2016,14 +1885,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
         if (probeController != null) {
             probeController.cancelProbe();
         }
-    }
-
-    private boolean isDomainAllowed(String host) {
-        return WebPlayerScriptProvider.isDomainAllowed(host);
-    }
-
-    private boolean isAdDomain(String host) {
-        return WebPlayerScriptProvider.isAdDomain(host);
     }
 
     private boolean isCurrentServerMoonLike() {
@@ -2436,70 +2297,16 @@ public class EpisodeDetailActivity extends AppCompatActivity
             audioOptimizer.requestAudioFocus();
         }
 
-        // ======== CALIDAD DE VIDEO: Aplicar preferencia de usuario ========
-        // Obtener la calidad seleccionada por el usuario
-        VideoQualityManager qualityManager = new VideoQualityManager(this);
-        VideoQualityManager.Quality selectedQuality = qualityManager.getSelectedQuality();
-        VideoQualityManager.Quality finalQuality = qualityManager.getFinalQuality();
-        Log.d(TAG, "VIDEO QUALITY: User selected: " + selectedQuality + " | Will use: " + finalQuality);
-        
-        // Configurar mÃƒÂ¡ximo bitrate segÃƒÂºn calidad seleccionada
-        int maxBitrateKbps;
-        int maxWidth;
-        int maxHeight;
-        if (selectedQuality == VideoQualityManager.Quality.QUALITY_AUTO) {
-            // AUTO must remain conservative to avoid recurring stalls on unstable mobile links.
-            maxBitrateKbps = EXO_AUTO_MAX_BITRATE_KBPS;
-            maxWidth = 1280;
-            maxHeight = 720;
-            Log.d(TAG, "QUALITY LIMIT: Auto estable (max " + EXO_AUTO_MAX_BITRATE_KBPS + " kbps, <=720p)");
-        } else {
-            switch (finalQuality) {
-                case QUALITY_420P:
-                    maxBitrateKbps = 1200;
-                    maxWidth = 854;
-                    maxHeight = 480;
-                    Log.d(TAG, "QUALITY LIMIT: 420p (max 1200 kbps)");
-                    break;
-                case QUALITY_720P:
-                    maxBitrateKbps = 2200;
-                    maxWidth = 1280;
-                    maxHeight = 720;
-                    Log.d(TAG, "QUALITY LIMIT: 720p (max 2200 kbps)");
-                    break;
-                case QUALITY_1080P:
-                    maxBitrateKbps = 3500;
-                    maxWidth = 1920;
-                    maxHeight = 1080;
-                    Log.d(TAG, "QUALITY LIMIT: 1080p (max 3500 kbps)");
-                    break;
-                default:
-                    maxBitrateKbps = EXO_AUTO_MAX_BITRATE_KBPS;
-                    maxWidth = 1280;
-                    maxHeight = 720;
-                    Log.d(TAG, "QUALITY LIMIT: fallback auto estable (max " + EXO_AUTO_MAX_BITRATE_KBPS + " kbps)");
-                    break;
-            }
-        }
-
         // Use optimized buffer settings from BufferOptimizer for better fluidity
         androidx.media3.exoplayer.LoadControl loadControl = BufferOptimizer.createOptimalLoadControl();
-        // Optimized track selection for better audio/video sync
+        // Optimized track selection for better audio/video sync and user quality preference
         exoTrackSelector = new androidx.media3.exoplayer.trackselection.DefaultTrackSelector(this);
         String preferredLang = languageManager != null ? languageManager.getCurrentLanguage() : "es";
-        String preferredCode = PlayerLanguageManager.LANG_SPANISH.equals(preferredLang) ? "es" : "ja";
-        exoTrackSelector.setParameters(exoTrackSelector.buildUponParameters()
-                .setPreferredAudioLanguage(preferredCode)
-                .setPreferredAudioMimeTypes("audio/aac", "audio/mp4")
-                .setForceHighestSupportedBitrate(false)  // Adaptive bitrate for stability
-                .setForceLowestBitrate(false)
-                .setMinVideoBitrate(0)
-                .setMaxVideoBitrate(maxBitrateKbps * 1000)
-                .setMaxVideoSize(maxWidth, maxHeight));  // Aplicar lÃƒÂ­mite segÃƒÂºn calidad seleccionada (convertir de kbps a bps)
+        EpisodeMediaSourceHelper.configureTrackSelectorQuality(exoTrackSelector, this, preferredLang);
 
         exoPlayer = new androidx.media3.exoplayer.ExoPlayer.Builder(this)
                 .setLoadControl(loadControl)
-            .setTrackSelector(exoTrackSelector)
+                .setTrackSelector(exoTrackSelector)
                 .setSeekBackIncrementMs(10000)
                 .setSeekForwardIncrementMs(10000)
                 .build();
@@ -2528,18 +2335,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
             }
         });
 
-        OkHttpClient httpClient = TrustAllOkHttpClient.buildMediaClient(this);
-        Map<String, String> exoHeaders = buildExoPlayerHeaders(videoUrl);
-        OkHttpDataSource.Factory okHttpDataSourceFactory = new OkHttpDataSource.Factory(httpClient).setDefaultRequestProperties(exoHeaders);
-
-        String lowerUrl = videoUrl == null ? "" : videoUrl.toLowerCase();
-        boolean isHls = lowerUrl.contains("m3u8") || lowerUrl.contains("/hls");
-
-        androidx.media3.common.MediaItem mediaItem = new androidx.media3.common.MediaItem.Builder().setUri(Uri.parse(videoUrl)).build();
-        androidx.media3.exoplayer.source.MediaSource mediaSource;
-        if (isHls) { mediaSource = new HlsMediaSource.Factory(okHttpDataSourceFactory).createMediaSource(mediaItem); Log.d(TAG, "ExoPlayer HLS: " + videoUrl); }
-        else { mediaSource = new ProgressiveMediaSource.Factory(okHttpDataSourceFactory).createMediaSource(mediaItem); Log.d(TAG, "ExoPlayer Progressive: " + videoUrl); }
-
         exoPlayerView.setPlayer(exoPlayer);
         exoPlayerView.setVisibility(View.VISIBLE); exoPlayerView.setUseController(false);
         exoPlayerView.setResizeMode(androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT);
@@ -2547,7 +2342,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
         exoPlayerView.setShutterBackgroundColor(android.graphics.Color.BLACK);  // Black background during loading
 
         setupExoPlayerAutoNext(exoPlayer);
-        exoPlayer.setMediaSource(mediaSource); exoPlayer.prepare();
+        exoPlayer.setMediaSource(EpisodeMediaSourceHelper.buildMediaSource(this, videoUrl, animeItem, USER_AGENT));
+        exoPlayer.prepare();
         startTimeout();
 
         // Only restore position from previous playback in same episode, not from navigation
@@ -2583,56 +2379,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private void showResumeFeedback(long positionMs) {
         if (visualLoadingHelper != null) visualLoadingHelper.showResumeFeedback(positionMs);
-    }
-
-    private Map<String, String> buildExoPlayerHeaders(String videoUrl) {
-        Map<String, String> headers = new HashMap<>();
-        headers.put("User-Agent", USER_AGENT);
-        headers.put("Accept", "*/*");
-        headers.put("Accept-Language", "es-419,es;q=0.9,en;q=0.8");
-        headers.put("Connection", "keep-alive");
-        String referer = "https://jkanime.net/"; String origin = "https://jkanime.net";
-        try {
-            if (animeItem != null && animeItem.getDetailUrl() != null && !animeItem.getDetailUrl().isEmpty()) {
-                Uri detailUri = Uri.parse(animeItem.getDetailUrl());
-                String host = detailUri.getHost();
-                String scheme = detailUri.getScheme() == null ? "https" : detailUri.getScheme();
-                if (host != null && !host.isEmpty()) {
-                    origin = scheme + "://" + host;
-                    referer = origin + "/";
-                }
-            }
-        } catch (Exception ignored) {}
-        try {
-            if (videoUrl != null) {
-                String lower = videoUrl.toLowerCase();
-                if (lower.contains("latinoyt.com") || lower.contains("burstcloud")) { referer = "https://latinoyt.com/"; origin = "https://latinoyt.com"; }
-                else if (lower.contains("animev1.com")) { referer = "https://animev1.com/"; origin = "https://animev1.com"; }
-                else if (lower.contains("animeav1.com") || lower.contains("zilla-networks") || lower.contains("player.zilla")) {
-                    referer = "https://animeav1.com/";
-                    origin = "https://animeav1.com";
-                }
-                else if (lower.contains("pixeldrain.com")) { referer = "https://pixeldrain.com/"; origin = "https://pixeldrain.com"; }
-                else if (lower.contains("mp4upload")) { referer = "https://www.mp4upload.com/"; origin = "https://www.mp4upload.com"; }
-                else if (lower.contains("filemoon") || lower.contains("f75s.com")) { referer = "https://filemoon.sx/"; origin = "https://filemoon.sx"; }
-                else if (lower.contains("streamwish") || lower.contains("sfastwish")) { referer = "https://streamwish.com/"; origin = "https://streamwish.com"; }
-                else if (lower.contains("voe.")) { referer = "https://voe.sx/"; origin = "https://voe.sx"; }
-                else if (lower.contains("jkdesu") || lower.contains("jkmagi") || lower.contains("jkplayer")) { referer = "https://jkanime.net/"; origin = "https://jkanime.net"; }
-            }
-        } catch (Exception ignored) {}
-        headers.put("Referer", referer); headers.put("Origin", origin);
-
-        try {
-            if (videoUrl != null) {
-                String cookie = android.webkit.CookieManager.getInstance().getCookie(videoUrl);
-                if (cookie != null && !cookie.trim().isEmpty()) {
-                    headers.put("Cookie", cookie);
-                }
-            }
-        } catch (Exception e) {
-            Log.d(TAG, "No se pudo adjuntar cookie para ExoPlayer: " + e.getMessage());
-        }
-        return headers;
     }
 
     private void maybeAutoEnterFullscreen() {
