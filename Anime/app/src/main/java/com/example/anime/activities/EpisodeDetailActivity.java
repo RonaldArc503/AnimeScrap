@@ -1,6 +1,7 @@
 package com.example.anime.activities;
 
 import android.annotation.SuppressLint;
+import android.content.Context;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
@@ -59,6 +60,7 @@ import com.example.anime.player.EpisodeWebViewSetupHelper;
 import com.example.anime.player.EpisodeWatchedStateCoordinator;
 import com.example.anime.player.EpisodePlaybackActionCoordinator;
 import com.example.anime.player.EpisodePlaybackTimeCoordinator;
+import com.example.anime.player.EpisodeServerUiCoordinator;
 import com.example.anime.player.EpisodeProgressSyncCoordinator;
 import com.example.anime.data.sync.SyncManager;
 import com.google.firebase.auth.FirebaseAuth;
@@ -193,6 +195,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private boolean isSeeking = false;
 
     private EpisodePlaybackTimeCoordinator playbackTimeCoordinator;
+    private EpisodeServerUiCoordinator serverUiCoordinator;
 
     private ServerAdapter serverAdapter;
     private List<Server> serverList;
@@ -342,6 +345,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         watchedCoordinator = new EpisodeWatchedStateCoordinator(this, createWatchedCoordinatorCallback(), executor);
         playbackActionCoordinator = new EpisodePlaybackActionCoordinator(createPlaybackActionCallback());
         playbackTimeCoordinator = new EpisodePlaybackTimeCoordinator(createTimeCoordinatorHost());
+        serverUiCoordinator = new EpisodeServerUiCoordinator(createServerUiCallback());
 
         // Defer non-critical initialization to reduce main thread blocking (fixes 1725ms onCreate)
         mainHandler.post(() -> {
@@ -1378,8 +1382,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private List<Server> sortServersByPriority(List<Server> servers) {
-        String langCode = languageManager != null ? languageManager.getCurrentLanguage() : "es";
-        return EpisodeServerPriorityManager.sortServersByPriority(servers, isCurrentEpisodeAv1Playback(), langCode);
+        return serverUiCoordinator != null ? serverUiCoordinator.sortServersByPriority(servers) : servers;
     }
 
     private int getAv1ServerPriority(Server server) {
@@ -1400,27 +1403,13 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void autoPlayBestServer() {
-        if (serverList.isEmpty()) return;
-        int savedIndex = getSavedSuccessfulServerIndex();
-        String langCode = languageManager != null ? languageManager.getCurrentLanguage() : "es";
-        int targetIndex = EpisodeServerPriorityManager.resolveBestServerIndex(
-                serverList,
-                attemptedAutoServerIndexes,
-                savedIndex,
-                isCurrentEpisodeAv1Playback(),
-                langCode,
-                isLatinoYTSource()
-        );
-        playServer(targetIndex >= 0 ? targetIndex : 0);
+        if (serverUiCoordinator != null) {
+            serverUiCoordinator.autoPlayBestServer();
+        }
     }
 
     private int resolveNextServerIndex() {
-        return EpisodeServerPriorityManager.resolveNextServerIndex(
-                serverList,
-                attemptedAutoServerIndexes,
-                isCurrentEpisodeAv1Playback(),
-                isLatinoYTSource()
-        );
+        return serverUiCoordinator != null ? serverUiCoordinator.resolveNextServerIndex() : -1;
     }
 
     private void playServer(int position) {
@@ -1769,18 +1758,19 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void saveSuccessfulServerPreference() {
-        if (animeItem == null || currentServerIndex < 0 || currentServerIndex >= serverList.size()) return;
-        EpisodePlaybackStorageHelper.saveSuccessfulServerPreference(this, animeItem.getDetailUrl(), serverList.get(currentServerIndex));
+        if (serverUiCoordinator != null) {
+            serverUiCoordinator.saveSuccessfulServerPreference();
+        }
     }
 
     private void clearSuccessfulServerPreference() {
-        if (animeItem == null) return;
-        EpisodePlaybackStorageHelper.clearSuccessfulServerPreference(this, animeItem.getDetailUrl());
+        if (serverUiCoordinator != null) {
+            serverUiCoordinator.clearSuccessfulServerPreference();
+        }
     }
 
     private int getSavedSuccessfulServerIndex() {
-        if (animeItem == null || serverList.isEmpty()) return -1;
-        return EpisodePlaybackStorageHelper.getSavedSuccessfulServerIndex(this, animeItem.getDetailUrl(), serverList);
+        return serverUiCoordinator != null ? serverUiCoordinator.getSavedSuccessfulServerIndex() : -1;
     }
 
     private void saveProgressMs(long progressMs) {
@@ -1831,32 +1821,21 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void showTryingServerUi(int position, @NonNull String serverName) {
-        serverAdapter.setSelected(position);
-        tvLoadingStatus.setText(String.format(getString(R.string.trying_server), serverName));
-        loadingOverlay.setVisibility(View.VISIBLE); progressPlayer.setVisibility(View.VISIBLE); startLoadingAnimation();
-        if (btnFullscreen != null) btnFullscreen.setVisibility(View.GONE);
-        tvCurrentServer.setText(String.format(getString(R.string.trying_server), serverName));
-        tvCurrentServer.setTextColor(getColor(R.color.warning)); tvCurrentServer.setVisibility(View.VISIBLE);
-        exoPlayerView.setVisibility(View.GONE); webViewPlayer.setVisibility(View.GONE);
+        if (serverUiCoordinator != null) {
+            serverUiCoordinator.showTryingServerUi(position, serverName);
+        }
     }
 
     private void showConnectingBackupServerUi() {
-        tvLoadingStatus.setText("Servidores principales agotados. Conectando con servidor de respaldo...");
-        tvCurrentServer.setText("Conectando respaldo (JKAnime)...");
-        tvCurrentServer.setTextColor(getColor(R.color.white));
-        loadingOverlay.setVisibility(View.VISIBLE);
-        progressPlayer.setVisibility(View.VISIBLE);
-        Toast.makeText(this, "Conectando con respaldo (JKAnime)...", Toast.LENGTH_SHORT).show();
+        if (serverUiCoordinator != null) {
+            serverUiCoordinator.showConnectingBackupServerUi();
+        }
     }
 
     private void showAllServersFailedUi() {
-        stopLoadingAnimation();
-        tvLoadingStatus.setText(R.string.all_servers_failed);
-        tvCurrentServer.setText(R.string.all_servers_failed);
-        tvCurrentServer.setTextColor(getColor(R.color.error));
-        loadingOverlay.setVisibility(View.VISIBLE);
-        progressPlayer.setVisibility(View.GONE);
-        Toast.makeText(this, R.string.all_servers_failed, Toast.LENGTH_LONG).show();
+        if (serverUiCoordinator != null) {
+            serverUiCoordinator.showAllServersFailedUi();
+        }
     }
 
     private void releaseExoPlayerForFallback() {
@@ -2201,6 +2180,50 @@ public class EpisodeDetailActivity extends AppCompatActivity
             public void markCurrentEpisodeWatched() {
                 EpisodeDetailActivity.this.markCurrentEpisodeWatched();
             }
+        };
+    }
+
+    private EpisodeServerUiCoordinator.Callback createServerUiCallback() {
+        return new EpisodeServerUiCoordinator.Callback() {
+            @Override public Context getContext() { return EpisodeDetailActivity.this; }
+            @Override public ServerAdapter getServerAdapter() { return EpisodeDetailActivity.this.serverAdapter; }
+            @Override public List<Server> getServerList() { return EpisodeDetailActivity.this.serverList; }
+            @Override public int getCurrentServerIndex() { return EpisodeDetailActivity.this.currentServerIndex; }
+            @Nullable @Override public AnimeItem getAnimeItem() { return EpisodeDetailActivity.this.animeItem; }
+            @Nullable @Override public PlayerLanguageManager getLanguageManager() { return EpisodeDetailActivity.this.languageManager; }
+            @NonNull @Override public Set<Integer> getAttemptedAutoServerIndexes() { return EpisodeDetailActivity.this.attemptedAutoServerIndexes; }
+            @Override public boolean isCurrentEpisodeAv1Playback() { return EpisodeDetailActivity.this.isCurrentEpisodeAv1Playback(); }
+            @Override public boolean isLatinoYTSource() { return EpisodeDetailActivity.this.isLatinoYTSource(); }
+            @Override public boolean isPlaying() { return EpisodeDetailActivity.this.isPlaying; }
+            @Override public void setPlaying(boolean playing) { EpisodeDetailActivity.this.isPlaying = playing; }
+            @Override public boolean isUserPaused() { return EpisodeDetailActivity.this.isUserPaused; }
+            @Override public boolean isFullscreenMode() { return EpisodeDetailActivity.this.isFullscreenMode; }
+            @Nullable @Override public WebView getWebViewPlayer() { return EpisodeDetailActivity.this.webViewPlayer; }
+            @Nullable @Override public View getExoPlayerView() { return EpisodeDetailActivity.this.exoPlayerView; }
+            @Nullable @Override public View getLoadingOverlay() { return EpisodeDetailActivity.this.loadingOverlay; }
+            @Nullable @Override public View getProgressPlayer() { return EpisodeDetailActivity.this.progressPlayer; }
+            @Nullable @Override public TextView getTvLoadingStatus() { return EpisodeDetailActivity.this.tvLoadingStatus; }
+            @Nullable @Override public TextView getTvCurrentServer() { return EpisodeDetailActivity.this.tvCurrentServer; }
+            @Nullable @Override public ImageButton getBtnPlayPause() { return EpisodeDetailActivity.this.btnPlayPause; }
+            @Nullable @Override public View getBtnFullscreen() { return EpisodeDetailActivity.this.btnFullscreen; }
+            @Override public void startLoadingAnimation() { EpisodeDetailActivity.this.startLoadingAnimation(); }
+            @Override public void stopLoadingAnimation() { EpisodeDetailActivity.this.stopLoadingAnimation(); }
+            @Override public void hidePlayerControlsImmediate() { EpisodeDetailActivity.this.hidePlayerControlsImmediate(); }
+            @Override public void startTimeUpdater() { EpisodeDetailActivity.this.startTimeUpdater(); }
+            @Override public void maybeAutoEnterFullscreen() { EpisodeDetailActivity.this.maybeAutoEnterFullscreen(); }
+            @Override public void scheduleFullscreenReapply() { EpisodeDetailActivity.this.scheduleFullscreenReapply(); }
+            @Override public void applyWebViewFullscreenStyles(boolean fullscreen) { EpisodeDetailActivity.this.applyWebViewFullscreenStyles(fullscreen); }
+            @Override public void triggerWebVideoFullscreenIfPossible() { EpisodeDetailActivity.this.triggerWebVideoFullscreenIfPossible(); }
+            @Override public void syncPlayPauseIconFromCurrentPlayer() { EpisodeDetailActivity.this.syncPlayPauseIconFromCurrentPlayer(); }
+            @Override public void forceWebAudioUnmuteOnce() { EpisodeDetailActivity.this.forceWebAudioUnmuteOnce(); }
+            @Override public void cancelTimeout() { EpisodeDetailActivity.this.cancelTimeout(); }
+            @Override public void tryNextServer() { EpisodeDetailActivity.this.tryNextServer(); }
+            @Override public void playServer(int position) { EpisodeDetailActivity.this.playServer(position); }
+            @Override public void postDelayedRevealPlayback(long delayMs) {
+                mainHandler.removeCallbacks(revealPlaybackRunnable);
+                mainHandler.postDelayed(revealPlaybackRunnable, delayMs);
+            }
+            @Override public long getPlayPauseSyncDelayMs() { return EpisodeDetailActivity.this.getPlayPauseSyncDelayMs(); }
         };
     }
 
@@ -2826,6 +2849,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         mainHandler.removeCallbacksAndMessages(null);
         if (playbackActionCoordinator != null) playbackActionCoordinator.destroy();
         if (playbackTimeCoordinator != null) playbackTimeCoordinator.destroy();
+        if (serverUiCoordinator != null) serverUiCoordinator.release();
         cancelTimeout();
         if (webViewPlayer != null) {
             try { webViewPlayer.removeJavascriptInterface("Android"); } catch (Exception ignored) {}
@@ -2867,42 +2891,15 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     public void onServerLoadSuccess() {
-        if (currentServerIndex < 0 || currentServerIndex >= serverList.size()) return;
-        isPlaying = true;
-        if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
-            webViewPlayer.postDelayed(this::forceWebAudioUnmuteOnce, 300);
-            webViewPlayer.postDelayed(this::forceWebAudioUnmuteOnce, 1000);
-            webViewPlayer.postDelayed(this::forceWebAudioUnmuteOnce, 2200);
+        if (serverUiCoordinator != null) {
+            serverUiCoordinator.onServerLoadSuccess();
         }
-        saveSuccessfulServerPreference();
-        loadingOverlay.setVisibility(View.VISIBLE);
-        mainHandler.removeCallbacks(revealPlaybackRunnable);
-        mainHandler.postDelayed(revealPlaybackRunnable, PLAYBACK_REVEAL_DELAY_MS);
-        serverAdapter.setActive(currentServerIndex);
-        tvCurrentServer.setText(String.format(getString(R.string.playing_server), serverList.get(currentServerIndex).getNombre()));
-        tvCurrentServer.setTextColor(getColor(R.color.success)); tvCurrentServer.setVisibility(View.VISIBLE);
-        if (btnPlayPause != null) btnPlayPause.setImageResource(android.R.drawable.ic_media_pause);
-        if (isFullscreenMode && webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) { applyWebViewFullscreenStyles(true); triggerWebVideoFullscreenIfPossible(); }
-        hidePlayerControlsImmediate();
-        startTimeUpdater();
-        maybeAutoEnterFullscreen();
-        if (isFullscreenMode) scheduleFullscreenReapply();
-        syncPlayPauseIconFromCurrentPlayer();
-        mainHandler.postDelayed(this::syncPlayPauseIconFromCurrentPlayer, getPlayPauseSyncDelayMs());
     }
 
     public void onServerLoadFailed() {
-        if (currentServerIndex < 0 || isPlaying || isUserPaused) {
-            Log.d(TAG, "onServerLoadFailed ignorado: isPlaying=" + isPlaying + ", isUserPaused=" + isUserPaused);
-            return;
+        if (serverUiCoordinator != null) {
+            serverUiCoordinator.onServerLoadFailed();
         }
-        cancelTimeout();
-        serverAdapter.setError(currentServerIndex);
-        if (getSavedSuccessfulServerIndex() == currentServerIndex) {
-            clearSuccessfulServerPreference();
-        }
-        Toast.makeText(this, String.format(getString(R.string.server_failed), serverList.get(currentServerIndex).getNombre()), Toast.LENGTH_SHORT).show();
-        tryNextServer();
     }
 
     public void startWebViewEndDetector() {
