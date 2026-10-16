@@ -57,6 +57,7 @@ import com.example.anime.player.EpisodeExoPlaybackController;
 import com.example.anime.player.EpisodePlaybackOrchestrator;
 import com.example.anime.player.EpisodeWebViewSetupHelper;
 import com.example.anime.player.EpisodeWatchedStateCoordinator;
+import com.example.anime.player.EpisodePlaybackActionCoordinator;
 import com.example.anime.player.EpisodeProgressSyncCoordinator;
 import com.example.anime.data.sync.SyncManager;
 import com.google.firebase.auth.FirebaseAuth;
@@ -189,9 +190,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private TextView tvTotalTime;
     private SeekBar seekBar;
     private boolean isSeeking = false;
-    private boolean controlsVisible = true;
-    private Handler controlsHandler = new Handler();
-    private Runnable hideControlsRunnable;
 
     private Handler timeHandler = new Handler();
     private Runnable timeUpdater = new Runnable() {
@@ -232,6 +230,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private EpisodePlaybackOrchestrator playbackOrchestrator;
     private EpisodeWebViewSetupHelper webViewSetupHelper;
     private EpisodeWatchedStateCoordinator watchedCoordinator;
+    private EpisodePlaybackActionCoordinator playbackActionCoordinator;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final Runnable revealPlaybackRunnable = () -> {
@@ -359,6 +358,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         playbackOrchestrator = new EpisodePlaybackOrchestrator(createPlaybackOrchestratorCallback(), executor);
         webViewSetupHelper = new EpisodeWebViewSetupHelper(createWebViewSetupCallback());
         watchedCoordinator = new EpisodeWatchedStateCoordinator(this, createWatchedCoordinatorCallback(), executor);
+        playbackActionCoordinator = new EpisodePlaybackActionCoordinator(createPlaybackActionCallback());
 
         // Defer non-critical initialization to reduce main thread blocking (fixes 1725ms onCreate)
         mainHandler.post(() -> {
@@ -933,6 +933,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private void setupCustomControls() {
         if (customControlsContainer == null) customControlsContainer = findViewById(R.id.customControlsContainer);
         if (customControlsContainer != null) {
+            if (playbackActionCoordinator != null) {
+                playbackActionCoordinator.bindViews(customControlsContainer, playerContainer, btnPlayerBack, btnPlayerPrevEpisode, btnPlayerNextEpisode);
+            }
             btnPlayPause = findViewById(R.id.btnPlayPause);
             btnSkipOpening = findViewById(R.id.btnSkipOpening);
             btnRewind = findViewById(R.id.btnRewind);
@@ -972,17 +975,15 @@ public class EpisodeDetailActivity extends AppCompatActivity
                         }
                         @Override public void onLanguageSheetRequested() { showLanguageSheet(); }
                         @Override public void onSeekToPosition(long positionMs) { seekToPosition(positionMs); startControlsTimer(); }
-                        @Override public void onSeekTrackingStarted() { isSeeking = true; controlsHandler.removeCallbacks(hideControlsRunnable); }
+                        @Override public void onSeekTrackingStarted() {
+                            isSeeking = true;
+                            if (playbackActionCoordinator != null) playbackActionCoordinator.cancelControlsTimer();
+                        }
                         @Override public void onSeekProgressChanged(int progress, boolean fromUser) {}
                         @Override public long getVideoDurationMs() { return EpisodeDetailActivity.this.getVideoDurationMs(); }
                         @Override public String formatTime(long millis) { return EpisodeDetailActivity.this.formatTime(millis); }
                     }
             );
-
-            hideControlsRunnable = () -> {
-                if (!isPlaying) return;
-                hidePlayerControlsImmediate();
-            };
 
             hidePlayerControlsImmediate();
         }
@@ -1014,7 +1015,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
                     @Override public void onSingleTapToggleControls() { toggleControls(); }
                     @Override public void onSingleTapHideControlsImmediate() { hidePlayerControlsImmediate(); }
                     @Override public boolean areControlsVisible() {
-                        return controlsVisible && customControlsContainer != null && customControlsContainer.getVisibility() == View.VISIBLE;
+                        return playbackActionCoordinator != null ? playbackActionCoordinator.areControlsVisible() : false;
                     }
                     @Override public void onDoubleTapSeek(long millis, boolean forward) { seekBy(millis, false); }
                     @Override public void onDoubleTapTogglePlayPause() { togglePlayPause(); }
@@ -1024,38 +1025,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void togglePlayPause() {
-        if (exoPlayer != null) {
-            if (exoPlayer.isPlaying()) {
-                exoPlayer.pause();
-                isPlaying = false;
-                isUserPaused = true;
-                setPlayPauseIcon(false);
-                cancelExoLongBufferingCheck();
-            } else {
-                isUserPaused = false;
-                // Si el reproductor quedó en error o IDLE tras pausa prolongada por socket cerrado:
-                if (exoPlayer.getPlayerError() != null || exoPlayer.getPlaybackState() == androidx.media3.common.Player.STATE_IDLE) {
-                    long pos = Math.max(exoPlayerPosition, exoPlayer.getCurrentPosition());
-                    Log.d(TAG, "Reanudando ExoPlayer tras error/idle en " + pos + "ms");
-                    if (currentExoVideoUrl != null && !currentExoVideoUrl.isEmpty()) {
-                        retryExoPlayback(currentExoVideoUrl, pos, true);
-                        return;
-                    }
-                }
-                exoPlayer.play();
-                isPlaying = true;
-                setPlayPauseIcon(true);
-            }
-        } else if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
-            final android.webkit.WebView activeWebView = webViewPlayer;
-            final long generation = playbackTimingGeneration;
-            activeWebView.evaluateJavascript(
-                    WebPlayerScriptProvider.SCRIPT_TOGGLE_PLAY_PAUSE,
-                    result -> {
-                        if (generation != playbackTimingGeneration || webViewPlayer != activeWebView) return;
-                        applyWebTimingResult(result, true);
-                    });
-            if (!isPlaying) simulateUserTapOnWebViewCenter(false);
+        if (playbackActionCoordinator != null) {
+            playbackActionCoordinator.togglePlayPause();
         }
     }
 
@@ -1064,53 +1035,21 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void seekBy(long millis, boolean showControls) {
-        if (exoPlayer != null) {
-            long newPos = Math.max(0, Math.min(exoPlayer.getCurrentPosition() + millis, exoPlayer.getDuration()));
-            exoPlayer.seekTo(newPos);
-            updateTimeDisplay();
-            long duration = exoPlayer.getDuration();
-            if (duration > 0 && duration != androidx.media3.common.C.TIME_UNSET) {
-                syncOverlayFromRealPosition(duration, newPos, exoPlayer.isPlaying());
-            }
-            if (showControls) showControlsTemporarily();
-        } else if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
-            float s = millis / 1000.0f;
-            webViewPlayer.evaluateJavascript(WebPlayerScriptProvider.buildSeekRelativeScript(s), null);
-            if (showControls) showControlsTemporarily();
+        if (playbackActionCoordinator != null) {
+            playbackActionCoordinator.seekBy(millis, showControls);
         }
     }
 
     private void toggleControls() {
-        if (customControlsContainer == null) return;
-        boolean isCurrentlyVisible = controlsVisible && customControlsContainer.getVisibility() == View.VISIBLE;
-        if (isCurrentlyVisible) {
-            hidePlayerControlsImmediate();
-        } else {
-            showControlsTemporarily();
+        if (playbackActionCoordinator != null) {
+            playbackActionCoordinator.toggleControls();
         }
     }
 
     private void showControlsTemporarily() {
-        if (customControlsContainer == null) return;
-        runOnUiThread(() -> {
-            customControlsContainer.setVisibility(View.VISIBLE);
-            customControlsContainer.bringToFront();
-            updateTimeDisplayForCurrentPlayer();
-            if (btnPlayerBack != null) {
-                btnPlayerBack.setVisibility(View.VISIBLE);
-            }
-            if (navigationCoordinator != null) {
-                navigationCoordinator.updatePlayerNavControlsVisibility();
-            }
-            if (playerContainer != null) {
-                playerContainer.bringChildToFront(customControlsContainer);
-                playerContainer.requestLayout();
-                playerContainer.invalidate();
-            }
-            controlsVisible = true;
-            controlsHandler.removeCallbacks(hideControlsRunnable);
-            controlsHandler.postDelayed(hideControlsRunnable, 3500);
-        });
+        if (playbackActionCoordinator != null) {
+            playbackActionCoordinator.showControlsTemporarily();
+        }
     }
 
     private void startLoadingAnimation() {
@@ -1122,18 +1061,16 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void hidePlayerControlsImmediate() {
-        if (customControlsContainer == null) return;
-        runOnUiThread(() -> {
-            controlsHandler.removeCallbacks(hideControlsRunnable);
-            customControlsContainer.setVisibility(View.GONE);
-            if (btnPlayerBack != null) btnPlayerBack.setVisibility(View.GONE);
-            if (btnPlayerPrevEpisode != null) btnPlayerPrevEpisode.setVisibility(View.GONE);
-            if (btnPlayerNextEpisode != null) btnPlayerNextEpisode.setVisibility(View.GONE);
-            controlsVisible = false;
-        });
+        if (playbackActionCoordinator != null) {
+            playbackActionCoordinator.hidePlayerControlsImmediate();
+        }
     }
 
-    private void startControlsTimer() { controlsHandler.removeCallbacks(hideControlsRunnable); controlsHandler.postDelayed(hideControlsRunnable, 3500); }
+    private void startControlsTimer() {
+        if (playbackActionCoordinator != null) {
+            playbackActionCoordinator.startControlsTimer();
+        }
+    }
 
     private boolean isCurrentPlayerAdvancing() {
         if (exoPlayer != null) {
@@ -1240,24 +1177,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void seekToPosition(long positionMs) {
-        if (exoPlayer != null) {
-            exoPlayer.seekTo(positionMs);
-            updateTimeDisplay();
-            long durationMs = exoPlayer.getDuration();
-            if (durationMs > 0 && durationMs != androidx.media3.common.C.TIME_UNSET) {
-                syncOverlayFromRealPosition(durationMs, positionMs, exoPlayer.isPlaying());
-            }
+        if (playbackActionCoordinator != null) {
+            playbackActionCoordinator.seekToPosition(positionMs);
         }
-        else if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
-            float s = positionMs / 1000.0f;
-            final android.webkit.WebView activeWebView = webViewPlayer;
-            final long generation = playbackTimingGeneration;
-            activeWebView.evaluateJavascript(WebPlayerScriptProvider.buildSeekAbsoluteScript(s), result -> {
-                if (generation != playbackTimingGeneration || webViewPlayer != activeWebView || result == null) return;
-                applyWebTimingResult(result, true);
-            });
-        }
-        showControlsTemporarily();
     }
 
     private void updateTimeDisplay() {
@@ -2150,6 +2072,113 @@ public class EpisodeDetailActivity extends AppCompatActivity
         };
     }
 
+    private EpisodePlaybackActionCoordinator.Callback createPlaybackActionCallback() {
+        return new EpisodePlaybackActionCoordinator.Callback() {
+            @Override
+            public boolean isHostFinishingOrDestroyed() {
+                return EpisodeDetailActivity.this.isFinishing() || EpisodeDetailActivity.this.isDestroyed();
+            }
+
+            @Nullable
+            @Override
+            public androidx.media3.exoplayer.ExoPlayer getExoPlayer() {
+                return EpisodeDetailActivity.this.exoPlayer;
+            }
+
+            @Nullable
+            @Override
+            public WebView getWebViewPlayer() {
+                return EpisodeDetailActivity.this.webViewPlayer;
+            }
+
+            @Override
+            public boolean isPlaying() {
+                return EpisodeDetailActivity.this.isPlaying;
+            }
+
+            @Override
+            public void setPlaying(boolean playing) {
+                EpisodeDetailActivity.this.isPlaying = playing;
+            }
+
+            @Override
+            public boolean isUserPaused() {
+                return EpisodeDetailActivity.this.isUserPaused;
+            }
+
+            @Override
+            public void setUserPaused(boolean paused) {
+                EpisodeDetailActivity.this.isUserPaused = paused;
+            }
+
+            @Override
+            public void setPlayPauseIcon(boolean isPlaying) {
+                EpisodeDetailActivity.this.setPlayPauseIcon(isPlaying);
+            }
+
+            @Override
+            public void cancelExoLongBufferingCheck() {
+                EpisodeDetailActivity.this.cancelExoLongBufferingCheck();
+            }
+
+            @Override
+            public long getExoPlayerPosition() {
+                return EpisodeDetailActivity.this.exoPlayerPosition;
+            }
+
+            @Nullable
+            @Override
+            public String getCurrentExoVideoUrl() {
+                return EpisodeDetailActivity.this.currentExoVideoUrl;
+            }
+
+            @Override
+            public void retryExoPlayback(@NonNull String videoUrl, long positionMs, boolean playWhenReady) {
+                EpisodeDetailActivity.this.retryExoPlayback(videoUrl, positionMs, playWhenReady);
+            }
+
+            @Override
+            public long getPlaybackTimingGeneration() {
+                return EpisodeDetailActivity.this.playbackTimingGeneration;
+            }
+
+            @Override
+            public void applyWebTimingResult(@Nullable String result, boolean updateOverlay) {
+                EpisodeDetailActivity.this.applyWebTimingResult(result, updateOverlay);
+            }
+
+            @Override
+            public void simulateUserTapOnWebViewCenter(boolean oneShot) {
+                EpisodeDetailActivity.this.simulateUserTapOnWebViewCenter(oneShot);
+            }
+
+            @Override
+            public void updateTimeDisplay() {
+                EpisodeDetailActivity.this.updateTimeDisplay();
+            }
+
+            @Override
+            public void updateTimeDisplayForCurrentPlayer() {
+                EpisodeDetailActivity.this.updateTimeDisplayForCurrentPlayer();
+            }
+
+            @Override
+            public void syncOverlayFromRealPosition(long durationMs, long positionMs, boolean isPlaying) {
+                EpisodeDetailActivity.this.syncOverlayFromRealPosition(durationMs, positionMs, isPlaying);
+            }
+
+            @Override
+            public void updatePlayerNavControlsVisibility() {
+                EpisodeDetailActivity.this.updatePlayerNavControlsVisibility();
+            }
+
+            @Override
+            public void runOnUiThread(@NonNull Runnable r) {
+                EpisodeDetailActivity.this.runOnUiThread(r);
+            }
+        };
+    }
+
     private EpisodeWatchedStateCoordinator.Callback createWatchedCoordinatorCallback() {
         return new EpisodeWatchedStateCoordinator.Callback() {
             @Override public boolean isHostFinishingOrDestroyed() { return EpisodeDetailActivity.this.isFinishing() || EpisodeDetailActivity.this.isDestroyed(); }
@@ -2216,11 +2245,12 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 EpisodeDetailActivity.this.setPlayPauseIcon(isPlaying);
             }
             @Override public void onResetControlsTimeout() {
-                controlsHandler.removeCallbacks(hideControlsRunnable);
-                controlsHandler.postDelayed(hideControlsRunnable, 3000);
+                if (EpisodeDetailActivity.this.playbackActionCoordinator != null) {
+                    EpisodeDetailActivity.this.playbackActionCoordinator.startControlsTimer(3000L);
+                }
             }
             @Override public boolean isControlsVisible() {
-                return controlsVisible;
+                return EpisodeDetailActivity.this.playbackActionCoordinator != null && EpisodeDetailActivity.this.playbackActionCoordinator.isControlsVisible();
             }
             @Override public void onFallbackToWebView() {
                 EpisodeDetailActivity.this.fallbackToWebView();
@@ -2331,7 +2361,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         return new EpisodeFullscreenController.FullscreenCallback() {
             @Override
             public boolean isControlsVisible() {
-                return controlsVisible;
+                return EpisodeDetailActivity.this.playbackActionCoordinator != null && EpisodeDetailActivity.this.playbackActionCoordinator.isControlsVisible();
             }
 
             @Override
@@ -2701,7 +2731,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     if (fullscreenController != null) {
         fullscreenController.handleConfigurationChanged(newConfig);
     }
-    if (controlsVisible) {
+    if (playbackActionCoordinator != null && playbackActionCoordinator.isControlsVisible()) {
         updatePlayerNavControlsVisibility();
     }
 }
@@ -2769,7 +2799,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         nextEpisodeCountdownHandler.removeCallbacksAndMessages(null);
         if (probeController != null) probeController.release();
         mainHandler.removeCallbacksAndMessages(null);
-        controlsHandler.removeCallbacksAndMessages(null);  // FIX: Limpiar controlsHandler callbacks
+        if (playbackActionCoordinator != null) playbackActionCoordinator.destroy();
         timeHandler.removeCallbacksAndMessages(null);      // FIX: Limpiar timeHandler callbacks
         cancelTimeout();
         if (webViewPlayer != null) {
