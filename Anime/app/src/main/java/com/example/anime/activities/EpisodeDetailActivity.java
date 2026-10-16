@@ -58,6 +58,7 @@ import com.example.anime.player.EpisodePlaybackOrchestrator;
 import com.example.anime.player.EpisodeWebViewSetupHelper;
 import com.example.anime.player.EpisodeWatchedStateCoordinator;
 import com.example.anime.player.EpisodePlaybackActionCoordinator;
+import com.example.anime.player.EpisodePlaybackTimeCoordinator;
 import com.example.anime.player.EpisodeProgressSyncCoordinator;
 import com.example.anime.data.sync.SyncManager;
 import com.google.firebase.auth.FirebaseAuth;
@@ -191,24 +192,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private SeekBar seekBar;
     private boolean isSeeking = false;
 
-    private Handler timeHandler = new Handler();
-    private Runnable timeUpdater = new Runnable() {
-        @Override public void run() {
-            if (exoPlayer != null) {
-                updateTimeDisplay();
-                syncOverlayFromActiveExoPlayer(exoPlayer);
-            } else if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
-                updateWebViewTimeFromCache();
-                refreshWebViewTimeDisplay();
-                if (webTimingCoordinator != null && webTimingCoordinator.getLastKnownWebDurationSec() > 0f) {
-                    float curSec = webTimingCoordinator.getEstimatedCurrentWebTimeSec();
-                    float durationSec = webTimingCoordinator.getLastKnownWebDurationSec();
-                    syncOverlayFromRealPosition((long) (durationSec * 1000f), (long) (curSec * 1000f), isPlaying && !webTimingCoordinator.isLastKnownWebPaused());
-                }
-            }
-            timeHandler.postDelayed(this, 250);
-        }
-    };
+    private EpisodePlaybackTimeCoordinator playbackTimeCoordinator;
 
     private ServerAdapter serverAdapter;
     private List<Server> serverList;
@@ -263,8 +247,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private EpisodeNavigationCoordinator navigationCoordinator;
     private EpisodeWebTimingCoordinator webTimingCoordinator;
     private boolean episodeMarkedWatched = false;
-    /** Invalidates asynchronous timing callbacks when the active playback changes. */
-    private long playbackTimingGeneration = 0L;
     private long webBootstrapGeneration = 0L;
     private long currentServerStartedAtMs = 0L;
     private String currentPlaybackHost = "";
@@ -359,6 +341,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         webViewSetupHelper = new EpisodeWebViewSetupHelper(createWebViewSetupCallback());
         watchedCoordinator = new EpisodeWatchedStateCoordinator(this, createWatchedCoordinatorCallback(), executor);
         playbackActionCoordinator = new EpisodePlaybackActionCoordinator(createPlaybackActionCallback());
+        playbackTimeCoordinator = new EpisodePlaybackTimeCoordinator(createTimeCoordinatorHost());
 
         // Defer non-critical initialization to reduce main thread blocking (fixes 1725ms onCreate)
         mainHandler.post(() -> {
@@ -1073,13 +1056,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private boolean isCurrentPlayerAdvancing() {
-        if (exoPlayer != null) {
-            return exoPlayer.isPlaying();
-        }
-        if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
-            return isPlaying && (webTimingCoordinator == null || !webTimingCoordinator.isLastKnownWebPaused());
-        }
-        return false;
+        return playbackTimeCoordinator != null && playbackTimeCoordinator.isCurrentPlayerAdvancing();
     }
 
     private boolean isNextEpisodeOverlayShown() {
@@ -1111,69 +1088,39 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void syncOverlayForRemainingMs(long remainingMs) {
-        if (nextOverlayController != null) {
-            nextOverlayController.syncOverlayForRemainingMs(remainingMs, currentEpisodeNumber, animeBaseUrl, getNextEpisodeAvailable());
+        if (playbackTimeCoordinator != null) {
+            playbackTimeCoordinator.syncOverlayForRemainingMs(remainingMs);
         }
     }
 
-    /**
-     * Shared overlay gate for ExoPlayer and WebView. It receives only a direct
-     * duration/position sample from the active player, never an estimated counter.
-     */
-    private void syncOverlayFromRealPosition(long durationMs, long positionMs,
-                                             boolean advancing) {
-        if (durationMs <= 0L || durationMs == androidx.media3.common.C.TIME_UNSET) return;
-        long boundedPosition = Math.max(0L, Math.min(positionMs, durationMs));
-        long remainingMs = durationMs - boundedPosition;
-        syncOverlayForRemainingMs(remainingMs);
-
-        if (advancing && remainingMs > 0L && remainingMs <= 100_000L
-                && !isEpisodeMarkedWatched()) {
-            markCurrentEpisodeWatched();
+    private void syncOverlayFromRealPosition(long durationMs, long positionMs, boolean advancing) {
+        if (playbackTimeCoordinator != null) {
+            playbackTimeCoordinator.syncOverlayFromRealPosition(durationMs, positionMs, advancing);
         }
     }
 
     private void syncOverlayFromActiveExoPlayer(androidx.media3.common.Player player) {
-        if (player == null || player != exoPlayer) return;
-        long durationMs = player.getDuration();
-        if (durationMs <= 0L || durationMs == androidx.media3.common.C.TIME_UNSET) return;
-        syncOverlayFromRealPosition(durationMs, player.getCurrentPosition(), player.isPlaying());
+        if (playbackTimeCoordinator != null) {
+            playbackTimeCoordinator.syncOverlayFromActiveExoPlayer(player);
+        }
     }
 
     private void invalidatePlaybackTiming() {
-        playbackTimingGeneration++;
-        if (webTimingCoordinator != null) {
-            webTimingCoordinator.invalidateTiming();
+        if (playbackTimeCoordinator != null) {
+            playbackTimeCoordinator.invalidatePlaybackTiming();
         }
-        if (exoPlaybackController != null) {
-            exoPlaybackController.invalidateTiming();
-        }
-        stopCountdownTicker();
     }
 
     private long getVideoDurationMs() {
-        if (exoPlayer != null) { long d = exoPlayer.getDuration(); return (d > 0 && d != Long.MIN_VALUE) ? d : 0; }
-        if (tvTotalTime != null) return parseTimeToMs(tvTotalTime.getText().toString());
-        return 0;
+        return playbackTimeCoordinator != null ? playbackTimeCoordinator.getVideoDurationMs() : 0L;
     }
 
     private long getEstimatedRemainingSeconds() {
-        if (exoPlayer != null) {
-            long d = exoPlayer.getDuration();
-            long c = exoPlayer.getCurrentPosition();
-            if (d > 0 && d != Long.MIN_VALUE) return (d - c) / 1000;
-        }
-        return -1;
+        return playbackTimeCoordinator != null ? playbackTimeCoordinator.getEstimatedRemainingSeconds() : -1L;
     }
 
     private long parseTimeToMs(String time) {
-        if (time == null || time.contains("--")) return 0;
-        try {
-            String[] parts = time.split(":");
-            if (parts.length == 2) return (Long.parseLong(parts[0]) * 60 + Long.parseLong(parts[1])) * 1000;
-            if (parts.length == 3) return (Long.parseLong(parts[0]) * 3600 + Long.parseLong(parts[1]) * 60 + Long.parseLong(parts[2])) * 1000;
-        } catch (Exception ignored) {}
-        return 0;
+        return EpisodePlaybackTimeCoordinator.parseTimeToMs(time);
     }
 
     private void seekToPosition(long positionMs) {
@@ -1183,52 +1130,51 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void updateTimeDisplay() {
-        if (isSeeking) return;
-        if (exoPlayer != null && tvCurrentTime != null && tvTotalTime != null && seekBar != null) {
-            long current = exoPlayer.getCurrentPosition();
-            long total = exoPlayer.getDuration();
-            if (total <= 0 || total == Long.MIN_VALUE) { tvCurrentTime.setText("00:00"); tvTotalTime.setText("--:--"); seekBar.setProgress(0); return; }
-            tvCurrentTime.setText(formatTime(current)); tvTotalTime.setText(formatTime(total));
-            seekBar.setProgress((int)(current * 1000 / total));
+        if (playbackTimeCoordinator != null) {
+            playbackTimeCoordinator.updateTimeDisplay();
         }
     }
 
-
     private void updateWebViewTimeFromCache() {
-        if (webTimingCoordinator == null) return;
-        EpisodeWebTimingCoordinator.WebTimeSnapshot snapshot = webTimingCoordinator.getEstimatedWebTimeSnapshot();
-        if (snapshot != null && tvCurrentTime != null && tvTotalTime != null && seekBar != null) {
-            tvCurrentTime.setText(formatTime(snapshot.currentMs));
-            tvTotalTime.setText(formatTime(snapshot.durationMs));
-            seekBar.setProgress(snapshot.progressPercent);
+        if (playbackTimeCoordinator != null) {
+            playbackTimeCoordinator.updateWebViewTimeFromCache();
         }
     }
 
     /** Polls WebView for current time to update the seekbar and time labels in real time */
     private void refreshWebViewTimeDisplay() {
-        if (webTimingCoordinator != null) {
-            webTimingCoordinator.refreshWebViewTimeDisplay(webViewPlayer);
+        if (playbackTimeCoordinator != null) {
+            playbackTimeCoordinator.refreshWebViewTimeDisplay();
         }
     }
 
     private void applyWebTimingResult(String result, boolean updateOverlay) {
-        if (webTimingCoordinator != null) {
-            webTimingCoordinator.applyWebTimingResult(result, updateOverlay);
+        if (playbackTimeCoordinator != null) {
+            playbackTimeCoordinator.applyWebTimingResult(result, updateOverlay);
         }
     }
 
     private void updateTimeDisplayForCurrentPlayer() {
-        if (exoPlayer != null && tvCurrentTime != null) {
-            updateTimeDisplay();
-        } else if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
-            updateWebViewTimeFromCache();
-            refreshWebViewTimeDisplay();
+        if (playbackTimeCoordinator != null) {
+            playbackTimeCoordinator.updateTimeDisplayForCurrentPlayer();
         }
     }
 
-    private void startTimeUpdater() { timeHandler.removeCallbacks(timeUpdater); updateTimeDisplayForCurrentPlayer(); timeHandler.postDelayed(timeUpdater, 250); }
-    private void stopTimeUpdater() { timeHandler.removeCallbacks(timeUpdater); }
-    private String formatTime(long ms) { long s=ms/1000,m=s/60,h=m/60; s%=60;m%=60; return h>0?String.format("%d:%02d:%02d",h,m,s):String.format("%02d:%02d",m,s); }
+    private void startTimeUpdater() {
+        if (playbackTimeCoordinator != null) {
+            playbackTimeCoordinator.startTimeUpdater();
+        }
+    }
+
+    private void stopTimeUpdater() {
+        if (playbackTimeCoordinator != null) {
+            playbackTimeCoordinator.stopTimeUpdater();
+        }
+    }
+
+    private String formatTime(long ms) {
+        return EpisodePlaybackTimeCoordinator.formatTime(ms);
+    }
 
     private void setupToolbar() {
         if (toolbar == null) toolbar = findViewById(R.id.toolbar);
@@ -2139,7 +2085,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
             @Override
             public long getPlaybackTimingGeneration() {
-                return EpisodeDetailActivity.this.playbackTimingGeneration;
+                return playbackTimeCoordinator != null ? playbackTimeCoordinator.getPlaybackTimingGeneration() : 0L;
             }
 
             @Override
@@ -2175,6 +2121,85 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override
             public void runOnUiThread(@NonNull Runnable r) {
                 EpisodeDetailActivity.this.runOnUiThread(r);
+            }
+        };
+    }
+
+    private EpisodePlaybackTimeCoordinator.TimeCoordinatorHost createTimeCoordinatorHost() {
+        return new EpisodePlaybackTimeCoordinator.TimeCoordinatorHost() {
+            @Override
+            public androidx.media3.common.Player getExoPlayer() {
+                return EpisodeDetailActivity.this.exoPlayer;
+            }
+
+            @Override
+            public WebView getWebViewPlayer() {
+                return EpisodeDetailActivity.this.webViewPlayer;
+            }
+
+            @Override
+            public TextView getCurrentTimeView() {
+                return EpisodeDetailActivity.this.tvCurrentTime;
+            }
+
+            @Override
+            public TextView getTotalTimeView() {
+                return EpisodeDetailActivity.this.tvTotalTime;
+            }
+
+            @Override
+            public SeekBar getSeekBar() {
+                return EpisodeDetailActivity.this.seekBar;
+            }
+
+            @Override
+            public boolean isSeeking() {
+                return EpisodeDetailActivity.this.isSeeking;
+            }
+
+            @Override
+            public boolean isPlaying() {
+                return EpisodeDetailActivity.this.isPlaying;
+            }
+
+            @Override
+            public EpisodeWebTimingCoordinator getWebTimingCoordinator() {
+                return EpisodeDetailActivity.this.webTimingCoordinator;
+            }
+
+            @Override
+            public EpisodeExoPlaybackController getExoPlaybackController() {
+                return EpisodeDetailActivity.this.exoPlaybackController;
+            }
+
+            @Override
+            public EpisodeNextOverlayController getNextOverlayController() {
+                return EpisodeDetailActivity.this.nextOverlayController;
+            }
+
+            @Override
+            public int getCurrentEpisodeNumber() {
+                return EpisodeDetailActivity.this.currentEpisodeNumber;
+            }
+
+            @Override
+            public String getAnimeBaseUrl() {
+                return EpisodeDetailActivity.this.animeBaseUrl;
+            }
+
+            @Override
+            public Boolean getNextEpisodeAvailable() {
+                return EpisodeDetailActivity.this.getNextEpisodeAvailable();
+            }
+
+            @Override
+            public boolean isEpisodeMarkedWatched() {
+                return EpisodeDetailActivity.this.isEpisodeMarkedWatched();
+            }
+
+            @Override
+            public void markCurrentEpisodeWatched() {
+                EpisodeDetailActivity.this.markCurrentEpisodeWatched();
             }
         };
     }
@@ -2800,7 +2825,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         if (probeController != null) probeController.release();
         mainHandler.removeCallbacksAndMessages(null);
         if (playbackActionCoordinator != null) playbackActionCoordinator.destroy();
-        timeHandler.removeCallbacksAndMessages(null);      // FIX: Limpiar timeHandler callbacks
+        if (playbackTimeCoordinator != null) playbackTimeCoordinator.destroy();
         cancelTimeout();
         if (webViewPlayer != null) {
             try { webViewPlayer.removeJavascriptInterface("Android"); } catch (Exception ignored) {}
