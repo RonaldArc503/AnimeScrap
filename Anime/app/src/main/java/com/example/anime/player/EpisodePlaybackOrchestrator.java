@@ -124,79 +124,53 @@ public final class EpisodePlaybackOrchestrator {
         callback.hidePlayerControlsImmediate();
         callback.showTryingServerUi(position, server.getNombre());
 
-        if (EpisodeServerPriorityManager.isFastStartPreferredServer(server, callback.isCurrentEpisodeAv1Playback())) {
-            Log.d(TAG, "[playServer] Fast start hybrid preferred server: " + server.getNombre());
-            mainHandler.post(() -> {
-                if (callback.getCurrentServerIndex() != requestedPosition) return;
-                Log.d(TAG, "[playServer] WebView fast start: " + server.getEmbedUrl());
-                callback.playWithWebView(server.getEmbedUrl());
-            });
-            executor.execute(() -> {
-                String directUrl = null;
-                try {
-                    directUrl = JKAnimeScraper.extractDirectVideoUrl(server.getEmbedUrl());
-                } catch (Exception ignored) {}
-                final String finalDirectUrl = directUrl;
-                mainHandler.post(() -> {
-                    if (callback.getCurrentServerIndex() != requestedPosition || callback.isPlaying()) return;
-                    if (EpisodeServerPriorityManager.isDirectPlayableVideoUrl(finalDirectUrl)) {
-                        Log.d(TAG, "[playServer] Fast upgrade to ExoPlayer: " + finalDirectUrl);
-                        callback.playWithExoPlayer(finalDirectUrl);
-                    }
-                });
-            });
+        String rawEmbedUrl = server.getEmbedUrl();
+        if (rawEmbedUrl == null || rawEmbedUrl.trim().isEmpty()) {
+            Log.w(TAG, "[playServer] Servidor sin URL, probando siguiente");
+            tryNextServer();
             return;
         }
 
+        // 1. Si la URL ya es un stream de video directo (HLS .m3u8, MP4 directo, Pixeldrain API, etc.)
+        if (EpisodeServerPriorityManager.isDirectPlayableVideoUrl(rawEmbedUrl)) {
+            Log.d(TAG, "[playServer] Stream directo instantáneo con ExoPlayer: " + rawEmbedUrl);
+            callback.playWithExoPlayer(rawEmbedUrl);
+            return;
+        }
+
+        // 2. Fast-Start Híbrido Universal para TODOS los servidores web (JKAnime, Byse, Filemoon, VOE, Streamwish, etc.):
+        // Arrancar el WebView inmediatamente en el hilo principal sin esperar peticiones bloqueantes de red.
+        Log.d(TAG, "[playServer] Fast-Start WebView inmediato: " + rawEmbedUrl);
+        mainHandler.post(() -> {
+            if (callback.getCurrentServerIndex() != requestedPosition) return;
+            callback.playWithWebView(rawEmbedUrl);
+        });
+
+        // 3. En paralelo en segundo plano, intentar extraer stream directo para mejorar a ExoPlayer si está disponible
         executor.execute(() -> {
-            String directUrl = null;
-            String embed = server.getEmbedUrl() == null ? "" : server.getEmbedUrl().toLowerCase();
+            String embed = rawEmbedUrl.toLowerCase();
             boolean isLatinoTeraOnePhp = embed.contains("latinoyt.com/new/play/one.php");
+            String directUrl = null;
 
             if (!isLatinoTeraOnePhp && !callback.isAnimeV1Source()) {
                 try {
-                    directUrl = JKAnimeScraper.extractDirectVideoUrl(server.getEmbedUrl());
+                    directUrl = JKAnimeScraper.extractDirectVideoUrl(rawEmbedUrl);
                 } catch (Exception ignored) {}
             }
 
-            final String finalUrl = directUrl;
-            mainHandler.postDelayed(() -> {
-                if (callback.getCurrentServerIndex() != requestedPosition) return;
-                String lowerName = server.getNombre() != null ? server.getNombre().toLowerCase() : "";
-                String lowerEmbed = server.getEmbedUrl() != null ? server.getEmbedUrl().toLowerCase() : "";
-                boolean isMoonServer = lowerName.contains("moon") || lowerName.contains("descargar") || lowerEmbed.contains("filemoon") || lowerEmbed.contains("moonplayer");
-                boolean preferWebViewForThisSource = !callback.isLatinoYTSource();
-
-                if (EpisodeServerPriorityManager.isDirectPlayableVideoUrl(finalUrl)) {
-                    Log.d(TAG, "[playServer] ExoPlayer: " + finalUrl);
-                    callback.playWithExoPlayer(finalUrl);
-                } else {
-                    Log.d(TAG, "[playServer] WebView: " + server.getEmbedUrl());
-                    callback.playWithWebView(server.getEmbedUrl());
-
-                    boolean canAutoSwitchToExo = !preferWebViewForThisSource && !isMoonServer &&
-                            (server.getNombre().contains("Streamwish") || server.getNombre().contains("VOE"));
-                    if (canAutoSwitchToExo) {
-                        callback.postDelayedToWebView(() -> {
-                            if (callback.getCurrentServerIndex() == requestedPosition && !callback.isPlaying() && callback.isPageLoadedSuccessfully()) {
-                                executor.execute(() -> {
-                                    String retryUrl = null;
-                                    try {
-                                        retryUrl = JKAnimeScraper.extractDirectVideoUrl(server.getEmbedUrl());
-                                    } catch (Exception ignored) {}
-                                    final String fru = retryUrl;
-                                    mainHandler.post(() -> {
-                                        if (callback.getCurrentServerIndex() != requestedPosition || callback.isPlaying() || callback.isHostFinishing() || callback.isHostDestroyed()) return;
-                                        if (EpisodeServerPriorityManager.isDirectPlayableVideoUrl(fru)) {
-                                            callback.playWithExoPlayer(fru);
-                                        }
-                                    });
-                                });
-                            }
-                        }, 3000L);
+            final String finalDirectUrl = directUrl;
+            if (EpisodeServerPriorityManager.isDirectPlayableVideoUrl(finalDirectUrl)) {
+                mainHandler.post(() -> {
+                    if (callback.getCurrentServerIndex() != requestedPosition
+                            || callback.isPlaying()
+                            || callback.isHostFinishing()
+                            || callback.isHostDestroyed()) {
+                        return;
                     }
-                }
-            }, SERVER_PRELOAD_DELAY_MS);
+                    Log.d(TAG, "[playServer] Fast upgrade a ExoPlayer: " + finalDirectUrl);
+                    callback.playWithExoPlayer(finalDirectUrl);
+                });
+            }
         });
     }
 

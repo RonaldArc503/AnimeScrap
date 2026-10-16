@@ -166,6 +166,10 @@ public final class EpisodeServerPriorityManager {
         if (url == null || url.trim().isEmpty()) return false;
         String lower = url.trim().toLowerCase();
 
+        if (lower.contains("player.zilla") || lower.contains("zilla-networks")) {
+            return false;
+        }
+
         if (lower.contains("pixeldrain.com/api/file/")) {
             return true;
         }

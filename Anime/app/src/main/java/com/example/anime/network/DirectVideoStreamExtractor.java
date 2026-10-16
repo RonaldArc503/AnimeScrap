@@ -21,7 +21,7 @@ public final class DirectVideoStreamExtractor {
     private static final String TAG = "DirectVideoExtractor";
     private static final String BASE_URL = "https://jkanime.net/";
     private static final String USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
-    private static final int TIMEOUT_MS = 15000;
+    private static final int TIMEOUT_MS = 5000;
 
     public static final Pattern PATTERN_M3U8_URL = Pattern.compile("(https?://[^\"'\\s\\\\]+\\.m3u8[^\"'\\s\\\\]*)", Pattern.CASE_INSENSITIVE);
     public static final Pattern PATTERN_MP4_URL = Pattern.compile("(https?://[^\"'\\s\\\\]+\\.mp4[^\"'\\s\\\\]*)", Pattern.CASE_INSENSITIVE);
@@ -93,7 +93,7 @@ public final class DirectVideoStreamExtractor {
                             .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
                             .header("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
                             .header("Origin", (embedUrl != null && (embedUrl.contains("animeav1") || embedUrl.contains("uns.bio") || embedUrl.contains("zilla"))) ? "https://animeav1.com" : "https://jkanime.net")
-                            .timeout(15000)
+                            .timeout(TIMEOUT_MS)
                             .ignoreContentType(true))
                     .parse();
 
