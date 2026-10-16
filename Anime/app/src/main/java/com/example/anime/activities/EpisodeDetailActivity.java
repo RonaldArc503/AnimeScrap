@@ -62,6 +62,7 @@ import com.example.anime.player.EpisodePlaybackActionCoordinator;
 import com.example.anime.player.EpisodePlaybackTimeCoordinator;
 import com.example.anime.player.EpisodeServerUiCoordinator;
 import com.example.anime.player.EpisodePlaybackEngineCoordinator;
+import com.example.anime.player.EpisodePlaybackLifecycleCoordinator;
 import com.example.anime.player.EpisodeProgressSyncCoordinator;
 import com.example.anime.data.sync.SyncManager;
 import com.google.firebase.auth.FirebaseAuth;
@@ -198,6 +199,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private EpisodePlaybackTimeCoordinator playbackTimeCoordinator;
     private EpisodeServerUiCoordinator serverUiCoordinator;
     private EpisodePlaybackEngineCoordinator playbackEngineCoordinator;
+    private EpisodePlaybackLifecycleCoordinator lifecycleCoordinator;
 
     private ServerAdapter serverAdapter;
     private List<Server> serverList;
@@ -349,6 +351,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         playbackTimeCoordinator = new EpisodePlaybackTimeCoordinator(createTimeCoordinatorHost());
         serverUiCoordinator = new EpisodeServerUiCoordinator(createServerUiCallback());
         playbackEngineCoordinator = new EpisodePlaybackEngineCoordinator(createPlaybackEngineHost());
+        lifecycleCoordinator = new EpisodePlaybackLifecycleCoordinator(createLifecycleHost());
 
         // Defer non-critical initialization to reduce main thread blocking (fixes 1725ms onCreate)
         mainHandler.post(() -> {
@@ -2166,6 +2169,51 @@ public class EpisodeDetailActivity extends AppCompatActivity
         };
     }
 
+    private EpisodePlaybackLifecycleCoordinator.Host createLifecycleHost() {
+        return new EpisodePlaybackLifecycleCoordinator.Host() {
+            @Nullable @Override public androidx.media3.exoplayer.ExoPlayer getExoPlayer() { return EpisodeDetailActivity.this.exoPlayer; }
+            @Nullable @Override public WebView getWebViewPlayer() { return EpisodeDetailActivity.this.webViewPlayer; }
+            @Nullable @Override public AnimeItem getAnimeItem() { return EpisodeDetailActivity.this.animeItem; }
+            @Override public void setAnimeItem(@Nullable AnimeItem item) { EpisodeDetailActivity.this.animeItem = item; }
+            @Override public long getExoPlayerPosition() { return EpisodeDetailActivity.this.exoPlayerPosition; }
+            @Override public void setExoPlayerPosition(long positionMs) { EpisodeDetailActivity.this.exoPlayerPosition = positionMs; }
+            @Override public boolean wasExoPlayerPlaying() { return EpisodeDetailActivity.this.wasExoPlayerPlaying; }
+            @Override public void setWasExoPlayerPlaying(boolean wasPlaying) { EpisodeDetailActivity.this.wasExoPlayerPlaying = wasPlaying; }
+            @Override public boolean isUserPaused() { return EpisodeDetailActivity.this.isUserPaused; }
+            @Override public void setUserPaused(boolean paused) { EpisodeDetailActivity.this.isUserPaused = paused; }
+            @Override public int getCurrentServerIndex() { return EpisodeDetailActivity.this.currentServerIndex; }
+            @Override public void setCurrentServerIndex(int index) { EpisodeDetailActivity.this.currentServerIndex = index; }
+            @Nullable @Override public List<Server> getServerList() { return EpisodeDetailActivity.this.serverList; }
+            @Override public boolean isReplayFromStartRequested() { return EpisodeDetailActivity.this.replayFromStartRequested; }
+            @Override public void setReplayFromStartRequested(boolean requested) { EpisodeDetailActivity.this.replayFromStartRequested = requested; }
+            @Override public void setActivityPaused(boolean paused) { EpisodeDetailActivity.this.isActivityPaused = paused; }
+            @Override public boolean isActivityPaused() { return EpisodeDetailActivity.this.isActivityPaused; }
+            @Override public void stopLoadingAnimation() { EpisodeDetailActivity.this.stopLoadingAnimation(); }
+            @Override public void stopTimeUpdater() { EpisodeDetailActivity.this.stopTimeUpdater(); }
+            @Override public void startTimeUpdater() { EpisodeDetailActivity.this.startTimeUpdater(); }
+            @Override public void stopCountdownTicker() { EpisodeDetailActivity.this.stopCountdownTicker(); }
+            @Override public void stopProgressAutoSave() { EpisodeDetailActivity.this.stopProgressAutoSave(); }
+            @Override public void stopExoStallMonitor() { EpisodeDetailActivity.this.stopExoStallMonitor(); }
+            @Override public void startExoStallMonitor() { EpisodeDetailActivity.this.startExoStallMonitor(); }
+            @Override public void cancelExoLongBufferingCheck() { EpisodeDetailActivity.this.cancelExoLongBufferingCheck(); }
+            @Override public void stopAllWebMonitors() { if (EpisodeDetailActivity.this.webTimingCoordinator != null) EpisodeDetailActivity.this.webTimingCoordinator.stopAllMonitors(); }
+            @Override public void saveCurrentProgressSnapshot() { EpisodeDetailActivity.this.saveCurrentProgressSnapshot(); }
+            @Override public void syncCloudPlaybackProgress(boolean force) { EpisodeDetailActivity.this.syncCloudPlaybackProgress(force); }
+            @Override public void releaseAudioFocus() { if (EpisodeDetailActivity.this.audioOptimizer != null) EpisodeDetailActivity.this.audioOptimizer.releaseAudioFocus(); }
+            @Override public void requestAudioFocus() { if (EpisodeDetailActivity.this.audioOptimizer != null) EpisodeDetailActivity.this.audioOptimizer.requestAudioFocus(); }
+            @Override public void setPlayPauseIcon(boolean playing) { EpisodeDetailActivity.this.setPlayPauseIcon(playing); }
+            @Override public boolean tryAcquireWebJsSlot() { return EpisodeDetailActivity.this.tryAcquireWebJsSlot(); }
+            @Override public void releaseWebJsSlot() { EpisodeDetailActivity.this.releaseWebJsSlot(); }
+            @Override public long getSavedProgressMs() { return EpisodeDetailActivity.this.getSavedProgressMs(); }
+            @Override public void startWebViewEndDetector() { EpisodeDetailActivity.this.startWebViewEndDetector(); }
+            @Override public void startWebViewProgressMonitor() { EpisodeDetailActivity.this.startWebViewProgressMonitor(); }
+            @Override public void notifyOverlayResume(boolean isActivityPaused) { if (EpisodeDetailActivity.this.nextOverlayController != null) EpisodeDetailActivity.this.nextOverlayController.onResume(isActivityPaused); }
+            @Override public boolean isLastKnownWebPaused() { return EpisodeDetailActivity.this.webTimingCoordinator != null && EpisodeDetailActivity.this.webTimingCoordinator.isLastKnownWebPaused(); }
+            @Nullable @Override public String getCurrentServerDirectUrl() { return EpisodeDetailActivity.this.getCurrentServerDirectUrl(); }
+            @Override public void playWithExoPlayer(@NonNull String videoUrl) { EpisodeDetailActivity.this.playWithExoPlayer(videoUrl); }
+        };
+    }
+
     private EpisodeWatchedStateCoordinator.Callback createWatchedCoordinatorCallback() {
         return new EpisodeWatchedStateCoordinator.Callback() {
             @Override public boolean isHostFinishingOrDestroyed() { return EpisodeDetailActivity.this.isFinishing() || EpisodeDetailActivity.this.isDestroyed(); }
@@ -2631,76 +2679,30 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     @Override protected void onPause() {
-        isActivityPaused = true;
-        stopLoadingAnimation();
-        stopTimeUpdater(); stopCountdownTicker(); stopProgressAutoSave(); super.onPause();
-        stopExoStallMonitor();
-        cancelExoLongBufferingCheck();
-        if (webTimingCoordinator != null) {
-            webTimingCoordinator.stopAllMonitors();
+        if (lifecycleCoordinator != null) {
+            lifecycleCoordinator.onPause();
         }
-        if (exoPlayer != null) { exoPlayerPosition = exoPlayer.getCurrentPosition(); wasExoPlayerPlaying = exoPlayer.isPlaying(); exoPlayer.pause(); }
-        saveCurrentProgressSnapshot();
-        syncCloudPlaybackProgress(true);
-        if (webViewPlayer != null) { webViewPlayer.onPause(); webViewPlayer.pauseTimers(); }
-        if (audioOptimizer != null) {
-            audioOptimizer.releaseAudioFocus();
-        }
+        super.onPause();
     }
 
     @Override protected void onResume() {
         super.onResume();
-        isActivityPaused = false;
-        if (exoPlayer != null) {
-            long currentPos = exoPlayer.getCurrentPosition();
-            if (exoPlayerPosition > 0 && Math.abs(currentPos - exoPlayerPosition) > 1500) {
-                exoPlayer.seekTo(exoPlayerPosition);
-            }
-            if (wasExoPlayerPlaying) {
-                isUserPaused = false;
-                exoPlayer.play();
-                startExoStallMonitor();
-            } else {
-                isUserPaused = true;
-                exoPlayer.pause();
-                stopExoStallMonitor();
-            }
-            setPlayPauseIcon(wasExoPlayerPlaying);
-            startTimeUpdater();
-        }
-        if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
-            webViewPlayer.onResume(); webViewPlayer.resumeTimers();
-            final boolean resumeWebPlaying = wasExoPlayerPlaying || ((webTimingCoordinator == null || !webTimingCoordinator.isLastKnownWebPaused()) && !isUserPaused);
-            webViewPlayer.postDelayed(() -> {
-                if (!tryAcquireWebJsSlot()) return;
-                long tMs = animeItem != null ? getSavedProgressMs() : 0L;
-                double t = tMs / 1000.0;
-                String unifiedJs = WebPlayerScriptProvider.buildResumeOnResumeScript(tMs, t, resumeWebPlaying);
-                webViewPlayer.evaluateJavascript(unifiedJs, value -> releaseWebJsSlot());
-                startWebViewEndDetector();
-                startWebViewProgressMonitor();
-            }, 800);
-        }
-        if (nextOverlayController != null) {
-            nextOverlayController.onResume(isActivityPaused);
+        if (lifecycleCoordinator != null) {
+            lifecycleCoordinator.onResume();
         }
     }
 
     @Override protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
-        outState.putLong("exoPlayerPosition", exoPlayerPosition); outState.putBoolean("wasExoPlayerPlaying", wasExoPlayerPlaying);
-        outState.putInt("currentServerIndex", currentServerIndex); if (animeItem != null) outState.putSerializable("animeItem", animeItem);
-        outState.putBoolean(ContinueWatchingManager.EXTRA_REPLAY_FROM_START, replayFromStartRequested);
+        if (lifecycleCoordinator != null) {
+            lifecycleCoordinator.onSaveInstanceState(outState);
+        }
     }
 
     @Override protected void onRestoreInstanceState(Bundle savedInstanceState) {
         super.onRestoreInstanceState(savedInstanceState);
-        if (savedInstanceState != null) {
-            exoPlayerPosition = savedInstanceState.getLong("exoPlayerPosition", 0);
-            wasExoPlayerPlaying = savedInstanceState.getBoolean("wasExoPlayerPlaying", false);
-            currentServerIndex = savedInstanceState.getInt("currentServerIndex", -1);
-            AnimeItem saved = (AnimeItem) savedInstanceState.getSerializable("animeItem");
-            if (saved != null && animeItem == null) animeItem = saved;
+        if (lifecycleCoordinator != null) {
+            lifecycleCoordinator.onRestoreInstanceState(savedInstanceState);
         }
     }
 
@@ -2732,34 +2734,15 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     @Override protected void onStop() {
         super.onStop();
-        ContinueWatchingTracker.setPlaybackSessionActive(false);
-        if (exoPlayer != null) {
-            exoPlayerPosition = exoPlayer.getCurrentPosition();
-            wasExoPlayerPlaying = exoPlayer.isPlaying();
-            exoPlayer.pause();
-        }
-        saveCurrentProgressSnapshot();
-        syncCloudPlaybackProgress(true);
-        if (audioOptimizer != null) {
-            audioOptimizer.releaseAudioFocus();
+        if (lifecycleCoordinator != null) {
+            lifecycleCoordinator.onStop();
         }
     }
 
     @Override protected void onStart() {
         super.onStart();
-        ContinueWatchingTracker.setPlaybackSessionActive(true);
-        if (exoPlayer == null && wasExoPlayerPlaying && currentServerIndex >= 0 && currentServerIndex < serverList.size()) {
-            String videoUrl = getCurrentServerDirectUrl();
-            if (videoUrl != null) {
-                playWithExoPlayer(videoUrl);
-            }
-        } else if (exoPlayer != null && wasExoPlayerPlaying) {
-            exoPlayer.play();
-            startExoStallMonitor();
-            startTimeUpdater();
-        }
-        if (exoPlayer != null && audioOptimizer != null) {
-            audioOptimizer.requestAudioFocus();
+        if (lifecycleCoordinator != null) {
+            lifecycleCoordinator.onStart();
         }
     }
 
