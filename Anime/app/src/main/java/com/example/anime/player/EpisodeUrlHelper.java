@@ -227,4 +227,39 @@ public class EpisodeUrlHelper {
             return embedUrl;
         }
     }
+
+    @NonNull
+    public static String normalizeAnimeDetailUrl(@Nullable String episodeUrl, @Nullable String parsedBaseUrl) {
+        if (parsedBaseUrl != null && !parsedBaseUrl.isEmpty()) return parsedBaseUrl;
+        if (episodeUrl == null || episodeUrl.isEmpty()) return "";
+
+        String normalized = episodeUrl.trim();
+        if (!normalized.endsWith("/")) normalized += "/";
+
+        if (normalized.contains("latinoyt.com/anime/")) {
+            Pattern p = Pattern.compile("(https?://[^/]+/anime/)([^/]+)/?", Pattern.CASE_INSENSITIVE);
+            Matcher m = p.matcher(normalized);
+            if (m.find()) {
+                String slug = m.group(2).replaceAll("-capitulo-[0-9]+$", "").replaceAll("-episodio-[0-9]+$", "");
+                return m.group(1) + slug + "/";
+            }
+        }
+
+        if (normalized.contains("animev1.com/ver/")) {
+            Pattern p = Pattern.compile("https?://animev1\\.com/ver/(.+)-(\\d+)/?$", Pattern.CASE_INSENSITIVE);
+            Matcher m = p.matcher(normalized);
+            if (m.find()) return "https://animev1.com/" + m.group(1) + "/";
+        }
+
+        try {
+            String trimmed = normalized.endsWith("/") ? normalized.substring(0, normalized.length() - 1) : normalized;
+            int lastSlash = trimmed.lastIndexOf('/');
+            if (lastSlash > 0) {
+                String tail = trimmed.substring(lastSlash + 1);
+                if (tail.matches("\\d+")) return trimmed.substring(0, lastSlash + 1);
+            }
+        } catch (Exception ignored) {}
+
+        return normalized;
+    }
 }

@@ -37,6 +37,7 @@ import android.widget.Toast;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.appcompat.app.ActionBar;
 import androidx.media3.common.util.UnstableApi;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -63,6 +64,7 @@ import com.example.anime.player.EpisodePlaybackTimeCoordinator;
 import com.example.anime.player.EpisodeServerUiCoordinator;
 import com.example.anime.player.EpisodePlaybackEngineCoordinator;
 import com.example.anime.player.EpisodePlaybackLifecycleCoordinator;
+import com.example.anime.player.EpisodeDataPresenter;
 import com.example.anime.player.EpisodeProgressSyncCoordinator;
 import com.example.anime.data.sync.SyncManager;
 import com.google.firebase.auth.FirebaseAuth;
@@ -200,6 +202,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private EpisodeServerUiCoordinator serverUiCoordinator;
     private EpisodePlaybackEngineCoordinator playbackEngineCoordinator;
     private EpisodePlaybackLifecycleCoordinator lifecycleCoordinator;
+    private EpisodeDataPresenter episodeDataPresenter;
 
     private ServerAdapter serverAdapter;
     private List<Server> serverList;
@@ -352,6 +355,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         serverUiCoordinator = new EpisodeServerUiCoordinator(createServerUiCallback());
         playbackEngineCoordinator = new EpisodePlaybackEngineCoordinator(createPlaybackEngineHost());
         lifecycleCoordinator = new EpisodePlaybackLifecycleCoordinator(createLifecycleHost());
+        episodeDataPresenter = new EpisodeDataPresenter(createDataPresenterHost());
 
         // Defer non-critical initialization to reduce main thread blocking (fixes 1725ms onCreate)
         mainHandler.post(() -> {
@@ -552,7 +556,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private void openAnimeDetail() {
         if (animeItem == null) return;
         String rawUrl = animeItem.getDetailUrl();
-        String url = normalizeAnimeDetailUrl(rawUrl, animeBaseUrl);
+        String url = EpisodeUrlHelper.normalizeAnimeDetailUrl(rawUrl, animeBaseUrl);
         if (url == null || url.isEmpty()) {
             Toast.makeText(this, "No se pudo abrir el detalle del anime", Toast.LENGTH_SHORT).show();
             return;
@@ -561,40 +565,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
         intent.putExtra("detailUrl", url);
         intent.putExtra("animeItem", animeItem);
         startActivity(intent);
-    }
-
-    private String normalizeAnimeDetailUrl(String episodeUrl, String parsedBaseUrl) {
-        if (parsedBaseUrl != null && !parsedBaseUrl.isEmpty()) return parsedBaseUrl;
-        if (episodeUrl == null || episodeUrl.isEmpty()) return "";
-
-        String normalized = episodeUrl.trim();
-        if (!normalized.endsWith("/")) normalized += "/";
-
-        if (normalized.contains("latinoyt.com/anime/")) {
-            java.util.regex.Pattern p = java.util.regex.Pattern.compile("(https?://[^/]+/anime/)([^/]+)/?", java.util.regex.Pattern.CASE_INSENSITIVE);
-            java.util.regex.Matcher m = p.matcher(normalized);
-            if (m.find()) {
-                String slug = m.group(2).replaceAll("-capitulo-[0-9]+$", "").replaceAll("-episodio-[0-9]+$", "");
-                return m.group(1) + slug + "/";
-            }
-        }
-
-        if (normalized.contains("animev1.com/ver/")) {
-            java.util.regex.Pattern p = java.util.regex.Pattern.compile("https?://animev1\\.com/ver/(.+)-(\\d+)/?$", java.util.regex.Pattern.CASE_INSENSITIVE);
-            java.util.regex.Matcher m = p.matcher(normalized);
-            if (m.find()) return "https://animev1.com/" + m.group(1) + "/";
-        }
-
-        try {
-            String trimmed = normalized.endsWith("/") ? normalized.substring(0, normalized.length() - 1) : normalized;
-            int lastSlash = trimmed.lastIndexOf('/');
-            if (lastSlash > 0) {
-                String tail = trimmed.substring(lastSlash + 1);
-                if (tail.matches("\\d+")) return trimmed.substring(0, lastSlash + 1);
-            }
-        } catch (Exception ignored) {}
-
-        return normalized;
     }
 
     private void setupEpisodeNavButtons() {
@@ -825,27 +795,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void reloadServersByLanguage(String langCode) {
-        if (!(isAnimeAV1Source() || isCurrentEpisodeAv1Playback()) || serverList == null) return;
-
-        List<Server> sourceServers = (currentEpisodeData != null && currentEpisodeData.servers != null && !currentEpisodeData.servers.isEmpty())
-                ? currentEpisodeData.servers
-                : serverList;
-        if (sourceServers == null || sourceServers.isEmpty()) return;
-
-        List<Server> filtered = sortServersByPriority(languageManager.filterServers(sourceServers));
-        if (filtered == null || filtered.isEmpty()) return;
-
-        if (filtered.equals(serverList) && filtered.size() == serverList.size()) {
-            return;
+        if (episodeDataPresenter != null) {
+            episodeDataPresenter.reloadServersByLanguage(langCode);
         }
-
-        attemptedAutoServerIndexes.clear();
-        serverRetryCount = 0;
-        serverList.clear();
-        serverList.addAll(filtered);
-        serverAdapter.notifyDataSetChanged();
-
-        if (!serverList.isEmpty()) playServer(0);
     }
 
     private String buildEpisodeUrl(int episodeNumber) {
@@ -1250,27 +1202,11 @@ public class EpisodeDetailActivity extends AppCompatActivity
         return EpisodeServerResolver.isVoeLikeServer(serverList.get(currentServerIndex));
     }
 
-  private void displayAnimeInfo() {
-    if (isDestroyed()) return;
-    tvTitle.setText(animeItem.getTitulo()); 
-    tvEpisode.setText(animeItem.getEpisodio());
-    
-    // Ã¢Â­Â ACTUALIZAR TÃƒÂTULO Y EPISODIO EN LOS CONTROLES PERSONALIZADOS
-    TextView tvPlayerTitle = findViewById(R.id.tvPlayerTitle);
-    TextView tvPlayerEpisode = findViewById(R.id.tvPlayerEpisode);
-    if (tvPlayerTitle != null) {
-        tvPlayerTitle.setText(animeItem.getTitulo());
+    private void displayAnimeInfo() {
+        if (episodeDataPresenter != null) {
+            episodeDataPresenter.displayAnimeInfo();
+        }
     }
-    if (tvPlayerEpisode != null) {
-        tvPlayerEpisode.setText(animeItem.getEpisodio());
-    }
-    
-    if (getSupportActionBar() != null) getSupportActionBar().setTitle(animeItem.getTitulo());
-    if (animeItem.getImagenUrl() != null && !animeItem.getImagenUrl().isEmpty())
-        Glide.with(this).load(animeItem.getImagenUrl()).placeholder(R.drawable.ic_launcher_foreground).error(R.drawable.ic_launcher_foreground).into(ivThumbnail);
-    parseEpisodeUrl();
-    setupEpisodeNavButtons();
-}
 
     public static void prewarmAV1EpisodeCache(
             android.content.Context context,
@@ -1288,86 +1224,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void applyEpisodeData(JKAnimeScraper.EpisodeData data) {
-        progressBar.setVisibility(View.GONE);
-        if (tvSynopsis != null) { if (data.sinopsis != null && !data.sinopsis.isEmpty()) tvSynopsis.setText(data.sinopsis); else tvSynopsis.setText(R.string.no_synopsis); }
-
-        if (data.availableLanguages != null && !data.availableLanguages.isEmpty()) {
-            boolean hasLatino = false;
-            for (AudioLanguage al : data.availableLanguages) {
-                if ("es".equals(al.getCode())) { hasLatino = true; break; }
-            }
-            if (hasLatino && tvLatinoBadgeEpisode != null) { tvLatinoBadgeEpisode.setVisibility(View.VISIBLE); tvSubtitle.setText("Espanol Latino"); }
-            else if (tvLatinoBadgeEpisode != null) tvLatinoBadgeEpisode.setVisibility(View.GONE);
-        } else if (tvLatinoBadgeEpisode != null) tvLatinoBadgeEpisode.setVisibility(View.GONE);
-
-        if (data.servers.isEmpty()) {
-            tvServersLabel.setText(R.string.no_servers);
-            tvLoadingStatus.setText(R.string.no_servers);
-            Toast.makeText(this, "No se encontraron servidores para este episodio", Toast.LENGTH_LONG).show();
-            return;
+        if (episodeDataPresenter != null) {
+            episodeDataPresenter.applyEpisodeData(data);
         }
-
-        // Ordenar servidores (para AnimeAV1, DUB primero)
-        List<Server> sorted = sortServersByPriority(data.servers);
-
-        // Mostrar TODOS los servidores en la fila (DUB + SUB)
-        // El orden es: DUB/Latino primero, luego SUB
-        // La reproducciÃ³n automÃ¡tica selecciona el primer servidor segÃºn preferencia de idioma
-        Log.d(TAG, "Showing all servers in row: " + sorted.size() + " total");
-
-        attemptedAutoServerIndexes.clear();
-        serverList.clear(); 
-        serverList.addAll(sorted);
-        serverAdapter.notifyDataSetChanged();
-        tvServersLabel.setText(getString(R.string.servers_available) + " (" + serverList.size() + ")");
-
-        // 1. REGLA DE MEMORIA POR EPISODIO:
-        // Si este episodio específico ya reprodujo exitosamente un servidor anteriormente (ej. Servidor 2 porque el 1 falló),
-        // reproducir directamente ese servidor exitoso sin intentar el que falló.
-        int savedServerIndex = getSavedSuccessfulServerIndex();
-        if (savedServerIndex >= 0 && savedServerIndex < serverList.size()) {
-            Log.d(TAG, "applyEpisodeData: Usando servidor exitoso guardado para este episodio (pos=" + savedServerIndex + ") -> " + serverList.get(savedServerIndex).getNombre());
-            currentServerIndex = savedServerIndex;
-            playServer(currentServerIndex);
-            prefetchNextEpisode();
-            return;
-        }
-
-        // 2. Si no hay servidor guardado previo para este episodio:
-        // Regla principal AV1: iniciar siempre por HLS (mas estable),
-        // priorizando coincidencia de idioma cuando exista.
-        if (isCurrentEpisodeAv1Playback()) {
-            int hlsIndex = findPreferredAv1HlsIndex(serverList);
-            if (hlsIndex >= 0) {
-                currentServerIndex = hlsIndex;
-                playServer(currentServerIndex);
-                prefetchNextEpisode();
-                return;
-            }
-        }
-
-        // Buscar servidor según preferencia de idioma
-        if (isCurrentEpisodeAv1Playback() && languageManager != null) {
-            int preferredIndex = languageManager.findBestServerIndex(serverList);
-            if (preferredIndex > 0) {
-                currentServerIndex = preferredIndex;
-                playServer(currentServerIndex);
-                prefetchNextEpisode();
-                return;
-            }
-            if (preferredIndex == 0 && languageManager.isSpanish()
-                    && serverList.get(0).getLanguage() != null
-                    && "es".equals(serverList.get(0).getLanguage().getCode())) {
-                currentServerIndex = 0;
-                playServer(currentServerIndex);
-                prefetchNextEpisode();
-                return;
-            }
-        }
-
-        // Fallback: seleccionar el mejor servidor automáticamente
-        autoPlayBestServer();
-        prefetchNextEpisode();
     }
 
     private void loadEpisodeData() {
@@ -2211,6 +2070,45 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public boolean isLastKnownWebPaused() { return EpisodeDetailActivity.this.webTimingCoordinator != null && EpisodeDetailActivity.this.webTimingCoordinator.isLastKnownWebPaused(); }
             @Nullable @Override public String getCurrentServerDirectUrl() { return EpisodeDetailActivity.this.getCurrentServerDirectUrl(); }
             @Override public void playWithExoPlayer(@NonNull String videoUrl) { EpisodeDetailActivity.this.playWithExoPlayer(videoUrl); }
+        };
+    }
+
+    private EpisodeDataPresenter.Host createDataPresenterHost() {
+        return new EpisodeDataPresenter.Host() {
+            @NonNull @Override public Context getContext() { return EpisodeDetailActivity.this; }
+            @Override public boolean isHostFinishingOrDestroyed() { return EpisodeDetailActivity.this.isFinishing() || EpisodeDetailActivity.this.isDestroyed(); }
+            @Nullable @Override public ActionBar getSupportActionBar() { return EpisodeDetailActivity.this.getSupportActionBar(); }
+            @Nullable @Override public AnimeItem getAnimeItem() { return EpisodeDetailActivity.this.animeItem; }
+            @Nullable @Override public PlayerLanguageManager getLanguageManager() { return EpisodeDetailActivity.this.languageManager; }
+            @Nullable @Override public ServerAdapter getServerAdapter() { return EpisodeDetailActivity.this.serverAdapter; }
+            @Nullable @Override public List<Server> getServerList() { return EpisodeDetailActivity.this.serverList; }
+            @Nullable @Override public JKAnimeScraper.EpisodeData getCurrentEpisodeData() { return EpisodeDetailActivity.this.currentEpisodeData; }
+            @Override public void setCurrentEpisodeData(@Nullable JKAnimeScraper.EpisodeData data) { EpisodeDetailActivity.this.currentEpisodeData = data; }
+            @NonNull @Override public Set<Integer> getAttemptedAutoServerIndexes() { return EpisodeDetailActivity.this.attemptedAutoServerIndexes; }
+            @Override public int getCurrentServerIndex() { return EpisodeDetailActivity.this.currentServerIndex; }
+            @Override public void setCurrentServerIndex(int index) { EpisodeDetailActivity.this.currentServerIndex = index; }
+            @Override public void setServerRetryCount(int count) { EpisodeDetailActivity.this.serverRetryCount = count; }
+            @Override public boolean isAnimeAV1Source() { return EpisodeDetailActivity.this.isAnimeAV1Source(); }
+            @Override public boolean isCurrentEpisodeAv1Playback() { return EpisodeDetailActivity.this.isCurrentEpisodeAv1Playback(); }
+            @Override public int getSavedSuccessfulServerIndex() { return EpisodeDetailActivity.this.getSavedSuccessfulServerIndex(); }
+            @Override public int findPreferredAv1HlsIndex(@NonNull List<Server> servers) { return EpisodeDetailActivity.this.findPreferredAv1HlsIndex(servers); }
+            @NonNull @Override public List<Server> sortServersByPriority(@NonNull List<Server> servers) { return EpisodeDetailActivity.this.sortServersByPriority(servers); }
+            @Override public void autoPlayBestServer() { EpisodeDetailActivity.this.autoPlayBestServer(); }
+            @Override public void playServer(int index) { EpisodeDetailActivity.this.playServer(index); }
+            @Override public void prefetchNextEpisode() { EpisodeDetailActivity.this.prefetchNextEpisode(); }
+            @Override public void parseEpisodeUrl() { EpisodeDetailActivity.this.parseEpisodeUrl(); }
+            @Override public void setupEpisodeNavButtons() { EpisodeDetailActivity.this.setupEpisodeNavButtons(); }
+            @Nullable @Override public TextView getTvTitle() { return EpisodeDetailActivity.this.tvTitle; }
+            @Nullable @Override public TextView getTvEpisode() { return EpisodeDetailActivity.this.tvEpisode; }
+            @Nullable @Override public TextView getTvPlayerTitle() { return EpisodeDetailActivity.this.findViewById(R.id.tvPlayerTitle); }
+            @Nullable @Override public TextView getTvPlayerEpisode() { return EpisodeDetailActivity.this.findViewById(R.id.tvPlayerEpisode); }
+            @Nullable @Override public ImageView getIvThumbnail() { return EpisodeDetailActivity.this.ivThumbnail; }
+            @Nullable @Override public ProgressBar getProgressBar() { return EpisodeDetailActivity.this.progressBar; }
+            @Nullable @Override public TextView getTvSynopsis() { return EpisodeDetailActivity.this.tvSynopsis; }
+            @Nullable @Override public TextView getTvSubtitle() { return EpisodeDetailActivity.this.tvSubtitle; }
+            @Nullable @Override public TextView getTvServersLabel() { return EpisodeDetailActivity.this.tvServersLabel; }
+            @Nullable @Override public TextView getTvLoadingStatus() { return EpisodeDetailActivity.this.tvLoadingStatus; }
+            @Nullable @Override public TextView getTvLatinoBadgeEpisode() { return EpisodeDetailActivity.this.tvLatinoBadgeEpisode; }
         };
     }
 
