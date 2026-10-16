@@ -53,6 +53,7 @@ import com.example.anime.adapters.ServerAdapter;
 import com.example.anime.auth.FirebaseAuthService;
 import com.example.anime.data.local.LocalPersistenceManager;
 import com.example.anime.player.EpisodeFullscreenController;
+import com.example.anime.player.EpisodeExoPlaybackController;
 import com.example.anime.player.EpisodeProgressSyncCoordinator;
 import com.example.anime.data.sync.SyncManager;
 import com.google.firebase.auth.FirebaseAuth;
@@ -224,6 +225,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private EpisodeServerTimeoutController timeoutController;
     private EpisodeProgressSyncCoordinator progressCoordinator;
     private EpisodeFullscreenController fullscreenController;
+    private EpisodeExoPlaybackController exoPlaybackController;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final Runnable revealPlaybackRunnable = () -> {
@@ -347,6 +349,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         dataLoader = new EpisodeDataLoader(this, createDataLoaderCallback(), crossSourceResolver, av1SourceResolver, executor);
         webTimingCoordinator = new EpisodeWebTimingCoordinator(createWebTimingCallback());
         webTimingCoordinator.setUltraStableWebViewMode(ultraStableWebViewMode);
+        exoPlaybackController = new EpisodeExoPlaybackController(createExoPlaybackCallback());
 
         // Defer non-critical initialization to reduce main thread blocking (fixes 1725ms onCreate)
         mainHandler.post(() -> {
@@ -776,126 +779,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void setupExoPlayerAutoNext(androidx.media3.exoplayer.ExoPlayer player) {
-        player.addListener(new androidx.media3.common.Player.Listener() {
-            @Override public void onPlaybackStateChanged(int state) {
-                if (state == androidx.media3.common.Player.STATE_BUFFERING) {
-                    if (stallMonitor != null) {
-                        stallMonitor.onBuffering();
-                    }
-                } else if (state == androidx.media3.common.Player.STATE_READY) {
-                    if (stallMonitor != null) {
-                        stallMonitor.onReady();
-                    }
-
-                    if (!pageLoadedSuccessfully) {
-                        pageLoadedSuccessfully = true;
-                        cancelTimeout();
-                        runOnUiThread(() -> onServerLoadSuccess());
-                    }
-                    runOnUiThread(EpisodeDetailActivity.this::hideLoadingOverlayNow);
-
-                    // Guardar duración real y calcular tiempo exacto para overlay (100s antes del final)
-                    long durationMs = player.getDuration();
-                    if (durationMs > 0 && durationMs != androidx.media3.common.C.TIME_UNSET) {
-                        ContinueWatchingManager.saveDurationMs(EpisodeDetailActivity.this,
-                                animeItem != null ? animeItem.getDetailUrl() : null, durationMs);
-                        long currentPos = player.getCurrentPosition();
-                        syncOverlayFromRealPosition(durationMs, currentPos, player.isPlaying());
-                    }
-                    runOnUiThread(() -> { updateTimeDisplay(); startTimeUpdater(); startExoPlayerEndChecker(); });
-                    startExoStallMonitor();
-                    mainHandler.postDelayed(() -> {
-                        if (exoPlayer != null && exoPlayer.isPlaying()) {
-                            androidx.media3.common.VideoSize vs = exoPlayer.getVideoSize();
-                            if (vs.width == 0 || vs.height == 0) { Log.w(TAG, "ExoPlayer: video en blanco, cambiando a WebView"); runOnUiThread(() -> fallbackToWebView()); }
-                        }
-                    }, 4000);
-                }
-                if (state == androidx.media3.common.Player.STATE_ENDED) {
-                    stopExoStallMonitor();
-                    cancelExoLongBufferingCheck();
-                    // Marcar como visto si no se marcó antes (ej. con el timer de 100s)
-                    if (!episodeMarkedWatched) {
-                        markCurrentEpisodeWatched();
-                    }
-                    if (!isAutoNextTriggered()) {
-                        setAutoNextTriggered(true);
-                        hideNextEpisodeOverlay();
-                        checkAndNavigateNext(true);
-                    }
-                }
-            }
-            @Override public void onPlayerError(androidx.media3.common.PlaybackException error) {
-                stopExoStallMonitor();
-                cancelExoLongBufferingCheck();
-                Log.e(TAG, "ExoPlayer error: " + error.getMessage() + " (isUserPaused=" + isUserPaused + ", pageLoadedSuccessfully=" + pageLoadedSuccessfully + ")");
-                isPlaying = false;
-
-                // Si el usuario pausó el video y el servidor cerró el socket por inactividad, no cambiar de servidor
-                if (isUserPaused) {
-                    Log.d(TAG, "ExoPlayer error ignorado porque el usuario tiene el video en pausa (socket cerrado por inactividad).");
-                    if (exoPlayer != null) {
-                        exoPlayerPosition = Math.max(exoPlayerPosition, exoPlayer.getCurrentPosition());
-                    }
-                    runOnUiThread(() -> setPlayPauseIcon(false));
-                    return;
-                }
-
-                // Si la reproducción ya había sido exitosa y hubo un corte temporal de red o timeout
-                if (pageLoadedSuccessfully && exoErrorRetryCount < MAX_EXO_ERROR_RETRIES) {
-                    exoErrorRetryCount++;
-                    long retryPos = exoPlayer != null ? Math.max(0, exoPlayer.getCurrentPosition()) : exoPlayerPosition;
-                    if (retryPos <= 0) retryPos = getSavedProgressMs();
-                    final long finalRetryPos = retryPos;
-                    Log.w(TAG, "ExoPlayer error en stream activo. Reintentando reconexión (" + exoErrorRetryCount + "/" + MAX_EXO_ERROR_RETRIES + ") en " + finalRetryPos + "ms");
-                    runOnUiThread(() -> {
-                        if (currentExoVideoUrl != null && !currentExoVideoUrl.isEmpty()) {
-                            retryExoPlayback(currentExoVideoUrl, finalRetryPos, true);
-                        } else {
-                            fallbackToWebView();
-                        }
-                    });
-                    return;
-                }
-
-                final boolean shouldFallbackWebView = shouldFallbackToWebViewOnExoError(error);
-                runOnUiThread(() -> {
-                    if (shouldFallbackWebView) {
-                        Log.w(TAG, "ExoPlayer auth-like error. Falling back to WebView for current server.");
-                        fallbackToWebView();
-                        return;
-                    }
-                    if (isCurrentEpisodeAv1Playback()) {
-                        Log.w(TAG, "ExoPlayer error on AV1. Falling back to WebView: " + error.getMessage());
-                        fallbackToWebView();
-                        return;
-                    }
-                    if (!isLatinoYTSource()) onServerLoadFailed();
-                    else fallbackToWebView();
-                });
-            }
-            @Override public void onIsPlayingChanged(boolean isPlayingNow) {
-                isPlaying = isPlayingNow;
-                if (isPlayingNow) {
-                    isUserPaused = false;
-                    startExoStallMonitor();
-                    cancelTimeout();
-                    cancelExoLongBufferingCheck();
-                    runOnUiThread(EpisodeDetailActivity.this::hideLoadingOverlayNow);
-                    if (controlsVisible) runOnUiThread(() -> {
-                        controlsHandler.removeCallbacks(hideControlsRunnable);
-                        controlsHandler.postDelayed(hideControlsRunnable, 3000);
-                    });
-                } else {
-                    stopExoStallMonitor();
-                    cancelExoLongBufferingCheck();
-                    if (exoPlayer != null && !exoPlayer.getPlayWhenReady()) {
-                        isUserPaused = true;
-                    }
-                }
-                runOnUiThread(() -> { setPlayPauseIcon(isPlayingNow); updateTimeDisplay(); });
-            }
-        });
+        if (exoPlaybackController != null) {
+            exoPlaybackController.setupPlayer(player);
+        }
     }
 
     private boolean shouldFallbackToWebViewOnExoError(@Nullable androidx.media3.common.PlaybackException error) {
@@ -983,39 +869,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void startExoPlayerEndChecker() {
-        // Detener checker anterior para evitar múltiples instancias compitiendo
-        nextEpisodeCountdownHandler.removeCallbacksAndMessages(null);
-        nextExoEndCheckTime = 0;
-        final androidx.media3.common.Player activePlayer = exoPlayer;
-        final long generation = playbackTimingGeneration;
-        final Runnable[] checker = {null};
-        checker[0] = () -> {
-            long now = SystemClock.uptimeMillis();
-            if (nextExoEndCheckTime == 0) nextExoEndCheckTime = now;
-            nextExoEndCheckTime += 500;
-
-            if (generation != playbackTimingGeneration || exoPlayer != activePlayer || activePlayer == null) {
-                return;
-            }
-
-            long current = activePlayer.getCurrentPosition();
-            long duration = activePlayer.getDuration();
-
-                if (duration > 0 && duration != androidx.media3.common.C.TIME_UNSET) {
-                    boolean nextAvailable = !Boolean.FALSE.equals(getNextEpisodeAvailable());
-                    if ((duration - current) <= 0L && !isAutoNextTriggered() && nextAvailable) {
-                        setAutoNextTriggered(true);
-                        hideNextEpisodeOverlay();
-                        checkAndNavigateNext(true);
-                    }
-                }
-
-                if (!isAutoNextTriggered()) {
-                    long delay = Math.max(0, nextExoEndCheckTime - SystemClock.uptimeMillis());
-                    nextEpisodeCountdownHandler.postDelayed(checker[0], Math.min(delay, 500));
-                }
-        };
-        nextEpisodeCountdownHandler.postDelayed(checker[0], 500);
+        if (exoPlaybackController != null) {
+            exoPlaybackController.startExoPlayerEndChecker(exoPlayer);
+        }
     }
 
     private void parseEpisodeUrl() {
@@ -1093,6 +949,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
     cancelTimeout();
     if (webTimingCoordinator != null) {
         webTimingCoordinator.invalidateTiming();
+    }
+    if (exoPlaybackController != null) {
+        exoPlaybackController.stopExoPlayerEndChecker();
     }
     nextEpisodeCountdownHandler.removeCallbacksAndMessages(null);
     hideNextEpisodeOverlay();
@@ -1418,6 +1277,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
         playbackTimingGeneration++;
         if (webTimingCoordinator != null) {
             webTimingCoordinator.invalidateTiming();
+        }
+        if (exoPlaybackController != null) {
+            exoPlaybackController.invalidateTiming();
         }
         stopCountdownTicker();
     }
@@ -1970,7 +1832,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
         webBootstrapGeneration++;
         mainHandler.removeCallbacks(revealPlaybackRunnable);
         attemptedAutoServerIndexes.add(position);
-        currentServerIndex = position; isPlaying = false; isUserPaused = false; exoErrorRetryCount = 0; pageLoadedSuccessfully = false; setAutoNextTriggered(false);
+        currentServerIndex = position; isPlaying = false; isUserPaused = false; exoErrorRetryCount = 0;
+        if (exoPlaybackController != null) exoPlaybackController.resetErrorRetryCount();
+        pageLoadedSuccessfully = false; setAutoNextTriggered(false);
         currentServerStartedAtMs = System.currentTimeMillis();
         if (probeController != null) probeController.resetAutoplayState();
         if (webTimingCoordinator != null) {
@@ -2151,6 +2015,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
         cancelTimeout();
         currentExoVideoUrl = videoUrl;
         exoErrorRetryCount = 0;
+        if (exoPlaybackController != null) {
+            exoPlaybackController.resetErrorRetryCount();
+        }
         isPlaying = false;
         isUserPaused = false;
         pageLoadedSuccessfully = false;
@@ -2192,18 +2059,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
         audioTrackHelper.setTrackChangeListener(tracks -> {
             if (tracks != null && !tracks.isEmpty()) {
                 Log.d(TAG, "Available audio tracks: " + tracks.size());
-            }
-        });
-
-        exoPlayer.addListener(new androidx.media3.common.Player.Listener() {
-            @Override
-            public void onTracksChanged(androidx.media3.common.Tracks tracks) {
-                if (audioTrackHelper != null && languageManager != null) {
-                    List<AudioLanguage> available = audioTrackHelper.getAvailableAudioTracks();
-                    if (!available.isEmpty()) {
-                        audioTrackHelper.selectBestAudioTrack(languageManager.getCurrentLanguage());
-                    }
-                }
             }
         });
 
@@ -2363,6 +2218,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     @Override public void onServerClick(Server server, int position) {
         cancelTimeout(); serverAdapter.setSelected(position); exoPlayerPosition = 0; wasExoPlayerPlaying = false;
         isUserPaused = false; exoErrorRetryCount = 0;
+        if (exoPlaybackController != null) exoPlaybackController.resetErrorRetryCount();
         attemptedAutoServerIndexes.clear();
         if (webViewPlayer != null) webViewPlayer.evaluateJavascript(WebPlayerScriptProvider.SCRIPT_WINDOW_CONFIRM_OVERRIDE, null);
         playServer(position);
@@ -2540,6 +2396,118 @@ public class EpisodeDetailActivity extends AppCompatActivity
         if (progressCoordinator != null) {
             progressCoordinator.syncCloudPlaybackProgress(force);
         }
+    }
+
+    private EpisodeExoPlaybackController.Callback createExoPlaybackCallback() {
+        return new EpisodeExoPlaybackController.Callback() {
+            @Override public boolean isUserPaused() { return isUserPaused; }
+            @Override public void setUserPaused(boolean paused) { isUserPaused = paused; }
+            @Override public boolean isPlaying() { return isPlaying; }
+            @Override public void setPlaying(boolean playing) { isPlaying = playing; }
+            @Override public boolean isPageLoadedSuccessfully() { return pageLoadedSuccessfully; }
+            @Override public void setPageLoadedSuccessfully(boolean loaded) { pageLoadedSuccessfully = loaded; }
+            @Override public boolean isEpisodeMarkedWatched() { return episodeMarkedWatched; }
+            @Override public void onMarkEpisodeWatched() {
+                mainHandler.post(EpisodeDetailActivity.this::markCurrentEpisodeWatched);
+            }
+            @Override public boolean isAutoNextTriggered() { return EpisodeDetailActivity.this.isAutoNextTriggered(); }
+            @Override public void onTriggerAutoNext() {
+                EpisodeDetailActivity.this.setAutoNextTriggered(true);
+                mainHandler.post(() -> {
+                    hideNextEpisodeOverlay();
+                    checkAndNavigateNext(true);
+                });
+            }
+            @Override @Nullable public Boolean getNextEpisodeAvailable() {
+                return EpisodeDetailActivity.this.getNextEpisodeAvailable();
+            }
+            @Override public void onServerLoadSuccess() {
+                EpisodeDetailActivity.this.onServerLoadSuccess();
+            }
+            @Override public void onServerLoadFailed() {
+                EpisodeDetailActivity.this.onServerLoadFailed();
+            }
+            @Override public void onHideLoadingOverlay() {
+                EpisodeDetailActivity.this.hideLoadingOverlayNow();
+            }
+            @Override public void onSaveDuration(long durationMs) {
+                if (animeItem != null) {
+                    ContinueWatchingManager.saveDurationMs(EpisodeDetailActivity.this, animeItem.getDetailUrl(), durationMs);
+                }
+            }
+            @Override public void onSyncOverlayFromRealPosition(long durationMs, long currentPosMs, boolean isPlaying) {
+                EpisodeDetailActivity.this.syncOverlayFromRealPosition(durationMs, currentPosMs, isPlaying);
+            }
+            @Override public void onUpdateTimeDisplay() {
+                EpisodeDetailActivity.this.updateTimeDisplay();
+            }
+            @Override public void onStartTimeUpdater() {
+                EpisodeDetailActivity.this.startTimeUpdater();
+            }
+            @Override public void onSetPlayPauseIcon(boolean isPlaying) {
+                EpisodeDetailActivity.this.setPlayPauseIcon(isPlaying);
+            }
+            @Override public void onResetControlsTimeout() {
+                controlsHandler.removeCallbacks(hideControlsRunnable);
+                controlsHandler.postDelayed(hideControlsRunnable, 3000);
+            }
+            @Override public boolean isControlsVisible() {
+                return controlsVisible;
+            }
+            @Override public void onFallbackToWebView() {
+                EpisodeDetailActivity.this.fallbackToWebView();
+            }
+            @Override public void onRetryExoPlayback(@NonNull String videoUrl, long positionMs) {
+                EpisodeDetailActivity.this.retryExoPlayback(videoUrl, positionMs, true);
+            }
+            @Override @Nullable public String getCurrentExoVideoUrl() {
+                return currentExoVideoUrl;
+            }
+            @Override public long getExoPlayerPosition() {
+                return exoPlayerPosition;
+            }
+            @Override public void setExoPlayerPosition(long positionMs) {
+                exoPlayerPosition = positionMs;
+            }
+            @Override public long getSavedProgressMs() {
+                return EpisodeDetailActivity.this.getSavedProgressMs();
+            }
+            @Override public boolean shouldFallbackToWebViewOnExoError(@Nullable androidx.media3.common.PlaybackException error) {
+                return EpisodeDetailActivity.this.shouldFallbackToWebViewOnExoError(error);
+            }
+            @Override public boolean isCurrentEpisodeAv1Playback() {
+                return EpisodeDetailActivity.this.isCurrentEpisodeAv1Playback();
+            }
+            @Override public boolean isLatinoYTSource() {
+                return EpisodeDetailActivity.this.isLatinoYTSource();
+            }
+            @Override public void onTracksChanged(@NonNull androidx.media3.common.Tracks tracks) {
+                if (audioTrackHelper != null && languageManager != null) {
+                    List<AudioLanguage> available = audioTrackHelper.getAvailableAudioTracks();
+                    if (!available.isEmpty()) {
+                        audioTrackHelper.selectBestAudioTrack(languageManager.getCurrentLanguage());
+                    }
+                }
+            }
+            @Override public void onStallBuffering() {
+                if (stallMonitor != null) stallMonitor.onBuffering();
+            }
+            @Override public void onStallReady() {
+                if (stallMonitor != null) stallMonitor.onReady();
+            }
+            @Override public void onStartStallMonitor() {
+                EpisodeDetailActivity.this.startExoStallMonitor();
+            }
+            @Override public void onStopStallMonitor() {
+                EpisodeDetailActivity.this.stopExoStallMonitor();
+            }
+            @Override public void onCancelLongBufferingCheck() {
+                EpisodeDetailActivity.this.cancelExoLongBufferingCheck();
+            }
+            @Override public void onCancelTimeout() {
+                EpisodeDetailActivity.this.cancelTimeout();
+            }
+        };
     }
 
     private EpisodeWebTimingCoordinator.Callback createWebTimingCallback() {
@@ -3028,6 +2996,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         if (progressCoordinator != null) progressCoordinator.release();
         if (gestureController != null) gestureController.cancelPendingSingleTap();
         if (webTimingCoordinator != null) webTimingCoordinator.release();
+        if (exoPlaybackController != null) exoPlaybackController.release();
         nextEpisodeCountdownHandler.removeCallbacksAndMessages(null);
         if (probeController != null) probeController.release();
         mainHandler.removeCallbacksAndMessages(null);
