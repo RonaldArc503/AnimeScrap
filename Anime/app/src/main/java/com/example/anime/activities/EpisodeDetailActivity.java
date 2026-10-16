@@ -56,6 +56,7 @@ import com.example.anime.player.EpisodeFullscreenController;
 import com.example.anime.player.EpisodeExoPlaybackController;
 import com.example.anime.player.EpisodePlaybackOrchestrator;
 import com.example.anime.player.EpisodeWebViewSetupHelper;
+import com.example.anime.player.EpisodeWatchedStateCoordinator;
 import com.example.anime.player.EpisodeProgressSyncCoordinator;
 import com.example.anime.data.sync.SyncManager;
 import com.google.firebase.auth.FirebaseAuth;
@@ -230,6 +231,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private EpisodeExoPlaybackController exoPlaybackController;
     private EpisodePlaybackOrchestrator playbackOrchestrator;
     private EpisodeWebViewSetupHelper webViewSetupHelper;
+    private EpisodeWatchedStateCoordinator watchedCoordinator;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final Runnable revealPlaybackRunnable = () -> {
@@ -356,6 +358,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         exoPlaybackController = new EpisodeExoPlaybackController(createExoPlaybackCallback());
         playbackOrchestrator = new EpisodePlaybackOrchestrator(createPlaybackOrchestratorCallback(), executor);
         webViewSetupHelper = new EpisodeWebViewSetupHelper(createWebViewSetupCallback());
+        watchedCoordinator = new EpisodeWatchedStateCoordinator(this, createWatchedCoordinatorCallback(), executor);
 
         // Defer non-critical initialization to reduce main thread blocking (fixes 1725ms onCreate)
         mainHandler.post(() -> {
@@ -412,6 +415,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             }
             enterFullscreenOnEpisodeOpen();
             displayAnimeInfo();
+            if (watchedCoordinator != null) watchedCoordinator.reset();
             episodeMarkedWatched = false;
             mainHandler.post(() -> loadEpisodeData());
         } else {
@@ -643,83 +647,13 @@ public class EpisodeDetailActivity extends AppCompatActivity
         return navigationCoordinator != null ? navigationCoordinator.getNextEpisodeAvailable() : null;
     }
     private void markCurrentEpisodeWatched() {
-        if (animeItem == null || animeItem.getDetailUrl() == null
-                || animeItem.getDetailUrl().trim().isEmpty()) return;
-        if (episodeMarkedWatched) return; // idempotente
-        episodeMarkedWatched = true;
-
-        // 1. Limpiar URL y marcar como visto
-        String currentUrl = WatchedManager.cleanUrl(animeItem.getDetailUrl());
-        WatchedManager.markWatched(this, currentUrl, animeItem != null ? animeItem.getTitulo() : null);
-        WatchedHistoryManager.addWatchedEpisode(
-            this,
-            animeItem,
-            ContinueWatchingManager.getSavedProgressMs(this, currentUrl)
-        );
-        // Remover de inmediato para que no siga apareciendo en "Continuar viendo".
-        // Si el siguiente episodio existe, se vuelve a guardar en el callback.
-        HomeFragment.removeFromHistory(this, animeItem);
-
-        // 2. Calcular URL del siguiente episodio
-        String nextUrl = WatchedManager.buildNextEpisodeUrl(currentUrl);
-
-        if (nextUrl == null || nextUrl.isEmpty()) {
-            // Serie terminada: quitar del historial
-            HomeFragment.removeFromHistory(this, animeItem);
-            // TambiÃƒÂ©n limpiar cualquier pending registrado
-            NextEpisodeValidator.removePendingForAnime(this, currentUrl);
-            Log.d(TAG, "Continuar viendo Ã¢â€ â€™ serie terminada, removida del historial");
-            return;
+        if (watchedCoordinator != null) {
+            watchedCoordinator.markCurrentEpisodeWatched();
         }
+    }
 
-        // 3. Validar en background si el siguiente episodio YA estÃƒÂ¡ disponible
-        //    antes de guardarlo en "Continuar viendo". Esto corrige el bug principal:
-        //    series en emisiÃƒÂ³n ya no avanzarÃƒÂ¡n a episodios inexistentes.
-        Log.d(TAG, "Validando disponibilidad del siguiente episodio: " + nextUrl);
-
-        NextEpisodeValidator.validateAndSaveNext(
-                this,
-                animeItem,
-                currentEpisodeNumber,
-                nextUrl,
-                executor,
-                (nextItem, isNew) -> {
-                    if (nextItem != null) {
-                        // El episodio existe → guardar en historial normalmente
-                        // Si el episodio ya fue visto, no lo metas a Continuar Viendo
-                        if (WatchedManager.isWatched(EpisodeDetailActivity.this, nextUrl)) {
-                            if (navigationCoordinator != null) {
-                                navigationCoordinator.setNextEpisodeAvailable(Boolean.TRUE, nextUrl);
-                            }
-                            NextEpisodeValidator.removePendingForAnime(EpisodeDetailActivity.this, animeItem.getDetailUrl());
-                            syncNextEpisodeUi();
-                            Log.d(TAG, "Continuar viendo → siguiente ep ya visto, omitido: " + nextUrl);
-                            return;
-                        }
-                        if (navigationCoordinator != null) {
-                            navigationCoordinator.setNextEpisodeAvailable(Boolean.TRUE, nextUrl);
-                        }
-                        HomeFragment.saveToHistory(this, nextItem);
-                        syncNextEpisodeUi();
-                        // El overlay ya se activó desde startExoPlayerEndChecker al llegar al trigger
-                        Log.d(TAG, "Continuar viendo → siguiente ep disponible: " + nextUrl);
-                    } else {
-                        // El episodio NO existe aún (serie en emisión):
-                        // - Se guardó un "pending" interno en NextEpisodeValidator
-                        // - Quitar el episodio actual de "Continuar viendo" para no
-                        //   mostrar contenido inaccesible
-                        if (navigationCoordinator != null) {
-                            navigationCoordinator.setNextEpisodeAvailable(Boolean.FALSE, nextUrl);
-                        }
-                        syncNextEpisodeUi();
-                        HomeFragment.removeFromHistory(this, animeItem);
-                        // Ocultar overlay si estaba visible (el siguiente episodio no existe)
-                        if (isNextEpisodeOverlayShown()) {
-                            hideNextEpisodeOverlay();
-                        }
-                        Log.d(TAG, "Continuar viendo → ep siguiente no disponible aún, pending guardado");
-                    }
-                });
+    private boolean isEpisodeMarkedWatched() {
+        return watchedCoordinator != null ? watchedCoordinator.isEpisodeMarkedWatched() : episodeMarkedWatched;
     }
 
     private boolean tryAcquireWebJsSlot() {
@@ -955,6 +889,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     runtimeFallbackAttempted = false;
     pageLoadedSuccessfully = false;
     autoEnterFullscreenPending = true;
+    if (watchedCoordinator != null) watchedCoordinator.reset();
     episodeMarkedWatched = false;
     skipOpeningToastShown = false;
     if (navigationCoordinator != null) {
@@ -1256,7 +1191,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         syncOverlayForRemainingMs(remainingMs);
 
         if (advancing && remainingMs > 0L && remainingMs <= 100_000L
-                && !episodeMarkedWatched) {
+                && !isEpisodeMarkedWatched()) {
             markCurrentEpisodeWatched();
         }
     }
@@ -2215,6 +2150,22 @@ public class EpisodeDetailActivity extends AppCompatActivity
         };
     }
 
+    private EpisodeWatchedStateCoordinator.Callback createWatchedCoordinatorCallback() {
+        return new EpisodeWatchedStateCoordinator.Callback() {
+            @Override public boolean isHostFinishingOrDestroyed() { return EpisodeDetailActivity.this.isFinishing() || EpisodeDetailActivity.this.isDestroyed(); }
+            @Nullable @Override public AnimeItem getAnimeItem() { return EpisodeDetailActivity.this.animeItem; }
+            @Override public int getCurrentEpisodeNumber() { return EpisodeDetailActivity.this.currentEpisodeNumber; }
+            @Override public void setNextEpisodeAvailable(@Nullable Boolean available, @NonNull String nextUrl) {
+                if (EpisodeDetailActivity.this.navigationCoordinator != null) {
+                    EpisodeDetailActivity.this.navigationCoordinator.setNextEpisodeAvailable(available, nextUrl);
+                }
+            }
+            @Override public void syncNextEpisodeUi() { EpisodeDetailActivity.this.syncNextEpisodeUi(); }
+            @Override public boolean isNextEpisodeOverlayShown() { return EpisodeDetailActivity.this.isNextEpisodeOverlayShown(); }
+            @Override public void hideNextEpisodeOverlay() { EpisodeDetailActivity.this.hideNextEpisodeOverlay(); }
+        };
+    }
+
     private EpisodeExoPlaybackController.Callback createExoPlaybackCallback() {
         return new EpisodeExoPlaybackController.Callback() {
             @Override public boolean isUserPaused() { return isUserPaused; }
@@ -2223,7 +2174,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public void setPlaying(boolean playing) { isPlaying = playing; }
             @Override public boolean isPageLoadedSuccessfully() { return pageLoadedSuccessfully; }
             @Override public void setPageLoadedSuccessfully(boolean loaded) { pageLoadedSuccessfully = loaded; }
-            @Override public boolean isEpisodeMarkedWatched() { return episodeMarkedWatched; }
+            @Override public boolean isEpisodeMarkedWatched() { return EpisodeDetailActivity.this.isEpisodeMarkedWatched(); }
             @Override public void onMarkEpisodeWatched() {
                 mainHandler.post(EpisodeDetailActivity.this::markCurrentEpisodeWatched);
             }
@@ -2335,7 +2286,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public boolean isActivityPaused() { return isActivityPaused; }
             @Override public boolean isAutoNextTriggered() { return EpisodeDetailActivity.this.isAutoNextTriggered(); }
             @Override @Nullable public Boolean getNextEpisodeAvailable() { return EpisodeDetailActivity.this.getNextEpisodeAvailable(); }
-            @Override public boolean isEpisodeMarkedWatched() { return episodeMarkedWatched; }
+            @Override public boolean isEpisodeMarkedWatched() { return EpisodeDetailActivity.this.isEpisodeMarkedWatched(); }
             @Override public boolean tryAcquireWebJsSlot() { return EpisodeDetailActivity.this.tryAcquireWebJsSlot(); }
             @Override public void releaseWebJsSlot() { EpisodeDetailActivity.this.releaseWebJsSlot(); }
             @Override public void onRealTimingUpdated(float currentSec, float durationSec, boolean paused, boolean updateOverlay) {
@@ -2502,7 +2453,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
             @Override
             public boolean isEpisodeMarkedWatched() {
-                return episodeMarkedWatched;
+                return EpisodeDetailActivity.this.isEpisodeMarkedWatched();
             }
 
             @Override
@@ -2589,7 +2540,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public String buildEpisodeUrl(int episodeNumber) {
                 return EpisodeDetailActivity.this.buildEpisodeUrl(episodeNumber);
             }
-            @Override public boolean isEpisodeMarkedWatched() { return episodeMarkedWatched; }
+            @Override public boolean isEpisodeMarkedWatched() { return EpisodeDetailActivity.this.isEpisodeMarkedWatched(); }
             @Override public long getPlaybackDurationMs() {
                 return exoPlayer != null ? exoPlayer.getDuration() : (webTimingCoordinator != null ? (long) (webTimingCoordinator.getLastKnownWebDurationSec() * 1000f) : 0L);
             }
@@ -2906,10 +2857,18 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void savePendingWatchedEpisode(String url, String title) {
-        EpisodePlaybackStorageHelper.savePendingWatchedEpisode(this, url, title);
+        if (watchedCoordinator != null) {
+            watchedCoordinator.savePendingWatchedEpisode(url, title);
+        } else {
+            EpisodePlaybackStorageHelper.savePendingWatchedEpisode(this, url, title);
+        }
     }
 
     private void checkAndMarkPendingWatchedEpisode() {
-        EpisodePlaybackStorageHelper.checkAndMarkPendingWatchedEpisode(this, animeItem != null ? animeItem.getTitulo() : "Anime");
+        if (watchedCoordinator != null) {
+            watchedCoordinator.checkAndMarkPendingWatchedEpisode(animeItem != null ? animeItem.getTitulo() : "Anime");
+        } else {
+            EpisodePlaybackStorageHelper.checkAndMarkPendingWatchedEpisode(this, animeItem != null ? animeItem.getTitulo() : "Anime");
+        }
     }
 }
