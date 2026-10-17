@@ -59,6 +59,7 @@ import com.example.anime.player.EpisodeExoPlaybackController;
 import com.example.anime.player.EpisodePlaybackOrchestrator;
 import com.example.anime.player.EpisodeWebViewSetupHelper;
 import com.example.anime.player.EpisodeWatchedStateCoordinator;
+import com.example.anime.player.EpisodeWatchedCallback;
 import com.example.anime.player.EpisodePlaybackActionCoordinator;
 import com.example.anime.player.EpisodePlaybackTimeCoordinator;
 import com.example.anime.player.EpisodeServerUiCoordinator;
@@ -90,6 +91,7 @@ import com.example.anime.player.AudioTrackHelper;
 import com.example.anime.player.EpisodeControlsBinder;
 import com.example.anime.player.EpisodeCrossSourceResolver;
 import com.example.anime.player.EpisodeDataLoader;
+import com.example.anime.player.EpisodeDataLoadCallback;
 import com.example.anime.player.EpisodeLanguageDialogHelper;
 import com.example.anime.player.EpisodeMediaSourceHelper;
 import com.example.anime.player.EpisodeNextOverlayController;
@@ -104,6 +106,7 @@ import com.example.anime.player.ExoPlayerStallMonitor;
 import com.example.anime.player.LanguageSelectorDialog;
 import com.example.anime.player.PlayerLanguageManager;
 import com.example.anime.player.WebPlaybackProbeController;
+import com.example.anime.player.EpisodeWebPlaybackProbeCallback;
 import com.example.anime.player.WebJsExecutionGate;
 import com.example.anime.player.EpisodeWebPolicyManager;
 import com.example.anime.player.EpisodeWebTimingCoordinator;
@@ -350,7 +353,15 @@ public class EpisodeDetailActivity extends AppCompatActivity
         exoPlaybackController = new EpisodeExoPlaybackController(createExoPlaybackCallback());
         playbackOrchestrator = new EpisodePlaybackOrchestrator(createPlaybackOrchestratorCallback(), executor);
         webViewSetupHelper = new EpisodeWebViewSetupHelper(createWebViewSetupCallback(), webJsExecutionGate);
-        watchedCoordinator = new EpisodeWatchedStateCoordinator(this, createWatchedCoordinatorCallback(), executor);
+        watchedCoordinator = new EpisodeWatchedStateCoordinator(
+                this,
+                new EpisodeWatchedCallback(
+                        () -> isFinishing() || isDestroyed(),
+                        () -> animeItem,
+                        () -> currentEpisodeNumber,
+                        navigationCoordinator,
+                        nextOverlayController),
+                executor);
         playbackActionCoordinator = new EpisodePlaybackActionCoordinator(createPlaybackActionCallback());
         playbackTimeCoordinator = new EpisodePlaybackTimeCoordinator(createTimeCoordinatorHost());
         serverUiCoordinator = new EpisodeServerUiCoordinator(createServerUiCallback());
@@ -2012,22 +2023,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
         };
     }
 
-    private EpisodeWatchedStateCoordinator.Callback createWatchedCoordinatorCallback() {
-        return new EpisodeWatchedStateCoordinator.Callback() {
-            @Override public boolean isHostFinishingOrDestroyed() { return EpisodeDetailActivity.this.isFinishing() || EpisodeDetailActivity.this.isDestroyed(); }
-            @Nullable @Override public AnimeItem getAnimeItem() { return EpisodeDetailActivity.this.animeItem; }
-            @Override public int getCurrentEpisodeNumber() { return EpisodeDetailActivity.this.currentEpisodeNumber; }
-            @Override public void setNextEpisodeAvailable(@Nullable Boolean available, @NonNull String nextUrl) {
-                if (EpisodeDetailActivity.this.navigationCoordinator != null) {
-                    EpisodeDetailActivity.this.navigationCoordinator.setNextEpisodeAvailable(available, nextUrl);
-                }
-            }
-            @Override public void syncNextEpisodeUi() { EpisodeDetailActivity.this.syncNextEpisodeUi(); }
-            @Override public boolean isNextEpisodeOverlayShown() { return EpisodeDetailActivity.this.isNextEpisodeOverlayShown(); }
-            @Override public void hideNextEpisodeOverlay() { EpisodeDetailActivity.this.hideNextEpisodeOverlay(); }
-        };
-    }
-
     private EpisodeExoPlaybackController.Callback createExoPlaybackCallback() {
         return new EpisodeExoPlaybackController.Callback() {
             @Override public boolean isUserPaused() { return isUserPaused; }
@@ -2352,18 +2347,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private WebPlaybackProbeController.ProbeCallback createWebPlaybackProbeCallback() {
-        return new WebPlaybackProbeController.ProbeCallback() {
+        return new EpisodeWebPlaybackProbeCallback(new EpisodeWebPlaybackProbeCallback.Host() {
             @Override public boolean isPlaying() { return isPlaying; }
             @Override public boolean isUserPaused() { return isUserPaused; }
-            @Override public boolean isLastKnownWebPaused() { return webTimingCoordinator != null && webTimingCoordinator.isLastKnownWebPaused(); }
             @Override public boolean isUltraStableWebViewMode() { return ultraStableWebViewMode; }
-            @Override public float getLastKnownWebCurrentTimeSec() { return webTimingCoordinator != null ? webTimingCoordinator.getLastKnownWebCurrentTimeSec() : 0f; }
-            @Override public long getLastWebPlaybackProgressAt() { return webTimingCoordinator != null ? webTimingCoordinator.getLastWebPlaybackProgressAt() : 0L; }
-            @Override public void onWebPlaybackProgress(float currentSec, long progressAtMs) {
-                if (webTimingCoordinator != null) {
-                    webTimingCoordinator.setLastWebPlaybackProgress(currentSec, progressAtMs);
-                }
-            }
             @Override public boolean isCurrentServerMoonLike() { return EpisodeDetailActivity.this.isCurrentServerMoonLike(); }
             @Override public long getCurrentServerStartedAtMs() { return currentServerStartedAtMs; }
             @Nullable @Override public String getCurrentPlaybackHost() { return currentPlaybackHost; }
@@ -2376,7 +2363,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public void onPlaybackStallTimeout() {
                 onServerLoadFailed();
             }
-        };
+        }, () -> webTimingCoordinator);
     }
 
     private EpisodeNavigationCoordinator.Callback createNavigationCallback() {
@@ -2426,17 +2413,14 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private EpisodeDataLoader.Callback createDataLoaderCallback() {
-        return new EpisodeDataLoader.Callback() {
+        return new EpisodeDataLoadCallback(this, uiViews, new EpisodeDataLoadCallback.Host() {
             @Override
             public boolean isHostFinishingOrDestroyed() {
                 return isFinishing() || isDestroyed();
             }
 
             @Override
-            public void onLoadStarted() {
-                progressBar.setVisibility(View.VISIBLE);
-                tvServersLabel.setText(R.string.loading_servers);
-                tvLoadingStatus.setText(R.string.loading_servers);
+            public void resetRuntimeFallback() {
                 runtimeFallbackAttempted = false;
             }
 
@@ -2448,18 +2432,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
             }
 
             @Override
-            public void onEpisodeDataError(@NonNull Exception error) {
-                progressBar.setVisibility(View.GONE);
-                tvServersLabel.setText(R.string.no_servers);
-                tvLoadingStatus.setText("Error: " + error.getMessage());
-                Toast.makeText(EpisodeDetailActivity.this, "Error: " + error.getMessage(), Toast.LENGTH_LONG).show();
-            }
-
-            @Override
             public String buildEpisodeUrl(int episodeNumber) {
                 return EpisodeDetailActivity.this.buildEpisodeUrl(episodeNumber);
             }
-        };
+        });
     }
 
     @Override protected void onPause() {
