@@ -4,7 +4,6 @@ import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
-import android.widget.ImageButton;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
@@ -13,7 +12,6 @@ import androidx.annotation.Nullable;
 import com.example.anime.AnimeApp;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.utils.NextEpisodeValidator;
-import com.google.android.material.button.MaterialButton;
 
 /**
  * Coordinador desacoplado de navegación y verificación de disponibilidad de episodios:
@@ -46,12 +44,8 @@ public class EpisodeNavigationCoordinator {
 
     private final Context context;
     private final Callback callback;
+    private final EpisodeUiInitializer.Views views;
     private final Handler mainHandler;
-
-    @Nullable private MaterialButton btnPrevEpisode;
-    @Nullable private MaterialButton btnNextEpisode;
-    @Nullable private ImageButton btnPlayerPrevEpisode;
-    @Nullable private ImageButton btnPlayerNextEpisode;
 
     @Nullable private Boolean nextEpisodeAvailable = null;
     @NonNull private String nextEpisodeAvailabilityUrl = "";
@@ -61,21 +55,12 @@ public class EpisodeNavigationCoordinator {
 
     public EpisodeNavigationCoordinator(
             @NonNull Context context,
-            @NonNull Callback callback) {
+            @NonNull Callback callback,
+            @NonNull EpisodeUiInitializer.Views views) {
         this.context = context;
         this.callback = callback;
+        this.views = views;
         this.mainHandler = new Handler(Looper.getMainLooper());
-    }
-
-    public void bindViews(
-            @Nullable MaterialButton btnPrevEpisode,
-            @Nullable MaterialButton btnNextEpisode,
-            @Nullable ImageButton btnPlayerPrevEpisode,
-            @Nullable ImageButton btnPlayerNextEpisode) {
-        this.btnPrevEpisode = btnPrevEpisode;
-        this.btnNextEpisode = btnNextEpisode;
-        this.btnPlayerPrevEpisode = btnPlayerPrevEpisode;
-        this.btnPlayerNextEpisode = btnPlayerNextEpisode;
     }
 
     public void setupEpisodeNavButtons() {
@@ -83,8 +68,8 @@ public class EpisodeNavigationCoordinator {
         String animeBaseUrl = callback.getAnimeBaseUrl();
 
         if (currentEpisodeNumber <= 0 || animeBaseUrl.isEmpty()) {
-            if (btnPrevEpisode != null) { btnPrevEpisode.setEnabled(false); btnPrevEpisode.setAlpha(0.4f); }
-            if (btnPlayerPrevEpisode != null) { btnPlayerPrevEpisode.setEnabled(false); btnPlayerPrevEpisode.setAlpha(0.4f); }
+            if (views.btnPrevEpisode != null) { views.btnPrevEpisode.setEnabled(false); views.btnPrevEpisode.setAlpha(0.4f); }
+            if (views.btnPlayerPrevEpisode != null) { views.btnPlayerPrevEpisode.setEnabled(false); views.btnPlayerPrevEpisode.setAlpha(0.4f); }
             nextEpisodeAvailable = Boolean.FALSE;
             nextEpisodeAvailabilityUrl = "";
             nextEpisodeAvailabilityCheckInFlight = false;
@@ -92,29 +77,29 @@ public class EpisodeNavigationCoordinator {
             return;
         }
 
-        if (btnPrevEpisode != null) {
+        if (views.btnPrevEpisode != null) {
             boolean hasPrev = currentEpisodeNumber > 1;
-            btnPrevEpisode.setEnabled(hasPrev);
-            btnPrevEpisode.setAlpha(hasPrev ? 1.0f : 0.4f);
-            btnPrevEpisode.setOnClickListener(v -> {
+            views.btnPrevEpisode.setEnabled(hasPrev);
+            views.btnPrevEpisode.setAlpha(hasPrev ? 1.0f : 0.4f);
+            views.btnPrevEpisode.setOnClickListener(v -> {
                 if (hasPrev) callback.onNavigateToEpisode(currentEpisodeNumber - 1);
             });
-            if (btnPlayerPrevEpisode != null) {
-                btnPlayerPrevEpisode.setEnabled(hasPrev);
-                btnPlayerPrevEpisode.setAlpha(hasPrev ? 1.0f : 0.4f);
+            if (views.btnPlayerPrevEpisode != null) {
+                views.btnPlayerPrevEpisode.setEnabled(hasPrev);
+                views.btnPlayerPrevEpisode.setAlpha(hasPrev ? 1.0f : 0.4f);
             }
         }
-        if (btnPlayerPrevEpisode != null) {
+        if (views.btnPlayerPrevEpisode != null) {
             boolean hasPrev = currentEpisodeNumber > 1;
-            btnPlayerPrevEpisode.setOnClickListener(v -> {
+            views.btnPlayerPrevEpisode.setOnClickListener(v -> {
                 if (hasPrev) callback.onNavigateToEpisode(currentEpisodeNumber - 1);
             });
         }
-        if (btnNextEpisode != null) {
-            btnNextEpisode.setOnClickListener(v -> checkAndNavigateNext(false));
+        if (views.btnNextEpisode != null) {
+            views.btnNextEpisode.setOnClickListener(v -> checkAndNavigateNext(false));
         }
-        if (btnPlayerNextEpisode != null) {
-            btnPlayerNextEpisode.setOnClickListener(v -> checkAndNavigateNext(false));
+        if (views.btnPlayerNextEpisode != null) {
+            views.btnPlayerNextEpisode.setOnClickListener(v -> checkAndNavigateNext(false));
         }
         requestNextEpisodeAvailabilityCheck();
         syncNextEpisodeUi();
@@ -278,19 +263,19 @@ public class EpisodeNavigationCoordinator {
             if (callback.isHostFinishing() || callback.isHostDestroyed()) return;
             boolean showNext = isNextEpisodeKnownAvailable();
             EpisodeControlsBinder.updateNavButtonsState(
-                    btnPlayerPrevEpisode,
-                    btnPrevEpisode,
-                    btnPlayerNextEpisode,
-                    btnNextEpisode,
+                    views.btnPlayerPrevEpisode,
+                    views.btnPrevEpisode,
+                    views.btnPlayerNextEpisode,
+                    views.btnNextEpisode,
                     callback.getCurrentEpisodeNumber(),
                     showNext
             );
-            if (btnNextEpisode != null) {
-                btnNextEpisode.setVisibility(View.VISIBLE);
-                btnNextEpisode.setText("Siguiente");
+            if (views.btnNextEpisode != null) {
+                views.btnNextEpisode.setVisibility(View.VISIBLE);
+                views.btnNextEpisode.setText("Siguiente");
             }
-            if (btnPlayerNextEpisode != null) {
-                btnPlayerNextEpisode.setVisibility(View.VISIBLE);
+            if (views.btnPlayerNextEpisode != null) {
+                views.btnPlayerNextEpisode.setVisibility(View.VISIBLE);
             }
             if (Boolean.FALSE.equals(nextEpisodeAvailable)) {
                 callback.hideNextEpisodeOverlay();
@@ -300,17 +285,17 @@ public class EpisodeNavigationCoordinator {
 
     public void updatePlayerNavControlsVisibility() {
         int currentEpisodeNumber = callback.getCurrentEpisodeNumber();
-        if (btnPlayerPrevEpisode != null) {
-            btnPlayerPrevEpisode.setVisibility(View.VISIBLE);
+        if (views.btnPlayerPrevEpisode != null) {
+            views.btnPlayerPrevEpisode.setVisibility(View.VISIBLE);
             boolean hasPrev = currentEpisodeNumber > 1;
-            btnPlayerPrevEpisode.setEnabled(hasPrev);
-            btnPlayerPrevEpisode.setAlpha(hasPrev ? 1.0f : 0.4f);
+            views.btnPlayerPrevEpisode.setEnabled(hasPrev);
+            views.btnPlayerPrevEpisode.setAlpha(hasPrev ? 1.0f : 0.4f);
         }
-        if (btnPlayerNextEpisode != null) {
-            btnPlayerNextEpisode.setVisibility(View.VISIBLE);
+        if (views.btnPlayerNextEpisode != null) {
+            views.btnPlayerNextEpisode.setVisibility(View.VISIBLE);
             boolean showNext = isNextEpisodeKnownAvailable();
-            btnPlayerNextEpisode.setEnabled(showNext);
-            btnPlayerNextEpisode.setAlpha(showNext ? 1.0f : 0.4f);
+            views.btnPlayerNextEpisode.setEnabled(showNext);
+            views.btnPlayerNextEpisode.setAlpha(showNext ? 1.0f : 0.4f);
         }
     }
 

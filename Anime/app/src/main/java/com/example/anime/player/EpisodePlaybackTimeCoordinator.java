@@ -22,10 +22,6 @@ public class EpisodePlaybackTimeCoordinator {
 
     public interface TimeCoordinatorHost {
         @Nullable Player getExoPlayer();
-        @Nullable WebView getWebViewPlayer();
-        @Nullable TextView getCurrentTimeView();
-        @Nullable TextView getTotalTimeView();
-        @Nullable SeekBar getSeekBar();
         boolean isSeeking();
         boolean isPlaying();
         @Nullable EpisodeWebTimingCoordinator getWebTimingCoordinator();
@@ -39,6 +35,7 @@ public class EpisodePlaybackTimeCoordinator {
     }
 
     private final TimeCoordinatorHost host;
+    private final EpisodeUiInitializer.Views views;
     private final Handler timeHandler = new Handler(Looper.getMainLooper());
     private long playbackTimingGeneration = 0L;
 
@@ -47,7 +44,7 @@ public class EpisodePlaybackTimeCoordinator {
         public void run() {
             if (host == null) return;
             Player exoPlayer = host.getExoPlayer();
-            WebView webViewPlayer = host.getWebViewPlayer();
+            WebView webViewPlayer = views.webViewPlayer;
 
             if (exoPlayer != null) {
                 updateTimeDisplay();
@@ -70,8 +67,9 @@ public class EpisodePlaybackTimeCoordinator {
         }
     };
 
-    public EpisodePlaybackTimeCoordinator(@NonNull TimeCoordinatorHost host) {
+    public EpisodePlaybackTimeCoordinator(@NonNull TimeCoordinatorHost host, @NonNull EpisodeUiInitializer.Views views) {
         this.host = host;
+        this.views = views;
     }
 
     public void startTimeUpdater() {
@@ -91,9 +89,9 @@ public class EpisodePlaybackTimeCoordinator {
     public void updateTimeDisplay() {
         if (host == null || host.isSeeking()) return;
         Player exoPlayer = host.getExoPlayer();
-        TextView tvCurrentTime = host.getCurrentTimeView();
-        TextView tvTotalTime = host.getTotalTimeView();
-        SeekBar seekBar = host.getSeekBar();
+        TextView tvCurrentTime = views.tvCurrentTime;
+        TextView tvTotalTime = views.tvTotalTime;
+        SeekBar seekBar = views.seekBar;
 
         if (exoPlayer != null && tvCurrentTime != null && tvTotalTime != null && seekBar != null) {
             long current = exoPlayer.getCurrentPosition();
@@ -115,9 +113,9 @@ public class EpisodePlaybackTimeCoordinator {
         EpisodeWebTimingCoordinator webTimingCoordinator = host.getWebTimingCoordinator();
         if (webTimingCoordinator == null) return;
         EpisodeWebTimingCoordinator.WebTimeSnapshot snapshot = webTimingCoordinator.getEstimatedWebTimeSnapshot();
-        TextView tvCurrentTime = host.getCurrentTimeView();
-        TextView tvTotalTime = host.getTotalTimeView();
-        SeekBar seekBar = host.getSeekBar();
+        TextView tvCurrentTime = views.tvCurrentTime;
+        TextView tvTotalTime = views.tvTotalTime;
+        SeekBar seekBar = views.seekBar;
 
         if (snapshot != null && tvCurrentTime != null && tvTotalTime != null && seekBar != null) {
             tvCurrentTime.setText(formatTime(snapshot.currentMs));
@@ -128,7 +126,7 @@ public class EpisodePlaybackTimeCoordinator {
 
     public void refreshWebViewTimeDisplay() {
         if (host == null) return;
-        WebView webViewPlayer = host.getWebViewPlayer();
+        WebView webViewPlayer = views.webViewPlayer;
         EpisodeWebTimingCoordinator webTimingCoordinator = host.getWebTimingCoordinator();
         if (webTimingCoordinator != null && webViewPlayer != null) {
             webTimingCoordinator.refreshWebViewTimeDisplay(webViewPlayer);
@@ -144,8 +142,8 @@ public class EpisodePlaybackTimeCoordinator {
     public void updateTimeDisplayForCurrentPlayer() {
         if (host == null) return;
         Player exoPlayer = host.getExoPlayer();
-        TextView tvCurrentTime = host.getCurrentTimeView();
-        WebView webViewPlayer = host.getWebViewPlayer();
+        TextView tvCurrentTime = views.tvCurrentTime;
+        WebView webViewPlayer = views.webViewPlayer;
 
         if (exoPlayer != null && tvCurrentTime != null) {
             updateTimeDisplay();
@@ -215,7 +213,7 @@ public class EpisodePlaybackTimeCoordinator {
                 long d = exoPlayer.getDuration();
                 return (d > 0 && d != Long.MIN_VALUE) ? d : 0;
             }
-            TextView tvTotalTime = host.getTotalTimeView();
+            TextView tvTotalTime = views.tvTotalTime;
             if (tvTotalTime != null) {
                 return parseTimeToMs(tvTotalTime.getText().toString());
             }
@@ -241,7 +239,7 @@ public class EpisodePlaybackTimeCoordinator {
         if (exoPlayer != null) {
             return exoPlayer.isPlaying();
         }
-        WebView webViewPlayer = host.getWebViewPlayer();
+        WebView webViewPlayer = views.webViewPlayer;
         if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
             EpisodeWebTimingCoordinator webTimingCoordinator = host.getWebTimingCoordinator();
             return host.isPlaying() && (webTimingCoordinator == null || !webTimingCoordinator.isLastKnownWebPaused());

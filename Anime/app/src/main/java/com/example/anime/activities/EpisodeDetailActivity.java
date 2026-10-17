@@ -112,6 +112,8 @@ import com.example.anime.player.WebJsExecutionGate;
 import com.example.anime.player.EpisodeWebPolicyManager;
 import com.example.anime.player.EpisodeWebTimingCoordinator;
 import com.example.anime.player.EpisodeWebProgressPresenter;
+import com.example.anime.player.EpisodeWebEndActions;
+import com.example.anime.player.EpisodeWebTimingCallback;
 import com.example.anime.utils.AudioOptimizer;
 import com.example.anime.utils.BufferOptimizer;
 import com.example.anime.utils.NextEpisodeValidator;
@@ -347,8 +349,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         fullscreenController = new EpisodeFullscreenController(this, createFullscreenCallback(), webJsExecutionGate);
         fullscreenController.bindViews(playerContainer, btnFullscreen, toolbar, scrollContent, btnPlayerBack, webViewPlayer, exoPlayerView);
         probeController = new WebPlaybackProbeController(createWebPlaybackProbeCallback(), webJsExecutionGate);
-        navigationCoordinator = new EpisodeNavigationCoordinator(this, createNavigationCallback());
-        navigationCoordinator.bindViews(btnPrevEpisode, btnNextEpisode, btnPlayerPrevEpisode, btnPlayerNextEpisode);
+        navigationCoordinator = new EpisodeNavigationCoordinator(this, createNavigationCallback(), uiViews);
         dataLoader = new EpisodeDataLoader(this, createDataLoaderCallback(), crossSourceResolver, av1SourceResolver, executor);
         webTimingCoordinator = new EpisodeWebTimingCoordinator(createWebTimingCallback(), webJsExecutionGate);
         webTimingCoordinator.setUltraStableWebViewMode(ultraStableWebViewMode);
@@ -364,12 +365,12 @@ public class EpisodeDetailActivity extends AppCompatActivity
                         navigationCoordinator,
                         nextOverlayController),
                 executor);
-        playbackActionCoordinator = new EpisodePlaybackActionCoordinator(createPlaybackActionCallback());
-        playbackTimeCoordinator = new EpisodePlaybackTimeCoordinator(createTimeCoordinatorHost());
-        serverUiCoordinator = new EpisodeServerUiCoordinator(createServerUiCallback());
-        playbackEngineCoordinator = new EpisodePlaybackEngineCoordinator(createPlaybackEngineHost());
-        lifecycleCoordinator = new EpisodePlaybackLifecycleCoordinator(createLifecycleHost(), webJsExecutionGate);
-        episodeDataPresenter = new EpisodeDataPresenter(createDataPresenterHost());
+        playbackActionCoordinator = new EpisodePlaybackActionCoordinator(createPlaybackActionCallback(), uiViews);
+        playbackTimeCoordinator = new EpisodePlaybackTimeCoordinator(createTimeCoordinatorHost(), uiViews);
+        serverUiCoordinator = new EpisodeServerUiCoordinator(createServerUiCallback(), uiViews);
+        playbackEngineCoordinator = new EpisodePlaybackEngineCoordinator(createPlaybackEngineHost(), uiViews);
+        lifecycleCoordinator = new EpisodePlaybackLifecycleCoordinator(createLifecycleHost(), webJsExecutionGate, uiViews);
+        episodeDataPresenter = new EpisodeDataPresenter(createDataPresenterHost(), uiViews);
         sessionTransitionCoordinator = new EpisodeSessionTransitionCoordinator(createSessionTransitionHost());
 
         // Defer non-critical initialization to reduce main thread blocking (fixes 1725ms onCreate)
@@ -1582,12 +1583,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 return EpisodeDetailActivity.this.exoPlayer;
             }
 
-            @Nullable
-            @Override
-            public WebView getWebViewPlayer() {
-                return EpisodeDetailActivity.this.webViewPlayer;
-            }
-
             @Override
             public boolean isPlaying() {
                 return EpisodeDetailActivity.this.isPlaying;
@@ -1606,11 +1601,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override
             public void setUserPaused(boolean paused) {
                 EpisodeDetailActivity.this.isUserPaused = paused;
-            }
-
-            @Override
-            public void setPlayPauseIcon(boolean isPlaying) {
-                EpisodeDetailActivity.this.setPlayPauseIcon(isPlaying);
             }
 
             @Override
@@ -1684,26 +1674,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
             }
 
             @Override
-            public WebView getWebViewPlayer() {
-                return EpisodeDetailActivity.this.webViewPlayer;
-            }
-
-            @Override
-            public TextView getCurrentTimeView() {
-                return EpisodeDetailActivity.this.tvCurrentTime;
-            }
-
-            @Override
-            public TextView getTotalTimeView() {
-                return EpisodeDetailActivity.this.tvTotalTime;
-            }
-
-            @Override
-            public SeekBar getSeekBar() {
-                return EpisodeDetailActivity.this.seekBar;
-            }
-
-            @Override
             public boolean isSeeking() {
                 return EpisodeDetailActivity.this.isSeeking;
             }
@@ -1770,14 +1740,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public void setPlaying(boolean playing) { EpisodeDetailActivity.this.isPlaying = playing; }
             @Override public boolean isUserPaused() { return EpisodeDetailActivity.this.isUserPaused; }
             @Override public boolean isFullscreenMode() { return EpisodeDetailActivity.this.isFullscreenMode; }
-            @Nullable @Override public WebView getWebViewPlayer() { return EpisodeDetailActivity.this.webViewPlayer; }
-            @Nullable @Override public View getExoPlayerView() { return EpisodeDetailActivity.this.exoPlayerView; }
-            @Nullable @Override public View getLoadingOverlay() { return EpisodeDetailActivity.this.loadingOverlay; }
-            @Nullable @Override public View getProgressPlayer() { return EpisodeDetailActivity.this.progressPlayer; }
-            @Nullable @Override public TextView getTvLoadingStatus() { return EpisodeDetailActivity.this.tvLoadingStatus; }
-            @Nullable @Override public TextView getTvCurrentServer() { return EpisodeDetailActivity.this.tvCurrentServer; }
-            @Nullable @Override public ImageButton getBtnPlayPause() { return EpisodeDetailActivity.this.btnPlayPause; }
-            @Nullable @Override public View getBtnFullscreen() { return EpisodeDetailActivity.this.btnFullscreen; }
             @Override public void startLoadingAnimation() { EpisodeDetailActivity.this.startLoadingAnimation(); }
             @Override public void stopLoadingAnimation() { EpisodeDetailActivity.this.stopLoadingAnimation(); }
             @Override public void hidePlayerControlsImmediate() { EpisodeDetailActivity.this.hidePlayerControlsImmediate(); }
@@ -1804,8 +1766,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @NonNull @Override public Context getContext() { return EpisodeDetailActivity.this; }
             @Nullable @Override public androidx.media3.exoplayer.ExoPlayer getExoPlayer() { return EpisodeDetailActivity.this.exoPlayer; }
             @Override public void setExoPlayer(@Nullable androidx.media3.exoplayer.ExoPlayer player) { EpisodeDetailActivity.this.exoPlayer = player; }
-            @Nullable @Override public androidx.media3.ui.PlayerView getExoPlayerView() { return EpisodeDetailActivity.this.exoPlayerView; }
-            @Nullable @Override public WebView getWebViewPlayer() { return EpisodeDetailActivity.this.webViewPlayer; }
             @Nullable @Override public androidx.media3.exoplayer.trackselection.DefaultTrackSelector getTrackSelector() { return EpisodeDetailActivity.this.exoTrackSelector; }
             @Override public void setTrackSelector(@Nullable androidx.media3.exoplayer.trackselection.DefaultTrackSelector selector) { EpisodeDetailActivity.this.exoTrackSelector = selector; }
             @Nullable @Override public AudioTrackHelper getAudioTrackHelper() { return EpisodeDetailActivity.this.audioTrackHelper; }
@@ -1853,9 +1813,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 EpisodeDetailActivity.this.mainHandler.postDelayed(EpisodeDetailActivity.this.revealPlaybackRunnable, delayMs);
             }
             @Override public void setServerActive(int index) { if (EpisodeDetailActivity.this.serverAdapter != null) EpisodeDetailActivity.this.serverAdapter.setActive(index); }
-            @Nullable @Override public TextView getTvCurrentServer() { return EpisodeDetailActivity.this.tvCurrentServer; }
-            @Nullable @Override public ImageButton getBtnPlayPause() { return EpisodeDetailActivity.this.btnPlayPause; }
-            @Nullable @Override public View getLoadingOverlay() { return EpisodeDetailActivity.this.loadingOverlay; }
             @Override public void syncPlayPauseIconFromCurrentPlayer() { EpisodeDetailActivity.this.syncPlayPauseIconFromCurrentPlayer(); }
             @Override public long getPlayPauseSyncDelayMs() { return EpisodeDetailActivity.this.getPlayPauseSyncDelayMs(); }
             @Override public void setupExoPlayerAutoNext(@NonNull androidx.media3.exoplayer.ExoPlayer player) { EpisodeDetailActivity.this.setupExoPlayerAutoNext(player); }
@@ -1870,7 +1827,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private EpisodePlaybackLifecycleCoordinator.Host createLifecycleHost() {
         return new EpisodePlaybackLifecycleCoordinator.Host() {
             @Nullable @Override public androidx.media3.exoplayer.ExoPlayer getExoPlayer() { return EpisodeDetailActivity.this.exoPlayer; }
-            @Nullable @Override public WebView getWebViewPlayer() { return EpisodeDetailActivity.this.webViewPlayer; }
             @Nullable @Override public AnimeItem getAnimeItem() { return EpisodeDetailActivity.this.animeItem; }
             @Override public void setAnimeItem(@Nullable AnimeItem item) { EpisodeDetailActivity.this.animeItem = item; }
             @Override public long getExoPlayerPosition() { return EpisodeDetailActivity.this.exoPlayerPosition; }
@@ -1899,7 +1855,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public void syncCloudPlaybackProgress(boolean force) { EpisodeDetailActivity.this.syncCloudPlaybackProgress(force); }
             @Override public void releaseAudioFocus() { if (EpisodeDetailActivity.this.audioOptimizer != null) EpisodeDetailActivity.this.audioOptimizer.releaseAudioFocus(); }
             @Override public void requestAudioFocus() { if (EpisodeDetailActivity.this.audioOptimizer != null) EpisodeDetailActivity.this.audioOptimizer.requestAudioFocus(); }
-            @Override public void setPlayPauseIcon(boolean playing) { EpisodeDetailActivity.this.setPlayPauseIcon(playing); }
             @Override public boolean isUltraStableWebViewMode() { return ultraStableWebViewMode; }
             @Override public long getSavedProgressMs() { return EpisodeDetailActivity.this.getSavedProgressMs(); }
             @Override public void startWebViewEndDetector() { EpisodeDetailActivity.this.startWebViewEndDetector(); }
@@ -1936,17 +1891,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public void prefetchNextEpisode() { EpisodeDetailActivity.this.prefetchNextEpisode(); }
             @Override public void parseEpisodeUrl() { EpisodeDetailActivity.this.parseEpisodeUrl(); }
             @Override public void setupEpisodeNavButtons() { EpisodeDetailActivity.this.setupEpisodeNavButtons(); }
-            @Nullable @Override public TextView getTvTitle() { return EpisodeDetailActivity.this.tvTitle; }
-            @Nullable @Override public TextView getTvEpisode() { return EpisodeDetailActivity.this.tvEpisode; }
             @Nullable @Override public TextView getTvPlayerTitle() { return EpisodeDetailActivity.this.findViewById(R.id.tvPlayerTitle); }
             @Nullable @Override public TextView getTvPlayerEpisode() { return EpisodeDetailActivity.this.findViewById(R.id.tvPlayerEpisode); }
-            @Nullable @Override public ImageView getIvThumbnail() { return EpisodeDetailActivity.this.ivThumbnail; }
-            @Nullable @Override public ProgressBar getProgressBar() { return EpisodeDetailActivity.this.progressBar; }
             @Nullable @Override public TextView getTvSynopsis() { return EpisodeDetailActivity.this.tvSynopsis; }
-            @Nullable @Override public TextView getTvSubtitle() { return EpisodeDetailActivity.this.tvSubtitle; }
-            @Nullable @Override public TextView getTvServersLabel() { return EpisodeDetailActivity.this.tvServersLabel; }
-            @Nullable @Override public TextView getTvLoadingStatus() { return EpisodeDetailActivity.this.tvLoadingStatus; }
-            @Nullable @Override public TextView getTvLatinoBadgeEpisode() { return EpisodeDetailActivity.this.tvLatinoBadgeEpisode; }
         };
     }
 
@@ -2141,44 +2088,23 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private EpisodeWebTimingCoordinator.Callback createWebTimingCallback() {
         EpisodeWebProgressPresenter webProgress = new EpisodeWebProgressPresenter(
                 uiViews, () -> playbackTimeCoordinator, this::runOnUiThread, progressCoordinator);
-        return new EpisodeWebTimingCoordinator.Callback() {
+        EpisodeWebEndActions webEnd = new EpisodeWebEndActions(
+                mainHandler::post, () -> navigationCoordinator, () -> watchedCoordinator, nextOverlayController);
+        return new EpisodeWebTimingCallback(new EpisodeWebTimingCallback.Host() {
             @Override public boolean isPlaying() { return isPlaying; }
             @Override public boolean isUserPaused() { return isUserPaused; }
             @Override public boolean isSeeking() { return isSeeking; }
             @Override public boolean isActivityPaused() { return isActivityPaused; }
-            @Override public boolean isAutoNextTriggered() { return EpisodeDetailActivity.this.isAutoNextTriggered(); }
-            @Override @Nullable public Boolean getNextEpisodeAvailable() { return EpisodeDetailActivity.this.getNextEpisodeAvailable(); }
             @Override public boolean isEpisodeMarkedWatched() { return EpisodeDetailActivity.this.isEpisodeMarkedWatched(); }
-            @Override public void onRealTimingUpdated(float currentSec, float durationSec, boolean paused, boolean updateOverlay) {
+            @Override public void onPlaybackPausedChanged(boolean paused) {
                 isPlaying = !paused;
                 isUserPaused = paused;
-                webProgress.onRealTimingUpdated(currentSec, durationSec, paused, updateOverlay);
             }
-            @Override public void onMarkEpisodeWatched() {
-                mainHandler.post(EpisodeDetailActivity.this::markCurrentEpisodeWatched);
+        }, webProgress, webEnd, durationMs -> {
+            if (animeItem != null) {
+                ContinueWatchingManager.saveDurationMs(EpisodeDetailActivity.this, animeItem.getDetailUrl(), durationMs);
             }
-            @Override public void onTriggerAutoNext() {
-                EpisodeDetailActivity.this.setAutoNextTriggered(true);
-                mainHandler.post(() -> {
-                    hideNextEpisodeOverlay();
-                    checkAndNavigateNext(true);
-                });
-            }
-            @Override public void onReturnToOriginAfterFinalEpisode() {
-                mainHandler.post(EpisodeDetailActivity.this::returnToOriginAfterFinalEpisode);
-            }
-            @Override public void onSaveDuration(long durationMs) {
-                if (animeItem != null) {
-                    ContinueWatchingManager.saveDurationMs(EpisodeDetailActivity.this, animeItem.getDetailUrl(), durationMs);
-                }
-            }
-            @Override public void onSaveProgressMs(long progressMs, @NonNull String episodeUrl) {
-                webProgress.saveProgressMs(progressMs, episodeUrl);
-            }
-            @Override public boolean shouldPersistProgress(long currentMs) {
-                return webProgress.shouldPersistProgress(currentMs);
-            }
-        };
+        });
     }
 
     private EpisodeFullscreenController.FullscreenCallback createFullscreenCallback() {

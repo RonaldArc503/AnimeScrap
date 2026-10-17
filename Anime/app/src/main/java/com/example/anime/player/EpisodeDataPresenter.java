@@ -58,24 +58,18 @@ public class EpisodeDataPresenter {
         void prefetchNextEpisode();
         void parseEpisodeUrl();
         void setupEpisodeNavButtons();
-        @Nullable TextView getTvTitle();
-        @Nullable TextView getTvEpisode();
         @Nullable TextView getTvPlayerTitle();
         @Nullable TextView getTvPlayerEpisode();
-        @Nullable ImageView getIvThumbnail();
-        @Nullable ProgressBar getProgressBar();
         @Nullable TextView getTvSynopsis();
-        @Nullable TextView getTvSubtitle();
-        @Nullable TextView getTvServersLabel();
-        @Nullable TextView getTvLoadingStatus();
-        @Nullable TextView getTvLatinoBadgeEpisode();
     }
 
     private final Host host;
+    private final EpisodeUiInitializer.Views views;
     private final Context context;
 
-    public EpisodeDataPresenter(@NonNull Host host) {
+    public EpisodeDataPresenter(@NonNull Host host, @NonNull EpisodeUiInitializer.Views views) {
         this.host = host;
+        this.views = views;
         this.context = host.getContext();
     }
 
@@ -84,10 +78,10 @@ public class EpisodeDataPresenter {
         AnimeItem animeItem = host.getAnimeItem();
         if (animeItem == null) return;
 
-        TextView tvTitle = host.getTvTitle();
+        TextView tvTitle = views.tvTitle;
         if (tvTitle != null) tvTitle.setText(animeItem.getTitulo());
 
-        TextView tvEpisode = host.getTvEpisode();
+        TextView tvEpisode = views.tvEpisode;
         if (tvEpisode != null) tvEpisode.setText(animeItem.getEpisodio());
 
         TextView tvPlayerTitle = host.getTvPlayerTitle();
@@ -99,7 +93,7 @@ public class EpisodeDataPresenter {
         ActionBar actionBar = host.getSupportActionBar();
         if (actionBar != null) actionBar.setTitle(animeItem.getTitulo());
 
-        ImageView ivThumbnail = host.getIvThumbnail();
+        ImageView ivThumbnail = views.ivThumbnail;
         if (ivThumbnail != null && animeItem.getImagenUrl() != null && !animeItem.getImagenUrl().isEmpty()) {
             Glide.with(context)
                     .load(animeItem.getImagenUrl())
@@ -113,7 +107,7 @@ public class EpisodeDataPresenter {
     }
 
     public void applyEpisodeData(@NonNull JKAnimeScraper.EpisodeData data) {
-        ProgressBar progressBar = host.getProgressBar();
+        ProgressBar progressBar = views.progressBar;
         if (progressBar != null) progressBar.setVisibility(View.GONE);
 
         TextView tvSynopsis = host.getTvSynopsis();
@@ -125,8 +119,8 @@ public class EpisodeDataPresenter {
             }
         }
 
-        TextView tvLatinoBadgeEpisode = host.getTvLatinoBadgeEpisode();
-        TextView tvSubtitle = host.getTvSubtitle();
+        TextView tvLatinoBadgeEpisode = views.tvLatinoBadgeEpisode;
+        TextView tvSubtitle = views.tvSubtitle;
         if (data.availableLanguages != null && !data.availableLanguages.isEmpty()) {
             boolean hasLatino = false;
             for (AudioLanguage al : data.availableLanguages) {
@@ -145,8 +139,8 @@ public class EpisodeDataPresenter {
             tvLatinoBadgeEpisode.setVisibility(View.GONE);
         }
 
-        TextView tvServersLabel = host.getTvServersLabel();
-        TextView tvLoadingStatus = host.getTvLoadingStatus();
+        TextView tvServersLabel = views.tvServersLabel;
+        TextView tvLoadingStatus = views.tvLoadingStatus;
         if (data.servers == null || data.servers.isEmpty()) {
             if (tvServersLabel != null) tvServersLabel.setText(R.string.no_servers);
             if (tvLoadingStatus != null) tvLoadingStatus.setText(R.string.no_servers);

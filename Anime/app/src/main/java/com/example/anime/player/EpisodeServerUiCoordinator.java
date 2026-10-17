@@ -43,14 +43,6 @@ public class EpisodeServerUiCoordinator {
         void setPlaying(boolean playing);
         boolean isUserPaused();
         boolean isFullscreenMode();
-        @Nullable WebView getWebViewPlayer();
-        @Nullable View getExoPlayerView();
-        @Nullable View getLoadingOverlay();
-        @Nullable View getProgressPlayer();
-        @Nullable TextView getTvLoadingStatus();
-        @Nullable TextView getTvCurrentServer();
-        @Nullable ImageButton getBtnPlayPause();
-        @Nullable View getBtnFullscreen();
         void startLoadingAnimation();
         void stopLoadingAnimation();
         void hidePlayerControlsImmediate();
@@ -69,10 +61,12 @@ public class EpisodeServerUiCoordinator {
     }
 
     private final Callback callback;
+    private final EpisodeUiInitializer.Views views;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
-    public EpisodeServerUiCoordinator(@NonNull Callback callback) {
+    public EpisodeServerUiCoordinator(@NonNull Callback callback, @NonNull EpisodeUiInitializer.Views views) {
         this.callback = callback;
+        this.views = views;
     }
 
     public void release() {
@@ -84,53 +78,53 @@ public class EpisodeServerUiCoordinator {
         if (serverAdapter != null) serverAdapter.setSelected(position);
 
         Context context = callback.getContext();
-        TextView tvLoadingStatus = callback.getTvLoadingStatus();
+        TextView tvLoadingStatus = views.tvLoadingStatus;
         if (tvLoadingStatus != null && context != null) {
             tvLoadingStatus.setText(String.format(context.getString(R.string.trying_server), serverName));
         }
 
-        View loadingOverlay = callback.getLoadingOverlay();
+        View loadingOverlay = views.loadingOverlay;
         if (loadingOverlay != null) loadingOverlay.setVisibility(View.VISIBLE);
 
-        View progressPlayer = callback.getProgressPlayer();
+        View progressPlayer = views.progressPlayer;
         if (progressPlayer != null) progressPlayer.setVisibility(View.VISIBLE);
 
         callback.startLoadingAnimation();
 
-        View btnFullscreen = callback.getBtnFullscreen();
+        View btnFullscreen = views.btnFullscreen;
         if (btnFullscreen != null) btnFullscreen.setVisibility(View.GONE);
 
-        TextView tvCurrentServer = callback.getTvCurrentServer();
+        TextView tvCurrentServer = views.tvCurrentServer;
         if (tvCurrentServer != null && context != null) {
             tvCurrentServer.setText(String.format(context.getString(R.string.trying_server), serverName));
             tvCurrentServer.setTextColor(ContextCompat.getColor(context, R.color.warning));
             tvCurrentServer.setVisibility(View.VISIBLE);
         }
 
-        View exoPlayerView = callback.getExoPlayerView();
+        View exoPlayerView = views.exoPlayerView;
         if (exoPlayerView != null) exoPlayerView.setVisibility(View.GONE);
 
-        WebView webViewPlayer = callback.getWebViewPlayer();
+        WebView webViewPlayer = views.webViewPlayer;
         if (webViewPlayer != null) webViewPlayer.setVisibility(View.GONE);
     }
 
     public void showConnectingBackupServerUi() {
         Context context = callback.getContext();
-        TextView tvLoadingStatus = callback.getTvLoadingStatus();
+        TextView tvLoadingStatus = views.tvLoadingStatus;
         if (tvLoadingStatus != null) {
             tvLoadingStatus.setText("Servidores principales agotados. Conectando con servidor de respaldo...");
         }
 
-        TextView tvCurrentServer = callback.getTvCurrentServer();
+        TextView tvCurrentServer = views.tvCurrentServer;
         if (tvCurrentServer != null && context != null) {
             tvCurrentServer.setText("Conectando respaldo (JKAnime)...");
             tvCurrentServer.setTextColor(ContextCompat.getColor(context, R.color.white));
         }
 
-        View loadingOverlay = callback.getLoadingOverlay();
+        View loadingOverlay = views.loadingOverlay;
         if (loadingOverlay != null) loadingOverlay.setVisibility(View.VISIBLE);
 
-        View progressPlayer = callback.getProgressPlayer();
+        View progressPlayer = views.progressPlayer;
         if (progressPlayer != null) progressPlayer.setVisibility(View.VISIBLE);
 
         if (context != null) {
@@ -142,21 +136,21 @@ public class EpisodeServerUiCoordinator {
         callback.stopLoadingAnimation();
 
         Context context = callback.getContext();
-        TextView tvLoadingStatus = callback.getTvLoadingStatus();
+        TextView tvLoadingStatus = views.tvLoadingStatus;
         if (tvLoadingStatus != null && context != null) {
             tvLoadingStatus.setText(R.string.all_servers_failed);
         }
 
-        TextView tvCurrentServer = callback.getTvCurrentServer();
+        TextView tvCurrentServer = views.tvCurrentServer;
         if (tvCurrentServer != null && context != null) {
             tvCurrentServer.setText(R.string.all_servers_failed);
             tvCurrentServer.setTextColor(ContextCompat.getColor(context, R.color.error));
         }
 
-        View loadingOverlay = callback.getLoadingOverlay();
+        View loadingOverlay = views.loadingOverlay;
         if (loadingOverlay != null) loadingOverlay.setVisibility(View.VISIBLE);
 
-        View progressPlayer = callback.getProgressPlayer();
+        View progressPlayer = views.progressPlayer;
         if (progressPlayer != null) progressPlayer.setVisibility(View.GONE);
 
         if (context != null) {
@@ -170,7 +164,7 @@ public class EpisodeServerUiCoordinator {
         if (currentServerIndex < 0 || serverList == null || currentServerIndex >= serverList.size()) return;
 
         callback.setPlaying(true);
-        WebView webViewPlayer = callback.getWebViewPlayer();
+        WebView webViewPlayer = views.webViewPlayer;
         if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
             webViewPlayer.postDelayed(callback::forceWebAudioUnmuteOnce, 300);
             webViewPlayer.postDelayed(callback::forceWebAudioUnmuteOnce, 1000);
@@ -178,7 +172,7 @@ public class EpisodeServerUiCoordinator {
         }
         saveSuccessfulServerPreference();
 
-        View loadingOverlay = callback.getLoadingOverlay();
+        View loadingOverlay = views.loadingOverlay;
         if (loadingOverlay != null) loadingOverlay.setVisibility(View.VISIBLE);
 
         callback.postDelayedRevealPlayback(300L);
@@ -186,7 +180,7 @@ public class EpisodeServerUiCoordinator {
         ServerAdapter serverAdapter = callback.getServerAdapter();
         if (serverAdapter != null) serverAdapter.setActive(currentServerIndex);
 
-        TextView tvCurrentServer = callback.getTvCurrentServer();
+        TextView tvCurrentServer = views.tvCurrentServer;
         Context context = callback.getContext();
         if (tvCurrentServer != null && context != null) {
             tvCurrentServer.setText(String.format(context.getString(R.string.playing_server), serverList.get(currentServerIndex).getNombre()));
@@ -194,7 +188,7 @@ public class EpisodeServerUiCoordinator {
             tvCurrentServer.setVisibility(View.VISIBLE);
         }
 
-        ImageButton btnPlayPause = callback.getBtnPlayPause();
+        ImageButton btnPlayPause = views.btnPlayPause;
         if (btnPlayPause != null) {
             btnPlayPause.setImageResource(android.R.drawable.ic_media_pause);
         }

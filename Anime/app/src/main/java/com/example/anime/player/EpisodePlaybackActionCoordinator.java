@@ -31,12 +31,10 @@ public final class EpisodePlaybackActionCoordinator {
     public interface Callback {
         boolean isHostFinishingOrDestroyed();
         @Nullable ExoPlayer getExoPlayer();
-        @Nullable WebView getWebViewPlayer();
         boolean isPlaying();
         void setPlaying(boolean playing);
         boolean isUserPaused();
         void setUserPaused(boolean paused);
-        void setPlayPauseIcon(boolean isPlaying);
         void cancelExoLongBufferingCheck();
         long getExoPlayerPosition();
         @Nullable String getCurrentExoVideoUrl();
@@ -52,6 +50,7 @@ public final class EpisodePlaybackActionCoordinator {
     }
 
     private final Callback callback;
+    private final EpisodeUiInitializer.Views views;
     private final Handler controlsHandler;
     private final Runnable hideControlsRunnable;
 
@@ -62,13 +61,20 @@ public final class EpisodePlaybackActionCoordinator {
     @Nullable private ImageButton btnPlayerNextEpisode;
     private boolean controlsVisible = false;
 
-    public EpisodePlaybackActionCoordinator(@NonNull Callback callback) {
+    public EpisodePlaybackActionCoordinator(@NonNull Callback callback, @NonNull EpisodeUiInitializer.Views views) {
         this.callback = callback;
+        this.views = views;
         this.controlsHandler = new Handler(Looper.getMainLooper());
         this.hideControlsRunnable = () -> {
             if (!callback.isPlaying()) return;
             hidePlayerControlsImmediate();
         };
+    }
+
+    private void setPlayPauseIcon(boolean isPlayingNow) {
+        if (views.btnPlayPause == null) return;
+        views.btnPlayPause.setImageResource(isPlayingNow
+                ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play);
     }
 
     public void bindViews(
@@ -103,7 +109,7 @@ public final class EpisodePlaybackActionCoordinator {
                 exoPlayer.pause();
                 callback.setPlaying(false);
                 callback.setUserPaused(true);
-                callback.setPlayPauseIcon(false);
+                setPlayPauseIcon(false);
                 callback.cancelExoLongBufferingCheck();
             } else {
                 callback.setUserPaused(false);
@@ -119,17 +125,17 @@ public final class EpisodePlaybackActionCoordinator {
                 }
                 exoPlayer.play();
                 callback.setPlaying(true);
-                callback.setPlayPauseIcon(true);
+                setPlayPauseIcon(true);
             }
         } else {
-            WebView webViewPlayer = callback.getWebViewPlayer();
+            WebView webViewPlayer = views.webViewPlayer;
             if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
                 final WebView activeWebView = webViewPlayer;
                 final long generation = callback.getPlaybackTimingGeneration();
                 activeWebView.evaluateJavascript(
                         WebPlayerScriptProvider.SCRIPT_TOGGLE_PLAY_PAUSE,
                         result -> {
-                            if (generation != callback.getPlaybackTimingGeneration() || callback.getWebViewPlayer() != activeWebView) {
+                            if (generation != callback.getPlaybackTimingGeneration() || views.webViewPlayer != activeWebView) {
                                 return;
                             }
                             callback.applyWebTimingResult(result, true);
@@ -160,7 +166,7 @@ public final class EpisodePlaybackActionCoordinator {
                 showControlsTemporarily();
             }
         } else {
-            WebView webViewPlayer = callback.getWebViewPlayer();
+            WebView webViewPlayer = views.webViewPlayer;
             if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
                 float s = millis / 1000.0f;
                 webViewPlayer.evaluateJavascript(WebPlayerScriptProvider.buildSeekRelativeScript(s), null);
@@ -181,13 +187,13 @@ public final class EpisodePlaybackActionCoordinator {
                 callback.syncOverlayFromRealPosition(durationMs, positionMs, exoPlayer.isPlaying());
             }
         } else {
-            WebView webViewPlayer = callback.getWebViewPlayer();
+            WebView webViewPlayer = views.webViewPlayer;
             if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
                 float s = positionMs / 1000.0f;
                 final WebView activeWebView = webViewPlayer;
                 final long generation = callback.getPlaybackTimingGeneration();
                 activeWebView.evaluateJavascript(WebPlayerScriptProvider.buildSeekAbsoluteScript(s), result -> {
-                    if (generation != callback.getPlaybackTimingGeneration() || callback.getWebViewPlayer() != activeWebView || result == null) {
+                    if (generation != callback.getPlaybackTimingGeneration() || views.webViewPlayer != activeWebView || result == null) {
                         return;
                     }
                     callback.applyWebTimingResult(result, true);

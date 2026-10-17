@@ -46,8 +46,6 @@ public class EpisodePlaybackEngineCoordinator {
         @NonNull Context getContext();
         @Nullable ExoPlayer getExoPlayer();
         void setExoPlayer(@Nullable ExoPlayer player);
-        @Nullable PlayerView getExoPlayerView();
-        @Nullable WebView getWebViewPlayer();
         @Nullable DefaultTrackSelector getTrackSelector();
         void setTrackSelector(@Nullable DefaultTrackSelector selector);
         @Nullable AudioTrackHelper getAudioTrackHelper();
@@ -87,9 +85,6 @@ public class EpisodePlaybackEngineCoordinator {
         void hidePlayerControlsImmediate();
         void postDelayedRevealPlayback(long delayMs);
         void setServerActive(int index);
-        @Nullable TextView getTvCurrentServer();
-        @Nullable ImageButton getBtnPlayPause();
-        @Nullable View getLoadingOverlay();
         void syncPlayPauseIconFromCurrentPlayer();
         long getPlayPauseSyncDelayMs();
         void setupExoPlayerAutoNext(@NonNull ExoPlayer player);
@@ -101,10 +96,12 @@ public class EpisodePlaybackEngineCoordinator {
     }
 
     private final Host host;
+    private final EpisodeUiInitializer.Views views;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
-    public EpisodePlaybackEngineCoordinator(@NonNull Host host) {
+    public EpisodePlaybackEngineCoordinator(@NonNull Host host, @NonNull EpisodeUiInitializer.Views views) {
         this.host = host;
+        this.views = views;
     }
 
     public void release() {
@@ -113,7 +110,7 @@ public class EpisodePlaybackEngineCoordinator {
     }
 
     public void releaseExoPlayerForFallback() {
-        PlayerView exoPlayerView = host.getExoPlayerView();
+        PlayerView exoPlayerView = views.exoPlayerView;
         if (exoPlayerView != null) exoPlayerView.setPlayer(null);
         ExoPlayer exoPlayer = host.getExoPlayer();
         if (exoPlayer != null) {
@@ -130,7 +127,7 @@ public class EpisodePlaybackEngineCoordinator {
         host.invalidatePlaybackTiming();
         host.stopExoStallMonitor();
 
-        PlayerView exoPlayerView = host.getExoPlayerView();
+        PlayerView exoPlayerView = views.exoPlayerView;
         if (exoPlayerView != null) exoPlayerView.setVisibility(View.GONE);
 
         ExoPlayer currentExo = host.getExoPlayer();
@@ -146,7 +143,7 @@ public class EpisodePlaybackEngineCoordinator {
         host.setAudioTrackHelper(null);
         host.stopTimeUpdater();
 
-        WebView webViewPlayer = host.getWebViewPlayer();
+        WebView webViewPlayer = views.webViewPlayer;
         if (webViewPlayer == null) return;
 
         host.incrementWebBootstrapGeneration();
@@ -224,7 +221,7 @@ public class EpisodePlaybackEngineCoordinator {
         host.stopAllWebMonitors();
         host.cancelWebPlaybackProbe();
 
-        WebView webViewPlayer = host.getWebViewPlayer();
+        WebView webViewPlayer = views.webViewPlayer;
         if (webViewPlayer != null) {
             webViewPlayer.setVisibility(View.GONE);
             try {
@@ -235,7 +232,7 @@ public class EpisodePlaybackEngineCoordinator {
         }
 
         ExoPlayer currentExo = host.getExoPlayer();
-        PlayerView exoPlayerView = host.getExoPlayerView();
+        PlayerView exoPlayerView = views.exoPlayerView;
         if (currentExo != null) {
             if (exoPlayerView != null) exoPlayerView.setPlayer(null);
             currentExo.release();
@@ -302,13 +299,13 @@ public class EpisodePlaybackEngineCoordinator {
         }
         exoPlayer.setPlayWhenReady(true);
 
-        ImageButton btnPlayPause = host.getBtnPlayPause();
+        ImageButton btnPlayPause = views.btnPlayPause;
         if (btnPlayPause != null) btnPlayPause.setImageResource(android.R.drawable.ic_media_pause);
 
         host.hidePlayerControlsImmediate();
         host.startTimeUpdater();
 
-        View loadingOverlay = host.getLoadingOverlay();
+        View loadingOverlay = views.loadingOverlay;
         if (loadingOverlay != null) loadingOverlay.setVisibility(View.VISIBLE);
 
         host.postDelayedRevealPlayback(300L);
@@ -318,7 +315,7 @@ public class EpisodePlaybackEngineCoordinator {
         if (serverList != null && currentServerIndex >= 0 && currentServerIndex < serverList.size()) {
             host.setServerActive(currentServerIndex);
             String serverName = serverList.get(currentServerIndex).getNombre();
-            TextView tvCurrentServer = host.getTvCurrentServer();
+            TextView tvCurrentServer = views.tvCurrentServer;
             if (tvCurrentServer != null) {
                 tvCurrentServer.setText(String.format(context.getString(R.string.playing_server), serverName));
                 tvCurrentServer.setTextColor(ContextCompat.getColor(context, R.color.success));

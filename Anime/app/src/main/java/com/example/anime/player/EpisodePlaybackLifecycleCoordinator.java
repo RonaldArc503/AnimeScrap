@@ -28,7 +28,6 @@ public class EpisodePlaybackLifecycleCoordinator {
 
     public interface Host {
         @Nullable ExoPlayer getExoPlayer();
-        @Nullable WebView getWebViewPlayer();
         @Nullable AnimeItem getAnimeItem();
         void setAnimeItem(@Nullable AnimeItem item);
         long getExoPlayerPosition();
@@ -57,7 +56,6 @@ public class EpisodePlaybackLifecycleCoordinator {
         void syncCloudPlaybackProgress(boolean force);
         void releaseAudioFocus();
         void requestAudioFocus();
-        void setPlayPauseIcon(boolean playing);
         boolean isUltraStableWebViewMode();
         long getSavedProgressMs();
         void startWebViewEndDetector();
@@ -69,10 +67,13 @@ public class EpisodePlaybackLifecycleCoordinator {
     }
 
     private final Host host;
+    private final EpisodeUiInitializer.Views views;
     private final WebJsExecutionGate webJsExecutionGate;
 
-    public EpisodePlaybackLifecycleCoordinator(@NonNull Host host, @NonNull WebJsExecutionGate webJsExecutionGate) {
+    public EpisodePlaybackLifecycleCoordinator(@NonNull Host host, @NonNull WebJsExecutionGate webJsExecutionGate,
+            @NonNull EpisodeUiInitializer.Views views) {
         this.host = host;
+        this.views = views;
         this.webJsExecutionGate = webJsExecutionGate;
     }
 
@@ -81,6 +82,12 @@ public class EpisodePlaybackLifecycleCoordinator {
                 ? EpisodeWebTimingCoordinator.WEB_JS_MIN_INTERVAL_ULTRA_MS
                 : EpisodeWebTimingCoordinator.WEB_JS_MIN_INTERVAL_MS;
         return webJsExecutionGate.tryAcquire(System.currentTimeMillis(), minInterval);
+    }
+
+    private void setPlayPauseIcon(boolean isPlayingNow) {
+        if (views.btnPlayPause == null) return;
+        views.btnPlayPause.setImageResource(isPlayingNow
+                ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play);
     }
 
     public void onPause() {
@@ -103,7 +110,7 @@ public class EpisodePlaybackLifecycleCoordinator {
         host.saveCurrentProgressSnapshot();
         host.syncCloudPlaybackProgress(true);
 
-        WebView webViewPlayer = host.getWebViewPlayer();
+        WebView webViewPlayer = views.webViewPlayer;
         if (webViewPlayer != null) {
             webViewPlayer.onPause();
             webViewPlayer.pauseTimers();
@@ -132,11 +139,11 @@ public class EpisodePlaybackLifecycleCoordinator {
                 exoPlayer.pause();
                 host.stopExoStallMonitor();
             }
-            host.setPlayPauseIcon(wasPlaying);
+            setPlayPauseIcon(wasPlaying);
             host.startTimeUpdater();
         }
 
-        WebView webViewPlayer = host.getWebViewPlayer();
+        WebView webViewPlayer = views.webViewPlayer;
         if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
             webViewPlayer.onResume();
             webViewPlayer.resumeTimers();
