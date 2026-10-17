@@ -65,6 +65,7 @@ import com.example.anime.player.EpisodeServerUiCoordinator;
 import com.example.anime.player.EpisodePlaybackEngineCoordinator;
 import com.example.anime.player.EpisodePlaybackLifecycleCoordinator;
 import com.example.anime.player.EpisodeDataPresenter;
+import com.example.anime.player.EpisodeSessionTransitionCoordinator;
 import com.example.anime.player.EpisodeUiInitializer;
 import com.example.anime.player.EpisodeProgressSyncCoordinator;
 import com.example.anime.data.sync.SyncManager;
@@ -204,6 +205,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private EpisodePlaybackEngineCoordinator playbackEngineCoordinator;
     private EpisodePlaybackLifecycleCoordinator lifecycleCoordinator;
     private EpisodeDataPresenter episodeDataPresenter;
+    private EpisodeSessionTransitionCoordinator sessionTransitionCoordinator;
 
     private ServerAdapter serverAdapter;
     private List<Server> serverList;
@@ -357,6 +359,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         playbackEngineCoordinator = new EpisodePlaybackEngineCoordinator(createPlaybackEngineHost());
         lifecycleCoordinator = new EpisodePlaybackLifecycleCoordinator(createLifecycleHost());
         episodeDataPresenter = new EpisodeDataPresenter(createDataPresenterHost());
+        sessionTransitionCoordinator = new EpisodeSessionTransitionCoordinator(createSessionTransitionHost());
 
         // Defer non-critical initialization to reduce main thread blocking (fixes 1725ms onCreate)
         mainHandler.post(() -> {
@@ -561,17 +564,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void openAnimeDetail() {
-        if (animeItem == null) return;
-        String rawUrl = animeItem.getDetailUrl();
-        String url = EpisodeUrlHelper.normalizeAnimeDetailUrl(rawUrl, animeBaseUrl);
-        if (url == null || url.isEmpty()) {
-            Toast.makeText(this, "No se pudo abrir el detalle del anime", Toast.LENGTH_SHORT).show();
-            return;
+        if (sessionTransitionCoordinator != null) {
+            sessionTransitionCoordinator.openAnimeDetail();
         }
-        Intent intent = new Intent(this, AnimeDetailActivity.class);
-        intent.putExtra("detailUrl", url);
-        intent.putExtra("animeItem", animeItem);
-        startActivity(intent);
     }
 
     private void setupEpisodeNavButtons() {
@@ -774,11 +769,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void parseEpisodeUrl() {
-        if (animeItem == null) return;
-        EpisodeUrlHelper.ParsedEpisodeUrl parsed = EpisodeUrlHelper.parseEpisodeUrl(animeItem.getDetailUrl());
-        animeBaseUrl = parsed.baseUrl;
-        currentEpisodeNumber = parsed.episodeNumber;
-        animeEpisodeUrlSuffix = parsed.urlSuffix;
+        if (sessionTransitionCoordinator != null) {
+            sessionTransitionCoordinator.parseEpisodeUrl();
+        }
     }
 
     private void showLanguageSheet() {
@@ -808,7 +801,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private String buildEpisodeUrl(int episodeNumber) {
-        return EpisodeUrlHelper.buildEpisodeUrl(animeBaseUrl, episodeNumber, animeEpisodeUrlSuffix);
+        return sessionTransitionCoordinator != null
+                ? sessionTransitionCoordinator.buildEpisodeUrl(episodeNumber)
+                : EpisodeUrlHelper.buildEpisodeUrl(animeBaseUrl, episodeNumber, animeEpisodeUrlSuffix);
     }
 
     private void returnToOriginAfterFinalEpisode() {
@@ -818,69 +813,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void navigateToEpisode(int episodeNumber) {
-    if (isDestroyed() || isFinishing()) return;
-    invalidatePlaybackTiming();
-    saveCurrentProgressSnapshot();
-    String newUrl = buildEpisodeUrl(episodeNumber);
-    AnimeItem newItem = new AnimeItem(animeItem.getTitulo(), "Episodio " + episodeNumber,
-            animeItem.getImagenUrl(), newUrl, animeItem.getDayOfWeek());
-    newItem.setFuente(animeItem.getFuente());
-
-    boolean wasFullscreen = isFullscreenMode;
-    cancelTimeout();
-    if (webTimingCoordinator != null) {
-        webTimingCoordinator.invalidateTiming();
+        if (sessionTransitionCoordinator != null) {
+            sessionTransitionCoordinator.navigateToEpisode(episodeNumber);
+        }
     }
-    if (exoPlaybackController != null) {
-        exoPlaybackController.stopExoPlayerEndChecker();
-    }
-    nextEpisodeCountdownHandler.removeCallbacksAndMessages(null);
-    hideNextEpisodeOverlay();
-    exoPlayerPosition = 0; wasExoPlayerPlaying = false;
-    currentServerIndex = -1; isPlaying = false;
-    runtimeFallbackAttempted = false;
-    pageLoadedSuccessfully = false;
-    autoEnterFullscreenPending = true;
-    if (watchedCoordinator != null) watchedCoordinator.reset();
-    episodeMarkedWatched = false;
-    skipOpeningToastShown = false;
-    if (navigationCoordinator != null) {
-        navigationCoordinator.resetNavigationState();
-    }
-
-    if (exoPlayer != null) { exoPlayer.release(); exoPlayer = null; audioTrackHelper = null; }
-    if (webViewPlayer != null) {
-        webViewPlayer.loadUrl("about:blank");
-        webViewPlayer.setInitialScale(0);
-    }
-    serverList.clear();
-    serverAdapter.notifyDataSetChanged();
-
-    animeItem = newItem;
-    com.example.anime.DismissedContinueWatchingManager.undismissAnime(this, animeItem.getTitulo(), animeItem.getDetailUrl());
-    HomeFragment.saveToHistory(this, animeItem);
-    parseEpisodeUrl();
-
-    displayAnimeInfo();  // Ã¢â€ Â Esto ya actualizarÃƒÂ¡ los textos
-    
-    // Ã¢Â­Â ACTUALIZAR TAMBIÃƒâ€°N LOS CONTROLES PERSONALIZADOS DIRECTAMENTE
-    TextView tvPlayerTitle = findViewById(R.id.tvPlayerTitle);
-    TextView tvPlayerEpisode = findViewById(R.id.tvPlayerEpisode);
-    if (tvPlayerTitle != null) tvPlayerTitle.setText(animeItem.getTitulo());
-    if (tvPlayerEpisode != null) tvPlayerEpisode.setText("Episodio " + episodeNumber);
-    
-    loadEpisodeData();
-
-    if (wasFullscreen) {
-        isFullscreenMode = true;
-        applyFullscreenLayout();
-        applyWebViewFullscreenStyles(true);
-        updateFullscreenButtonIcon();
-        scheduleFullscreenReapply();
-    }
-    if (scrollContent != null) scrollContent.smoothScrollTo(0, 0);
-}
-
 
     private void setupCustomControls() {
         EpisodeUiInitializer.setupCustomControls(
@@ -1335,8 +1271,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void openInBrowser() {
-        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(animeItem.getDetailUrl()))); }
-        catch (Exception e) { Toast.makeText(this, "No se pudo abrir el navegador", Toast.LENGTH_SHORT).show(); }
+        if (sessionTransitionCoordinator != null) {
+            sessionTransitionCoordinator.openInBrowser();
+        }
     }
 
     private void toggleFullscreen() {
@@ -2072,6 +2009,81 @@ public class EpisodeDetailActivity extends AppCompatActivity
         };
     }
 
+    private EpisodeSessionTransitionCoordinator.Host createSessionTransitionHost() {
+        return new EpisodeSessionTransitionCoordinator.Host() {
+            @NonNull @Override public Context getContext() { return EpisodeDetailActivity.this; }
+            @Override public boolean isHostFinishingOrDestroyed() { return EpisodeDetailActivity.this.isFinishing() || EpisodeDetailActivity.this.isDestroyed(); }
+
+            @Nullable @Override public AnimeItem getAnimeItem() { return EpisodeDetailActivity.this.animeItem; }
+            @Override public void setAnimeItem(@Nullable AnimeItem item) { EpisodeDetailActivity.this.animeItem = item; }
+            @NonNull @Override public String getAnimeBaseUrl() { return EpisodeDetailActivity.this.animeBaseUrl; }
+            @Override public void setAnimeBaseUrl(@NonNull String url) { EpisodeDetailActivity.this.animeBaseUrl = url; }
+            @Override public int getCurrentEpisodeNumber() { return EpisodeDetailActivity.this.currentEpisodeNumber; }
+            @Override public void setCurrentEpisodeNumber(int number) { EpisodeDetailActivity.this.currentEpisodeNumber = number; }
+            @NonNull @Override public String getAnimeEpisodeUrlSuffix() { return EpisodeDetailActivity.this.animeEpisodeUrlSuffix; }
+            @Override public void setAnimeEpisodeUrlSuffix(@NonNull String suffix) { EpisodeDetailActivity.this.animeEpisodeUrlSuffix = suffix; }
+
+            @Override public boolean isFullscreenMode() { return EpisodeDetailActivity.this.isFullscreenMode; }
+            @Override public void setAutoEnterFullscreenPending(boolean pending) { EpisodeDetailActivity.this.autoEnterFullscreenPending = pending; }
+            @Override public void setExoPlayerPosition(long positionMs) { EpisodeDetailActivity.this.exoPlayerPosition = positionMs; }
+            @Override public void setWasExoPlayerPlaying(boolean wasPlaying) { EpisodeDetailActivity.this.wasExoPlayerPlaying = wasPlaying; }
+            @Override public void setCurrentServerIndex(int index) { EpisodeDetailActivity.this.currentServerIndex = index; }
+            @Override public void setPlaying(boolean playing) { EpisodeDetailActivity.this.isPlaying = playing; }
+            @Override public void setRuntimeFallbackAttempted(boolean attempted) { EpisodeDetailActivity.this.runtimeFallbackAttempted = attempted; }
+            @Override public void setPageLoadedSuccessfully(boolean loaded) { EpisodeDetailActivity.this.pageLoadedSuccessfully = loaded; }
+            @Override public void setEpisodeMarkedWatched(boolean marked) { EpisodeDetailActivity.this.episodeMarkedWatched = marked; }
+            @Override public void setSkipOpeningToastShown(boolean shown) { EpisodeDetailActivity.this.skipOpeningToastShown = shown; }
+
+            @Override public void invalidatePlaybackTiming() { EpisodeDetailActivity.this.invalidatePlaybackTiming(); }
+            @Override public void saveCurrentProgressSnapshot() { EpisodeDetailActivity.this.saveCurrentProgressSnapshot(); }
+            @Override public void cancelTimeout() { EpisodeDetailActivity.this.cancelTimeout(); }
+            @Override public void invalidateWebTiming() { if (EpisodeDetailActivity.this.webTimingCoordinator != null) EpisodeDetailActivity.this.webTimingCoordinator.invalidateTiming(); }
+            @Override public void stopExoPlayerEndChecker() { if (EpisodeDetailActivity.this.exoPlaybackController != null) EpisodeDetailActivity.this.exoPlaybackController.stopExoPlayerEndChecker(); }
+            @Override public void removeNextEpisodeCountdownCallbacks() { EpisodeDetailActivity.this.nextEpisodeCountdownHandler.removeCallbacksAndMessages(null); }
+            @Override public void hideNextEpisodeOverlay() { EpisodeDetailActivity.this.hideNextEpisodeOverlay(); }
+            @Override public void resetNavigationState() { if (EpisodeDetailActivity.this.navigationCoordinator != null) EpisodeDetailActivity.this.navigationCoordinator.resetNavigationState(); }
+            @Override public void resetWatchedCoordinator() { if (EpisodeDetailActivity.this.watchedCoordinator != null) EpisodeDetailActivity.this.watchedCoordinator.reset(); }
+            @Override public void releaseExoPlayer() {
+                if (EpisodeDetailActivity.this.exoPlayer != null) {
+                    EpisodeDetailActivity.this.exoPlayer.release();
+                    EpisodeDetailActivity.this.exoPlayer = null;
+                    EpisodeDetailActivity.this.audioTrackHelper = null;
+                }
+            }
+            @Override public void resetWebViewToBlank() {
+                if (EpisodeDetailActivity.this.webViewPlayer != null) {
+                    EpisodeDetailActivity.this.webViewPlayer.loadUrl("about:blank");
+                    EpisodeDetailActivity.this.webViewPlayer.setInitialScale(0);
+                }
+            }
+            @Override public void clearServerList() { EpisodeDetailActivity.this.serverList.clear(); }
+            @Override public void notifyServerAdapterChanged() { if (EpisodeDetailActivity.this.serverAdapter != null) EpisodeDetailActivity.this.serverAdapter.notifyDataSetChanged(); }
+
+            @Override public void displayAnimeInfo() { EpisodeDetailActivity.this.displayAnimeInfo(); }
+            @Override public void updatePlayerTitles(@NonNull String title, @NonNull String episodeText) {
+                TextView tvPlayerTitle = EpisodeDetailActivity.this.findViewById(R.id.tvPlayerTitle);
+                TextView tvPlayerEpisode = EpisodeDetailActivity.this.findViewById(R.id.tvPlayerEpisode);
+                if (tvPlayerTitle != null) tvPlayerTitle.setText(title);
+                if (tvPlayerEpisode != null) tvPlayerEpisode.setText(episodeText);
+            }
+            @Override public void loadEpisodeData() { EpisodeDetailActivity.this.loadEpisodeData(); }
+            @Override public void reapplyFullscreen() {
+                EpisodeDetailActivity.this.isFullscreenMode = true;
+                EpisodeDetailActivity.this.applyFullscreenLayout();
+                EpisodeDetailActivity.this.applyWebViewFullscreenStyles(true);
+                EpisodeDetailActivity.this.updateFullscreenButtonIcon();
+                EpisodeDetailActivity.this.scheduleFullscreenReapply();
+            }
+            @Override public void scrollToTop() {
+                if (EpisodeDetailActivity.this.scrollContent != null) {
+                    EpisodeDetailActivity.this.scrollContent.smoothScrollTo(0, 0);
+                }
+            }
+
+            @Override public void startActivity(@NonNull Intent intent) { EpisodeDetailActivity.this.startActivity(intent); }
+        };
+    }
+
     private EpisodeWatchedStateCoordinator.Callback createWatchedCoordinatorCallback() {
         return new EpisodeWatchedStateCoordinator.Callback() {
             @Override public boolean isHostFinishingOrDestroyed() { return EpisodeDetailActivity.this.isFinishing() || EpisodeDetailActivity.this.isDestroyed(); }
@@ -2657,7 +2669,11 @@ public class EpisodeDetailActivity extends AppCompatActivity
     public void startTimeoutTimer() { startTimeout(); }
     public void restoreVideoProgress() {}
 
-    public void reloadForNewEpisode(AnimeItem newItem) { animeItem = newItem; parseEpisodeUrl(); navigateToEpisode(currentEpisodeNumber); }
+    public void reloadForNewEpisode(AnimeItem newItem) {
+        if (sessionTransitionCoordinator != null) {
+            sessionTransitionCoordinator.reloadForNewEpisode(newItem);
+        }
+    }
 
     public void enterWebViewFullscreen(View view, android.webkit.WebChromeClient.CustomViewCallback callback) {
         if (fullscreenController != null) {
