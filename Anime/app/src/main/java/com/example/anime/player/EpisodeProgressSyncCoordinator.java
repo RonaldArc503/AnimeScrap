@@ -1,10 +1,7 @@
 package com.example.anime.player;
 
 import android.content.Context;
-import android.os.Handler;
-import android.os.Looper;
 import android.util.Log;
-import android.webkit.ValueCallback;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -13,11 +10,7 @@ import androidx.media3.common.C;
 import com.example.anime.ContinueWatchingManager;
 import com.example.anime.WatchedManager;
 import com.example.anime.data.local.LocalPersistenceManager;
-import com.example.anime.data.local.entity.ContinueWatchingEntity;
-import com.example.anime.data.local.entity.WatchHistoryEntity;
-import com.example.anime.data.sync.SyncEngine;
 import com.example.anime.models.AnimeItem;
-import com.example.anime.utils.CanonicalAnimeUtil;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -51,28 +44,9 @@ public class EpisodeProgressSyncCoordinator {
 
         boolean isManagersInitialized();
 
-
-        boolean isExoPlayerActive();
-
-        boolean isWebPlayerActive();
-
-        long getExoPosition();
-
-        long getExoDuration();
-
-        float getWebCurrentTimeSec();
-
-        float getWebDurationSec();
-
-        boolean isWebJsEvalInFlight();
-
-        long getLastWebPlaybackProgressAt();
-
         boolean isReplayFromStartRequested();
 
         boolean isEpisodeMarkedWatched();
-
-        long getVideoDurationMs();
 
         void onBridgeToHistory(@NonNull AnimeItem item);
 
@@ -80,26 +54,26 @@ public class EpisodeProgressSyncCoordinator {
 
         void onMarkEpisodeWatched();
 
-        void onSaveWebViewProgress(@Nullable String episodeUrl);
-
-        void evaluateWebJavascript(@NonNull String script, @NonNull ValueCallback<String> callback);
-
         boolean isActivityFinishingOrDestroyed();
 
         void finishActivity();
     }
 
-    private final Context context;
-    private final LocalPersistenceManager localPersistenceManager;
+    private final EpisodePlaybackStorageHelper.ProgressStore store;
+    private final EpisodeProgressPlaybackSource playback;
+    private final java.util.function.LongSupplier clock;
+    private final java.util.function.BiConsumer<Integer, String> trace;
+    private volatile boolean released;
+    private String lastSavedEpisodeUrl = "";
     private final SyncCallback callback;
     private final EpisodePlaybackState playbackState;
 
-    private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final Handler progressSaveHandler = new Handler(Looper.getMainLooper());
+    private final EpisodePlayerScheduler mainHandler;
+    private final EpisodePlayerScheduler progressSaveHandler;
     @Nullable
     private Runnable progressSaver;
 
-    private final ExecutorService cloudSyncExecutor = Executors.newSingleThreadExecutor();
+    private final ExecutorService cloudSyncExecutor;
     private final AtomicBoolean cloudSyncInFlight = new AtomicBoolean(false);
     private long lastCloudProgressSyncAt = 0L;
 
@@ -108,22 +82,54 @@ public class EpisodeProgressSyncCoordinator {
     private long lastContinueHistoryBridgeProgressMs = -1L;
     private String lastContinueHistoryBridgeUrl = "";
 
-    public EpisodeProgressSyncCoordinator(
-            @NonNull Context context,
-            @Nullable LocalPersistenceManager localPersistenceManager,
-            @NonNull SyncCallback callback, EpisodePlaybackState playbackState) {
-        this.context = context.getApplicationContext();
-        this.localPersistenceManager = localPersistenceManager;
+    public EpisodeProgressSyncCoordinator(Context context, LocalPersistenceManager localPersistenceManager,
+            SyncCallback callback, EpisodePlaybackState playbackState, EpisodeProgressPlaybackSource playback) {
+        this(new EpisodePlaybackStorageHelper.AndroidProgressStore(context, localPersistenceManager), callback,
+                playbackState, playback, EpisodePlayerScheduler.mainThread(), EpisodePlayerScheduler.mainThread(),
+                Executors.newSingleThreadExecutor(), System::currentTimeMillis,
+                (level, message) -> Log.println(level, TAG, message));
+    }
+
+    EpisodeProgressSyncCoordinator(EpisodePlaybackStorageHelper.ProgressStore store, SyncCallback callback,
+            EpisodePlaybackState playbackState, EpisodeProgressPlaybackSource playback,
+            EpisodePlayerScheduler main, EpisodePlayerScheduler saves, ExecutorService cloud,
+            java.util.function.LongSupplier clock, java.util.function.BiConsumer<Integer, String> trace) {
+        this.store = store;
         this.callback = callback;
         this.playbackState = playbackState;
+        this.playback = playback;
+        this.mainHandler = main;
+        this.progressSaveHandler = saves;
+        this.cloudSyncExecutor = cloud;
+        this.clock = clock;
+        this.trace = trace;
+    }
+
+    private EpisodeProgressSnapshot captureEpisode() {
+        AnimeItem item = callback.getAnimeItem();
+        if (item == null) return null;
+        long durationMs = 0L;
+        try { durationMs = playback.getVideoDurationMs(); }
+        catch (Exception error) { trace.accept(Log.WARN, "Could not capture playback duration: " + error.getMessage()); }
+        return new EpisodeProgressSnapshot(item, callback.getCurrentEpisodeNumber(),
+                durationMs, callback.isReplayFromStartRequested());
+    }
+
+    private boolean isCurrent(EpisodeProgressSnapshot snapshot) {
+        AnimeItem item = callback.getAnimeItem();
+        return !released && snapshot != null && item != null
+                && WatchedManager.cleanUrl(snapshot.url).equals(WatchedManager.cleanUrl(item.getDetailUrl()));
     }
 
     /**
      * Evalúa si el progreso actual justifica una escritura en almacenamiento según el delta mínimo.
      */
     public boolean shouldPersistProgress(long currentMs) {
+        if (released) return false;
         if (currentMs <= 0) return false;
-        if (lastSavedPlaybackPositionMs < 0) return true;
+        AnimeItem item = callback.getAnimeItem();
+        String url = WatchedManager.cleanUrl(item != null ? item.getDetailUrl() : null);
+        if (!url.equals(lastSavedEpisodeUrl) || lastSavedPlaybackPositionMs < 0) return true;
         return Math.abs(currentMs - lastSavedPlaybackPositionMs) >= MIN_PROGRESS_DELTA_MS;
     }
 
@@ -146,24 +152,28 @@ public class EpisodeProgressSyncCoordinator {
      * Guarda el progreso en SharedPreferences, evalúa el puente a historial y encola sync a la nube.
      */
     public void saveProgressMsForUrl(long progressMs, @Nullable String detailUrl) {
-        if (progressMs < 0) return;
+        if (released) return;
+        saveProgressForEpisode(progressMs, detailUrl, captureEpisode());
+    }
+
+    private void saveProgressForEpisode(long progressMs, String detailUrl, EpisodeProgressSnapshot snapshot) {
+        if (released || progressMs < 0) return;
         String cleanDetailUrl = WatchedManager.cleanUrl(detailUrl != null ? detailUrl : "");
         if (cleanDetailUrl.isEmpty()) return;
-
-        boolean saved = EpisodePlaybackStorageHelper.saveProgressMsToPreferences(context, progressMs, cleanDetailUrl);
+        boolean saved = store.write(progressMs, cleanDetailUrl);
         if (saved) {
             lastSavedPlaybackPositionMs = progressMs;
-            AnimeItem animeItem = callback.getAnimeItem();
-            if (shouldBridgeContinueWatchingToHistory(cleanDetailUrl, progressMs)) {
-                if (animeItem != null) {
-                    callback.onBridgeToHistory(animeItem);
-                }
+            lastSavedEpisodeUrl = cleanDetailUrl;
+            if (snapshot != null && isCurrent(snapshot) && shouldBridgeContinueWatchingToHistory(cleanDetailUrl, progressMs)) {
+                callback.onBridgeToHistory(callback.getAnimeItem());
             }
             syncCloudPlaybackProgress(false);
         } else {
-            long previousMs = getSavedProgressMsForUrl(cleanDetailUrl);
+            long previousMs = store.read(cleanDetailUrl, snapshot != null && snapshot.replayFromStart,
+                    snapshot != null ? snapshot.toAnimeItem() : null);
             if (previousMs > 0L && progressMs == previousMs) {
                 lastSavedPlaybackPositionMs = progressMs;
+                lastSavedEpisodeUrl = cleanDetailUrl;
             }
         }
     }
@@ -178,7 +188,7 @@ public class EpisodeProgressSyncCoordinator {
         if (!cleanDetailUrl.equals(currentEpisodeUrl)) return false;
         if (progressMs < ContinueWatchingManager.MIN_CONTINUE_PROGRESS_MS) return false;
 
-        long now = System.currentTimeMillis();
+        long now = clock.getAsLong();
         boolean sameEpisode = cleanDetailUrl.equals(lastContinueHistoryBridgeUrl);
         long progressDeltaMs = sameEpisode && lastContinueHistoryBridgeProgressMs >= 0L
                 ? Math.abs(progressMs - lastContinueHistoryBridgeProgressMs)
@@ -211,21 +221,16 @@ public class EpisodeProgressSyncCoordinator {
      * Obtiene el progreso guardado para una URL de episodio específica.
      */
     public long getSavedProgressMsForUrl(@Nullable String episodeUrl) {
-        return EpisodePlaybackStorageHelper.getSavedProgressMsForUrl(
-                context,
-                episodeUrl,
-                callback.isReplayFromStartRequested(),
-                callback.getAnimeItem(),
-                localPersistenceManager
-        );
+        return store.read(episodeUrl, callback.isReplayFromStartRequested(), callback.getAnimeItem());
     }
 
     /**
      * Limpia el progreso guardado para una URL dada y fuerza sync en la nube.
      */
     public void clearProgressForUrl(@Nullable String detailUrl) {
+        if (released) return;
         if (detailUrl == null || detailUrl.trim().isEmpty()) return;
-        EpisodePlaybackStorageHelper.clearProgressForUrl(context, detailUrl);
+        store.clear(detailUrl);
         syncCloudPlaybackProgress(true);
     }
 
@@ -233,23 +238,24 @@ public class EpisodeProgressSyncCoordinator {
      * Guarda una instantánea de progreso inmediato (pausa, cambio de servidor, stop).
      */
     public void saveCurrentProgressSnapshot() {
-        AnimeItem animeItem = callback.getAnimeItem();
-        if (animeItem == null) return;
-        final String episodeUrl = animeItem.getDetailUrl();
-        if (callback.isExoPlayerActive()) {
+        if (released) return;
+        final EpisodeProgressSnapshot snapshot = captureEpisode();
+        if (snapshot == null) return;
+        final String episodeUrl = snapshot.url;
+        if (playback.isExoPlayerActive()) {
             try {
-                long current = callback.getExoPosition();
-                if (current > 0) saveProgressMsForUrl(current, episodeUrl);
+                long current = playback.getExoPosition();
+                if (current > 0) saveProgressForEpisode(current, episodeUrl, snapshot);
             } catch (Exception ignored) {}
-        } else if (callback.isWebPlayerActive()) {
-            float webCurrentSec = callback.getWebCurrentTimeSec();
+        } else if (playback.isWebPlayerActive()) {
+            float webCurrentSec = playback.getWebCurrentTimeSec();
             if (webCurrentSec > 0f) {
-                saveProgressMsForUrl((long) (webCurrentSec * 1000f), episodeUrl);
+                saveProgressForEpisode((long) (webCurrentSec * 1000f), episodeUrl, snapshot);
             }
-            callback.onSaveWebViewProgress(episodeUrl);
+            playback.saveWebProgress(episodeUrl);
         }
         // Guardar también en LocalPersistenceManager unificado y forzar encolado para sync cloud en eventos de snapshot
-        saveProgressToLocalPersistence(episodeUrl, true);
+        persistSnapshot(snapshot, true);
     }
 
     /**
@@ -261,79 +267,22 @@ public class EpisodeProgressSyncCoordinator {
     }
 
     public void saveProgressToLocalPersistence(@Nullable String episodeUrl, boolean forceCloudSync) {
-        if (!callback.isManagersInitialized() || episodeUrl == null) return;
-        AnimeItem animeItem = callback.getAnimeItem();
-        if (animeItem == null) return;
+        if (released) return;
+        EpisodeProgressSnapshot snapshot = captureEpisode();
+        if (snapshot == null || !WatchedManager.cleanUrl(snapshot.url).equals(WatchedManager.cleanUrl(episodeUrl))) return;
+        persistSnapshot(snapshot, forceCloudSync);
+    }
+
+    private void persistSnapshot(EpisodeProgressSnapshot snapshot, boolean forceCloudSync) {
+        if (released || snapshot == null || !callback.isManagersInitialized() || snapshot.url == null) return;
         try {
-            long progressMs = getSavedProgressMsForUrl(episodeUrl);
+            long progressMs = store.read(snapshot.url, snapshot.replayFromStart, snapshot.toAnimeItem());
             if (progressMs > 0) {
-                String cleanEpisodeUrl = WatchedManager.cleanUrl(episodeUrl);
-                String animeBaseUrl = EpisodeUrlHelper.getAnimeBaseUrl(cleanEpisodeUrl);
-                String canonicalId = CanonicalAnimeUtil.getCanonicalAnimeId(
-                        animeItem.getTitulo(), cleanEpisodeUrl);
-                String animeId = !canonicalId.isEmpty() ? canonicalId
-                        : LocalPersistenceManager.normalizeUrlToId(animeBaseUrl);
-                boolean legacyWatched = WatchedManager.isWatched(context, cleanEpisodeUrl);
-
-                int currentEpisodeNumber = callback.getCurrentEpisodeNumber();
-
-                WatchHistoryEntity historyEntity = new WatchHistoryEntity(
-                        animeId,
-                        animeItem.getTitulo(),
-                        animeItem.getImagenUrl(),
-                        animeBaseUrl,
-                        animeItem.getFuente()
-                );
-                historyEntity.setProgressMs(progressMs);
-                historyEntity.setEpisodeNumber(currentEpisodeNumber);
-                historyEntity.setLastEpisodeUrl(cleanEpisodeUrl);
-                historyEntity.setLastEpisodeNumber(currentEpisodeNumber);
-                historyEntity.setWatchedAt(System.currentTimeMillis());
-
-                ContinueWatchingEntity cwEntity = new ContinueWatchingEntity(
-                        animeId,
-                        animeItem.getTitulo(),
-                        animeItem.getImagenUrl(),
-                        cleanEpisodeUrl,
-                        animeItem.getFuente()
-                );
-                cwEntity.setEpisodeUrl(cleanEpisodeUrl);
-                cwEntity.setEpisodeNumber(currentEpisodeNumber);
-                cwEntity.setProgressMs(progressMs);
-                cwEntity.setLastWatchedAt(System.currentTimeMillis());
-
-                long durationMs = callback.getVideoDurationMs();
-                if (durationMs <= 0L) {
-                    durationMs = ContinueWatchingManager.getSavedDurationMs(context, cleanEpisodeUrl);
-                }
-                if (durationMs > 0L) {
-                    historyEntity.setDurationMs(durationMs);
-                    cwEntity.setDurationMs(durationMs);
-                    cwEntity.setProgressPercent((int) Math.min(100L, (progressMs * 100L) / durationMs));
-                    ContinueWatchingManager.saveDurationMs(context, cleanEpisodeUrl, durationMs);
-                }
-                if (animeItem.isNewEpisode()) {
-                    cwEntity.setHasNewEpisode(true);
-                }
-
-                if (localPersistenceManager != null) {
-                    localPersistenceManager.executeAsync(() -> {
-                        boolean alreadyWatched = legacyWatched
-                                || localPersistenceManager.isEpisodeWatched(cleanEpisodeUrl);
-                        localPersistenceManager.saveProgress(historyEntity, forceCloudSync);
-                        if (alreadyWatched) {
-                            localPersistenceManager.removeContinueWatching(animeId);
-                        } else {
-                            localPersistenceManager.saveContinueWatching(cwEntity, forceCloudSync);
-                        }
-                        syncCloudPlaybackProgress(forceCloudSync);
-                    });
-                }
-
-                Log.d(TAG, "Progress snapshot queued for Room: " + cleanEpisodeUrl + " ms=" + progressMs + " forceCloud=" + forceCloudSync);
+                store.enqueue(snapshot, progressMs, forceCloudSync, () -> syncCloudPlaybackProgress(forceCloudSync));
+                trace.accept(Log.DEBUG, "Progress snapshot queued for Room: " + snapshot.url + " ms=" + progressMs + " forceCloud=" + forceCloudSync);
             }
         } catch (Exception e) {
-            Log.w(TAG, "Error saving progress to LocalPersistenceManager: " + e.getMessage());
+            trace.accept(Log.WARN, "Error saving progress to LocalPersistenceManager: " + e.getMessage());
         }
     }
 
@@ -341,33 +290,35 @@ public class EpisodeProgressSyncCoordinator {
      * Inicia el bucle de auto-guardado periódico de progreso.
      */
     public void startProgressAutoSave(long autoSaveIntervalMs) {
+        if (released) return;
         stopProgressAutoSave();
         progressSaver = new Runnable() {
             @Override
             public void run() {
+                if (released || progressSaver != this) return;
                 if (playbackState.isPlaying()) {
-                    AnimeItem animeItem = callback.getAnimeItem();
-                    String episodeUrl = animeItem != null ? animeItem.getDetailUrl() : null;
-                    if (callback.isWebPlayerActive()) {
-                        float webCurrentSec = callback.getWebCurrentTimeSec();
+                    EpisodeProgressSnapshot snapshot = captureEpisode();
+                    String episodeUrl = snapshot != null ? snapshot.url : null;
+                    if (playback.isWebPlayerActive()) {
+                        float webCurrentSec = playback.getWebCurrentTimeSec();
                         long currentMs = (long) (webCurrentSec * 1000f);
                         if (shouldPersistProgress(currentMs)) {
-                            saveProgressMsForUrl(currentMs, episodeUrl);
-                            saveProgressToLocalPersistence(episodeUrl);
-                        } else if (!callback.isWebJsEvalInFlight() && (System.currentTimeMillis() - callback.getLastWebPlaybackProgressAt()) >= WEB_PROGRESS_SAVE_MIN_INTERVAL_MS) {
-                            callback.onSaveWebViewProgress(episodeUrl);
+                            saveProgressForEpisode(currentMs, episodeUrl, snapshot);
+                            persistSnapshot(snapshot, false);
+                        } else if (!playback.isWebJsEvalInFlight() && (clock.getAsLong() - playback.getLastWebPlaybackProgressAt()) >= WEB_PROGRESS_SAVE_MIN_INTERVAL_MS) {
+                            playback.saveWebProgress(episodeUrl);
                         }
-                    } else if (callback.isExoPlayerActive()) {
-                        long pos = callback.getExoPosition();
+                    } else if (playback.isExoPlayerActive()) {
+                        long pos = playback.getExoPosition();
                         if (shouldPersistProgress(pos)) {
-                            saveProgressMs(pos);
-                            saveProgressToLocalPersistence(episodeUrl);
+                            saveProgressForEpisode(pos, episodeUrl, snapshot);
+                            persistSnapshot(snapshot, false);
                         }
                     }
 
                     // Validar progreso para Episodio Anterior (5%)
-                    long dur = callback.isExoPlayerActive() ? callback.getExoDuration() : (long) (callback.getWebDurationSec() * 1000f);
-                    long cur = callback.isExoPlayerActive() ? callback.getExoPosition() : (long) (callback.getWebCurrentTimeSec() * 1000f);
+                    long dur = playback.isExoPlayerActive() ? playback.getExoDuration() : (long) (playback.getWebDurationSec() * 1000f);
+                    long cur = playback.isExoPlayerActive() ? playback.getExoPosition() : (long) (playback.getWebCurrentTimeSec() * 1000f);
                     if (dur > 0 && cur > 0) {
                         float pct = (float) cur / dur;
                         if (pct >= 0.05f) {
@@ -375,7 +326,7 @@ public class EpisodeProgressSyncCoordinator {
                         }
                     }
                 }
-                progressSaveHandler.postDelayed(this, autoSaveIntervalMs);
+                if (!released && progressSaver == this) progressSaveHandler.postDelayed(this, autoSaveIntervalMs);
             }
         };
         progressSaveHandler.postDelayed(progressSaver, autoSaveIntervalMs);
@@ -386,7 +337,8 @@ public class EpisodeProgressSyncCoordinator {
      */
     public void stopProgressAutoSave() {
         if (progressSaver != null) {
-            progressSaveHandler.removeCallbacks(progressSaver);
+            progressSaveHandler.remove(progressSaver);
+            progressSaver = null;
         }
     }
 
@@ -394,7 +346,8 @@ public class EpisodeProgressSyncCoordinator {
      * Dispara la sincronización en la nube throttled con SyncEngine.
      */
     public void syncCloudPlaybackProgress(boolean force) {
-        long now = System.currentTimeMillis();
+        if (released) return;
+        long now = clock.getAsLong();
         long minInterval = force ? 2000L : CLOUD_PROGRESS_SYNC_MIN_INTERVAL_MS;
         if ((now - lastCloudProgressSyncAt) < minInterval) return;
         lastCloudProgressSyncAt = now;
@@ -402,16 +355,16 @@ public class EpisodeProgressSyncCoordinator {
         try {
             cloudSyncExecutor.execute(() -> {
                 try {
-                    SyncEngine.getInstance(context).processQueue();
+                    store.sync();
                 } catch (Exception e) {
-                    Log.d(TAG, "Cloud sync skipped: " + e.getMessage());
+                    trace.accept(Log.DEBUG, "Cloud sync skipped: " + e.getMessage());
                 } finally {
                     cloudSyncInFlight.set(false);
                 }
             });
         } catch (Exception e) {
             cloudSyncInFlight.set(false);
-            Log.w(TAG, "Failed to submit cloud sync task: " + e.getMessage());
+            trace.accept(Log.WARN, "Failed to submit cloud sync task: " + e.getMessage());
         }
     }
 
@@ -419,41 +372,50 @@ public class EpisodeProgressSyncCoordinator {
      * Persiste el progreso final al cerrar o retroceder de la actividad y finaliza.
      */
     public void persistProgressAndFinish() {
-        AnimeItem animeItem = callback.getAnimeItem();
+        if (released) return;
+        EpisodeProgressSnapshot exitSnapshot = captureEpisode();
         boolean episodeMarkedWatched = callback.isEpisodeMarkedWatched();
 
-        if (callback.isExoPlayerActive()) {
+        if (playback.isExoPlayerActive()) {
             try {
-                long pos = callback.getExoPosition();
-                long durationMs = callback.getExoDuration();
+                long pos = playback.getExoPosition();
+                long durationMs = playback.getExoDuration();
                 if (!episodeMarkedWatched && durationMs > 0
                         && durationMs != C.TIME_UNSET
                         && (durationMs - pos) <= 100_000L) {
                     callback.onMarkEpisodeWatched();
                 }
-                saveProgressMs(pos);
+                saveProgressForEpisode(pos, exitSnapshot != null ? exitSnapshot.url : null, exitSnapshot);
             } catch (Exception ignored) {}
             syncCloudPlaybackProgress(true);
         }
 
-        if (callback.isWebPlayerActive() && !callback.isActivityFinishingOrDestroyed()) {
-            final String episodeUrl = animeItem != null ? animeItem.getDetailUrl() : null;
-            float webCurrentSec = callback.getWebCurrentTimeSec();
+        if (playback.isWebPlayerActive() && !callback.isActivityFinishingOrDestroyed()) {
+            final EpisodeProgressSnapshot snapshot = exitSnapshot;
+            if (snapshot == null) {
+                callback.finishActivity();
+                return;
+            }
+            final long generation = playback.generation();
+            final String episodeUrl = snapshot != null ? snapshot.url : null;
+            float webCurrentSec = playback.getWebCurrentTimeSec();
             if (webCurrentSec > 0f) {
-                saveProgressMsForUrl((long) (webCurrentSec * 1000f), episodeUrl);
+                saveProgressForEpisode((long) (webCurrentSec * 1000f), episodeUrl, snapshot);
             }
             final AtomicBoolean finishedCalled = new AtomicBoolean(false);
             Runnable fallbackFinish = () -> {
-                if (finishedCalled.compareAndSet(false, true) && !callback.isActivityFinishingOrDestroyed()) {
+                if (isCurrent(snapshot) && generation == playback.generation()
+                        && finishedCalled.compareAndSet(false, true) && !callback.isActivityFinishingOrDestroyed()) {
                     syncCloudPlaybackProgress(true);
                     callback.finishActivity();
                 }
             };
             mainHandler.postDelayed(fallbackFinish, 350L);
-            callback.evaluateWebJavascript(WebPlayerScriptProvider.SCRIPT_GET_VIDEO_PROGRESS_SNAPSHOT,
+            playback.evaluate(WebPlayerScriptProvider.SCRIPT_GET_VIDEO_PROGRESS_SNAPSHOT,
                     value -> {
-                        mainHandler.removeCallbacks(fallbackFinish);
-                        if (!finishedCalled.compareAndSet(false, true) || callback.isActivityFinishingOrDestroyed()) return;
+                        mainHandler.remove(fallbackFinish);
+                        if (!isCurrent(snapshot) || generation != playback.generation()
+                                || !finishedCalled.compareAndSet(false, true) || callback.isActivityFinishingOrDestroyed()) return;
                         try {
                             if (value != null && !"null".equals(value)) {
                                 String clean = value.replace("\"", "");
@@ -465,7 +427,7 @@ public class EpisodeProgressSyncCoordinator {
                                         || (durationMs > 0 && (durationMs - ms) <= 100_000L))) {
                                     callback.onMarkEpisodeWatched();
                                 }
-                                if (ms > 0) saveProgressMsForUrl(ms, episodeUrl);
+                                if (ms > 0) saveProgressForEpisode(ms, episodeUrl, snapshot);
                             }
                         } catch (Exception ignored) {}
                         syncCloudPlaybackProgress(true);
@@ -482,12 +444,14 @@ public class EpisodeProgressSyncCoordinator {
      * Libera handlers y cierra el executor de sincronización en la nube.
      */
     public void release() {
+        released = true;
         stopProgressAutoSave();
-        mainHandler.removeCallbacksAndMessages(null);
+        mainHandler.clear();
+        progressSaveHandler.clear();
         try {
             cloudSyncExecutor.shutdown();
         } catch (Exception e) {
-            Log.w(TAG, "Error shutting down cloudSyncExecutor: " + e.getMessage());
+            trace.accept(Log.WARN, "Error shutting down cloudSyncExecutor: " + e.getMessage());
         }
     }
 }

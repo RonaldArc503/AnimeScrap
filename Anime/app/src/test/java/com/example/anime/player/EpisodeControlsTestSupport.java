@@ -11,6 +11,26 @@ import java.util.Map;
 
 /** Dobles limitados al reloj/cola y a los contratos externos del reproductor. */
 final class EpisodeControlsTestSupport {
+    static EpisodeProgressSyncCoordinator progress(Runnable save, java.util.function.Consumer<Boolean> sync, Runnable stop) {
+        return new EpisodeProgressSyncCoordinator(null, null, new EpisodePlaybackState(), null,
+                new Scheduler(), new Scheduler(), new Work(), () -> 0L, (level, message) -> {}) {
+            @Override public void saveCurrentProgressSnapshot() { save.run(); }
+            @Override public void syncCloudPlaybackProgress(boolean force) { sync.accept(force); }
+            @Override public void stopProgressAutoSave() { stop.run(); }
+            @Override public long getSavedProgressMs() { return 0L; }
+        };
+    }
+
+    static final class Work extends java.util.concurrent.AbstractExecutorService {
+        final List<Runnable> tasks = new ArrayList<>(); boolean closed;
+        void runNext() { tasks.remove(0).run(); }
+        @Override public void execute(Runnable task) { if (closed) throw new java.util.concurrent.RejectedExecutionException(); tasks.add(task); }
+        @Override public void shutdown() { closed = true; }
+        @Override public List<Runnable> shutdownNow() { closed = true; return tasks; }
+        @Override public boolean isShutdown() { return closed; }
+        @Override public boolean isTerminated() { return closed && tasks.isEmpty(); }
+        @Override public boolean awaitTermination(long t, java.util.concurrent.TimeUnit unit) { return isTerminated(); }
+    }
     static final class Scheduler implements EpisodePlayerScheduler {
         final Map<Runnable, Long> tasks = new LinkedHashMap<>();
         int clears;

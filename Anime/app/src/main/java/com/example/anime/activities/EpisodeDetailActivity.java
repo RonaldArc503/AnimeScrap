@@ -18,7 +18,6 @@ import android.view.WindowManager;
 import android.webkit.JsResult;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
-import android.webkit.ValueCallback;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -71,6 +70,7 @@ import com.example.anime.player.EpisodeDataPresenter;
 import com.example.anime.player.EpisodeSessionTransitionCoordinator;
 import com.example.anime.player.EpisodeUiInitializer;
 import com.example.anime.player.EpisodeProgressSyncCoordinator;
+import com.example.anime.player.EpisodeProgressPlaybackSource;
 import com.example.anime.data.sync.SyncManager;
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseUser;
@@ -336,7 +336,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
         localPersistenceManager = LocalPersistenceManager.getInstance(this);
         syncManager = SyncManager.getInstance(this);
         managersInitialized = true;
-        progressCoordinator = new EpisodeProgressSyncCoordinator(this, localPersistenceManager, createProgressSyncCallback(), playbackState);
+        progressCoordinator = new EpisodeProgressSyncCoordinator(this, localPersistenceManager, createProgressSyncCallback(), playbackState,
+                new EpisodeProgressPlaybackSource(uiViews, () -> exoPlayer, () -> webTimingCoordinator,
+                        () -> playbackTimeCoordinator, webJsExecutionGate));
         fullscreenController = new EpisodeFullscreenController(this, createFullscreenCallback(), webJsExecutionGate);
         fullscreenController.bindViews(playerContainer, btnFullscreen, toolbar, scrollContent, btnPlayerBack, webViewPlayer, exoPlayerView);
         probeController = new WebPlaybackProbeController(createWebPlaybackProbeCallback(), webJsExecutionGate);
@@ -363,9 +365,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
         serverUiCoordinator = new EpisodeServerUiCoordinator(createServerUiCallback(), uiViews, playbackState,
                 serverSelection, () -> playbackOrchestrator, timeoutController);
         playbackEngineCoordinator = new EpisodePlaybackEngineCoordinator(createPlaybackEngineHost(), uiViews, playbackState, serverSelection);
-        lifecycleCoordinator = new EpisodePlaybackLifecycleCoordinator(createLifecycleHost(), webJsExecutionGate, uiViews, playbackState, serverSelection);
+        lifecycleCoordinator = new EpisodePlaybackLifecycleCoordinator(createLifecycleHost(), webJsExecutionGate, uiViews, playbackState, serverSelection, progressCoordinator);
         episodeDataPresenter = new EpisodeDataPresenter(createDataPresenterHost(), uiViews, playbackOrchestrator, serverSelection);
-        sessionTransitionCoordinator = new EpisodeSessionTransitionCoordinator(createSessionTransitionHost(), playbackState, serverSelection);
+        sessionTransitionCoordinator = new EpisodeSessionTransitionCoordinator(createSessionTransitionHost(), playbackState, serverSelection, progressCoordinator);
 
         // Defer non-critical initialization to reduce main thread blocking (fixes 1725ms onCreate)
         mainHandler.post(() -> {
@@ -578,9 +580,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
         return watchedCoordinator != null ? watchedCoordinator.isEpisodeMarkedWatched() : episodeMarkedWatched;
     }
 
-    private boolean shouldPersistProgress(long currentMs) {
-        return progressCoordinator != null && progressCoordinator.shouldPersistProgress(currentMs);
-    }
 
     private boolean isProblematicWebFullscreenServer() {
         if (serverSelection.getCurrentServerIndex() < 0 || serverSelection.getCurrentServerIndex() >= serverList.size()) return false;
@@ -999,96 +998,24 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private int dpToPx(int dp) { return (int)(dp * getResources().getDisplayMetrics().density); }
 
-    private String getProgressMsKey() { return EpisodePlaybackStorageHelper.getProgressMsKey(animeItem != null ? animeItem.getDetailUrl() : null); }
-    private String getProgressMsKey(String detailUrl) { return EpisodePlaybackStorageHelper.getProgressMsKey(detailUrl); }
-    private String getProgressSecKey() { return EpisodePlaybackStorageHelper.getProgressSecKey(animeItem != null ? animeItem.getDetailUrl() : null); }
-    private String getProgressSecKey(String detailUrl) { return EpisodePlaybackStorageHelper.getProgressSecKey(detailUrl); }
-
-    private String getNormalizedEpisodeIdentity() { return EpisodePlaybackStorageHelper.getNormalizedEpisodeIdentity(animeItem != null ? animeItem.getDetailUrl() : null); }
-    private String getNormalizedEpisodeIdentity(String detailUrl) { return EpisodePlaybackStorageHelper.getNormalizedEpisodeIdentity(detailUrl); }
-
-    private String getAnimeBaseUrl(String url) {
-        return EpisodeUrlHelper.getAnimeBaseUrl(url);
-    }
-
-    private void saveCurrentProgressSnapshot() {
-        if (progressCoordinator != null) {
-            progressCoordinator.saveCurrentProgressSnapshot();
-        }
-    }
-
-    private void saveProgressToLocalPersistence(String episodeUrl) {
-        saveProgressToLocalPersistence(episodeUrl, false);
-    }
-
-    private void saveProgressToLocalPersistence(String episodeUrl, boolean forceCloudSync) {
-        if (progressCoordinator != null) {
-            progressCoordinator.saveProgressToLocalPersistence(episodeUrl, forceCloudSync);
-        }
-    }
-
-    private void startProgressAutoSave() {
-        if (progressCoordinator != null) {
-            progressCoordinator.startProgressAutoSave(getProgressAutosaveIntervalMs());
-        }
-    }
-
-    private void stopProgressAutoSave() {
-        if (progressCoordinator != null) {
-            progressCoordinator.stopProgressAutoSave();
-        }
-    }
-
-    private String getSuccessfulServerUrlKey() {
-        return EpisodePlaybackStorageHelper.getSuccessfulServerUrlKey(animeItem != null ? animeItem.getDetailUrl() : null);
-    }
-
-    private String getSuccessfulServerNameKey() {
-        return EpisodePlaybackStorageHelper.getSuccessfulServerNameKey(animeItem != null ? animeItem.getDetailUrl() : null);
-    }
-
-    private String normalizeServerUrl(String url) {
-        return EpisodePlaybackStorageHelper.normalizeServerUrl(url);
-    }
-
-    private void saveSuccessfulServerPreference() {
-        if (serverUiCoordinator != null) {
-            serverUiCoordinator.saveSuccessfulServerPreference();
-        }
-    }
-
-    private void clearSuccessfulServerPreference() {
-        if (serverUiCoordinator != null) {
-            serverUiCoordinator.clearSuccessfulServerPreference();
-        }
-    }
 
 
-    private void saveProgressMs(long progressMs) {
-        if (progressCoordinator != null) {
-            progressCoordinator.saveProgressMs(progressMs);
-        }
-    }
 
-    private void saveProgressMsForUrl(long progressMs, String detailUrl) {
-        if (progressCoordinator != null) {
-            progressCoordinator.saveProgressMsForUrl(progressMs, detailUrl);
-        }
-    }
 
-    private void clearProgressForUrl(String detailUrl) {
-        if (progressCoordinator != null) {
-            progressCoordinator.clearProgressForUrl(detailUrl);
-        }
-    }
 
-    private long getSavedProgressMs() {
-        return progressCoordinator != null ? progressCoordinator.getSavedProgressMs() : 0L;
-    }
 
-    private long getSavedProgressMsForUrl(String episodeUrl) {
-        return progressCoordinator != null ? progressCoordinator.getSavedProgressMsForUrl(episodeUrl) : 0L;
-    }
+
+
+
+
+
+
+
+
+
+
+
+
 
     private void persistProgressAndFinish() {
         if (progressCoordinator != null) {
@@ -1098,18 +1025,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         }
     }
 
-    private void saveWebViewProgress() { saveWebViewProgress(animeItem != null ? animeItem.getDetailUrl() : null); }
-    private void saveWebViewProgress(String episodeUrl) {
-        if (webTimingCoordinator != null) {
-            webTimingCoordinator.saveWebViewProgress(webViewPlayer, episodeUrl);
-        }
-    }
 
-    private void syncCloudPlaybackProgress(boolean force) {
-        if (progressCoordinator != null) {
-            progressCoordinator.syncCloudPlaybackProgress(force);
-        }
-    }
 
 
 
@@ -1228,7 +1144,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public void onServerLoadFailed() { EpisodeDetailActivity.this.onServerLoadFailed(); }
             @Override public void onServerLoadSuccess() { EpisodeDetailActivity.this.onServerLoadSuccess(); }
             @Override public boolean hasAnimeItem() { return EpisodeDetailActivity.this.animeItem != null; }
-            @Override public long getSavedProgressMs() { return EpisodeDetailActivity.this.getSavedProgressMs(); }
+            @Override public long getSavedProgressMs() { return progressCoordinator != null ? progressCoordinator.getSavedProgressMs() : 0L; }
             @Override public void showResumeFeedback(long savedMs) { EpisodeDetailActivity.this.showResumeFeedback(savedMs); }
             @Override public boolean isPageLoadedSuccessfully() { return EpisodeDetailActivity.this.pageLoadedSuccessfully; }
             @Override public void setPageLoadedSuccessfully(boolean loaded) { EpisodeDetailActivity.this.pageLoadedSuccessfully = loaded; }
@@ -1377,7 +1293,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public void setTrackSelector(@Nullable androidx.media3.exoplayer.trackselection.DefaultTrackSelector selector) { EpisodeDetailActivity.this.exoTrackSelector = selector; }
             @Nullable @Override public AudioTrackHelper getAudioTrackHelper() { return EpisodeDetailActivity.this.audioTrackHelper; }
             @Override public void setAudioTrackHelper(@Nullable AudioTrackHelper helper) { EpisodeDetailActivity.this.audioTrackHelper = helper; }
-            @Override public long getSavedProgressMs() { return EpisodeDetailActivity.this.getSavedProgressMs(); }
+            @Override public long getSavedProgressMs() { return progressCoordinator != null ? progressCoordinator.getSavedProgressMs() : 0L; }
             @Nullable @Override public AnimeItem getAnimeItem() { return EpisodeDetailActivity.this.animeItem; }
             @NonNull @Override public String getUserAgent() { return EpisodeDetailActivity.this.USER_AGENT; }
             @Nullable @Override public List<Server> getServerList() { return EpisodeDetailActivity.this.serverList; }
@@ -1404,7 +1320,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public void cancelTimeout() { EpisodeDetailActivity.this.cancelTimeout(); }
             @Override public void startWebPlaybackProbe() { EpisodeDetailActivity.this.startWebPlaybackProbe(); }
             @Override public void cancelWebPlaybackProbe() { EpisodeDetailActivity.this.cancelWebPlaybackProbe(); }
-            @Override public void startProgressAutoSave() { EpisodeDetailActivity.this.startProgressAutoSave(); }
+            @Override public void startProgressAutoSave() { if (progressCoordinator != null) progressCoordinator.startProgressAutoSave(getProgressAutosaveIntervalMs()); }
             @Override public void showResumeFeedback(long positionMs) { EpisodeDetailActivity.this.showResumeFeedback(positionMs); }
             @Override public void maybeAutoEnterFullscreen() { EpisodeDetailActivity.this.maybeAutoEnterFullscreen(); }
             @Override public void scheduleFullscreenReapply() { EpisodeDetailActivity.this.scheduleFullscreenReapply(); }
@@ -1437,17 +1353,13 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public void stopTimeUpdater() { if (playbackTimeCoordinator != null) playbackTimeCoordinator.stopTimeUpdater(); }
             @Override public void startTimeUpdater() { if (playbackTimeCoordinator != null) playbackTimeCoordinator.startTimeUpdater(); }
             @Override public void stopCountdownTicker() { if (nextOverlayController != null) nextOverlayController.stopCountdownTicker(); }
-            @Override public void stopProgressAutoSave() { EpisodeDetailActivity.this.stopProgressAutoSave(); }
             @Override public void stopExoStallMonitor() { EpisodeDetailActivity.this.stopExoStallMonitor(); }
             @Override public void startExoStallMonitor() { EpisodeDetailActivity.this.startExoStallMonitor(); }
             @Override public void cancelExoLongBufferingCheck() { EpisodeDetailActivity.this.cancelExoLongBufferingCheck(); }
             @Override public void stopAllWebMonitors() { if (EpisodeDetailActivity.this.webTimingCoordinator != null) EpisodeDetailActivity.this.webTimingCoordinator.stopAllMonitors(); }
-            @Override public void saveCurrentProgressSnapshot() { EpisodeDetailActivity.this.saveCurrentProgressSnapshot(); }
-            @Override public void syncCloudPlaybackProgress(boolean force) { EpisodeDetailActivity.this.syncCloudPlaybackProgress(force); }
             @Override public void releaseAudioFocus() { if (EpisodeDetailActivity.this.audioOptimizer != null) EpisodeDetailActivity.this.audioOptimizer.releaseAudioFocus(); }
             @Override public void requestAudioFocus() { if (EpisodeDetailActivity.this.audioOptimizer != null) EpisodeDetailActivity.this.audioOptimizer.requestAudioFocus(); }
             @Override public boolean isUltraStableWebViewMode() { return ultraStableWebViewMode; }
-            @Override public long getSavedProgressMs() { return EpisodeDetailActivity.this.getSavedProgressMs(); }
             @Override public void startWebViewEndDetector() { EpisodeDetailActivity.this.startWebViewEndDetector(); }
             @Override public void startWebViewProgressMonitor() { EpisodeDetailActivity.this.startWebViewProgressMonitor(); }
             @Override public void notifyOverlayResume(boolean isActivityPaused) { if (EpisodeDetailActivity.this.nextOverlayController != null) EpisodeDetailActivity.this.nextOverlayController.onResume(isActivityPaused); }
@@ -1500,7 +1412,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public void setSkipOpeningToastShown(boolean shown) { EpisodeDetailActivity.this.skipOpeningToastShown = shown; }
 
             @Override public void invalidatePlaybackTiming() { if (playbackTimeCoordinator != null) playbackTimeCoordinator.invalidatePlaybackTiming(); }
-            @Override public void saveCurrentProgressSnapshot() { EpisodeDetailActivity.this.saveCurrentProgressSnapshot(); }
             @Override public void cancelTimeout() { EpisodeDetailActivity.this.cancelTimeout(); }
             @Override public void invalidateWebTiming() { if (EpisodeDetailActivity.this.webTimingCoordinator != null) EpisodeDetailActivity.this.webTimingCoordinator.invalidateTiming(); }
             @Override public void stopExoPlayerEndChecker() { if (EpisodeDetailActivity.this.exoPlaybackController != null) EpisodeDetailActivity.this.exoPlaybackController.stopExoPlayerEndChecker(); }
@@ -1612,7 +1523,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 return currentExoVideoUrl;
             }
             @Override public long getSavedProgressMs() {
-                return EpisodeDetailActivity.this.getSavedProgressMs();
+                return progressCoordinator != null ? progressCoordinator.getSavedProgressMs() : 0L;
             }
             @Override public boolean shouldFallbackToWebViewOnExoError(@Nullable androidx.media3.common.PlaybackException error) {
                 return EpisodeDetailActivity.this.shouldFallbackToWebViewOnExoError(error);
@@ -1713,46 +1624,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
             }
 
             @Override
-            public boolean isExoPlayerActive() {
-                return exoPlayer != null;
-            }
-
-            @Override
-            public boolean isWebPlayerActive() {
-                return webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE;
-            }
-
-            @Override
-            public long getExoPosition() {
-                return exoPlayer != null ? exoPlayer.getCurrentPosition() : 0L;
-            }
-
-            @Override
-            public long getExoDuration() {
-                return exoPlayer != null ? exoPlayer.getDuration() : 0L;
-            }
-
-            @Override
-            public float getWebCurrentTimeSec() {
-                return webTimingCoordinator != null ? webTimingCoordinator.getLastKnownWebCurrentTimeSec() : 0f;
-            }
-
-            @Override
-            public float getWebDurationSec() {
-                return webTimingCoordinator != null ? webTimingCoordinator.getLastKnownWebDurationSec() : 0f;
-            }
-
-            @Override
-            public boolean isWebJsEvalInFlight() {
-                return webJsExecutionGate.isInFlight();
-            }
-
-            @Override
-            public long getLastWebPlaybackProgressAt() {
-                return webTimingCoordinator != null ? webTimingCoordinator.getLastWebPlaybackProgressAt() : 0L;
-            }
-
-            @Override
             public boolean isReplayFromStartRequested() {
                 return replayFromStartRequested;
             }
@@ -1760,11 +1631,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override
             public boolean isEpisodeMarkedWatched() {
                 return EpisodeDetailActivity.this.isEpisodeMarkedWatched();
-            }
-
-            @Override
-            public long getVideoDurationMs() {
-                return playbackTimeCoordinator != null ? playbackTimeCoordinator.getVideoDurationMs() : 0L;
             }
 
             @Override
@@ -1780,18 +1646,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override
             public void onMarkEpisodeWatched() {
                 markCurrentEpisodeWatched();
-            }
-
-            @Override
-            public void onSaveWebViewProgress(@Nullable String episodeUrl) {
-                saveWebViewProgress(episodeUrl);
-            }
-
-            @Override
-            public void evaluateWebJavascript(@NonNull String script, @NonNull ValueCallback<String> callback) {
-                if (webViewPlayer != null) {
-                    webViewPlayer.evaluateJavascript(script, callback);
-                }
             }
 
             @Override
@@ -1848,7 +1702,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 EpisodeDetailActivity.this.markCurrentEpisodeWatched();
             }
             @Override public void saveCurrentProgressSnapshot() {
-                EpisodeDetailActivity.this.saveCurrentProgressSnapshot();
+                if (progressCoordinator != null) progressCoordinator.saveCurrentProgressSnapshot();
             }
             @Override public void hideNextEpisodeOverlay() {
                 if (nextOverlayController != null) nextOverlayController.hide();
@@ -1858,7 +1712,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             }
             @Override public void onReturnToOrigin() {
                 if (isTaskRoot()) {
-                    syncCloudPlaybackProgress(true);
+                    if (progressCoordinator != null) progressCoordinator.syncCloudPlaybackProgress(true);
                     Intent intent = new Intent(EpisodeDetailActivity.this, MainActivity.class);
                     intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
                     startActivity(intent);
@@ -1977,7 +1831,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         playbackState.setSeeking(false);
         ContinueWatchingTracker.setPlaybackSessionActive(false);
         stopLoadingAnimation();
-        stopProgressAutoSave();
+        if (progressCoordinator != null) progressCoordinator.stopProgressAutoSave();
         if (playbackActionCoordinator != null) playbackActionCoordinator.destroy();
         if (playbackTimeCoordinator != null) playbackTimeCoordinator.destroy();
         if (gestureController != null) gestureController.destroy();

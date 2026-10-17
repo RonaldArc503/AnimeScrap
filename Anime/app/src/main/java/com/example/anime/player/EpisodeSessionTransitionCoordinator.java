@@ -48,7 +48,6 @@ public class EpisodeSessionTransitionCoordinator {
 
         // Coordinadores y motores de reproducción
         void invalidatePlaybackTiming();
-        void saveCurrentProgressSnapshot();
         void cancelTimeout();
         void invalidateWebTiming();
         void stopExoPlayerEndChecker();
@@ -73,21 +72,23 @@ public class EpisodeSessionTransitionCoordinator {
     }
 
     private final Host host;
+    private final EpisodeProgressSyncCoordinator progress;
     private final EpisodePlaybackState playbackState;
     private final EpisodePlaybackOrchestrator.Selection selection;
     private final Consumer<AnimeItem> recordEpisodeHistory;
 
-    public EpisodeSessionTransitionCoordinator(@NonNull Host host, EpisodePlaybackState playbackState, EpisodePlaybackOrchestrator.Selection selection) {
+    public EpisodeSessionTransitionCoordinator(@NonNull Host host, EpisodePlaybackState playbackState, EpisodePlaybackOrchestrator.Selection selection, EpisodeProgressSyncCoordinator progress) {
         this(host, item -> {
             Context context = host.getContext();
             DismissedContinueWatchingManager.undismissAnime(context, item.getTitulo(), item.getDetailUrl());
             HomeFragment.saveToHistory(context, item);
-        }, playbackState, selection);
+        }, playbackState, selection, progress);
     }
 
     // Permite probar las transiciones sin escribir en el historial del dispositivo.
-    EpisodeSessionTransitionCoordinator(@NonNull Host host, @NonNull Consumer<AnimeItem> recordEpisodeHistory, EpisodePlaybackState playbackState, EpisodePlaybackOrchestrator.Selection selection) {
+    EpisodeSessionTransitionCoordinator(@NonNull Host host, @NonNull Consumer<AnimeItem> recordEpisodeHistory, EpisodePlaybackState playbackState, EpisodePlaybackOrchestrator.Selection selection, EpisodeProgressSyncCoordinator progress) {
         this.host = host;
+        this.progress = progress;
         this.playbackState = playbackState;
         this.selection = selection;
         this.recordEpisodeHistory = recordEpisodeHistory;
@@ -119,7 +120,7 @@ public class EpisodeSessionTransitionCoordinator {
     private void transitionToEpisode(@NonNull AnimeItem sourceItem, int episodeNumber, @NonNull String newUrl) {
         // Guardar mientras el Host conserva la identidad y posicion del episodio saliente.
         host.invalidatePlaybackTiming();
-        host.saveCurrentProgressSnapshot();
+        progress.saveCurrentProgressSnapshot();
 
         AnimeItem newItem = new AnimeItem(
                 sourceItem.getTitulo(),

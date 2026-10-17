@@ -11,6 +11,7 @@ import com.example.anime.WatchedManager;
 import com.example.anime.data.local.LocalPersistenceManager;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.models.Server;
+import com.example.anime.utils.CanonicalAnimeUtil;
 
 import java.util.List;
 
@@ -23,6 +24,63 @@ import java.util.List;
  * Extraído de EpisodeDetailActivity para modularización quirúrgica segura.
  */
 public class EpisodePlaybackStorageHelper {
+    /** Limite de E/S del progreso; los contratos de Room y preferencias no cambian. */
+    public interface ProgressStore {
+        boolean write(long progressMs, String url);
+        long read(String url, boolean replay, AnimeItem item);
+        void clear(String url);
+        void enqueue(EpisodeProgressSnapshot episode, long progressMs, boolean forceCloud, Runnable afterSave);
+        void sync();
+    }
+
+    public static final class AndroidProgressStore implements ProgressStore {
+        private final Context context;
+        private final LocalPersistenceManager local;
+        public AndroidProgressStore(Context context, LocalPersistenceManager local) {
+            this.context = context.getApplicationContext();
+            this.local = local;
+        }
+        @Override public boolean write(long ms, String url) { return saveProgressMsToPreferences(context, ms, url); }
+        @Override public long read(String url, boolean replay, AnimeItem item) {
+            return getSavedProgressMsForUrl(context, url, replay, item, local);
+        }
+        @Override public void clear(String url) { clearProgressForUrl(context, url); }
+        @Override public void sync() { com.example.anime.data.sync.SyncEngine.getInstance(context).processQueue(); }
+
+        @Override public void enqueue(EpisodeProgressSnapshot snapshot, long progressMs, boolean forceCloudSync, Runnable afterSave) {
+            AnimeItem animeItem = snapshot.toAnimeItem();
+            String episodeUrl = snapshot.url;
+            String cleanEpisodeUrl = WatchedManager.cleanUrl(episodeUrl);
+            String animeBaseUrl = EpisodeUrlHelper.getAnimeBaseUrl(cleanEpisodeUrl);
+            String canonicalId = CanonicalAnimeUtil.getCanonicalAnimeId(
+                    animeItem.getTitulo(), cleanEpisodeUrl);
+            String animeId = !canonicalId.isEmpty() ? canonicalId
+                    : LocalPersistenceManager.normalizeUrlToId(animeBaseUrl);
+            boolean legacyWatched = WatchedManager.isWatched(context, cleanEpisodeUrl);
+
+            long durationMs = snapshot.durationMs;
+            if (durationMs <= 0L) {
+                durationMs = ContinueWatchingManager.getSavedDurationMs(context, cleanEpisodeUrl);
+            }
+            EpisodeProgressSnapshot.Records records = snapshot.records(animeId, progressMs, durationMs, System.currentTimeMillis());
+            if (durationMs > 0L) ContinueWatchingManager.saveDurationMs(context, cleanEpisodeUrl, durationMs);
+            if (local != null) {
+                local.executeAsync(() -> {
+                    boolean alreadyWatched = legacyWatched
+                            || local.isEpisodeWatched(cleanEpisodeUrl);
+                    local.saveProgress(records.history, forceCloudSync);
+                    if (alreadyWatched) {
+                        local.removeContinueWatching(animeId);
+                    } else {
+                        local.saveContinueWatching(records.continuing, forceCloudSync);
+                    }
+                    afterSave.run();
+                });
+            }
+
+        }
+    }
+
 
     private static final String TAG = "EpisodePlaybackStorage";
 

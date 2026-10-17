@@ -1,7 +1,7 @@
 # EpisodeDetail: modulo 3 - servidores y orquestacion
 
 Fecha: 2026-10-17
-Estado: aplicado; validacion en dispositivo pendiente del usuario.
+Estado: aplicado y validado por el usuario antes de comenzar el modulo 4.
 Base: modulo 2 validado y punto de restauracion confirmado por el usuario.
 
 ## Resultado y propiedad

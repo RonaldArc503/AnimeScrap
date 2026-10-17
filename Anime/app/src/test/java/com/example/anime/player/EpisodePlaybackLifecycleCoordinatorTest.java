@@ -36,7 +36,10 @@ public class EpisodePlaybackLifecycleCoordinatorTest {
                     });
     private final EpisodePlaybackLifecycleCoordinator lifecycle = new EpisodePlaybackLifecycleCoordinator(
             host, new WebJsExecutionGate(), new EpisodeUiInitializer.Views(), state,
-            active -> events.add("session:" + active), selection);
+            active -> events.add("session:" + active), selection,
+            EpisodeControlsTestSupport.progress(
+                    () -> { saves.add(state.recoverySnapshot()); events.add("saveCurrentProgressSnapshot"); },
+                    force -> events.add("syncCloudPlaybackProgress"), () -> events.add("stopProgressAutoSave")));
 
     @Test public void pauseCapturesRealPositionBeforePlayerPauseAndSaving() {
         motor.position = 123_000;

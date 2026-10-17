@@ -38,17 +38,13 @@ public class EpisodePlaybackLifecycleCoordinator {
         void stopTimeUpdater();
         void startTimeUpdater();
         void stopCountdownTicker();
-        void stopProgressAutoSave();
         void stopExoStallMonitor();
         void startExoStallMonitor();
         void cancelExoLongBufferingCheck();
         void stopAllWebMonitors();
-        void saveCurrentProgressSnapshot();
-        void syncCloudPlaybackProgress(boolean force);
         void releaseAudioFocus();
         void requestAudioFocus();
         boolean isUltraStableWebViewMode();
-        long getSavedProgressMs();
         void startWebViewEndDetector();
         void startWebViewProgressMonitor();
         void notifyOverlayResume(boolean isActivityPaused);
@@ -58,6 +54,7 @@ public class EpisodePlaybackLifecycleCoordinator {
     }
 
     private final Host host;
+    private final EpisodeProgressSyncCoordinator progress;
     private final EpisodePlaybackState playbackState;
     private final EpisodePlaybackOrchestrator.Selection selection;
     private final EpisodeUiInitializer.Views views;
@@ -65,14 +62,15 @@ public class EpisodePlaybackLifecycleCoordinator {
     private final Consumer<Boolean> setPlaybackSessionActive;
 
     public EpisodePlaybackLifecycleCoordinator(@NonNull Host host, @NonNull WebJsExecutionGate webJsExecutionGate,
-            @NonNull EpisodeUiInitializer.Views views, EpisodePlaybackState playbackState, EpisodePlaybackOrchestrator.Selection selection) {
-        this(host, webJsExecutionGate, views, playbackState, ContinueWatchingTracker::setPlaybackSessionActive, selection);
+            @NonNull EpisodeUiInitializer.Views views, EpisodePlaybackState playbackState, EpisodePlaybackOrchestrator.Selection selection, EpisodeProgressSyncCoordinator progress) {
+        this(host, webJsExecutionGate, views, playbackState, ContinueWatchingTracker::setPlaybackSessionActive, selection, progress);
     }
 
     EpisodePlaybackLifecycleCoordinator(Host host, WebJsExecutionGate webJsExecutionGate,
             EpisodeUiInitializer.Views views, EpisodePlaybackState playbackState,
-            Consumer<Boolean> setPlaybackSessionActive, EpisodePlaybackOrchestrator.Selection selection) {
+            Consumer<Boolean> setPlaybackSessionActive, EpisodePlaybackOrchestrator.Selection selection, EpisodeProgressSyncCoordinator progress) {
         this.host = host;
+        this.progress = progress;
         this.playbackState = playbackState;
         this.selection = selection;
         this.views = views;
@@ -98,7 +96,7 @@ public class EpisodePlaybackLifecycleCoordinator {
         host.stopLoadingAnimation();
         host.stopTimeUpdater();
         host.stopCountdownTicker();
-        host.stopProgressAutoSave();
+        progress.stopProgressAutoSave();
         host.stopExoStallMonitor();
         host.cancelExoLongBufferingCheck();
         host.stopAllWebMonitors();
@@ -110,8 +108,8 @@ public class EpisodePlaybackLifecycleCoordinator {
             exoPlayer.pause();
         }
 
-        host.saveCurrentProgressSnapshot();
-        host.syncCloudPlaybackProgress(true);
+        progress.saveCurrentProgressSnapshot();
+        progress.syncCloudPlaybackProgress(true);
 
         WebView webViewPlayer = views.webViewPlayer;
         if (webViewPlayer != null) {
@@ -153,7 +151,7 @@ public class EpisodePlaybackLifecycleCoordinator {
             final boolean resumeWebPlaying = wasPlaying || (!host.isLastKnownWebPaused() && !playbackState.isUserPaused());
             webViewPlayer.postDelayed(() -> {
                 if (!tryAcquireWebJsSlot()) return;
-                long tMs = host.getSavedProgressMs();
+                long tMs = progress.getSavedProgressMs();
                 double t = tMs / 1000.0;
                 String unifiedJs = WebPlayerScriptProvider.buildResumeOnResumeScript(tMs, t, resumeWebPlaying);
                 webViewPlayer.evaluateJavascript(unifiedJs, value -> webJsExecutionGate.release());
@@ -173,8 +171,8 @@ public class EpisodePlaybackLifecycleCoordinator {
             playbackState.setPlayingBeforePause(exoPlayer.isPlaying());
             exoPlayer.pause();
         }
-        host.saveCurrentProgressSnapshot();
-        host.syncCloudPlaybackProgress(true);
+        progress.saveCurrentProgressSnapshot();
+        progress.syncCloudPlaybackProgress(true);
         host.releaseAudioFocus();
     }
 

@@ -394,15 +394,19 @@ public final class EpisodeWebTimingCoordinator {
         });
     }
 
+    public long getGeneration() { return currentGeneration; }
+
     public void saveWebViewProgress(@Nullable WebView webView, @Nullable String episodeUrl) {
         if (webView == null || episodeUrl == null || episodeUrl.trim().isEmpty()) return;
         long now = System.currentTimeMillis();
         if ((now - lastWebProgressSaveAtMs) < WEB_PROGRESS_SAVE_MIN_INTERVAL_MS) return;
         if (!tryAcquireWebJsSlot()) return;
         lastWebProgressSaveAtMs = now;
+        final long generation = currentGeneration;
         webView.evaluateJavascript(WebPlayerScriptProvider.SCRIPT_GET_VIDEO_PROGRESS_SNAPSHOT,
                 value -> {
                     webJsExecutionGate.release();
+                    if (generation != currentGeneration) return;
                     try {
                         if (value != null && !"null".equals(value)) {
                             String clean = value.replace("\"", "");

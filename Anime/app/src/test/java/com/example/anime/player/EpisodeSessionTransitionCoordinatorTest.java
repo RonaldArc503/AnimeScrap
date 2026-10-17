@@ -27,7 +27,7 @@ public class EpisodeSessionTransitionCoordinatorTest {
         coordinator = new EpisodeSessionTransitionCoordinator(host, item -> {
             history.add(item);
             host.events.add("history");
-        }, host.state, host.selection);
+        }, host.state, host.selection, EpisodeControlsTestSupport.progress(host::saveCurrentProgressSnapshot, force -> {}, () -> {}));
         coordinator.parseEpisodeUrl();
         host.events.clear();
     }
@@ -236,7 +236,7 @@ public class EpisodeSessionTransitionCoordinatorTest {
         @Override public void setEpisodeMarkedWatched(boolean marked) { events.add("marked:" + marked); }
         @Override public void setSkipOpeningToastShown(boolean shown) { events.add("openingToast:" + shown); }
         @Override public void invalidatePlaybackTiming() { events.add("invalidatePlaybackTiming"); }
-        @Override public void saveCurrentProgressSnapshot() { events.add("save"); snapshots.add(new Snapshot(item, number, state.getRecoveryPositionMs())); }
+        public void saveCurrentProgressSnapshot() { events.add("save"); snapshots.add(new Snapshot(item, number, state.getRecoveryPositionMs())); }
         @Override public void cancelTimeout() { events.add("cancelTimeout"); }
         @Override public void invalidateWebTiming() { events.add("invalidateWebTiming"); }
         @Override public void stopExoPlayerEndChecker() { events.add("stopEndChecker"); }

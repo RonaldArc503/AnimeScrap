@@ -1,10 +1,11 @@
 # Plan por modulos: EpisodeDetailActivity
 
 Fecha: 2026-10-17
-Estado: entrega 0 y modulos 1 y 2 validados por el usuario. Modulo 3 aplicado;
-pendiente de validacion manual. Modulo 4 pendiente.
+Estado: entrega 0 y modulos 1 a 3 validados por el usuario. Modulo 4 aplicado;
+pendiente de validacion manual final. No quedan otros modulos de este plan.
 Detalle: [Entrega 0](episode-detail-seekbar.md), [Modulo 1](episode-detail-controls.md),
-[Modulo 2](episode-detail-state.md), [Modulo 3](episode-detail-servers.md).
+[Modulo 2](episode-detail-state.md), [Modulo 3](episode-detail-servers.md),
+[Modulo 4](episode-detail-progress.md).
 
 ## Objetivo
 
@@ -278,6 +279,6 @@ trabajo ajeno.
 
 ## Siguiente accion propuesta
 
-Validar el modulo 3 con las comprobaciones de episode-detail-servers.md.
-Tras confirmacion y respaldo del usuario, implementar el modulo 4.
-No se comienza otro modulo automaticamente.
+Validar el modulo 4 con las comprobaciones de episode-detail-progress.md.
+Tras confirmacion del usuario, cerrar este plan. Una auditoria posterior o un
+nuevo bloque de refactorizacion necesita una propuesta y autorizacion separadas.
