@@ -64,8 +64,7 @@ public final class EpisodeWebViewSetupHelper {
         long incrementWebBootstrapGeneration();
         boolean isLatinoYTSource();
         boolean isJKAnimeNativePlayer();
-        boolean tryAcquireWebJsSlot();
-        void releaseWebJsSlot();
+        boolean isUltraStableWebViewMode();
         long getWebBootstrapVerifyIntervalMs();
         void cancelTimeout();
         void startWebViewProgressMonitor();
@@ -75,11 +74,20 @@ public final class EpisodeWebViewSetupHelper {
     }
 
     private final Callback callback;
+    private final WebJsExecutionGate webJsExecutionGate;
     private final Handler mainHandler;
 
-    public EpisodeWebViewSetupHelper(@NonNull Callback callback) {
+    public EpisodeWebViewSetupHelper(@NonNull Callback callback, @NonNull WebJsExecutionGate webJsExecutionGate) {
         this.callback = callback;
+        this.webJsExecutionGate = webJsExecutionGate;
         this.mainHandler = new Handler(Looper.getMainLooper());
+    }
+
+    private boolean tryAcquireWebJsSlot() {
+        long minInterval = callback.isUltraStableWebViewMode()
+                ? EpisodeWebTimingCoordinator.WEB_JS_MIN_INTERVAL_ULTRA_MS
+                : EpisodeWebTimingCoordinator.WEB_JS_MIN_INTERVAL_MS;
+        return webJsExecutionGate.tryAcquire(System.currentTimeMillis(), minInterval);
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -318,7 +326,7 @@ public final class EpisodeWebViewSetupHelper {
             final boolean isJKNative = callback.isJKAnimeNativePlayer() || (activeUrl.contains("jkdesu") || activeUrl.contains("jkdesa") || activeUrl.contains("jkplayers") || activeUrl.contains("playmudos"));
             final boolean isByse = activeName.contains("byse") || activeUrl.contains("byse");
 
-            if (!callback.tryAcquireWebJsSlot()) {
+            if (!tryAcquireWebJsSlot()) {
                 if (attempts[0] < maxAttempts) {
                     mainHandler.postDelayed(verifier[0], callback.getWebBootstrapVerifyIntervalMs());
                 }
@@ -328,7 +336,7 @@ public final class EpisodeWebViewSetupHelper {
             view.evaluateJavascript(
                     WebPlayerScriptProvider.SCRIPT_BOOTSTRAP_AUTOPLAY,
                     result -> {
-                        callback.releaseWebJsSlot();
+                        webJsExecutionGate.release();
                         if (currentGen != callback.getWebBootstrapGeneration() || callback.getCurrentServerIndex() != pageServerIndex) return;
                         if (callback.isActivityFinishingOrDestroyed() || !callback.isWebViewValid(view) || callback.getCurrentServerIndex() < 0 || callback.isPlaying()) return;
                         String state = (result == null ? "" : result.replace("\"", "")).toLowerCase();

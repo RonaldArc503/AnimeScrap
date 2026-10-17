@@ -339,23 +339,23 @@ public class EpisodeDetailActivity extends AppCompatActivity
         syncManager = SyncManager.getInstance(this);
         managersInitialized = true;
         progressCoordinator = new EpisodeProgressSyncCoordinator(this, localPersistenceManager, createProgressSyncCallback());
-        fullscreenController = new EpisodeFullscreenController(this, createFullscreenCallback());
+        fullscreenController = new EpisodeFullscreenController(this, createFullscreenCallback(), webJsExecutionGate);
         fullscreenController.bindViews(playerContainer, btnFullscreen, toolbar, scrollContent, btnPlayerBack, webViewPlayer, exoPlayerView);
-        probeController = new WebPlaybackProbeController(createWebPlaybackProbeCallback());
+        probeController = new WebPlaybackProbeController(createWebPlaybackProbeCallback(), webJsExecutionGate);
         navigationCoordinator = new EpisodeNavigationCoordinator(this, createNavigationCallback());
         navigationCoordinator.bindViews(btnPrevEpisode, btnNextEpisode, btnPlayerPrevEpisode, btnPlayerNextEpisode);
         dataLoader = new EpisodeDataLoader(this, createDataLoaderCallback(), crossSourceResolver, av1SourceResolver, executor);
-        webTimingCoordinator = new EpisodeWebTimingCoordinator(createWebTimingCallback());
+        webTimingCoordinator = new EpisodeWebTimingCoordinator(createWebTimingCallback(), webJsExecutionGate);
         webTimingCoordinator.setUltraStableWebViewMode(ultraStableWebViewMode);
         exoPlaybackController = new EpisodeExoPlaybackController(createExoPlaybackCallback());
         playbackOrchestrator = new EpisodePlaybackOrchestrator(createPlaybackOrchestratorCallback(), executor);
-        webViewSetupHelper = new EpisodeWebViewSetupHelper(createWebViewSetupCallback());
+        webViewSetupHelper = new EpisodeWebViewSetupHelper(createWebViewSetupCallback(), webJsExecutionGate);
         watchedCoordinator = new EpisodeWatchedStateCoordinator(this, createWatchedCoordinatorCallback(), executor);
         playbackActionCoordinator = new EpisodePlaybackActionCoordinator(createPlaybackActionCallback());
         playbackTimeCoordinator = new EpisodePlaybackTimeCoordinator(createTimeCoordinatorHost());
         serverUiCoordinator = new EpisodeServerUiCoordinator(createServerUiCallback());
         playbackEngineCoordinator = new EpisodePlaybackEngineCoordinator(createPlaybackEngineHost());
-        lifecycleCoordinator = new EpisodePlaybackLifecycleCoordinator(createLifecycleHost());
+        lifecycleCoordinator = new EpisodePlaybackLifecycleCoordinator(createLifecycleHost(), webJsExecutionGate);
         episodeDataPresenter = new EpisodeDataPresenter(createDataPresenterHost());
         sessionTransitionCoordinator = new EpisodeSessionTransitionCoordinator(createSessionTransitionHost());
 
@@ -578,17 +578,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private boolean isEpisodeMarkedWatched() {
         return watchedCoordinator != null ? watchedCoordinator.isEpisodeMarkedWatched() : episodeMarkedWatched;
-    }
-
-    private boolean tryAcquireWebJsSlot() {
-        long minInterval = ultraStableWebViewMode
-                ? EpisodeWebTimingCoordinator.WEB_JS_MIN_INTERVAL_ULTRA_MS
-                : EpisodeWebTimingCoordinator.WEB_JS_MIN_INTERVAL_MS;
-        return webJsExecutionGate.tryAcquire(System.currentTimeMillis(), minInterval);
-    }
-
-    private void releaseWebJsSlot() {
-        webJsExecutionGate.release();
     }
 
     private boolean shouldPersistProgress(long currentMs) {
@@ -1557,8 +1546,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public long incrementWebBootstrapGeneration() { return ++EpisodeDetailActivity.this.webBootstrapGeneration; }
             @Override public boolean isLatinoYTSource() { return EpisodeDetailActivity.this.isLatinoYTSource(); }
             @Override public boolean isJKAnimeNativePlayer() { return EpisodeDetailActivity.this.isJKAnimeNativePlayer(); }
-            @Override public boolean tryAcquireWebJsSlot() { return EpisodeDetailActivity.this.tryAcquireWebJsSlot(); }
-            @Override public void releaseWebJsSlot() { EpisodeDetailActivity.this.releaseWebJsSlot(); }
+            @Override public boolean isUltraStableWebViewMode() { return ultraStableWebViewMode; }
             @Override public long getWebBootstrapVerifyIntervalMs() { return EpisodeDetailActivity.this.getWebBootstrapVerifyIntervalMs(); }
             @Override public void cancelTimeout() { EpisodeDetailActivity.this.cancelTimeout(); }
             @Override public void startWebViewProgressMonitor() { EpisodeDetailActivity.this.startWebViewProgressMonitor(); }
@@ -1899,8 +1887,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public void releaseAudioFocus() { if (EpisodeDetailActivity.this.audioOptimizer != null) EpisodeDetailActivity.this.audioOptimizer.releaseAudioFocus(); }
             @Override public void requestAudioFocus() { if (EpisodeDetailActivity.this.audioOptimizer != null) EpisodeDetailActivity.this.audioOptimizer.requestAudioFocus(); }
             @Override public void setPlayPauseIcon(boolean playing) { EpisodeDetailActivity.this.setPlayPauseIcon(playing); }
-            @Override public boolean tryAcquireWebJsSlot() { return EpisodeDetailActivity.this.tryAcquireWebJsSlot(); }
-            @Override public void releaseWebJsSlot() { EpisodeDetailActivity.this.releaseWebJsSlot(); }
+            @Override public boolean isUltraStableWebViewMode() { return ultraStableWebViewMode; }
             @Override public long getSavedProgressMs() { return EpisodeDetailActivity.this.getSavedProgressMs(); }
             @Override public void startWebViewEndDetector() { EpisodeDetailActivity.this.startWebViewEndDetector(); }
             @Override public void startWebViewProgressMonitor() { EpisodeDetailActivity.this.startWebViewProgressMonitor(); }
@@ -2163,8 +2150,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public boolean isAutoNextTriggered() { return EpisodeDetailActivity.this.isAutoNextTriggered(); }
             @Override @Nullable public Boolean getNextEpisodeAvailable() { return EpisodeDetailActivity.this.getNextEpisodeAvailable(); }
             @Override public boolean isEpisodeMarkedWatched() { return EpisodeDetailActivity.this.isEpisodeMarkedWatched(); }
-            @Override public boolean tryAcquireWebJsSlot() { return EpisodeDetailActivity.this.tryAcquireWebJsSlot(); }
-            @Override public void releaseWebJsSlot() { EpisodeDetailActivity.this.releaseWebJsSlot(); }
             @Override public void onRealTimingUpdated(float currentSec, float durationSec, boolean paused, boolean updateOverlay) {
                 isPlaying = !paused;
                 isUserPaused = paused;
@@ -2218,16 +2203,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override
             public boolean isWebPlayerVisible() {
                 return webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE;
-            }
-
-            @Override
-            public boolean tryAcquireWebJsSlot() {
-                return EpisodeDetailActivity.this.tryAcquireWebJsSlot();
-            }
-
-            @Override
-            public void releaseWebJsSlot() {
-                EpisodeDetailActivity.this.releaseWebJsSlot();
             }
 
             @Override
@@ -2382,8 +2357,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public boolean isUserPaused() { return isUserPaused; }
             @Override public boolean isLastKnownWebPaused() { return webTimingCoordinator != null && webTimingCoordinator.isLastKnownWebPaused(); }
             @Override public boolean isUltraStableWebViewMode() { return ultraStableWebViewMode; }
-            @Override public boolean tryAcquireWebJsSlot() { return EpisodeDetailActivity.this.tryAcquireWebJsSlot(); }
-            @Override public void releaseWebJsSlot() { EpisodeDetailActivity.this.releaseWebJsSlot(); }
             @Override public float getLastKnownWebCurrentTimeSec() { return webTimingCoordinator != null ? webTimingCoordinator.getLastKnownWebCurrentTimeSec() : 0f; }
             @Override public long getLastWebPlaybackProgressAt() { return webTimingCoordinator != null ? webTimingCoordinator.getLastWebPlaybackProgressAt() : 0L; }
             @Override public void onWebPlaybackProgress(float currentSec, long progressAtMs) {

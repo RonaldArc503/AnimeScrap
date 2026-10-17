@@ -47,8 +47,6 @@ public class EpisodeFullscreenController {
         boolean isControlsVisible();
         boolean isUltraStableWebViewMode();
         boolean isWebPlayerVisible();
-        boolean tryAcquireWebJsSlot();
-        void releaseWebJsSlot();
         boolean isProblematicWebFullscreenServer();
         boolean isCurrentServerAlphaLike();
         void postWebAudioUnmute(long delayMs);
@@ -58,6 +56,7 @@ public class EpisodeFullscreenController {
 
     private final Activity activity;
     private final FullscreenCallback callback;
+    private final WebJsExecutionGate webJsExecutionGate;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private boolean isFullscreenMode = false;
@@ -79,9 +78,17 @@ public class EpisodeFullscreenController {
     @Nullable private WebView webViewPlayer;
     @Nullable private PlayerView exoPlayerView;
 
-    public EpisodeFullscreenController(@NonNull Activity activity, @NonNull FullscreenCallback callback) {
+    public EpisodeFullscreenController(@NonNull Activity activity, @NonNull FullscreenCallback callback, @NonNull WebJsExecutionGate webJsExecutionGate) {
         this.activity = activity;
         this.callback = callback;
+        this.webJsExecutionGate = webJsExecutionGate;
+    }
+
+    private boolean tryAcquireWebJsSlot() {
+        long minInterval = callback.isUltraStableWebViewMode()
+                ? EpisodeWebTimingCoordinator.WEB_JS_MIN_INTERVAL_ULTRA_MS
+                : EpisodeWebTimingCoordinator.WEB_JS_MIN_INTERVAL_MS;
+        return webJsExecutionGate.tryAcquire(System.currentTimeMillis(), minInterval);
     }
 
     public void bindViews(
@@ -237,13 +244,13 @@ public class EpisodeFullscreenController {
             return;
         }
 
-        if (!callback.tryAcquireWebJsSlot()) return;
+        if (!tryAcquireWebJsSlot()) return;
 
         String js = fullscreen ? WebPlayerScriptProvider.SCRIPT_FULLSCREEN_ENTER : WebPlayerScriptProvider.SCRIPT_FULLSCREEN_EXIT;
         final boolean finalFullscreen = fullscreen;
         webViewPlayer.evaluateJavascript(js, value -> {
             lastAppliedWebFullscreenState = finalFullscreen;
-            callback.releaseWebJsSlot();
+            webJsExecutionGate.release();
         });
     }
 
@@ -321,9 +328,9 @@ public class EpisodeFullscreenController {
     public void applyAlphaFullscreenHack() {
         if (!isFullscreenMode || webViewPlayer == null || !callback.isWebPlayerVisible()) return;
         if (!callback.isCurrentServerAlphaLike()) return;
-        if (!callback.tryAcquireWebJsSlot()) return;
+        if (!tryAcquireWebJsSlot()) return;
         String js = WebPlayerScriptProvider.SCRIPT_ALPHA_FULLSCREEN_FIX;
-        webViewPlayer.evaluateJavascript(js, value -> callback.releaseWebJsSlot());
+        webViewPlayer.evaluateJavascript(js, value -> webJsExecutionGate.release());
     }
 
     public void maybeAutoEnterFullscreen() {

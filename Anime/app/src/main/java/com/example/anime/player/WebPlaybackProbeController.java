@@ -31,8 +31,6 @@ public class WebPlaybackProbeController {
         boolean isUserPaused();
         boolean isLastKnownWebPaused();
         boolean isUltraStableWebViewMode();
-        boolean tryAcquireWebJsSlot();
-        void releaseWebJsSlot();
         float getLastKnownWebCurrentTimeSec();
         long getLastWebPlaybackProgressAt();
         void onWebPlaybackProgress(float currentSec, long progressAtMs);
@@ -45,14 +43,23 @@ public class WebPlaybackProbeController {
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ProbeCallback callback;
+    private final WebJsExecutionGate webJsExecutionGate;
     private Runnable probeRunnable;
 
     private boolean autoplayGestureSent = false;
     private int autoplayKickCount = 0;
     private long lastAutoplayKickAtMs = 0L;
 
-    public WebPlaybackProbeController(@NonNull ProbeCallback callback) {
+    public WebPlaybackProbeController(@NonNull ProbeCallback callback, @NonNull WebJsExecutionGate webJsExecutionGate) {
         this.callback = callback;
+        this.webJsExecutionGate = webJsExecutionGate;
+    }
+
+    private boolean tryAcquireWebJsSlot() {
+        long minInterval = callback.isUltraStableWebViewMode()
+                ? EpisodeWebTimingCoordinator.WEB_JS_MIN_INTERVAL_ULTRA_MS
+                : EpisodeWebTimingCoordinator.WEB_JS_MIN_INTERVAL_MS;
+        return webJsExecutionGate.tryAcquire(System.currentTimeMillis(), minInterval);
     }
 
     public long getWebProbeIntervalMs() {
@@ -90,7 +97,7 @@ public class WebPlaybackProbeController {
                 if (webViewPlayer.getHandler() == null) {
                     return;
                 }
-                if (!callback.tryAcquireWebJsSlot()) {
+                if (!tryAcquireWebJsSlot()) {
                     handler.postDelayed(probeRunnable, getWebProbeIntervalMs());
                     return;
                 }
@@ -99,7 +106,7 @@ public class WebPlaybackProbeController {
                     webViewPlayer.evaluateJavascript(
                             WebPlayerScriptProvider.SCRIPT_WEB_PLAYBACK_PROBE,
                             result -> {
-                                callback.releaseWebJsSlot();
+                                webJsExecutionGate.release();
                                 if (callback.isPlaying() || callback.isUserPaused()) return;
 
                                 String clean = result == null ? "" : result.replace("\"", "");
@@ -148,7 +155,7 @@ public class WebPlaybackProbeController {
                                 handler.postDelayed(probeRunnable, getWebProbeIntervalMs());
                             });
                 } catch (Throwable t) {
-                    callback.releaseWebJsSlot();
+                    webJsExecutionGate.release();
                     handler.postDelayed(probeRunnable, getWebProbeIntervalMs());
                 }
             }

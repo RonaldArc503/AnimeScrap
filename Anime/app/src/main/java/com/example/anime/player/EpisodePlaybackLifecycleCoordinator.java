@@ -58,8 +58,7 @@ public class EpisodePlaybackLifecycleCoordinator {
         void releaseAudioFocus();
         void requestAudioFocus();
         void setPlayPauseIcon(boolean playing);
-        boolean tryAcquireWebJsSlot();
-        void releaseWebJsSlot();
+        boolean isUltraStableWebViewMode();
         long getSavedProgressMs();
         void startWebViewEndDetector();
         void startWebViewProgressMonitor();
@@ -70,9 +69,18 @@ public class EpisodePlaybackLifecycleCoordinator {
     }
 
     private final Host host;
+    private final WebJsExecutionGate webJsExecutionGate;
 
-    public EpisodePlaybackLifecycleCoordinator(@NonNull Host host) {
+    public EpisodePlaybackLifecycleCoordinator(@NonNull Host host, @NonNull WebJsExecutionGate webJsExecutionGate) {
         this.host = host;
+        this.webJsExecutionGate = webJsExecutionGate;
+    }
+
+    private boolean tryAcquireWebJsSlot() {
+        long minInterval = host.isUltraStableWebViewMode()
+                ? EpisodeWebTimingCoordinator.WEB_JS_MIN_INTERVAL_ULTRA_MS
+                : EpisodeWebTimingCoordinator.WEB_JS_MIN_INTERVAL_MS;
+        return webJsExecutionGate.tryAcquire(System.currentTimeMillis(), minInterval);
     }
 
     public void onPause() {
@@ -134,11 +142,11 @@ public class EpisodePlaybackLifecycleCoordinator {
             webViewPlayer.resumeTimers();
             final boolean resumeWebPlaying = wasPlaying || (!host.isLastKnownWebPaused() && !host.isUserPaused());
             webViewPlayer.postDelayed(() -> {
-                if (!host.tryAcquireWebJsSlot()) return;
+                if (!tryAcquireWebJsSlot()) return;
                 long tMs = host.getSavedProgressMs();
                 double t = tMs / 1000.0;
                 String unifiedJs = WebPlayerScriptProvider.buildResumeOnResumeScript(tMs, t, resumeWebPlaying);
-                webViewPlayer.evaluateJavascript(unifiedJs, value -> host.releaseWebJsSlot());
+                webViewPlayer.evaluateJavascript(unifiedJs, value -> webJsExecutionGate.release());
                 host.startWebViewEndDetector();
                 host.startWebViewProgressMonitor();
             }, 800);
