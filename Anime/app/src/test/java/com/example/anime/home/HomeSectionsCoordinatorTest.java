@@ -17,6 +17,55 @@ import static com.example.anime.home.HomeSectionsTestSupport.*;
 import static org.junit.Assert.*;
 
 public class HomeSectionsCoordinatorTest {
+    @Test public void retryReloadsOnlyFailedSectionAndIgnoresRepeatedTap() {
+        Setup s = new Setup();
+        s.data.sources.fail = true;
+        s.coordinator.load(false);
+        s.worker.one();
+        s.ui.drain();
+        assertEquals("error", s.view.states.get(s.popularKey()));
+        int previousJobs = s.worker.tasks.size();
+        s.coordinator.retry(s.data.popular);
+        s.coordinator.retry(s.data.popular);
+        assertEquals(previousJobs + 1, s.worker.tasks.size());
+        s.data.sources.fail = false;
+        while (!s.worker.tasks.isEmpty()) s.worker.one();
+        s.ui.drain();
+        assertEquals("items", s.view.states.get(s.popularKey()));
+        assertEquals(10, s.view.created.size());
+        assertEquals(1, s.view.resets);
+        assertTrue(s.data.sources.forces.contains(true));
+    }
+
+    @Test public void retryAfterDestroyCannotScheduleOrTouchViews() {
+        Setup s = new Setup();
+        s.coordinator.load(false);
+        s.coordinator.destroyView();
+        int jobs = s.worker.tasks.size();
+        s.coordinator.retry(s.data.popular);
+        assertEquals(jobs, s.worker.tasks.size());
+        assertTrue(s.ui.tasks.isEmpty());
+    }
+
+    @Test public void emptyNetworkUpdateKeepsStaleContentInsteadOfHidingIt() {
+        Setup s = new Setup();
+        s.data.memory.put(s.popularKey(), Arrays.asList(item("keep")), NOW - s.data.popular.ttlMs - 1L);
+        s.data.sources.items.clear();
+        s.coordinator.load(false);
+        s.worker.one();
+        s.ui.drain();
+        assertEquals("items", s.view.states.get(s.popularKey()));
+        assertEquals("keep", s.view.titles.get(s.popularKey()));
+        assertEquals("keep", s.data.repository.readCache(s.data.popular, false, true).items.get(0).getTitulo());
+    }
+
+    @Test public void retryBeforeInitialLoadIsIgnored() {
+        Setup s = new Setup();
+        s.coordinator.retry(s.data.popular);
+        assertTrue(s.worker.tasks.isEmpty());
+        assertEquals(0, s.view.renders);
+    }
+
     private static void waitForRelease(CountDownLatch entered, CountDownLatch release) {
         entered.countDown();
         try {
@@ -117,7 +166,7 @@ public class HomeSectionsCoordinatorTest {
             if (!items.isEmpty()) titles.put(section.cacheKey, items.get(0).getTitulo());
         }
         @Override public void showError(HomeSectionsRepository.Section section, boolean keepCached) {
-            if (!keepCached) states.put(section.cacheKey, "hidden");
+            if (!keepCached) states.put(section.cacheKey, "error");
         }
         @Override public void refresh() { refreshed++; }
         @Override public void destroy() { destroyed++; available = false; states.clear(); }
@@ -191,7 +240,7 @@ public class HomeSectionsCoordinatorTest {
         s.coordinator.load(false);
         s.worker.one();
         s.ui.drain();
-        assertEquals("hidden", s.view.states.get(s.popularKey()));
+        assertEquals("error", s.view.states.get(s.popularKey()));
         assertEquals(10, s.view.created.size());
         assertEquals(9, s.worker.tasks.size());
     }
@@ -216,14 +265,14 @@ public class HomeSectionsCoordinatorTest {
         assertTrue(s.data.repository.readCache(s.data.popular, false, true).fresh);
     }
 
-    @Test public void forceRefreshDoesNotReuseFreshCache() {
+    @Test public void forceRefreshKeepsCacheVisibleWhileRequestingFreshData() {
         Setup s = new Setup();
         s.data.cacheAll(Arrays.asList(item("cached")));
         s.coordinator.load(true);
         s.ui.drain();
         assertEquals(10, s.worker.tasks.size());
-        assertEquals(0, s.view.renders);
-        assertEquals("loading", s.view.states.get(s.popularKey()));
+        assertEquals(10, s.view.renders);
+        assertEquals("items", s.view.states.get(s.popularKey()));
     }
 
     @Test public void dataIsAppliedOnlyThroughUiDispatcher() {
@@ -243,8 +292,8 @@ public class HomeSectionsCoordinatorTest {
         assertEquals(0, s.view.renders);
         s.coordinator.load(true);
         s.ui.drain();
-        assertEquals(0, s.view.renders);
-        assertEquals("loading", s.view.states.get(s.popularKey()));
+        assertEquals(1, s.view.renders);
+        assertEquals("items", s.view.states.get(s.popularKey()));
         assertEquals(10, s.view.created.size());
         assertEquals(2, s.view.resets);
     }
@@ -290,7 +339,7 @@ public class HomeSectionsCoordinatorTest {
         s.ui.drain();
         assertEquals(10, s.errors.size());
         assertEquals(10, s.view.created.size());
-        for (String state : s.view.states.values()) assertEquals("hidden", state);
+        for (String state : s.view.states.values()) assertEquals("error", state);
     }
 
     @Test public void missingContainerDoesNotScheduleNetworkOrUiWork() {

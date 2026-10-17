@@ -10,6 +10,34 @@ import static com.example.anime.home.HomeSectionsTestSupport.*;
 import static org.junit.Assert.*;
 
 public class HomeSectionsRepositoryTest {
+    @Test public void legacyDiscoveryCacheWithoutSourceMetadataIsShownButRevalidated() {
+        Fixture f = new Fixture();
+        f.disk.entries.put(f.popular.cacheKey,
+                new HomeSectionsRepository.Entry(Arrays.asList(item("old")), NOW, null));
+        HomeSectionsRepository.CachedResult cached = f.repository.readCache(f.popular, false, true);
+        assertFalse(cached.fresh);
+        assertEquals("old", cached.items.get(0).getTitulo());
+    }
+
+    @Test public void alternativeNoticeSurvivesMemoryAndDiskCache() {
+        Fixture f = new Fixture();
+        f.repository.saveFresh(f.popular, new HomeSectionsRepository.Result(
+                Arrays.asList(item("alternative")), "Fuente alternativa: AniList."));
+        assertTrue(f.repository.readCache(f.popular, false, true).notice.contains("AniList"));
+        HomeSectionsRepository recreated = new HomeSectionsRepository(f.disk,
+                new HomeSectionsRepository.MemoryCache(), f.sources, f.clock::get);
+        assertTrue(recreated.readCache(f.popular, false, true).notice.contains("AniList"));
+        assertTrue(recreated.readCache(f.popular, false, true).fresh);
+    }
+
+    @Test public void emptyUpdateDoesNotOverwritePreviouslyStoredData() {
+        Fixture f = new Fixture();
+        f.repository.saveFresh(f.popular, Arrays.asList(item("keep")));
+        f.repository.saveFresh(f.popular, new ArrayList<>());
+        assertEquals("keep", f.repository.readCache(f.popular, false, true).items.get(0).getTitulo());
+        assertEquals(1, f.disk.writes);
+    }
+
     @Test public void sectionColorsRemainUnchanged() {
         List<HomeSectionsRepository.Section> sections = HomeSectionsRepository.activeSections();
         assertEquals(0xFFFF9800, sections.get(0).accentColor);

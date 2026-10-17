@@ -37,6 +37,14 @@ public final class JikanApiClient {
             .dispatcher(buildDispatcher())
             .build();
 
+    private static final JikanRequestPolicy TITLES_POLICY = new JikanRequestPolicy();
+    private static final OkHttpClient TITLES_CLIENT = JIKAN_CLIENT.newBuilder()
+            .callTimeout(8, TimeUnit.SECONDS)
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(6, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false)
+            .build();
+
     private JikanApiClient() {
     }
 
@@ -254,45 +262,49 @@ public final class JikanApiClient {
                 .header("User-Agent", USER_AGENT)
                 .build();
 
-        try (Response response = HumanRequestExecutor.executeOkHttp(JIKAN_CLIENT, request)) {
-            if (!response.isSuccessful()) {
-                throw new IOException("Jikan HTTP " + response.code());
+        String body = TITLES_POLICY.execute(remainingMs -> {
+            okhttp3.Call call = TITLES_CLIENT.newCall(request);
+            call.timeout().timeout(remainingMs, TimeUnit.MILLISECONDS);
+            try (Response response = call.execute()) {
+                if (!response.isSuccessful()) {
+                    TITLES_POLICY.respectRetryAfter(response.header("Retry-After"));
+                    throw new IOException("Jikan HTTP " + response.code());
+                }
+                return response.body() != null ? response.body().string() : "";
             }
-
-            String body = response.body() != null ? response.body().string() : "";
-            if (body.trim().isEmpty()) {
-                return new ArrayList<>();
-            }
-
-            JsonObject root = JsonParser.parseString(body).getAsJsonObject();
-            JsonArray data = root.has("data") && root.get("data").isJsonArray()
-                    ? root.getAsJsonArray("data")
-                    : new JsonArray();
-
-            List<String> titles = new ArrayList<>();
-            Set<String> seen = new HashSet<>();
-
-            for (int i = 0; i < data.size() && titles.size() < safeLimit; i++) {
-                if (!data.get(i).isJsonObject()) continue;
-                JsonObject item = data.get(i).getAsJsonObject();
-
-                String title = firstNonEmpty(
-                        readString(item, "title_english"),
-                        readString(item, "title"),
-                        readString(item, "title_japanese")
-                );
-
-                if (title.isEmpty()) continue;
-
-                String key = normalize(title);
-                if (key.isEmpty() || seen.contains(key)) continue;
-
-                seen.add(key);
-                titles.add(title);
-            }
-
-            return titles;
+        });
+        if (body.trim().isEmpty()) {
+            return new ArrayList<>();
         }
+
+        JsonObject root = JsonParser.parseString(body).getAsJsonObject();
+        JsonArray data = root.has("data") && root.get("data").isJsonArray()
+                ? root.getAsJsonArray("data")
+                : new JsonArray();
+
+        List<String> titles = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+
+        for (int i = 0; i < data.size() && titles.size() < safeLimit; i++) {
+            if (!data.get(i).isJsonObject()) continue;
+            JsonObject item = data.get(i).getAsJsonObject();
+
+            String title = firstNonEmpty(
+                    readString(item, "title_english"),
+                    readString(item, "title"),
+                    readString(item, "title_japanese")
+            );
+
+            if (title.isEmpty()) continue;
+
+            String key = normalize(title);
+            if (key.isEmpty() || seen.contains(key)) continue;
+
+            seen.add(key);
+            titles.add(title);
+        }
+
+        return titles;
     }
 
     private static String readString(JsonObject obj, String key) {

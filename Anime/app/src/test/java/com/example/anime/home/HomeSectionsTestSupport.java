@@ -30,6 +30,10 @@ final class HomeSectionsTestSupport {
             entries.put(key, new HomeSectionsRepository.Entry(HomeSectionsRepository.copyItems(items), NOW));
         }
         @Override public void clear(String key) { cleared.add(key); entries.remove(key); }
+        @Override public void writeNotice(String key, String notice, long ttlMs) {
+            HomeSectionsRepository.Entry previous = entries.get(key);
+            if (previous != null) entries.put(key, new HomeSectionsRepository.Entry(previous.items, previous.savedAt, notice));
+        }
     }
 
     static final class Sources implements HomeSectionsRepository.Sources {
@@ -37,6 +41,13 @@ final class HomeSectionsTestSupport {
         List<AnimeItem> items = new ArrayList<>();
         boolean fail;
         Runnable beforeReturn;
+        String notice = "";
+        final List<Boolean> forces = new ArrayList<>();
+        @Override public HomeSectionsRepository.Result discovery(HomeSectionsRepository.Kind kind, boolean force) throws Exception {
+            forces.add(force);
+            HomeSectionsRepository.Result result = HomeSectionsRepository.Sources.super.discovery(kind, force);
+            return new HomeSectionsRepository.Result(result.items, notice);
+        }
         Sources() { items.add(item("network")); }
         List<AnimeItem> load(String call) throws Exception {
             calls.add(call);

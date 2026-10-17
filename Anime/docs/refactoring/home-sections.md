@@ -1,5 +1,9 @@
 # Extraccion de las secciones del Inicio
 
+Actualizacion posterior: la correccion de red, las alternativas de proveedores y
+los estados de reintento estan documentados en ../fixes/home-discovery-network.md.
+El resto de este documento describe la extraccion original.
+
 ## Alcance y resultado
 
 Se separaron populares, recomendaciones, temporadas y generos del HomeFragment.

@@ -1,0 +1,256 @@
+package com.example.anime.home;
+
+import android.util.Log;
+import com.example.anime.managers.AnimeSourceResolver;
+import com.example.anime.models.AnimeItem;
+import com.example.anime.network.AniListDiscoveryClient;
+import com.example.anime.network.JikanApiClient;
+import com.example.anime.utils.GsonInstance;
+import com.example.anime.utils.LocalJsonCacheManager;
+import com.google.gson.JsonObject;
+import com.google.gson.reflect.TypeToken;
+import java.io.IOException;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BiConsumer;
+
+/** Misma carga y cache para el Inicio y Ver mas, con fuente estable al paginar. */
+public final class HomeDiscoveryRepository {
+    public static final int POPULAR_PAGE_SIZE = 25;
+    public static final int MAX_POPULAR_PAGES = 20;
+    private static final long CACHE_TTL_MS = 2 * 60 * 60 * 1000L;
+
+    public enum Provider { AUTO, JIKAN, ANILIST }
+
+    public static final class Page {
+        public final List<AnimeItem> items;
+        public final Provider provider;
+        public final boolean hasMore;
+        public final String notice;
+        public Page(List<AnimeItem> items, Provider provider, boolean hasMore, String notice) {
+            this.items = new ArrayList<>(items);
+            this.provider = provider;
+            this.hasMore = hasMore;
+            this.notice = notice;
+        }
+    }
+
+    public static final class CachedPage {
+        public final Page page;
+        public final boolean fresh;
+        public CachedPage(Page page, boolean fresh) { this.page = page; this.fresh = fresh; }
+    }
+
+    interface Source {
+        AniListDiscoveryClient.TitlesPage popular(int page, int limit) throws Exception;
+        AniListDiscoveryClient.TitlesPage currentSeason(int limit) throws Exception;
+        AniListDiscoveryClient.TitlesPage season(int year, String season, int limit) throws Exception;
+    }
+    interface Resolver { List<AnimeItem> resolve(List<String> titles, int limit) throws Exception; }
+    interface Store {
+        CachedPage read(String key);
+        void write(String key, Page page);
+        default CachedPage legacyPopular() { return null; }
+        default void clear() { }
+    }
+
+    private final Store store;
+    private final Source jikan, anilist;
+    private final Resolver resolver;
+    private final BiConsumer<String, Exception> onFailure;
+
+    public HomeDiscoveryRepository(LocalJsonCacheManager cache, AnimeSourceResolver resolver) {
+        this(new LocalStore(cache), jikanSource(), anilistSource(), resolver::resolvePreferAnimeAV1,
+                (name, error) -> Log.w("HomeDiscovery", name + " no disponible", error));
+    }
+
+    HomeDiscoveryRepository(Store store, Source jikan, Source anilist, Resolver resolver,
+            BiConsumer<String, Exception> onFailure) {
+        this.store = store;
+        this.jikan = jikan;
+        this.anilist = anilist;
+        this.resolver = resolver;
+        this.onFailure = onFailure;
+    }
+
+    public CachedPage cachedPopularPage(int page, Provider provider) {
+        CachedPage cached = readCompatible(popularKey(page), provider);
+        return cached != null ? cached : page == 1 && provider == Provider.AUTO ? store.legacyPopular() : null;
+    }
+
+    public Page loadPopularPage(int page, Provider provider, boolean forceRefresh) throws Exception {
+        if (page < 1 || page > MAX_POPULAR_PAGES || (page > 1 && provider == Provider.AUTO)) {
+            throw new IllegalArgumentException("La paginacion requiere una fuente conocida");
+        }
+        return load(popularKey(page), provider, forceRefresh, POPULAR_PAGE_SIZE, page < MAX_POPULAR_PAGES, page > 1,
+                source -> source.popular(page, POPULAR_PAGE_SIZE));
+    }
+
+    public Page loadCurrentSeason(boolean forceRefresh) throws Exception {
+        LocalDate today = LocalDate.now();
+        String season = seasonForMonth(today.getMonthValue());
+        return load("home_discovery_v1_now_" + today.getYear() + "_" + season, Provider.AUTO,
+                forceRefresh, 16, false, false, source -> source.currentSeason(16));
+    }
+
+    public Page loadSearchedSeason(boolean forceRefresh) throws Exception {
+        return load("home_discovery_v1_season_2024_spring", Provider.AUTO, forceRefresh, 16,
+                false, false, source -> source.season(2024, "spring", 16));
+    }
+
+    public void clearCache() { store.clear(); }
+
+    private interface Query { AniListDiscoveryClient.TitlesPage fetch(Source source) throws Exception; }
+
+    private Page load(String key, Provider requested, boolean force, int limit,
+            boolean canHaveMore, boolean allowEmpty, Query query) throws Exception {
+        CachedPage cached = readCompatible(key, requested);
+        if (!force && cached != null && cached.fresh && !cached.page.items.isEmpty()) return cached.page;
+
+        Exception last = null;
+        Provider[] candidates = requested == Provider.AUTO
+                ? new Provider[]{Provider.JIKAN, Provider.ANILIST} : new Provider[]{requested};
+        for (Provider provider : candidates) {
+            try {
+                AniListDiscoveryClient.TitlesPage titles = query.fetch(provider == Provider.JIKAN ? jikan : anilist);
+                if (titles == null || titles.titles.isEmpty()) {
+                    if (allowEmpty) return new Page(new ArrayList<>(), provider, false, notice(provider));
+                    throw new IOException("El proveedor no devolvio titulos");
+                }
+                List<AnimeItem> items = normalize(resolver.resolve(titles.titles, limit), limit);
+                if (items.isEmpty()) {
+                    if (allowEmpty) return new Page(items, provider, false, notice(provider));
+                    throw new IOException("No se encontraron animes disponibles para esos titulos");
+                }
+                Page result = new Page(items, provider, canHaveMore && titles.hasNextPage,
+                        notice(provider));
+                try {
+                    store.write(key, result);
+                } catch (RuntimeException cacheError) {
+                    onFailure.accept("cache", cacheError);
+                }
+                return result;
+            } catch (Exception error) {
+                onFailure.accept(provider.name(), error);
+                if (last != null) error.addSuppressed(last);
+                last = error;
+            }
+        }
+        throw new IOException("No se pudo actualizar el catalogo. Intenta nuevamente.", last);
+    }
+
+    private static String notice(Provider provider) {
+        return provider == Provider.ANILIST ? "Fuente alternativa: AniList." : "";
+    }
+
+    private CachedPage readCompatible(String key, Provider provider) {
+        CachedPage cached = store.read(key);
+        return cached != null && (provider == Provider.AUTO || cached.page.provider == provider) ? cached : null;
+    }
+
+    static String popularKey(int page) { return "home_discovery_v1_popular_" + page; }
+
+    static String seasonForMonth(int month) {
+        return new String[]{"winter", "spring", "summer", "fall"}[(month - 1) / 3];
+    }
+
+    static List<AnimeItem> normalize(List<AnimeItem> source, int limit) {
+        List<AnimeItem> items = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        if (source == null) return items;
+        for (AnimeItem item : source) {
+            if (item == null || item.getTitulo() == null || item.getTitulo().trim().isEmpty() || item.getDetailUrl() == null || item.getDetailUrl().trim().isEmpty()) continue;
+            if (!seen.add(item.getDetailUrl().trim().toLowerCase(Locale.ROOT))) continue;
+            item.setAnime(true);
+            if (item.getFuente() == null || item.getFuente().trim().isEmpty()) item.setFuente("animeav1");
+            items.add(item);
+            if (items.size() >= limit) break;
+        }
+        return items;
+    }
+
+    private static Source jikanSource() {
+        return new Source() {
+            @Override public AniListDiscoveryClient.TitlesPage popular(int page, int limit) throws Exception {
+                List<String> titles = JikanApiClient.fetchTopAnimeTitles(limit, page);
+                return new AniListDiscoveryClient.TitlesPage(titles, titles.size() >= limit);
+            }
+            @Override public AniListDiscoveryClient.TitlesPage currentSeason(int limit) throws Exception {
+                return new AniListDiscoveryClient.TitlesPage(JikanApiClient.fetchCurrentSeasonAnimeTitles(limit), false);
+            }
+            @Override public AniListDiscoveryClient.TitlesPage season(int year, String season, int limit) throws Exception {
+                return new AniListDiscoveryClient.TitlesPage(JikanApiClient.fetchSeasonAnimeTitles(year, season, limit), false);
+            }
+        };
+    }
+
+    private static Source anilistSource() {
+        return new Source() {
+            @Override public AniListDiscoveryClient.TitlesPage popular(int page, int limit) throws Exception {
+                return AniListDiscoveryClient.popular(page, limit);
+            }
+            @Override public AniListDiscoveryClient.TitlesPage currentSeason(int limit) throws Exception {
+                LocalDate now = LocalDate.now();
+                return AniListDiscoveryClient.season(now.getYear(), seasonForMonth(now.getMonthValue()), 1, limit);
+            }
+            @Override public AniListDiscoveryClient.TitlesPage season(int year, String season, int limit) throws Exception {
+                return AniListDiscoveryClient.season(year, season, 1, limit);
+            }
+        };
+    }
+
+    private static final class LocalStore implements Store {
+        private static final Set<String> KEYS = ConcurrentHashMap.newKeySet();
+        private final LocalJsonCacheManager cache;
+        LocalStore(LocalJsonCacheManager cache) { this.cache = cache; }
+
+        @Override public CachedPage read(String key) {
+            KEYS.add(key);
+            LocalJsonCacheManager.CacheEntry entry = cache.getEntry(key);
+            if (entry == null) return null;
+            try {
+                JsonObject json = cache.parse(entry, JsonObject.class);
+                if (json == null) return null;
+                String source = json.get("provider").getAsString();
+                Provider provider = "jikan".equals(source) ? Provider.JIKAN
+                        : "anilist".equals(source) ? Provider.ANILIST : Provider.AUTO;
+                if (provider == Provider.AUTO) return null;
+                List<AnimeItem> items = GsonInstance.getInstance().fromJson(json.get("items"),
+                        TypeToken.getParameterized(List.class, AnimeItem.class).getType());
+                if (items == null || items.isEmpty()) return null;
+                String notice = provider == Provider.ANILIST ? "Fuente alternativa: AniList." : "";
+                return new CachedPage(new Page(items, provider, json.get("hasMore").getAsBoolean(), notice), entry.isFresh());
+            } catch (RuntimeException invalidCache) {
+                return null;
+            }
+        }
+
+        @Override public void write(String key, Page page) {
+            JsonObject json = new JsonObject();
+            json.addProperty("provider", page.provider == Provider.JIKAN ? "jikan" : "anilist");
+            json.addProperty("hasMore", page.hasMore);
+            json.add("items", GsonInstance.getInstance().toJsonTree(page.items));
+            cache.put(key, json, CACHE_TTL_MS);
+            KEYS.add(key);
+        }
+
+        @Override public CachedPage legacyPopular() {
+            LocalJsonCacheManager.CacheEntry entry = cache.getEntry(LocalJsonCacheManager.homeGenreKey("home:popular"));
+            if (entry == null) return null;
+            List<AnimeItem> items = cache.parseAnimeItemList(entry);
+            if (items == null || items.isEmpty()) return null;
+            return new CachedPage(new Page(items, Provider.AUTO, false,
+                    "Seleccion guardada del Inicio; pendiente de actualizar el ranking."), false);
+        }
+
+        @Override public void clear() {
+            for (String key : new HashSet<>(KEYS)) cache.invalidate(key);
+            KEYS.clear();
+        }
+    }
+}

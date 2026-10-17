@@ -1,13 +1,11 @@
 package com.example.anime.home;
 
-import android.util.Log;
 import com.example.anime.activities.GeneroAnimeActivity;
 import com.example.anime.managers.AnimeSourceResolver;
 import com.example.anime.managers.RecommendationManager;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.network.AnimeAV1Scraper;
 import com.example.anime.network.AnimeV1Scraper;
-import com.example.anime.network.JikanApiClient;
 import com.example.anime.utils.LocalJsonCacheManager;
 
 import java.util.ArrayList;
@@ -89,18 +87,32 @@ public final class HomeSectionsRepository {
         List<AnimeItem> currentSeason() throws Exception;
         List<AnimeItem> searchedSeason() throws Exception;
         List<AnimeItem> genre(boolean av1, String slug) throws Exception;
+        default Result discovery(Kind kind, boolean forceRefresh) throws Exception {
+            switch (kind) {
+                case POPULAR: return new Result(popular(), "");
+                case CURRENT_SEASON: return new Result(currentSeason(), "");
+                case SEARCHED_SEASON: return new Result(searchedSeason(), "");
+                default: throw new IllegalArgumentException("No es un modulo de descubrimiento");
+            }
+        }
+        default void clearDiscoveryCache() { }
     }
 
     interface DiskCache {
         Entry read(String key);
         void write(String key, List<AnimeItem> items, long ttlMs);
         void clear(String key);
+        default void writeNotice(String key, String notice, long ttlMs) { }
     }
 
     static final class Entry {
         final List<AnimeItem> items;
         final long savedAt;
-        Entry(List<AnimeItem> items, long savedAt) { this.items = items; this.savedAt = savedAt; }
+        final String notice;
+        Entry(List<AnimeItem> items, long savedAt) { this(items, savedAt, ""); }
+        Entry(List<AnimeItem> items, long savedAt, String notice) {
+            this.items = items; this.savedAt = savedAt; this.notice = notice;
+        }
     }
 
     static final class MemoryCache {
@@ -109,10 +121,13 @@ public final class HomeSectionsRepository {
 
         synchronized Entry read(String key) {
             Entry entry = entries.get(key);
-            return entry == null ? null : new Entry(copyItems(entry.items), entry.savedAt);
+            return entry == null ? null : new Entry(copyItems(entry.items), entry.savedAt, entry.notice);
         }
         synchronized void put(String key, List<AnimeItem> items, long savedAt) {
-            entries.put(key, new Entry(copyItems(items), savedAt));
+            put(key, items, savedAt, "");
+        }
+        synchronized void put(String key, List<AnimeItem> items, long savedAt, String notice) {
+            entries.put(key, new Entry(copyItems(items), savedAt, notice));
         }
         synchronized void track(String key) { diskKeys.add(key); }
         synchronized Set<String> clear() {
@@ -126,7 +141,16 @@ public final class HomeSectionsRepository {
     public static final class CachedResult {
         public final List<AnimeItem> items;
         public final boolean fresh;
-        CachedResult(List<AnimeItem> items, boolean fresh) { this.items = items; this.fresh = fresh; }
+        public final String notice;
+        CachedResult(List<AnimeItem> items, boolean fresh, String notice) {
+            this.items = items; this.fresh = fresh; this.notice = notice;
+        }
+    }
+
+    public static final class Result {
+        public final List<AnimeItem> items;
+        public final String notice;
+        Result(List<AnimeItem> items, String notice) { this.items = items; this.notice = notice; }
     }
 
     private final DiskCache disk;
@@ -139,15 +163,20 @@ public final class HomeSectionsRepository {
         this(new DiskCache() {
             @Override public Entry read(String key) {
                 LocalJsonCacheManager.CacheEntry entry = cache.getEntry(LocalJsonCacheManager.homeGenreKey(key));
-                return entry == null ? null : new Entry(cache.parseAnimeItemList(entry), entry.savedAtMs);
+                return entry == null ? null : new Entry(cache.parseAnimeItemList(entry), entry.savedAtMs,
+                        cache.parse(cache.getEntry(LocalJsonCacheManager.homeGenreKey(key) + ":notice"), String.class));
             }
             @Override public void write(String key, List<AnimeItem> items, long ttlMs) {
                 cache.putAnimeItemList(LocalJsonCacheManager.homeGenreKey(key), items, ttlMs);
             }
             @Override public void clear(String key) {
                 cache.invalidate(LocalJsonCacheManager.homeGenreKey(key));
+                cache.invalidate(LocalJsonCacheManager.homeGenreKey(key) + ":notice");
             }
-        }, SHARED_MEMORY, new LiveSources(recommendations, resolver), System::currentTimeMillis);
+            @Override public void writeNotice(String key, String notice, long ttlMs) {
+                cache.put(LocalJsonCacheManager.homeGenreKey(key) + ":notice", notice == null ? "" : notice, ttlMs);
+            }
+        }, SHARED_MEMORY, new LiveSources(cache, recommendations, resolver), System::currentTimeMillis);
     }
 
     HomeSectionsRepository(DiskCache disk, MemoryCache memory, Sources sources, LongSupplier clock) {
@@ -161,24 +190,34 @@ public final class HomeSectionsRepository {
         if (forceRefresh) return null;
         Entry cached = memory.read(section.cacheKey);
         if (cached != null) {
-            boolean fresh = isFresh(cached.savedAt, section.ttlMs);
-            if (fresh || allowStale) return new CachedResult(cached.items, fresh);
+            boolean fresh = isFresh(cached.savedAt, section.ttlMs) && !needsDiscoveryRefresh(section, cached.notice);
+            if (fresh || allowStale) return new CachedResult(cached.items, fresh, cached.notice);
         }
         memory.track(section.cacheKey);
         Entry stored = disk.read(section.cacheKey);
         if (stored == null || stored.items == null || stored.items.isEmpty()) return null;
-        memory.put(section.cacheKey, stored.items, stored.savedAt > 0L ? stored.savedAt : clock.getAsLong());
-        boolean fresh = isFresh(stored.savedAt, section.ttlMs);
-        return fresh || allowStale ? new CachedResult(copyItems(stored.items), fresh) : null;
+        memory.put(section.cacheKey, stored.items, stored.savedAt > 0L ? stored.savedAt : clock.getAsLong(), stored.notice);
+        boolean fresh = isFresh(stored.savedAt, section.ttlMs) && !needsDiscoveryRefresh(section, stored.notice);
+        return fresh || allowStale ? new CachedResult(copyItems(stored.items), fresh, stored.notice) : null;
+    }
+
+    private static boolean needsDiscoveryRefresh(Section section, String notice) {
+        return notice == null && (section.kind == Kind.POPULAR || section.kind == Kind.CURRENT_SEASON
+                || section.kind == Kind.SEARCHED_SEASON);
     }
 
     public List<AnimeItem> fetchFresh(Section section) throws Exception {
+        return fetchResult(section, false).items;
+    }
+
+    public Result fetchResult(Section section, boolean forceRefresh) throws Exception {
+        if (section.kind == Kind.POPULAR || section.kind == Kind.CURRENT_SEASON || section.kind == Kind.SEARCHED_SEASON) {
+            Result result = sources.discovery(section.kind, forceRefresh);
+            return new Result(normalizeItems(result.items), result.notice);
+        }
         List<AnimeItem> items;
         switch (section.kind) {
-            case POPULAR: items = sources.popular(); break;
             case RECOMMENDATIONS: items = sources.recommendations(); break;
-            case CURRENT_SEASON: items = sources.currentSeason(); break;
-            case SEARCHED_SEASON: items = sources.searchedSeason(); break;
             case AV1_GENRE:
             case V1_GENRE:
                 boolean av1 = section.kind == Kind.AV1_GENRE;
@@ -187,21 +226,31 @@ public final class HomeSectionsRepository {
                     item.setFuente(av1 ? "animeav1" : "animev1");
                     if (av1) item.setDublado(false);
                 }
-                return items;
+                return new Result(items, "");
             default: throw new IllegalArgumentException("Seccion desconocida");
         }
-        return normalizeItems(items);
+        return new Result(normalizeItems(items), "");
     }
 
     public void saveFresh(Section section, List<AnimeItem> items) {
-        List<AnimeItem> safeItems = copyItems(items);
-        memory.put(section.cacheKey, safeItems, clock.getAsLong());
+        saveFresh(section, new Result(items, ""));
+    }
+
+    public void saveFresh(Section section, Result result) {
+        List<AnimeItem> safeItems = copyItems(result.items);
+        if (safeItems.isEmpty()) {
+            CachedResult cached = readCache(section, false, true);
+            if (cached != null && !cached.items.isEmpty()) return;
+        }
+        memory.put(section.cacheKey, safeItems, clock.getAsLong(), result.notice);
         disk.write(section.cacheKey, safeItems, section.ttlMs);
+        disk.writeNotice(section.cacheKey, result.notice, section.ttlMs);
         memory.track(section.cacheKey);
     }
 
     public void clearCache() {
         for (String key : memory.clear()) disk.clear(key);
+        sources.clearDiscoveryCache();
     }
 
     private boolean isFresh(long savedAt, long ttlMs) {
@@ -228,24 +277,6 @@ public final class HomeSectionsRepository {
             if (normalized.size() >= HOME_MODULE_ITEMS) break;
         }
         return normalized;
-    }
-
-    private static void appendUniqueItems(List<AnimeItem> target, List<AnimeItem> source, int limit) {
-        if (target == null || source == null || target.size() >= limit) return;
-        Set<String> seen = new HashSet<>();
-        for (AnimeItem item : target) {
-            if (item != null && item.getDetailUrl() != null) {
-                seen.add(item.getDetailUrl().trim().toLowerCase());
-            }
-        }
-        for (AnimeItem item : source) {
-            if (target.size() >= limit) break;
-            if (item == null || item.getDetailUrl() == null) continue;
-            String key = item.getDetailUrl().trim().toLowerCase();
-            if (key.isEmpty() || seen.contains(key)) continue;
-            seen.add(key);
-            target.add(copyItem(item));
-        }
     }
 
     private static AnimeItem copyItem(AnimeItem source) {
@@ -290,72 +321,35 @@ public final class HomeSectionsRepository {
 
     private static final class LiveSources implements Sources {
         private final RecommendationManager recommendationManager;
-        private final AnimeSourceResolver animeSourceResolver;
+        private final HomeDiscoveryRepository discovery;
 
-        LiveSources(RecommendationManager recommendations, AnimeSourceResolver resolver) {
+        LiveSources(LocalJsonCacheManager cache, RecommendationManager recommendations, AnimeSourceResolver resolver) {
             this.recommendationManager = recommendations;
-            this.animeSourceResolver = resolver;
+            this.discovery = new HomeDiscoveryRepository(cache, resolver);
         }
         @Override public List<AnimeItem> recommendations() {
             return recommendationManager != null
                     ? recommendationManager.getPersonalizedRecommendations(HOME_MODULE_ITEMS) : new ArrayList<>();
         }
-        @Override public List<AnimeItem> popular() throws Exception {
-            List<AnimeItem> resolved = new ArrayList<>();
-
-            try {
-                List<String> topTitles = JikanApiClient.fetchTopAnimeTitles(24);
-                if (animeSourceResolver != null) {
-                    resolved.addAll(animeSourceResolver.resolvePreferAnimeAV1(topTitles, HOME_MODULE_ITEMS));
-                }
-            } catch (Exception e) {
-                Log.w("HomeFragment", "Popular module Jikan fetch failed, using AV1 fallback", e);
+        @Override public List<AnimeItem> popular() throws Exception { return discovery(Kind.POPULAR, false).items; }
+        @Override public List<AnimeItem> currentSeason() throws Exception { return discovery(Kind.CURRENT_SEASON, false).items; }
+        @Override public List<AnimeItem> searchedSeason() throws Exception { return discovery(Kind.SEARCHED_SEASON, false).items; }
+        @Override public Result discovery(Kind kind, boolean forceRefresh) throws Exception {
+            HomeDiscoveryRepository.Page page;
+            switch (kind) {
+                case POPULAR:
+                    page = discovery.loadPopularPage(1, HomeDiscoveryRepository.Provider.AUTO, forceRefresh);
+                    break;
+                case CURRENT_SEASON: page = discovery.loadCurrentSeason(forceRefresh); break;
+                case SEARCHED_SEASON: page = discovery.loadSearchedSeason(forceRefresh); break;
+                default: throw new IllegalArgumentException("Modulo desconocido");
             }
-
-            if (resolved.size() < HOME_MODULE_ITEMS) {
-                List<AnimeItem> av1Fallback = AnimeAV1Scraper.fetchByGenre("accion", 1, HOME_MODULE_ITEMS);
-                for (AnimeItem item : av1Fallback) {
-                    if (item == null) continue;
-                    item.setAnime(true);
-                    item.setFuente("animeav1");
-                    item.setDublado(false);
-                }
-                appendUniqueItems(resolved, av1Fallback, HOME_MODULE_ITEMS);
-            }
-            return resolved;
+            return new Result(page.items, page.notice);
         }
-        @Override public List<AnimeItem> currentSeason() throws Exception {
-            return resolveJikanSeasonTitles(JikanApiClient.fetchCurrentSeasonAnimeTitles(16), "romance");
-        }
-        @Override public List<AnimeItem> searchedSeason() throws Exception {
-            return resolveJikanSeasonTitles(JikanApiClient.fetchSeasonAnimeTitles(2024, "spring", 16), "accion");
-        }
+        @Override public void clearDiscoveryCache() { discovery.clearCache(); }
         @Override public List<AnimeItem> genre(boolean av1, String slug) throws Exception {
             return av1 ? AnimeAV1Scraper.fetchByGenre(slug, 1, 16)
                     : AnimeV1Scraper.fetchByGenreSlug(slug, 1, 16);
-        }
-
-        private List<AnimeItem> resolveJikanSeasonTitles(List<String> titles, String fallbackGenreSlug) throws Exception {
-            List<AnimeItem> resolved = new ArrayList<>();
-            try {
-                if (animeSourceResolver != null) {
-                    resolved.addAll(animeSourceResolver.resolvePreferAnimeAV1(titles, HOME_MODULE_ITEMS));
-                }
-            } catch (Exception e) {
-                Log.w("HomeFragment", "Season module resolve failed, using AV1 fallback", e);
-            }
-
-            if (resolved.size() < HOME_MODULE_ITEMS) {
-                List<AnimeItem> fallback = AnimeAV1Scraper.fetchByGenre(fallbackGenreSlug, 1, HOME_MODULE_ITEMS);
-                for (AnimeItem item : fallback) {
-                    if (item == null) continue;
-                    item.setAnime(true);
-                    item.setFuente("animeav1");
-                    item.setDublado(false);
-                }
-                appendUniqueItems(resolved, fallback, HOME_MODULE_ITEMS);
-            }
-            return resolved;
         }
     }
 }

@@ -25,6 +25,7 @@ public final class HomeSectionRenderer implements HomeSectionsCoordinator.View {
     private AnimeAdapter.OnAnimeClickListener onAnimeClick;
     private Consumer<HomeSectionsRepository.Section> navigation;
     private final RecyclerView.RecycledViewPool sharedSectionPool;
+    private Consumer<HomeSectionsRepository.Section> retryAction;
     private final Map<String, Binding> bindings = new LinkedHashMap<>();
 
     public HomeSectionRenderer(LinearLayout container, AnimeAdapter.OnAnimeClickListener onAnimeClick,
@@ -34,6 +35,8 @@ public final class HomeSectionRenderer implements HomeSectionsCoordinator.View {
         this.navigation = navigation;
         this.sharedSectionPool = pool;
     }
+
+    void setRetryAction(Consumer<HomeSectionsRepository.Section> action) { retryAction = action; }
 
     @Override public boolean isAvailable() { return container != null; }
 
@@ -92,6 +95,12 @@ public final class HomeSectionRenderer implements HomeSectionsCoordinator.View {
         }
 
         section.addView(header);
+        TextView status = new TextView(ctx);
+        status.setTextColor(0xFFFFB74D);
+        status.setTextSize(13);
+        status.setPadding(dpToPx(16), 0, dpToPx(16), dpToPx(10));
+        status.setVisibility(View.GONE);
+        section.addView(status);
 
         ShimmerFrameLayout shimmer = (ShimmerFrameLayout) LayoutInflater.from(ctx)
                 .inflate(R.layout.shimmer_row, section, false);
@@ -121,7 +130,7 @@ public final class HomeSectionRenderer implements HomeSectionsCoordinator.View {
         divider.setBackgroundColor(0xFF2A2A45);
         section.addView(divider);
 
-        bindings.put(spec.cacheKey, new Binding(section, shimmer, rv, sectionList, sectionAdapter));
+        bindings.put(spec.cacheKey, new Binding(section, shimmer, rv, sectionList, sectionAdapter, status));
         container.addView(section);
     }
 
@@ -130,6 +139,7 @@ public final class HomeSectionRenderer implements HomeSectionsCoordinator.View {
         if (binding == null) return;
         setSectionLoading(binding, true);
         binding.section.setVisibility(View.VISIBLE);
+        hideStatus(section);
     }
 
     @Override public void showItems(HomeSectionsRepository.Section section, List<AnimeItem> items) {
@@ -137,14 +147,40 @@ public final class HomeSectionRenderer implements HomeSectionsCoordinator.View {
         if (binding == null) return;
         setSectionLoading(binding, false);
         replaceAdapterItems(binding.sectionItems, binding.adapter, items);
+        binding.status.setVisibility(View.GONE);
+        binding.status.setOnClickListener(null);
         binding.section.setVisibility(items.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    @Override public void showRefreshing(HomeSectionsRepository.Section section) {
+        hideStatus(section);
+    }
+
+    @Override public void showNotice(HomeSectionsRepository.Section section, String notice) {
+        // La fuente se conserva en los datos, pero no se muestra como etiqueta.
+        hideStatus(section);
+    }
+
+    private void hideStatus(HomeSectionsRepository.Section section) {
+        Binding binding = bindings.get(section.cacheKey);
+        if (binding == null) return;
+        binding.status.setText("");
+        binding.status.setVisibility(View.GONE);
+        binding.status.setOnClickListener(null);
     }
 
     @Override public void showError(HomeSectionsRepository.Section section, boolean keepCached) {
         Binding binding = bindings.get(section.cacheKey);
         if (binding == null) return;
         setSectionLoading(binding, false);
-        if (!keepCached) binding.section.setVisibility(View.GONE);
+        binding.section.setVisibility(View.VISIBLE);
+        if (!keepCached) binding.recyclerView.setVisibility(View.GONE);
+        String message = keepCached
+                ? "No se pudo actualizar. Mostrando datos guardados. Toca para reintentar."
+                : "No se pudo cargar esta seccion. Toca para reintentar.";
+        binding.status.setText(message);
+        binding.status.setVisibility(View.VISIBLE);
+        binding.status.setOnClickListener(v -> { if (retryAction != null) retryAction.accept(section); });
     }
 
     @Override public void refresh() {
@@ -157,6 +193,7 @@ public final class HomeSectionRenderer implements HomeSectionsCoordinator.View {
         container = null;
         onAnimeClick = null;
         navigation = null;
+        retryAction = null;
     }
 
     private int dpToPx(int dp) {
@@ -200,14 +237,16 @@ public final class HomeSectionRenderer implements HomeSectionsCoordinator.View {
         final RecyclerView recyclerView;
         final List<AnimeItem> sectionItems;
         final AnimeAdapter adapter;
+        final TextView status;
 
         Binding(LinearLayout section, ShimmerFrameLayout shimmer, RecyclerView recyclerView,
-                           List<AnimeItem> sectionItems, AnimeAdapter adapter) {
+                           List<AnimeItem> sectionItems, AnimeAdapter adapter, TextView status) {
             this.section = section;
             this.shimmer = shimmer;
             this.recyclerView = recyclerView;
             this.sectionItems = sectionItems;
             this.adapter = adapter;
+            this.status = status;
         }
     }
 
