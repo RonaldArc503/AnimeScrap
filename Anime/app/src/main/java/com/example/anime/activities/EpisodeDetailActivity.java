@@ -104,6 +104,7 @@ import com.example.anime.player.ExoPlayerStallMonitor;
 import com.example.anime.player.LanguageSelectorDialog;
 import com.example.anime.player.PlayerLanguageManager;
 import com.example.anime.player.WebPlaybackProbeController;
+import com.example.anime.player.WebJsExecutionGate;
 import com.example.anime.player.EpisodeWebPolicyManager;
 import com.example.anime.player.EpisodeWebTimingCoordinator;
 import com.example.anime.utils.AudioOptimizer;
@@ -150,7 +151,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
     // Increased from 2200 to 5000 for better quality on stable connections.
     // Previously caused aggressive downscaling to <=720p on mobile data.
     private static final int EXO_AUTO_MAX_BITRATE_KBPS = EpisodeMediaSourceHelper.EXO_AUTO_MAX_BITRATE_KBPS;
-    private static final long WEB_JS_EVAL_STALE_MS = 2500L;
 
     private static final String USER_AGENT =
             "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
@@ -278,10 +278,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private Handler nextEpisodeCountdownHandler = new Handler(Looper.getMainLooper());
     private WebPlaybackProbeController probeController;
     private long nextExoEndCheckTime = 0;
-    private boolean webJsEvalInFlight = false;
-    private boolean isWebViewBusy = false;
-    private long webJsEvalStartedAtMs = 0L;
-    private long lastJsExecutionTime = 0L;
+    private final WebJsExecutionGate webJsExecutionGate = new WebJsExecutionGate();
     private boolean isActivityPaused = false;
     private boolean replayFromStartRequested = false;
     private boolean ultraStableWebViewMode = true;
@@ -584,32 +581,14 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private boolean tryAcquireWebJsSlot() {
-        long now = System.currentTimeMillis();
-        if (webJsEvalInFlight) {
-            if ((now - webJsEvalStartedAtMs) <= WEB_JS_EVAL_STALE_MS) return false;
-            webJsEvalInFlight = false;
-        }
-        if (!canExecuteJsNow()) return false;
-        webJsEvalInFlight = true;
-        isWebViewBusy = true;
-        webJsEvalStartedAtMs = now;
-        return true;
-    }
-
-    private void releaseWebJsSlot() {
-        webJsEvalInFlight = false;
-        isWebViewBusy = false;
-    }
-
-    private boolean canExecuteJsNow() {
-        long now = System.currentTimeMillis();
         long minInterval = ultraStableWebViewMode
                 ? EpisodeWebTimingCoordinator.WEB_JS_MIN_INTERVAL_ULTRA_MS
                 : EpisodeWebTimingCoordinator.WEB_JS_MIN_INTERVAL_MS;
-        if (isWebViewBusy) return false;
-        if ((now - lastJsExecutionTime) < minInterval) return false;
-        lastJsExecutionTime = now;
-        return true;
+        return webJsExecutionGate.tryAcquire(System.currentTimeMillis(), minInterval);
+    }
+
+    private void releaseWebJsSlot() {
+        webJsExecutionGate.release();
     }
 
     private boolean shouldPersistProgress(long currentMs) {
@@ -2335,7 +2314,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
             @Override
             public boolean isWebJsEvalInFlight() {
-                return webJsEvalInFlight;
+                return webJsExecutionGate.isInFlight();
             }
 
             @Override
