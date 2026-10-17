@@ -1,7 +1,7 @@
 # EpisodeDetail: entrega 0 - cierre de SeekBar
 
 Fecha: 2026-10-17
-Estado: implementada; comprobacion en dispositivo pendiente del usuario.
+Estado: implementada y validada por el usuario antes de comenzar el modulo 1.
 
 ## Defecto confirmado
 

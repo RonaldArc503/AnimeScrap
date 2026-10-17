@@ -1,7 +1,5 @@
 package com.example.anime.player;
 
-import android.os.Handler;
-import android.os.Looper;
 import android.view.View;
 import android.widget.TextView;
 
@@ -27,7 +25,8 @@ public class EpisodeNextOverlayController {
     private final TextView tvCountdown;
     private final PlayerAdvancingProvider advancingProvider;
     private final OnNextEpisodeClickListener clickListener;
-    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final EpisodePlayerScheduler mainHandler;
+    private boolean destroyed;
 
     private boolean overlayShown = false;
     private int localCountdownRemaining = -1;
@@ -40,6 +39,13 @@ public class EpisodeNextOverlayController {
             @Nullable TextView tvCountdown,
             @Nullable PlayerAdvancingProvider advancingProvider,
             @Nullable OnNextEpisodeClickListener clickListener) {
+        this(overlayView, tvLabel, tvCountdown, advancingProvider, clickListener, EpisodePlayerScheduler.mainThread());
+    }
+
+    EpisodeNextOverlayController(View overlayView, TextView tvLabel, TextView tvCountdown,
+            PlayerAdvancingProvider advancingProvider, OnNextEpisodeClickListener clickListener,
+            EpisodePlayerScheduler scheduler) {
+        this.mainHandler = scheduler;
         this.overlayView = overlayView;
         this.tvLabel = tvLabel;
         this.tvCountdown = tvCountdown;
@@ -65,6 +71,7 @@ public class EpisodeNextOverlayController {
     }
 
     public void show(int secondsRemaining, int currentEpisodeNumber, @Nullable String animeBaseUrl, @Nullable Boolean nextEpisodeAvailable) {
+        if (destroyed) return;
         if (overlayShown || currentEpisodeNumber <= 0 || animeBaseUrl == null || animeBaseUrl.isEmpty()) return;
         if (Boolean.FALSE.equals(nextEpisodeAvailable)) return;
 
@@ -73,6 +80,7 @@ public class EpisodeNextOverlayController {
         lastOverlayRemainingSecond = secondsRemaining;
 
         mainHandler.post(() -> {
+            if (destroyed) return;
             if (overlayView != null) {
                 overlayView.setVisibility(View.VISIBLE);
                 if (tvLabel != null) {
@@ -87,9 +95,11 @@ public class EpisodeNextOverlayController {
     }
 
     public void updateCountdown(int secondsRemaining) {
+        if (destroyed) return;
         if (lastOverlayRemainingSecond == secondsRemaining) return;
         lastOverlayRemainingSecond = secondsRemaining;
         mainHandler.post(() -> {
+            if (destroyed) return;
             if (tvCountdown != null && overlayView != null && overlayView.getVisibility() == View.VISIBLE) {
                 tvCountdown.setText(secondsRemaining + "s");
             }
@@ -97,11 +107,13 @@ public class EpisodeNextOverlayController {
     }
 
     public void hide() {
+        if (destroyed) return;
         overlayShown = false;
         localCountdownRemaining = -1;
         lastOverlayRemainingSecond = -1;
         stopCountdownTicker();
         mainHandler.post(() -> {
+            if (destroyed) return;
             if (overlayView != null) {
                 overlayView.setVisibility(View.GONE);
             }
@@ -110,6 +122,7 @@ public class EpisodeNextOverlayController {
 
     public void syncOverlayForRemainingMs(long remainingMs, int currentEpisodeNumber,
                                           @Nullable String animeBaseUrl, @Nullable Boolean nextEpisodeAvailable) {
+        if (destroyed) return;
         if (remainingMs <= 0L || remainingMs > 100_000L) {
             if (overlayShown) hide();
             return;
@@ -130,11 +143,12 @@ public class EpisodeNextOverlayController {
     }
 
     public void startCountdownTicker() {
+        if (destroyed) return;
         stopCountdownTicker();
         countdownRunnable = new Runnable() {
             @Override
             public void run() {
-                if (!overlayShown) return;
+                if (destroyed || !overlayShown) return;
                 boolean advancing = advancingProvider != null && advancingProvider.isPlayerAdvancing();
                 if (advancing && localCountdownRemaining > 0) {
                     localCountdownRemaining--;
@@ -150,9 +164,17 @@ public class EpisodeNextOverlayController {
 
     public void stopCountdownTicker() {
         if (countdownRunnable != null) {
-            mainHandler.removeCallbacks(countdownRunnable);
+            mainHandler.remove(countdownRunnable);
             countdownRunnable = null;
         }
+    }
+
+    public void destroy() {
+        destroyed = true;
+        overlayShown = false;
+        stopCountdownTicker();
+        mainHandler.clear();
+        if (overlayView != null) overlayView.setOnClickListener(null);
     }
 
     public void onResume(boolean isActivityPaused) {

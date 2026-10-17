@@ -1,7 +1,5 @@
 package com.example.anime.player;
 
-import android.os.Handler;
-import android.os.Looper;
 import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
@@ -35,7 +33,8 @@ public class EpisodePlayerGestureController {
     private final ImageView ivSeekFeedbackLeft;
     private final ImageView ivSeekFeedbackRight;
     private final GestureListener listener;
-    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final EpisodePlayerScheduler mainHandler;
+    private boolean destroyed;
     private final float density;
 
     private float touchDownX = 0f;
@@ -55,6 +54,14 @@ public class EpisodePlayerGestureController {
             @Nullable ImageView ivSeekFeedbackLeft,
             @Nullable ImageView ivSeekFeedbackRight,
             @NonNull GestureListener listener) {
+        this(playerContainer, playerTouchOverlay, customControlsContainer, ivSeekFeedbackLeft,
+                ivSeekFeedbackRight, listener, EpisodePlayerScheduler.mainThread());
+    }
+
+    EpisodePlayerGestureController(View playerContainer, View playerTouchOverlay,
+            View customControlsContainer, ImageView ivSeekFeedbackLeft, ImageView ivSeekFeedbackRight,
+            GestureListener listener, EpisodePlayerScheduler scheduler) {
+        this.mainHandler = scheduler;
         this.playerContainer = playerContainer;
         this.playerTouchOverlay = playerTouchOverlay;
         this.customControlsContainer = customControlsContainer;
@@ -65,6 +72,7 @@ public class EpisodePlayerGestureController {
                 ? playerContainer.getContext().getResources().getDisplayMetrics().density
                 : 1.0f;
         this.singleTapRunnable = () -> {
+            if (destroyed) return;
             lastTapTime = 0L;
             if (this.listener != null) {
                 this.listener.onSingleTapToggleControls();
@@ -89,28 +97,30 @@ public class EpisodePlayerGestureController {
     }
 
     public boolean handleTouch(View v, MotionEvent event) {
-        int pointerCount = event.getPointerCount();
+        return handleTouch(event.getActionMasked(), event.getPointerCount(), event.getX(), event.getY(),
+                SystemClock.uptimeMillis(), playerContainer != null ? playerContainer.getWidth() : 0);
+    }
+
+    // La misma maquina de gestos, con entrada determinista para pruebas sin MotionEvent.
+    boolean handleTouch(int action, int pointerCount, float x, float y, long now, int width) {
+        if (destroyed) return true;
         if (pointerCount > 1) {
             isPotentialTap = false;
-            mainHandler.removeCallbacks(singleTapRunnable);
+            mainHandler.remove(singleTapRunnable);
             return true; // Bloqueo total de zoom con dos dedos en WebView y player
         }
-
-        int action = event.getActionMasked();
-        float x = event.getX();
-        float y = event.getY();
 
         switch (action) {
             case MotionEvent.ACTION_DOWN:
                 touchDownX = x;
                 touchDownY = y;
-                touchDownTime = SystemClock.uptimeMillis();
+                touchDownTime = now;
                 isPotentialTap = true;
                 long timeSinceLastTap = touchDownTime - lastTapTime;
                 if (timeSinceLastTap < 300
                         && Math.abs(x - lastTapX) <= dpToPx(45)
                         && Math.abs(y - lastTapY) <= dpToPx(45)) {
-                    mainHandler.removeCallbacks(singleTapRunnable);
+                    mainHandler.remove(singleTapRunnable);
                 }
                 return true;
 
@@ -126,7 +136,6 @@ public class EpisodePlayerGestureController {
 
             case MotionEvent.ACTION_UP:
                 if (isPotentialTap) {
-                    long now = SystemClock.uptimeMillis();
                     long duration = now - touchDownTime;
                     float dx = Math.abs(x - touchDownX);
                     float dy = Math.abs(y - touchDownY);
@@ -137,9 +146,8 @@ public class EpisodePlayerGestureController {
                                 && Math.abs(y - lastTapY) <= dpToPx(45);
 
                         if (isDoubleTap) {
-                            mainHandler.removeCallbacks(singleTapRunnable);
+                            mainHandler.remove(singleTapRunnable);
                             lastTapTime = 0L;
-                            int width = playerContainer != null ? playerContainer.getWidth() : 0;
                             if (width > 0 && x < width / 3f) {
                                 if (listener != null) {
                                     listener.onSingleTapHideControlsImmediate();
@@ -162,7 +170,7 @@ public class EpisodePlayerGestureController {
                             lastTapTime = now;
                             lastTapX = x;
                             lastTapY = y;
-                            mainHandler.removeCallbacks(singleTapRunnable);
+                            mainHandler.remove(singleTapRunnable);
 
                             boolean areControlsVisible = listener != null && listener.areControlsVisible();
 
@@ -185,6 +193,7 @@ public class EpisodePlayerGestureController {
     }
 
     public void showSeekFeedback(boolean forward) {
+        if (destroyed) return;
         ImageView target = forward ? ivSeekFeedbackRight : ivSeekFeedbackLeft;
         if (target == null) return;
         target.animate().cancel();
@@ -206,7 +215,20 @@ public class EpisodePlayerGestureController {
     }
 
     public void cancelPendingSingleTap() {
-        mainHandler.removeCallbacks(singleTapRunnable);
+        mainHandler.remove(singleTapRunnable);
+        isPotentialTap = false;
+        lastTapTime = 0L;
+    }
+
+    public void destroy() {
+        destroyed = true;
+        isPotentialTap = false;
+        lastTapTime = 0L;
+        mainHandler.clear();
+        if (playerTouchOverlay != null) playerTouchOverlay.setOnTouchListener(null);
+        if (customControlsContainer != null) customControlsContainer.setOnTouchListener(null);
+        if (ivSeekFeedbackLeft != null) ivSeekFeedbackLeft.animate().cancel();
+        if (ivSeekFeedbackRight != null) ivSeekFeedbackRight.animate().cancel();
     }
 
     private int dpToPx(int dp) {

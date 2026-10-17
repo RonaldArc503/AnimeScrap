@@ -1,0 +1,80 @@
+package com.example.anime.player;
+
+import androidx.media3.common.C;
+import org.junit.Test;
+import static org.junit.Assert.*;
+import static com.example.anime.player.EpisodeControlsTestSupport.*;
+
+public class EpisodePlaybackTimeCoordinatorTest {
+    @Test public void startAndRestartScheduleOneQuarterSecondTick() {
+        Fixture f = new Fixture();
+        f.time.startTimeUpdater();
+        assertEquals(250, f.timeQueue.onlyDelay());
+        f.time.startTimeUpdater();
+        assertEquals(1, f.timeQueue.tasks.size());
+        f.timeQueue.runNext();
+        assertEquals(1, f.timeQueue.tasks.size());
+        assertEquals(250, f.timeQueue.onlyDelay());
+    }
+
+    @Test public void stoppingRemovesTimeTask() {
+        Fixture f = new Fixture();
+        f.time.startTimeUpdater();
+        f.time.stopTimeUpdater();
+        assertTrue(f.timeQueue.tasks.isEmpty());
+    }
+
+    @Test public void destroyBlocksAlreadyDequeuedTickAndRestart() {
+        Fixture f = new Fixture();
+        f.time.startTimeUpdater();
+        Runnable alreadyDequeued = f.timeQueue.onlyTask();
+        f.time.destroy();
+        alreadyDequeued.run();
+        f.time.startTimeUpdater();
+        assertTrue(f.timeQueue.tasks.isEmpty());
+        assertEquals(1, f.timeQueue.clears);
+    }
+
+    @Test public void durationComesFromCurrentPlayerAndRejectsUnknownValues() {
+        Fixture f = new Fixture();
+        assertEquals(200_000, f.time.getVideoDurationMs());
+        f.host.duration = C.TIME_UNSET;
+        assertEquals(0, f.time.getVideoDurationMs());
+        f.host.duration = 0;
+        assertEquals(0, f.time.getVideoDurationMs());
+    }
+
+    @Test public void invalidationPreservesMonotonicGeneration() {
+        Fixture f = new Fixture();
+        long initial = f.time.getPlaybackTimingGeneration();
+        f.time.invalidatePlaybackTiming();
+        f.time.invalidatePlaybackTiming();
+        assertEquals(initial + 2, f.time.getPlaybackTimingGeneration());
+    }
+
+    @Test public void watchedThresholdRemainsLastHundredSecondsOnlyWhileAdvancing() {
+        Fixture f = new Fixture();
+        f.time.syncOverlayFromRealPosition(200_000, 99_999, true);
+        assertEquals(0, f.host.watchedMarks);
+        f.time.syncOverlayFromRealPosition(200_000, 100_000, false);
+        assertEquals(0, f.host.watchedMarks);
+        f.time.syncOverlayFromRealPosition(200_000, 100_000, true);
+        f.time.syncOverlayFromRealPosition(200_000, 150_000, true);
+        assertEquals(1, f.host.watchedMarks);
+    }
+
+    @Test public void stalePlayerCannotUpdateOverlayOrMarkWatched() {
+        Fixture f = new Fixture();
+        Playback stale = new Playback();
+        stale.position = 190_000;
+        f.time.syncOverlayFromActiveExoPlayer(stale.player);
+        assertEquals(0, f.host.watchedMarks);
+    }
+
+    @Test public void timeFormattingAndParsingAreUnchanged() {
+        assertEquals("01:01", EpisodePlaybackTimeCoordinator.formatTime(61_000));
+        assertEquals("1:01:01", EpisodePlaybackTimeCoordinator.formatTime(3_661_000));
+        assertEquals(3_661_000, EpisodePlaybackTimeCoordinator.parseTimeToMs("1:01:01"));
+        assertEquals(0, EpisodePlaybackTimeCoordinator.parseTimeToMs("--:--"));
+    }
+}

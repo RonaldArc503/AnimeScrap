@@ -94,6 +94,15 @@ public class EpisodeControlsBinder {
         }
     }
 
+    public static void unbindPlaybackControls(@NonNull EpisodeUiInitializer.Views views) {
+        View[] buttons = { views.btnPlayPause, views.btnRewind, views.btnForward,
+                views.btnSkipOpening, views.btnSettings, views.btnLanguage };
+        for (View button : buttons) {
+            if (button != null) button.setOnClickListener(null);
+        }
+        if (views.seekBar != null) views.seekBar.setOnSeekBarChangeListener(null);
+    }
+
     // Sin dependencia de vistas para probar el cierre incluso sin duracion.
     static void finishSeekTracking(int progress, @NonNull ControlCallbacks callbacks) {
         try {

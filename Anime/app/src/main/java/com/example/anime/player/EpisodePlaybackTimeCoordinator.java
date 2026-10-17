@@ -1,7 +1,5 @@
 package com.example.anime.player;
 
-import android.os.Handler;
-import android.os.Looper;
 import android.view.View;
 import android.webkit.WebView;
 import android.widget.SeekBar;
@@ -24,9 +22,6 @@ public class EpisodePlaybackTimeCoordinator {
         @Nullable Player getExoPlayer();
         boolean isSeeking();
         boolean isPlaying();
-        @Nullable EpisodeWebTimingCoordinator getWebTimingCoordinator();
-        @Nullable EpisodeExoPlaybackController getExoPlaybackController();
-        @Nullable EpisodeNextOverlayController getNextOverlayController();
         int getCurrentEpisodeNumber();
         @Nullable String getAnimeBaseUrl();
         @Nullable Boolean getNextEpisodeAvailable();
@@ -36,13 +31,17 @@ public class EpisodePlaybackTimeCoordinator {
 
     private final TimeCoordinatorHost host;
     private final EpisodeUiInitializer.Views views;
-    private final Handler timeHandler = new Handler(Looper.getMainLooper());
+    private final EpisodePlayerScheduler timeHandler;
+    @Nullable private final EpisodeWebTimingCoordinator webTiming;
+    @Nullable private final EpisodeExoPlaybackController exoPlayback;
+    @Nullable private final EpisodeNextOverlayController nextOverlay;
+    private boolean destroyed;
     private long playbackTimingGeneration = 0L;
 
     private final Runnable timeUpdater = new Runnable() {
         @Override
         public void run() {
-            if (host == null) return;
+            if (destroyed || host == null) return;
             Player exoPlayer = host.getExoPlayer();
             WebView webViewPlayer = views.webViewPlayer;
 
@@ -52,7 +51,7 @@ public class EpisodePlaybackTimeCoordinator {
             } else if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
                 updateWebViewTimeFromCache();
                 refreshWebViewTimeDisplay();
-                EpisodeWebTimingCoordinator webTimingCoordinator = host.getWebTimingCoordinator();
+                EpisodeWebTimingCoordinator webTimingCoordinator = webTiming;
                 if (webTimingCoordinator != null && webTimingCoordinator.getLastKnownWebDurationSec() > 0f) {
                     float curSec = webTimingCoordinator.getEstimatedCurrentWebTimeSec();
                     float durationSec = webTimingCoordinator.getLastKnownWebDurationSec();
@@ -63,30 +62,45 @@ public class EpisodePlaybackTimeCoordinator {
                     );
                 }
             }
-            timeHandler.postDelayed(this, 250);
+            if (!destroyed) timeHandler.postDelayed(this, 250);
         }
     };
 
-    public EpisodePlaybackTimeCoordinator(@NonNull TimeCoordinatorHost host, @NonNull EpisodeUiInitializer.Views views) {
+    public EpisodePlaybackTimeCoordinator(@NonNull TimeCoordinatorHost host, @NonNull EpisodeUiInitializer.Views views,
+            @Nullable EpisodeWebTimingCoordinator webTiming, @Nullable EpisodeExoPlaybackController exoPlayback,
+            @Nullable EpisodeNextOverlayController nextOverlay) {
+        this(host, views, webTiming, exoPlayback, nextOverlay, EpisodePlayerScheduler.mainThread());
+    }
+
+    EpisodePlaybackTimeCoordinator(TimeCoordinatorHost host, EpisodeUiInitializer.Views views,
+            EpisodeWebTimingCoordinator webTiming, EpisodeExoPlaybackController exoPlayback,
+            EpisodeNextOverlayController nextOverlay, EpisodePlayerScheduler scheduler) {
         this.host = host;
         this.views = views;
+        this.webTiming = webTiming;
+        this.exoPlayback = exoPlayback;
+        this.nextOverlay = nextOverlay;
+        this.timeHandler = scheduler;
     }
 
     public void startTimeUpdater() {
-        timeHandler.removeCallbacks(timeUpdater);
+        if (destroyed) return;
+        timeHandler.remove(timeUpdater);
         updateTimeDisplayForCurrentPlayer();
         timeHandler.postDelayed(timeUpdater, 250);
     }
 
     public void stopTimeUpdater() {
-        timeHandler.removeCallbacks(timeUpdater);
+        timeHandler.remove(timeUpdater);
     }
 
     public void destroy() {
-        timeHandler.removeCallbacksAndMessages(null);
+        destroyed = true;
+        timeHandler.clear();
     }
 
     public void updateTimeDisplay() {
+        if (destroyed) return;
         if (host == null || host.isSeeking()) return;
         Player exoPlayer = host.getExoPlayer();
         TextView tvCurrentTime = views.tvCurrentTime;
@@ -109,8 +123,9 @@ public class EpisodePlaybackTimeCoordinator {
     }
 
     public void updateWebViewTimeFromCache() {
+        if (destroyed) return;
         if (host == null) return;
-        EpisodeWebTimingCoordinator webTimingCoordinator = host.getWebTimingCoordinator();
+        EpisodeWebTimingCoordinator webTimingCoordinator = webTiming;
         if (webTimingCoordinator == null) return;
         EpisodeWebTimingCoordinator.WebTimeSnapshot snapshot = webTimingCoordinator.getEstimatedWebTimeSnapshot();
         TextView tvCurrentTime = views.tvCurrentTime;
@@ -125,21 +140,24 @@ public class EpisodePlaybackTimeCoordinator {
     }
 
     public void refreshWebViewTimeDisplay() {
+        if (destroyed) return;
         if (host == null) return;
         WebView webViewPlayer = views.webViewPlayer;
-        EpisodeWebTimingCoordinator webTimingCoordinator = host.getWebTimingCoordinator();
+        EpisodeWebTimingCoordinator webTimingCoordinator = webTiming;
         if (webTimingCoordinator != null && webViewPlayer != null) {
             webTimingCoordinator.refreshWebViewTimeDisplay(webViewPlayer);
         }
     }
 
     public void applyWebTimingResult(@Nullable String result, boolean updateOverlay) {
-        if (host != null && host.getWebTimingCoordinator() != null) {
-            host.getWebTimingCoordinator().applyWebTimingResult(result, updateOverlay);
+        if (destroyed) return;
+        if (host != null && webTiming != null) {
+            webTiming.applyWebTimingResult(result, updateOverlay);
         }
     }
 
     public void updateTimeDisplayForCurrentPlayer() {
+        if (destroyed) return;
         if (host == null) return;
         Player exoPlayer = host.getExoPlayer();
         TextView tvCurrentTime = views.tvCurrentTime;
@@ -154,8 +172,9 @@ public class EpisodePlaybackTimeCoordinator {
     }
 
     public void syncOverlayForRemainingMs(long remainingMs) {
+        if (destroyed) return;
         if (host == null) return;
-        EpisodeNextOverlayController nextOverlayController = host.getNextOverlayController();
+        EpisodeNextOverlayController nextOverlayController = nextOverlay;
         if (nextOverlayController != null) {
             nextOverlayController.syncOverlayForRemainingMs(
                     remainingMs,
@@ -167,6 +186,7 @@ public class EpisodePlaybackTimeCoordinator {
     }
 
     public void syncOverlayFromRealPosition(long durationMs, long positionMs, boolean advancing) {
+        if (destroyed) return;
         if (durationMs <= 0L || durationMs == C.TIME_UNSET || host == null) return;
         long boundedPosition = Math.max(0L, Math.min(positionMs, durationMs));
         long remainingMs = durationMs - boundedPosition;
@@ -178,6 +198,7 @@ public class EpisodePlaybackTimeCoordinator {
     }
 
     public void syncOverlayFromActiveExoPlayer(@Nullable Player player) {
+        if (destroyed) return;
         if (host == null || player == null || player != host.getExoPlayer()) return;
         long durationMs = player.getDuration();
         if (durationMs <= 0L || durationMs == C.TIME_UNSET) return;
@@ -187,15 +208,15 @@ public class EpisodePlaybackTimeCoordinator {
     public void invalidatePlaybackTiming() {
         playbackTimingGeneration++;
         if (host != null) {
-            EpisodeWebTimingCoordinator webTimingCoordinator = host.getWebTimingCoordinator();
+            EpisodeWebTimingCoordinator webTimingCoordinator = webTiming;
             if (webTimingCoordinator != null) {
                 webTimingCoordinator.invalidateTiming();
             }
-            EpisodeExoPlaybackController exoPlaybackController = host.getExoPlaybackController();
+            EpisodeExoPlaybackController exoPlaybackController = exoPlayback;
             if (exoPlaybackController != null) {
                 exoPlaybackController.invalidateTiming();
             }
-            EpisodeNextOverlayController nextOverlayController = host.getNextOverlayController();
+            EpisodeNextOverlayController nextOverlayController = nextOverlay;
             if (nextOverlayController != null) {
                 nextOverlayController.stopCountdownTicker();
             }
@@ -241,7 +262,7 @@ public class EpisodePlaybackTimeCoordinator {
         }
         WebView webViewPlayer = views.webViewPlayer;
         if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
-            EpisodeWebTimingCoordinator webTimingCoordinator = host.getWebTimingCoordinator();
+            EpisodeWebTimingCoordinator webTimingCoordinator = webTiming;
             return host.isPlaying() && (webTimingCoordinator == null || !webTimingCoordinator.isLastKnownWebPaused());
         }
         return false;

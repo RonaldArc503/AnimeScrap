@@ -68,6 +68,8 @@ public class EpisodeUiInitializer {
         public ImageButton btnSkipOpening;
         public ImageButton btnRewind;
         public ImageButton btnForward;
+        public ImageButton btnSettings;
+        public ImageButton btnLanguage;
         public TextView tvCurrentTime;
         public TextView tvTotalTime;
         public SeekBar seekBar;
@@ -81,30 +83,6 @@ public class EpisodeUiInitializer {
         void onPlayerNextEpisodeClicked();
         void onToggleFullscreenClicked();
         void onAnimeDetailClicked();
-    }
-
-    public interface CustomControlsCallbacks {
-        void onPlayPauseClicked();
-        void onRewindClicked();
-        void onForwardClicked();
-        void onSkipOpeningClicked();
-        void onLanguageSheetRequested();
-        void onSeekToPosition(long positionMs);
-        void onSeekTrackingStarted();
-        void onSeekTrackingStopped();
-        void onSeekProgressChanged(int progress, boolean fromUser);
-        long getVideoDurationMs();
-        String formatTime(long millis);
-        void syncNextEpisodeUi();
-        void hidePlayerControlsImmediate();
-    }
-
-    public interface GestureCallbacks {
-        void onSingleTapToggleControls();
-        void onSingleTapHideControlsImmediate();
-        boolean areControlsVisible();
-        void onDoubleTapSeek(long millis, boolean forward);
-        void onDoubleTapTogglePlayPause();
     }
 
     @NonNull
@@ -209,24 +187,14 @@ public class EpisodeUiInitializer {
     public static void setupCustomControls(
             @NonNull AppCompatActivity activity,
             @NonNull Views views,
-            @Nullable EpisodePlaybackActionCoordinator playbackActionCoordinator,
-            @NonNull CustomControlsCallbacks callbacks) {
+            @NonNull EpisodePlaybackActionCoordinator playbackActionCoordinator,
+            @NonNull EpisodeNavigationCoordinator navigation) {
 
         if (views.customControlsContainer == null) {
             views.customControlsContainer = activity.findViewById(R.id.customControlsContainer);
         }
 
         if (views.customControlsContainer != null) {
-            if (playbackActionCoordinator != null) {
-                playbackActionCoordinator.bindViews(
-                        views.customControlsContainer,
-                        views.playerContainer,
-                        views.btnPlayerBack,
-                        views.btnPlayerPrevEpisode,
-                        views.btnPlayerNextEpisode
-                );
-            }
-
             views.btnPlayPause = activity.findViewById(R.id.btnPlayPause);
             views.btnSkipOpening = activity.findViewById(R.id.btnSkipOpening);
             views.btnRewind = activity.findViewById(R.id.btnRewind);
@@ -241,36 +209,24 @@ public class EpisodeUiInitializer {
                 views.btnPlayerBack.setVisibility(View.VISIBLE);
             }
 
-            callbacks.syncNextEpisodeUi();
+            navigation.syncNextEpisodeUi();
 
-            ImageButton btnSettings = activity.findViewById(R.id.btnSettings);
-            ImageButton btnLanguage = activity.findViewById(R.id.btnLanguage);
+            views.btnSettings = activity.findViewById(R.id.btnSettings);
+            views.btnLanguage = activity.findViewById(R.id.btnLanguage);
 
             EpisodeControlsBinder.bindPlaybackControls(
                     views.btnPlayPause,
                     views.btnRewind,
                     views.btnForward,
                     views.btnSkipOpening,
-                    btnSettings,
-                    btnLanguage,
+                    views.btnSettings,
+                    views.btnLanguage,
                     views.seekBar,
                     views.tvCurrentTime,
-                    new EpisodeControlsBinder.ControlCallbacks() {
-                        @Override public void onPlayPauseClicked() { callbacks.onPlayPauseClicked(); }
-                        @Override public void onRewindClicked() { callbacks.onRewindClicked(); }
-                        @Override public void onForwardClicked() { callbacks.onForwardClicked(); }
-                        @Override public void onSkipOpeningClicked() { callbacks.onSkipOpeningClicked(); }
-                        @Override public void onLanguageSheetRequested() { callbacks.onLanguageSheetRequested(); }
-                        @Override public void onSeekToPosition(long positionMs) { callbacks.onSeekToPosition(positionMs); }
-                        @Override public void onSeekTrackingStarted() { callbacks.onSeekTrackingStarted(); }
-                        @Override public void onSeekTrackingStopped() { callbacks.onSeekTrackingStopped(); }
-                        @Override public void onSeekProgressChanged(int progress, boolean fromUser) { callbacks.onSeekProgressChanged(progress, fromUser); }
-                        @Override public long getVideoDurationMs() { return callbacks.getVideoDurationMs(); }
-                        @Override public String formatTime(long millis) { return callbacks.formatTime(millis); }
-                    }
+                    playbackActionCoordinator
             );
 
-            callbacks.hidePlayerControlsImmediate();
+            playbackActionCoordinator.hidePlayerControlsImmediate();
         }
     }
 
@@ -292,8 +248,7 @@ public class EpisodeUiInitializer {
     @NonNull
     public static EpisodePlayerGestureController setupGestureDetector(
             @NonNull Views views,
-            @Nullable EpisodePlaybackActionCoordinator playbackActionCoordinator,
-            @NonNull GestureCallbacks callbacks) {
+            @NonNull EpisodePlaybackActionCoordinator playbackActionCoordinator) {
 
         EpisodePlayerGestureController gestureController = new EpisodePlayerGestureController(
                 views.playerContainer,
@@ -301,13 +256,7 @@ public class EpisodeUiInitializer {
                 views.customControlsContainer,
                 views.ivSeekFeedbackLeft,
                 views.ivSeekFeedbackRight,
-                new EpisodePlayerGestureController.GestureListener() {
-                    @Override public void onSingleTapToggleControls() { callbacks.onSingleTapToggleControls(); }
-                    @Override public void onSingleTapHideControlsImmediate() { callbacks.onSingleTapHideControlsImmediate(); }
-                    @Override public boolean areControlsVisible() { return callbacks.areControlsVisible(); }
-                    @Override public void onDoubleTapSeek(long millis, boolean forward) { callbacks.onDoubleTapSeek(millis, forward); }
-                    @Override public void onDoubleTapTogglePlayPause() { callbacks.onDoubleTapTogglePlayPause(); }
-                }
+                playbackActionCoordinator
         );
         gestureController.setupTouchListeners();
         return gestureController;

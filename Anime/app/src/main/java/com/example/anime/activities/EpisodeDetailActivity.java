@@ -365,8 +365,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
                         navigationCoordinator,
                         nextOverlayController),
                 executor);
-        playbackActionCoordinator = new EpisodePlaybackActionCoordinator(createPlaybackActionCallback(), uiViews);
-        playbackTimeCoordinator = new EpisodePlaybackTimeCoordinator(createTimeCoordinatorHost(), uiViews);
+        playbackTimeCoordinator = new EpisodePlaybackTimeCoordinator(
+                createTimeCoordinatorHost(), uiViews, webTimingCoordinator, exoPlaybackController, nextOverlayController);
+        playbackActionCoordinator = new EpisodePlaybackActionCoordinator(createPlaybackActionCallback(), uiViews, playbackTimeCoordinator);
         serverUiCoordinator = new EpisodeServerUiCoordinator(createServerUiCallback(), uiViews);
         playbackEngineCoordinator = new EpisodePlaybackEngineCoordinator(createPlaybackEngineHost(), uiViews);
         lifecycleCoordinator = new EpisodePlaybackLifecycleCoordinator(createLifecycleHost(), webJsExecutionGate, uiViews);
@@ -403,8 +404,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
         setupServerRecyclerView();
         setupWebView();
-        setupCustomControls();
-        setupGestureDetector();
+        EpisodeUiInitializer.setupCustomControls(this, uiViews, playbackActionCoordinator, navigationCoordinator);
+        gestureController = EpisodeUiInitializer.setupGestureDetector(uiViews, playbackActionCoordinator);
 
         if (animeItem == null) {
             animeItem = (AnimeItem) getIntent().getSerializableExtra("anime_item");
@@ -471,7 +472,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 findViewById(R.id.layoutNextEpisodeOverlay),
                 findViewById(R.id.tvNextEpisodeLabel),
                 findViewById(R.id.tvNextEpisodeCountdown),
-                this::isCurrentPlayerAdvancing,
+                () -> playbackTimeCoordinator != null && playbackTimeCoordinator.isCurrentPlayerAdvancing(),
                 () -> checkAndNavigateNext(false)
         );
 
@@ -762,95 +763,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
         }
     }
 
-    private void setupCustomControls() {
-        EpisodeUiInitializer.setupCustomControls(
-                this,
-                uiViews,
-                playbackActionCoordinator,
-                new EpisodeUiInitializer.CustomControlsCallbacks() {
-                    @Override public void onPlayPauseClicked() { togglePlayPause(); startControlsTimer(); }
-                    @Override public void onRewindClicked() { seekBy(-10000); startControlsTimer(); }
-                    @Override public void onForwardClicked() { seekBy(10000); startControlsTimer(); }
-                    @Override public void onSkipOpeningClicked() {
-                        seekBy(87000);
-                        if (!skipOpeningToastShown) {
-                            skipOpeningToastShown = true;
-                            Toast.makeText(EpisodeDetailActivity.this, "Opening saltado OP", Toast.LENGTH_SHORT).show();
-                        }
-                        startControlsTimer();
-                    }
-                    @Override public void onLanguageSheetRequested() { showLanguageSheet(); }
-                    @Override public void onSeekToPosition(long positionMs) {
-                        if (!isSeeking || isActivityPaused || isFinishing() || isDestroyed()) return;
-                        seekToPosition(positionMs);
-                    }
-                    @Override public void onSeekTrackingStarted() {
-                        if (isActivityPaused || isFinishing() || isDestroyed()) return;
-                        isSeeking = true;
-                        if (playbackActionCoordinator != null) playbackActionCoordinator.cancelControlsTimer();
-                    }
-                    @Override public void onSeekTrackingStopped() {
-                        boolean wasSeeking = isSeeking;
-                        isSeeking = false;
-                        if (wasSeeking && !isActivityPaused && !isFinishing() && !isDestroyed()) {
-                            startControlsTimer();
-                        }
-                    }
-                    @Override public void onSeekProgressChanged(int progress, boolean fromUser) {}
-                    @Override public long getVideoDurationMs() { return EpisodeDetailActivity.this.getVideoDurationMs(); }
-                    @Override public String formatTime(long millis) { return EpisodeDetailActivity.this.formatTime(millis); }
-                    @Override public void syncNextEpisodeUi() { EpisodeDetailActivity.this.syncNextEpisodeUi(); }
-                    @Override public void hidePlayerControlsImmediate() { EpisodeDetailActivity.this.hidePlayerControlsImmediate(); }
-                }
-        );
-    }
-
     private void adjustControlSizesForOrientation() {
         EpisodeUiInitializer.adjustControlSizesForOrientation(this, uiViews);
-    }
-
-    private void setupGestureDetector() {
-        gestureController = EpisodeUiInitializer.setupGestureDetector(
-                uiViews,
-                playbackActionCoordinator,
-                new EpisodeUiInitializer.GestureCallbacks() {
-                    @Override public void onSingleTapToggleControls() { toggleControls(); }
-                    @Override public void onSingleTapHideControlsImmediate() { hidePlayerControlsImmediate(); }
-                    @Override public boolean areControlsVisible() {
-                        return playbackActionCoordinator != null && playbackActionCoordinator.areControlsVisible();
-                    }
-                    @Override public void onDoubleTapSeek(long millis, boolean forward) { seekBy(millis, false); }
-                    @Override public void onDoubleTapTogglePlayPause() { togglePlayPause(); }
-                }
-        );
-    }
-
-    private void togglePlayPause() {
-        if (playbackActionCoordinator != null) {
-            playbackActionCoordinator.togglePlayPause();
-        }
-    }
-
-    private void seekBy(long millis) {
-        seekBy(millis, true);
-    }
-
-    private void seekBy(long millis, boolean showControls) {
-        if (playbackActionCoordinator != null) {
-            playbackActionCoordinator.seekBy(millis, showControls);
-        }
-    }
-
-    private void toggleControls() {
-        if (playbackActionCoordinator != null) {
-            playbackActionCoordinator.toggleControls();
-        }
-    }
-
-    private void showControlsTemporarily() {
-        if (playbackActionCoordinator != null) {
-            playbackActionCoordinator.showControlsTemporarily();
-        }
     }
 
     private void startLoadingAnimation() {
@@ -859,139 +773,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private void stopLoadingAnimation() {
         if (visualLoadingHelper != null) visualLoadingHelper.stopLoadingAnimation();
-    }
-
-    private void hidePlayerControlsImmediate() {
-        if (playbackActionCoordinator != null) {
-            playbackActionCoordinator.hidePlayerControlsImmediate();
-        }
-    }
-
-    private void startControlsTimer() {
-        if (playbackActionCoordinator != null) {
-            playbackActionCoordinator.startControlsTimer();
-        }
-    }
-
-    private boolean isCurrentPlayerAdvancing() {
-        return playbackTimeCoordinator != null && playbackTimeCoordinator.isCurrentPlayerAdvancing();
-    }
-
-    private boolean isNextEpisodeOverlayShown() {
-        return nextOverlayController != null && nextOverlayController.isShown();
-    }
-
-    private void startCountdownTicker() {
-        if (nextOverlayController != null) {
-            nextOverlayController.startCountdownTicker();
-        }
-    }
-
-    private void stopCountdownTicker() {
-        if (nextOverlayController != null) {
-            nextOverlayController.stopCountdownTicker();
-        }
-    }
-
-    private void showNextEpisodeOverlay(int secondsRemaining) {
-        if (nextOverlayController != null) {
-            nextOverlayController.show(secondsRemaining, currentEpisodeNumber, animeBaseUrl, getNextEpisodeAvailable());
-        }
-    }
-
-    private void hideNextEpisodeOverlay() {
-        if (nextOverlayController != null) {
-            nextOverlayController.hide();
-        }
-    }
-
-    private void syncOverlayForRemainingMs(long remainingMs) {
-        if (playbackTimeCoordinator != null) {
-            playbackTimeCoordinator.syncOverlayForRemainingMs(remainingMs);
-        }
-    }
-
-    private void syncOverlayFromRealPosition(long durationMs, long positionMs, boolean advancing) {
-        if (playbackTimeCoordinator != null) {
-            playbackTimeCoordinator.syncOverlayFromRealPosition(durationMs, positionMs, advancing);
-        }
-    }
-
-    private void syncOverlayFromActiveExoPlayer(androidx.media3.common.Player player) {
-        if (playbackTimeCoordinator != null) {
-            playbackTimeCoordinator.syncOverlayFromActiveExoPlayer(player);
-        }
-    }
-
-    private void invalidatePlaybackTiming() {
-        if (playbackTimeCoordinator != null) {
-            playbackTimeCoordinator.invalidatePlaybackTiming();
-        }
-    }
-
-    private long getVideoDurationMs() {
-        return playbackTimeCoordinator != null ? playbackTimeCoordinator.getVideoDurationMs() : 0L;
-    }
-
-    private long getEstimatedRemainingSeconds() {
-        return playbackTimeCoordinator != null ? playbackTimeCoordinator.getEstimatedRemainingSeconds() : -1L;
-    }
-
-    private long parseTimeToMs(String time) {
-        return EpisodePlaybackTimeCoordinator.parseTimeToMs(time);
-    }
-
-    private void seekToPosition(long positionMs) {
-        if (playbackActionCoordinator != null) {
-            playbackActionCoordinator.seekToPosition(positionMs);
-        }
-    }
-
-    private void updateTimeDisplay() {
-        if (playbackTimeCoordinator != null) {
-            playbackTimeCoordinator.updateTimeDisplay();
-        }
-    }
-
-    private void updateWebViewTimeFromCache() {
-        if (playbackTimeCoordinator != null) {
-            playbackTimeCoordinator.updateWebViewTimeFromCache();
-        }
-    }
-
-    /** Polls WebView for current time to update the seekbar and time labels in real time */
-    private void refreshWebViewTimeDisplay() {
-        if (playbackTimeCoordinator != null) {
-            playbackTimeCoordinator.refreshWebViewTimeDisplay();
-        }
-    }
-
-    private void applyWebTimingResult(String result, boolean updateOverlay) {
-        if (playbackTimeCoordinator != null) {
-            playbackTimeCoordinator.applyWebTimingResult(result, updateOverlay);
-        }
-    }
-
-    private void updateTimeDisplayForCurrentPlayer() {
-        if (playbackTimeCoordinator != null) {
-            playbackTimeCoordinator.updateTimeDisplayForCurrentPlayer();
-        }
-    }
-
-    private void startTimeUpdater() {
-        if (playbackTimeCoordinator != null) {
-            playbackTimeCoordinator.startTimeUpdater();
-        }
-    }
-
-    private void stopTimeUpdater() {
-        if (playbackTimeCoordinator != null) {
-            playbackTimeCoordinator.stopTimeUpdater();
-        }
-    }
-
-    private String formatTime(long ms) {
-        return EpisodePlaybackTimeCoordinator.formatTime(ms);
     }
 
     private void setupToolbar() {
@@ -1472,7 +1253,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public void setLastKnownWebCurrentTimeSec(float sec) {
                 if (webTimingCoordinator != null) webTimingCoordinator.setLastKnownWebCurrentTimeSec(sec);
             }
-            @Override public void invalidatePlaybackTiming() { EpisodeDetailActivity.this.invalidatePlaybackTiming(); }
+            @Override public void invalidatePlaybackTiming() { if (playbackTimeCoordinator != null) playbackTimeCoordinator.invalidatePlaybackTiming(); }
             @Override public void incrementWebBootstrapGeneration() { webBootstrapGeneration++; }
             @Override public void removeRevealPlaybackCallbacks() { mainHandler.removeCallbacks(revealPlaybackRunnable); }
             @Override public void resetAutoplayState() {
@@ -1491,8 +1272,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 if (probeController != null) probeController.cancelProbe();
             }
             @Override public void setCurrentPlaybackHost(@NonNull String host) { currentPlaybackHost = host; }
-            @Override public void hideNextEpisodeOverlay() { EpisodeDetailActivity.this.hideNextEpisodeOverlay(); }
-            @Override public void hidePlayerControlsImmediate() { EpisodeDetailActivity.this.hidePlayerControlsImmediate(); }
+            @Override public void hideNextEpisodeOverlay() { if (nextOverlayController != null) nextOverlayController.hide(); }
+            @Override public void hidePlayerControlsImmediate() { if (playbackActionCoordinator != null) playbackActionCoordinator.hidePlayerControlsImmediate(); }
             @Override public void showTryingServerUi(int position, @NonNull String serverName) {
                 EpisodeDetailActivity.this.showTryingServerUi(position, serverName);
             }
@@ -1605,11 +1386,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
             }
 
             @Override
-            public boolean isUserPaused() {
-                return EpisodeDetailActivity.this.isUserPaused;
-            }
-
-            @Override
             public void setUserPaused(boolean paused) {
                 EpisodeDetailActivity.this.isUserPaused = paused;
             }
@@ -1636,38 +1412,24 @@ public class EpisodeDetailActivity extends AppCompatActivity
             }
 
             @Override
-            public long getPlaybackTimingGeneration() {
-                return playbackTimeCoordinator != null ? playbackTimeCoordinator.getPlaybackTimingGeneration() : 0L;
-            }
-
-            @Override
-            public void applyWebTimingResult(@Nullable String result, boolean updateOverlay) {
-                EpisodeDetailActivity.this.applyWebTimingResult(result, updateOverlay);
-            }
-
-            @Override
             public void simulateUserTapOnWebViewCenter(boolean oneShot) {
                 EpisodeDetailActivity.this.simulateUserTapOnWebViewCenter(oneShot);
             }
 
             @Override
-            public void updateTimeDisplay() {
-                EpisodeDetailActivity.this.updateTimeDisplay();
-            }
-
-            @Override
-            public void updateTimeDisplayForCurrentPlayer() {
-                EpisodeDetailActivity.this.updateTimeDisplayForCurrentPlayer();
-            }
-
-            @Override
-            public void syncOverlayFromRealPosition(long durationMs, long positionMs, boolean isPlaying) {
-                EpisodeDetailActivity.this.syncOverlayFromRealPosition(durationMs, positionMs, isPlaying);
-            }
-
-            @Override
             public void updatePlayerNavControlsVisibility() {
                 EpisodeDetailActivity.this.updatePlayerNavControlsVisibility();
+            }
+
+            @Override public boolean isActivityPaused() { return isActivityPaused; }
+            @Override public boolean isSeeking() { return isSeeking; }
+            @Override public void setSeeking(boolean seeking) { isSeeking = seeking; }
+            @Override public void onLanguageSheetRequested() { showLanguageSheet(); }
+            @Override public void onOpeningSkipped() {
+                if (!skipOpeningToastShown) {
+                    skipOpeningToastShown = true;
+                    Toast.makeText(EpisodeDetailActivity.this, "Opening saltado OP", Toast.LENGTH_SHORT).show();
+                }
             }
 
             @Override
@@ -1692,21 +1454,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override
             public boolean isPlaying() {
                 return EpisodeDetailActivity.this.isPlaying;
-            }
-
-            @Override
-            public EpisodeWebTimingCoordinator getWebTimingCoordinator() {
-                return EpisodeDetailActivity.this.webTimingCoordinator;
-            }
-
-            @Override
-            public EpisodeExoPlaybackController getExoPlaybackController() {
-                return EpisodeDetailActivity.this.exoPlaybackController;
-            }
-
-            @Override
-            public EpisodeNextOverlayController getNextOverlayController() {
-                return EpisodeDetailActivity.this.nextOverlayController;
             }
 
             @Override
@@ -1753,8 +1500,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public boolean isFullscreenMode() { return EpisodeDetailActivity.this.isFullscreenMode; }
             @Override public void startLoadingAnimation() { EpisodeDetailActivity.this.startLoadingAnimation(); }
             @Override public void stopLoadingAnimation() { EpisodeDetailActivity.this.stopLoadingAnimation(); }
-            @Override public void hidePlayerControlsImmediate() { EpisodeDetailActivity.this.hidePlayerControlsImmediate(); }
-            @Override public void startTimeUpdater() { EpisodeDetailActivity.this.startTimeUpdater(); }
+            @Override public void hidePlayerControlsImmediate() { if (playbackActionCoordinator != null) playbackActionCoordinator.hidePlayerControlsImmediate(); }
+            @Override public void startTimeUpdater() { if (playbackTimeCoordinator != null) playbackTimeCoordinator.startTimeUpdater(); }
             @Override public void maybeAutoEnterFullscreen() { EpisodeDetailActivity.this.maybeAutoEnterFullscreen(); }
             @Override public void scheduleFullscreenReapply() { EpisodeDetailActivity.this.scheduleFullscreenReapply(); }
             @Override public void applyWebViewFullscreenStyles(boolean fullscreen) { EpisodeDetailActivity.this.applyWebViewFullscreenStyles(fullscreen); }
@@ -1805,11 +1552,11 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public boolean isPlaying() { return EpisodeDetailActivity.this.isPlaying; }
             @Override public boolean isJKAnimeDirectUrl(@Nullable String url) { return EpisodeDetailActivity.this.isJKAnimeDirectUrl(url); }
             @Override public boolean isFullscreenMode() { return EpisodeDetailActivity.this.isFullscreenMode; }
-            @Override public void invalidatePlaybackTiming() { EpisodeDetailActivity.this.invalidatePlaybackTiming(); }
+            @Override public void invalidatePlaybackTiming() { if (playbackTimeCoordinator != null) playbackTimeCoordinator.invalidatePlaybackTiming(); }
             @Override public void stopExoStallMonitor() { EpisodeDetailActivity.this.stopExoStallMonitor(); }
             @Override public void resetStallMonitor() { if (EpisodeDetailActivity.this.stallMonitor != null) EpisodeDetailActivity.this.stallMonitor.reset(); }
-            @Override public void stopTimeUpdater() { EpisodeDetailActivity.this.stopTimeUpdater(); }
-            @Override public void startTimeUpdater() { EpisodeDetailActivity.this.startTimeUpdater(); }
+            @Override public void stopTimeUpdater() { if (playbackTimeCoordinator != null) playbackTimeCoordinator.stopTimeUpdater(); }
+            @Override public void startTimeUpdater() { if (playbackTimeCoordinator != null) playbackTimeCoordinator.startTimeUpdater(); }
             @Override public void startTimeout() { EpisodeDetailActivity.this.startTimeout(); }
             @Override public void cancelTimeout() { EpisodeDetailActivity.this.cancelTimeout(); }
             @Override public void startWebPlaybackProbe() { EpisodeDetailActivity.this.startWebPlaybackProbe(); }
@@ -1818,7 +1565,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public void showResumeFeedback(long positionMs) { EpisodeDetailActivity.this.showResumeFeedback(positionMs); }
             @Override public void maybeAutoEnterFullscreen() { EpisodeDetailActivity.this.maybeAutoEnterFullscreen(); }
             @Override public void scheduleFullscreenReapply() { EpisodeDetailActivity.this.scheduleFullscreenReapply(); }
-            @Override public void hidePlayerControlsImmediate() { EpisodeDetailActivity.this.hidePlayerControlsImmediate(); }
+            @Override public void hidePlayerControlsImmediate() { if (playbackActionCoordinator != null) playbackActionCoordinator.hidePlayerControlsImmediate(); }
             @Override public void postDelayedRevealPlayback(long delayMs) {
                 EpisodeDetailActivity.this.mainHandler.removeCallbacks(EpisodeDetailActivity.this.revealPlaybackRunnable);
                 EpisodeDetailActivity.this.mainHandler.postDelayed(EpisodeDetailActivity.this.revealPlaybackRunnable, delayMs);
@@ -1854,9 +1601,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public void setActivityPaused(boolean paused) { EpisodeDetailActivity.this.isActivityPaused = paused; }
             @Override public boolean isActivityPaused() { return EpisodeDetailActivity.this.isActivityPaused; }
             @Override public void stopLoadingAnimation() { EpisodeDetailActivity.this.stopLoadingAnimation(); }
-            @Override public void stopTimeUpdater() { EpisodeDetailActivity.this.stopTimeUpdater(); }
-            @Override public void startTimeUpdater() { EpisodeDetailActivity.this.startTimeUpdater(); }
-            @Override public void stopCountdownTicker() { EpisodeDetailActivity.this.stopCountdownTicker(); }
+            @Override public void stopTimeUpdater() { if (playbackTimeCoordinator != null) playbackTimeCoordinator.stopTimeUpdater(); }
+            @Override public void startTimeUpdater() { if (playbackTimeCoordinator != null) playbackTimeCoordinator.startTimeUpdater(); }
+            @Override public void stopCountdownTicker() { if (nextOverlayController != null) nextOverlayController.stopCountdownTicker(); }
             @Override public void stopProgressAutoSave() { EpisodeDetailActivity.this.stopProgressAutoSave(); }
             @Override public void stopExoStallMonitor() { EpisodeDetailActivity.this.stopExoStallMonitor(); }
             @Override public void startExoStallMonitor() { EpisodeDetailActivity.this.startExoStallMonitor(); }
@@ -1933,13 +1680,13 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public void setEpisodeMarkedWatched(boolean marked) { EpisodeDetailActivity.this.episodeMarkedWatched = marked; }
             @Override public void setSkipOpeningToastShown(boolean shown) { EpisodeDetailActivity.this.skipOpeningToastShown = shown; }
 
-            @Override public void invalidatePlaybackTiming() { EpisodeDetailActivity.this.invalidatePlaybackTiming(); }
+            @Override public void invalidatePlaybackTiming() { if (playbackTimeCoordinator != null) playbackTimeCoordinator.invalidatePlaybackTiming(); }
             @Override public void saveCurrentProgressSnapshot() { EpisodeDetailActivity.this.saveCurrentProgressSnapshot(); }
             @Override public void cancelTimeout() { EpisodeDetailActivity.this.cancelTimeout(); }
             @Override public void invalidateWebTiming() { if (EpisodeDetailActivity.this.webTimingCoordinator != null) EpisodeDetailActivity.this.webTimingCoordinator.invalidateTiming(); }
             @Override public void stopExoPlayerEndChecker() { if (EpisodeDetailActivity.this.exoPlaybackController != null) EpisodeDetailActivity.this.exoPlaybackController.stopExoPlayerEndChecker(); }
             @Override public void removeNextEpisodeCountdownCallbacks() { EpisodeDetailActivity.this.nextEpisodeCountdownHandler.removeCallbacksAndMessages(null); }
-            @Override public void hideNextEpisodeOverlay() { EpisodeDetailActivity.this.hideNextEpisodeOverlay(); }
+            @Override public void hideNextEpisodeOverlay() { if (nextOverlayController != null) nextOverlayController.hide(); }
             @Override public void resetNavigationState() { if (EpisodeDetailActivity.this.navigationCoordinator != null) EpisodeDetailActivity.this.navigationCoordinator.resetNavigationState(); }
             @Override public void resetWatchedCoordinator() { if (EpisodeDetailActivity.this.watchedCoordinator != null) EpisodeDetailActivity.this.watchedCoordinator.reset(); }
             @Override public void releaseExoPlayer() {
@@ -1999,7 +1746,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public void onTriggerAutoNext() {
                 EpisodeDetailActivity.this.setAutoNextTriggered(true);
                 mainHandler.post(() -> {
-                    hideNextEpisodeOverlay();
+                    if (nextOverlayController != null) nextOverlayController.hide();
                     checkAndNavigateNext(true);
                 });
             }
@@ -2021,13 +1768,13 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 }
             }
             @Override public void onSyncOverlayFromRealPosition(long durationMs, long currentPosMs, boolean isPlaying) {
-                EpisodeDetailActivity.this.syncOverlayFromRealPosition(durationMs, currentPosMs, isPlaying);
+                if (playbackTimeCoordinator != null) playbackTimeCoordinator.syncOverlayFromRealPosition(durationMs, currentPosMs, isPlaying);
             }
             @Override public void onUpdateTimeDisplay() {
-                EpisodeDetailActivity.this.updateTimeDisplay();
+                if (playbackTimeCoordinator != null) playbackTimeCoordinator.updateTimeDisplay();
             }
             @Override public void onStartTimeUpdater() {
-                EpisodeDetailActivity.this.startTimeUpdater();
+                if (playbackTimeCoordinator != null) playbackTimeCoordinator.startTimeUpdater();
             }
             @Override public void onSetPlayPauseIcon(boolean isPlaying) {
                 EpisodeDetailActivity.this.setPlayPauseIcon(isPlaying);
@@ -2222,7 +1969,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
             @Override
             public long getVideoDurationMs() {
-                return EpisodeDetailActivity.this.getVideoDurationMs();
+                return playbackTimeCoordinator != null ? playbackTimeCoordinator.getVideoDurationMs() : 0L;
             }
 
             @Override
@@ -2311,7 +2058,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 EpisodeDetailActivity.this.saveCurrentProgressSnapshot();
             }
             @Override public void hideNextEpisodeOverlay() {
-                EpisodeDetailActivity.this.hideNextEpisodeOverlay();
+                if (nextOverlayController != null) nextOverlayController.hide();
             }
             @Override public void onNavigateToEpisode(int episodeNumber) {
                 navigateToEpisode(episodeNumber);
@@ -2358,8 +2105,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     @Override protected void onPause() {
         isActivityPaused = true;
-        isSeeking = false;
-        if (playbackActionCoordinator != null) playbackActionCoordinator.cancelControlsTimer();
+        if (playbackActionCoordinator != null) playbackActionCoordinator.pauseInteraction();
+        if (gestureController != null) gestureController.cancelPendingSingleTap();
         if (lifecycleCoordinator != null) {
             lifecycleCoordinator.onPause();
         }
@@ -2437,7 +2184,11 @@ public class EpisodeDetailActivity extends AppCompatActivity
         isSeeking = false;
         ContinueWatchingTracker.setPlaybackSessionActive(false);
         stopLoadingAnimation();
-        stopTimeUpdater(); stopCountdownTicker(); stopProgressAutoSave();
+        stopProgressAutoSave();
+        if (playbackActionCoordinator != null) playbackActionCoordinator.destroy();
+        if (playbackTimeCoordinator != null) playbackTimeCoordinator.destroy();
+        if (gestureController != null) gestureController.destroy();
+        if (nextOverlayController != null) nextOverlayController.destroy();
         stopExoStallMonitor();
         cancelExoLongBufferingCheck();
         if (stallMonitor != null) stallMonitor.release();
@@ -2445,15 +2196,12 @@ public class EpisodeDetailActivity extends AppCompatActivity
         if (timeoutController != null) timeoutController.release();
         if (fullscreenController != null) fullscreenController.release();
         if (progressCoordinator != null) progressCoordinator.release();
-        if (gestureController != null) gestureController.cancelPendingSingleTap();
         if (webTimingCoordinator != null) webTimingCoordinator.release();
         if (exoPlaybackController != null) exoPlaybackController.release();
         if (playbackOrchestrator != null) playbackOrchestrator.release();
         nextEpisodeCountdownHandler.removeCallbacksAndMessages(null);
         if (probeController != null) probeController.release();
         mainHandler.removeCallbacksAndMessages(null);
-        if (playbackActionCoordinator != null) playbackActionCoordinator.destroy();
-        if (playbackTimeCoordinator != null) playbackTimeCoordinator.destroy();
         if (serverUiCoordinator != null) serverUiCoordinator.release();
         if (playbackEngineCoordinator != null) playbackEngineCoordinator.release();
         cancelTimeout();
