@@ -780,10 +780,21 @@ public class EpisodeDetailActivity extends AppCompatActivity
                         startControlsTimer();
                     }
                     @Override public void onLanguageSheetRequested() { showLanguageSheet(); }
-                    @Override public void onSeekToPosition(long positionMs) { seekToPosition(positionMs); startControlsTimer(); }
+                    @Override public void onSeekToPosition(long positionMs) {
+                        if (!isSeeking || isActivityPaused || isFinishing() || isDestroyed()) return;
+                        seekToPosition(positionMs);
+                    }
                     @Override public void onSeekTrackingStarted() {
+                        if (isActivityPaused || isFinishing() || isDestroyed()) return;
                         isSeeking = true;
                         if (playbackActionCoordinator != null) playbackActionCoordinator.cancelControlsTimer();
+                    }
+                    @Override public void onSeekTrackingStopped() {
+                        boolean wasSeeking = isSeeking;
+                        isSeeking = false;
+                        if (wasSeeking && !isActivityPaused && !isFinishing() && !isDestroyed()) {
+                            startControlsTimer();
+                        }
                     }
                     @Override public void onSeekProgressChanged(int progress, boolean fromUser) {}
                     @Override public long getVideoDurationMs() { return EpisodeDetailActivity.this.getVideoDurationMs(); }
@@ -2346,6 +2357,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     @Override protected void onPause() {
+        isActivityPaused = true;
+        isSeeking = false;
+        if (playbackActionCoordinator != null) playbackActionCoordinator.cancelControlsTimer();
         if (lifecycleCoordinator != null) {
             lifecycleCoordinator.onPause();
         }
@@ -2419,6 +2433,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     @Override protected void onDestroy() {
+        isActivityPaused = true;
+        isSeeking = false;
         ContinueWatchingTracker.setPlaybackSessionActive(false);
         stopLoadingAnimation();
         stopTimeUpdater(); stopCountdownTicker(); stopProgressAutoSave();

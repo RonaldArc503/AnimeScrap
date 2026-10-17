@@ -26,6 +26,7 @@ public class EpisodeControlsBinder {
         void onLanguageSheetRequested();
         void onSeekToPosition(long positionMs);
         void onSeekTrackingStarted();
+        void onSeekTrackingStopped();
         void onSeekProgressChanged(int progress, boolean fromUser);
         long getVideoDurationMs();
         String formatTime(long millis);
@@ -87,12 +88,21 @@ public class EpisodeControlsBinder {
 
                 @Override
                 public void onStopTrackingTouch(SeekBar sb) {
-                    long totalMs = callbacks.getVideoDurationMs();
-                    if (totalMs > 0) {
-                        callbacks.onSeekToPosition(sb.getProgress() * totalMs / 1000L);
-                    }
+                    finishSeekTracking(sb.getProgress(), callbacks);
                 }
             });
+        }
+    }
+
+    // Sin dependencia de vistas para probar el cierre incluso sin duracion.
+    static void finishSeekTracking(int progress, @NonNull ControlCallbacks callbacks) {
+        try {
+            long totalMs = callbacks.getVideoDurationMs();
+            if (totalMs > 0) {
+                callbacks.onSeekToPosition(progress * totalMs / 1000L);
+            }
+        } finally {
+            callbacks.onSeekTrackingStopped();
         }
     }
 

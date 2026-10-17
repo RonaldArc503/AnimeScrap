@@ -91,6 +91,7 @@ public class EpisodeUiInitializer {
         void onLanguageSheetRequested();
         void onSeekToPosition(long positionMs);
         void onSeekTrackingStarted();
+        void onSeekTrackingStopped();
         void onSeekProgressChanged(int progress, boolean fromUser);
         long getVideoDurationMs();
         String formatTime(long millis);
@@ -262,6 +263,7 @@ public class EpisodeUiInitializer {
                         @Override public void onLanguageSheetRequested() { callbacks.onLanguageSheetRequested(); }
                         @Override public void onSeekToPosition(long positionMs) { callbacks.onSeekToPosition(positionMs); }
                         @Override public void onSeekTrackingStarted() { callbacks.onSeekTrackingStarted(); }
+                        @Override public void onSeekTrackingStopped() { callbacks.onSeekTrackingStopped(); }
                         @Override public void onSeekProgressChanged(int progress, boolean fromUser) { callbacks.onSeekProgressChanged(progress, fromUser); }
                         @Override public long getVideoDurationMs() { return callbacks.getVideoDurationMs(); }
                         @Override public String formatTime(long millis) { return callbacks.formatTime(millis); }
