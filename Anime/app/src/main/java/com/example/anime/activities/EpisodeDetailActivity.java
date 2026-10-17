@@ -55,6 +55,7 @@ import com.example.anime.adapters.ServerAdapter;
 import com.example.anime.auth.FirebaseAuthService;
 import com.example.anime.data.local.LocalPersistenceManager;
 import com.example.anime.player.EpisodeFullscreenController;
+import com.example.anime.player.EpisodeFullscreenCallback;
 import com.example.anime.player.EpisodeExoPlaybackController;
 import com.example.anime.player.EpisodePlaybackOrchestrator;
 import com.example.anime.player.EpisodeWebViewSetupHelper;
@@ -110,6 +111,7 @@ import com.example.anime.player.EpisodeWebPlaybackProbeCallback;
 import com.example.anime.player.WebJsExecutionGate;
 import com.example.anime.player.EpisodeWebPolicyManager;
 import com.example.anime.player.EpisodeWebTimingCoordinator;
+import com.example.anime.player.EpisodeWebProgressPresenter;
 import com.example.anime.utils.AudioOptimizer;
 import com.example.anime.utils.BufferOptimizer;
 import com.example.anime.utils.NextEpisodeValidator;
@@ -2137,6 +2139,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private EpisodeWebTimingCoordinator.Callback createWebTimingCallback() {
+        EpisodeWebProgressPresenter webProgress = new EpisodeWebProgressPresenter(
+                uiViews, () -> playbackTimeCoordinator, this::runOnUiThread, progressCoordinator);
         return new EpisodeWebTimingCoordinator.Callback() {
             @Override public boolean isPlaying() { return isPlaying; }
             @Override public boolean isUserPaused() { return isUserPaused; }
@@ -2148,13 +2152,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public void onRealTimingUpdated(float currentSec, float durationSec, boolean paused, boolean updateOverlay) {
                 isPlaying = !paused;
                 isUserPaused = paused;
-                runOnUiThread(() -> setPlayPauseIcon(!paused));
-                runOnUiThread(() -> {
-                    updateWebViewTimeFromCache();
-                    if (updateOverlay && durationSec > 0f && currentSec >= 0f) {
-                        syncOverlayFromRealPosition((long) (durationSec * 1000f), (long) (currentSec * 1000f), !paused);
-                    }
-                });
+                webProgress.onRealTimingUpdated(currentSec, durationSec, paused, updateOverlay);
             }
             @Override public void onMarkEpisodeWatched() {
                 mainHandler.post(EpisodeDetailActivity.this::markCurrentEpisodeWatched);
@@ -2175,29 +2173,19 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 }
             }
             @Override public void onSaveProgressMs(long progressMs, @NonNull String episodeUrl) {
-                EpisodeDetailActivity.this.saveProgressMsForUrl(progressMs, episodeUrl);
+                webProgress.saveProgressMs(progressMs, episodeUrl);
             }
             @Override public boolean shouldPersistProgress(long currentMs) {
-                return EpisodeDetailActivity.this.shouldPersistProgress(currentMs);
+                return webProgress.shouldPersistProgress(currentMs);
             }
         };
     }
 
     private EpisodeFullscreenController.FullscreenCallback createFullscreenCallback() {
-        return new EpisodeFullscreenController.FullscreenCallback() {
-            @Override
-            public boolean isControlsVisible() {
-                return EpisodeDetailActivity.this.playbackActionCoordinator != null && EpisodeDetailActivity.this.playbackActionCoordinator.isControlsVisible();
-            }
-
+        return new EpisodeFullscreenCallback(new EpisodeFullscreenCallback.Host() {
             @Override
             public boolean isUltraStableWebViewMode() {
                 return ultraStableWebViewMode;
-            }
-
-            @Override
-            public boolean isWebPlayerVisible() {
-                return webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE;
             }
 
             @Override
@@ -2211,13 +2199,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
             }
 
             @Override
-            public void postWebAudioUnmute(long delayMs) {
-                if (webViewPlayer != null) {
-                    webViewPlayer.postDelayed(EpisodeDetailActivity.this::forceWebAudioUnmuteOnce, delayMs);
-                }
-            }
-
-            @Override
             public boolean isActivityFinishingOrDestroyed() {
                 return isFinishing() || isDestroyed();
             }
@@ -2226,7 +2207,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             public void onFullscreenChanged(boolean isFullscreen) {
                 isFullscreenMode = isFullscreen;
             }
-        };
+        }, uiViews, () -> playbackActionCoordinator, this::forceWebAudioUnmuteOnce);
     }
 
     private EpisodeProgressSyncCoordinator.SyncCallback createProgressSyncCallback() {
