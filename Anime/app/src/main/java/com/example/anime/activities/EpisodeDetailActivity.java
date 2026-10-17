@@ -65,6 +65,7 @@ import com.example.anime.player.EpisodeServerUiCoordinator;
 import com.example.anime.player.EpisodePlaybackEngineCoordinator;
 import com.example.anime.player.EpisodePlaybackLifecycleCoordinator;
 import com.example.anime.player.EpisodeDataPresenter;
+import com.example.anime.player.EpisodeUiInitializer;
 import com.example.anime.player.EpisodeProgressSyncCoordinator;
 import com.example.anime.data.sync.SyncManager;
 import com.google.firebase.auth.FirebaseAuth;
@@ -428,27 +429,21 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void initViews() {
-        toolbar = findViewById(R.id.toolbar);
-        btnPrevEpisode = findViewById(R.id.btnPrevEpisode);
-        btnNextEpisode = findViewById(R.id.btnNextEpisode);
-        playerContainer = findViewById(R.id.playerContainer);
-        exoPlayerView = findViewById(R.id.exoPlayerView);
-        webViewPlayer = findViewById(R.id.webViewPlayer);
-        loadingOverlay = findViewById(R.id.loadingOverlay);
-        progressPlayer = findViewById(R.id.progressPlayer);
-        tvLoadingStatus = findViewById(R.id.tvLoadingStatus);
-        btnFullscreen = findViewById(R.id.btnFullscreen);
-        scrollContent = findViewById(R.id.scrollContent);
-        ivThumbnail = findViewById(R.id.ivThumbnail);
-        tvTitle = findViewById(R.id.tvTitle);
-        tvEpisode = findViewById(R.id.tvEpisode);
-        tvSubtitle = findViewById(R.id.tvSubtitle);
-        tvCurrentServer = findViewById(R.id.tvCurrentServer);
-        tvServersLabel = findViewById(R.id.tvServersLabel);
-        tvLatinoBadgeEpisode = findViewById(R.id.tvLatinoBadgeEpisode);
-        progressBar = findViewById(R.id.progressBar);
-        rvServers = findViewById(R.id.rvServers);
+        EpisodeUiInitializer.Views views = EpisodeUiInitializer.bindViews(this, new EpisodeUiInitializer.UiListeners() {
+            @Override public void onPlayerBackClicked() { persistProgressAndFinish(); }
+            @Override public void onPlayerPrevEpisodeClicked() {
+                if (currentEpisodeNumber > 1) navigateToEpisode(currentEpisodeNumber - 1);
+            }
+            @Override public void onPlayerNextEpisodeClicked() { checkAndNavigateNext(false); }
+            @Override public void onToggleFullscreenClicked() { toggleFullscreen(); }
+            @Override public void onAnimeDetailClicked() { openAnimeDetail(); }
+        });
+        assignViewsFromHolder(views);
+        initPlaybackMonitors();
+        updateFullscreenButtonIcon();
+    }
 
+    private void initPlaybackMonitors() {
         visualLoadingHelper = new EpisodeVisualLoadingHelper(
                 this,
                 loadingOverlay,
@@ -464,46 +459,16 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 this::isCurrentPlayerAdvancing,
                 () -> checkAndNavigateNext(false)
         );
+
         stallMonitor = new ExoPlayerStallMonitor(this, new ExoPlayerStallMonitor.Callback() {
-            @Override
-            public androidx.media3.exoplayer.ExoPlayer getPlayer() {
-                return exoPlayer;
-            }
-
-            @Override
-            public androidx.media3.exoplayer.trackselection.DefaultTrackSelector getTrackSelector() {
-                return exoTrackSelector;
-            }
-
-            @Override
-            public boolean isSeeking() {
-                return isSeeking;
-            }
-
-            @Override
-            public boolean isPageLoadedSuccessfully() {
-                return pageLoadedSuccessfully;
-            }
-
-            @Override
-            public boolean isUserPaused() {
-                return isUserPaused;
-            }
-
-            @Override
-            public boolean isCurrentServerJkLike() {
-                return EpisodeDetailActivity.this.isCurrentServerJkLike();
-            }
-
-            @Override
-            public void onFallbackToWebView() {
-                fallbackToWebView();
-            }
-
-            @Override
-            public void onServerLoadFailed() {
-                EpisodeDetailActivity.this.onServerLoadFailed();
-            }
+            @Override public androidx.media3.exoplayer.ExoPlayer getPlayer() { return exoPlayer; }
+            @Override public androidx.media3.exoplayer.trackselection.DefaultTrackSelector getTrackSelector() { return exoTrackSelector; }
+            @Override public boolean isSeeking() { return isSeeking; }
+            @Override public boolean isPageLoadedSuccessfully() { return pageLoadedSuccessfully; }
+            @Override public boolean isUserPaused() { return isUserPaused; }
+            @Override public boolean isCurrentServerJkLike() { return EpisodeDetailActivity.this.isCurrentServerJkLike(); }
+            @Override public void onFallbackToWebView() { fallbackToWebView(); }
+            @Override public void onServerLoadFailed() { EpisodeDetailActivity.this.onServerLoadFailed(); }
         });
 
         timeoutController = new EpisodeServerTimeoutController(serverName -> {
@@ -517,40 +482,82 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 onServerLoadFailed();
             }
         });
-        ivSeekFeedbackLeft = findViewById(R.id.ivSeekFeedbackLeft);
-        ivSeekFeedbackRight = findViewById(R.id.ivSeekFeedbackRight);
+    }
 
-        playerTouchOverlay = findViewById(R.id.playerTouchOverlay);
-        customControlsContainer = findViewById(R.id.customControlsContainer);
-        btnPlayPause = findViewById(R.id.btnPlayPause);
-        btnPlayerBack = findViewById(R.id.btnPlayerBack);
-        btnPlayerPrevEpisode = findViewById(R.id.btnPlayerPrevEpisode);
-        btnPlayerNextEpisode = findViewById(R.id.btnPlayerNextEpisode);
-        if (btnPlayerBack != null) btnPlayerBack.setOnClickListener(v -> persistProgressAndFinish());
-        if (btnPlayerPrevEpisode != null) {
-            btnPlayerPrevEpisode.setOnClickListener(v -> {
-                if (currentEpisodeNumber > 1) navigateToEpisode(currentEpisodeNumber - 1);
-            });
-        }
-        if (btnPlayerNextEpisode != null) {
-            btnPlayerNextEpisode.setOnClickListener(v -> checkAndNavigateNext(false));
-        }
-        btnSkipOpening = findViewById(R.id.btnSkipOpening);
-        btnRewind = findViewById(R.id.btnRewind);
-        btnForward = findViewById(R.id.btnForward);
-        tvCurrentTime = findViewById(R.id.tvCurrentTime);
-        tvTotalTime = findViewById(R.id.tvTotalTime);
-        seekBar = findViewById(R.id.seekBar);
+    private void assignViewsFromHolder(EpisodeUiInitializer.Views v) {
+        toolbar = v.toolbar;
+        btnPrevEpisode = v.btnPrevEpisode;
+        btnNextEpisode = v.btnNextEpisode;
+        playerContainer = v.playerContainer;
+        exoPlayerView = v.exoPlayerView;
+        webViewPlayer = v.webViewPlayer;
+        loadingOverlay = v.loadingOverlay;
+        progressPlayer = v.progressPlayer;
+        tvLoadingStatus = v.tvLoadingStatus;
+        btnFullscreen = v.btnFullscreen;
+        scrollContent = v.scrollContent;
+        ivThumbnail = v.ivThumbnail;
+        tvTitle = v.tvTitle;
+        tvEpisode = v.tvEpisode;
+        tvSubtitle = v.tvSubtitle;
+        tvCurrentServer = v.tvCurrentServer;
+        tvServersLabel = v.tvServersLabel;
+        tvLatinoBadgeEpisode = v.tvLatinoBadgeEpisode;
+        progressBar = v.progressBar;
+        rvServers = v.rvServers;
+        ivSeekFeedbackLeft = v.ivSeekFeedbackLeft;
+        ivSeekFeedbackRight = v.ivSeekFeedbackRight;
+        playerTouchOverlay = v.playerTouchOverlay;
+        customControlsContainer = v.customControlsContainer;
+        btnPlayPause = v.btnPlayPause;
+        btnPlayerBack = v.btnPlayerBack;
+        btnPlayerPrevEpisode = v.btnPlayerPrevEpisode;
+        btnPlayerNextEpisode = v.btnPlayerNextEpisode;
+        btnSkipOpening = v.btnSkipOpening;
+        btnRewind = v.btnRewind;
+        btnForward = v.btnForward;
+        tvCurrentTime = v.tvCurrentTime;
+        tvTotalTime = v.tvTotalTime;
+        seekBar = v.seekBar;
+    }
 
-        loadingOverlay.setVisibility(View.GONE);
-        updateFullscreenButtonIcon();
-
-        if (btnExpandPlayer != null) btnExpandPlayer.setOnClickListener(v -> toggleFullscreen());
-        if (btnFullscreen != null) btnFullscreen.setOnClickListener(v -> toggleFullscreen());
-        if (btnDownload != null) btnDownload.setOnClickListener(v -> openInBrowser());
-
-        if (ivThumbnail != null) { ivThumbnail.setClickable(true); ivThumbnail.setOnClickListener(v -> openAnimeDetail()); }
-        if (tvTitle != null) { tvTitle.setClickable(true); tvTitle.setOnClickListener(v -> openAnimeDetail()); }
+    private EpisodeUiInitializer.Views collectViewsHolder() {
+        EpisodeUiInitializer.Views v = new EpisodeUiInitializer.Views();
+        v.toolbar = toolbar;
+        v.btnPrevEpisode = btnPrevEpisode;
+        v.btnNextEpisode = btnNextEpisode;
+        v.playerContainer = playerContainer;
+        v.exoPlayerView = exoPlayerView;
+        v.webViewPlayer = webViewPlayer;
+        v.loadingOverlay = loadingOverlay;
+        v.progressPlayer = progressPlayer;
+        v.tvLoadingStatus = tvLoadingStatus;
+        v.btnFullscreen = btnFullscreen;
+        v.scrollContent = scrollContent;
+        v.ivThumbnail = ivThumbnail;
+        v.tvTitle = tvTitle;
+        v.tvEpisode = tvEpisode;
+        v.tvSubtitle = tvSubtitle;
+        v.tvCurrentServer = tvCurrentServer;
+        v.tvServersLabel = tvServersLabel;
+        v.tvLatinoBadgeEpisode = tvLatinoBadgeEpisode;
+        v.progressBar = progressBar;
+        v.rvServers = rvServers;
+        v.ivSeekFeedbackLeft = ivSeekFeedbackLeft;
+        v.ivSeekFeedbackRight = ivSeekFeedbackRight;
+        v.playerTouchOverlay = playerTouchOverlay;
+        v.customControlsContainer = customControlsContainer;
+        v.btnPlayPause = btnPlayPause;
+        v.btnPlayerBack = btnPlayerBack;
+        v.btnPlayerPrevEpisode = btnPlayerPrevEpisode;
+        v.btnPlayerNextEpisode = btnPlayerNextEpisode;
+        v.btnSkipOpening = btnSkipOpening;
+        v.btnRewind = btnRewind;
+        v.btnForward = btnForward;
+        v.tvCurrentTime = tvCurrentTime;
+        v.tvTotalTime = tvTotalTime;
+        v.seekBar = seekBar;
+        return v;
     }
 
     private void openAnimeDetail() {
@@ -876,97 +883,55 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
 
     private void setupCustomControls() {
-        if (customControlsContainer == null) customControlsContainer = findViewById(R.id.customControlsContainer);
-        if (customControlsContainer != null) {
-            if (playbackActionCoordinator != null) {
-                playbackActionCoordinator.bindViews(customControlsContainer, playerContainer, btnPlayerBack, btnPlayerPrevEpisode, btnPlayerNextEpisode);
-            }
-            btnPlayPause = findViewById(R.id.btnPlayPause);
-            btnSkipOpening = findViewById(R.id.btnSkipOpening);
-            btnRewind = findViewById(R.id.btnRewind);
-            btnForward = findViewById(R.id.btnForward);
-            tvCurrentTime = findViewById(R.id.tvCurrentTime);
-            tvTotalTime = findViewById(R.id.tvTotalTime);
-            seekBar = findViewById(R.id.seekBar);
-
-            adjustControlSizesForOrientation();
-
-            if (btnPlayerBack != null) btnPlayerBack.setVisibility(View.VISIBLE);
-            syncNextEpisodeUi();
-
-            ImageButton btnSettings = findViewById(R.id.btnSettings);
-            ImageButton btnLanguage = findViewById(R.id.btnLanguage);
-
-            EpisodeControlsBinder.bindPlaybackControls(
-                    btnPlayPause,
-                    btnRewind,
-                    btnForward,
-                    btnSkipOpening,
-                    btnSettings,
-                    btnLanguage,
-                    seekBar,
-                    tvCurrentTime,
-                    new EpisodeControlsBinder.ControlCallbacks() {
-                        @Override public void onPlayPauseClicked() { togglePlayPause(); startControlsTimer(); }
-                        @Override public void onRewindClicked() { seekBy(-10000); startControlsTimer(); }
-                        @Override public void onForwardClicked() { seekBy(10000); startControlsTimer(); }
-                        @Override public void onSkipOpeningClicked() {
-                            seekBy(87000);
-                            if (!skipOpeningToastShown) {
-                                skipOpeningToastShown = true;
-                                Toast.makeText(EpisodeDetailActivity.this, "Opening saltado OP", Toast.LENGTH_SHORT).show();
-                            }
-                            startControlsTimer();
+        EpisodeUiInitializer.setupCustomControls(
+                this,
+                collectViewsHolder(),
+                playbackActionCoordinator,
+                new EpisodeUiInitializer.CustomControlsCallbacks() {
+                    @Override public void onPlayPauseClicked() { togglePlayPause(); startControlsTimer(); }
+                    @Override public void onRewindClicked() { seekBy(-10000); startControlsTimer(); }
+                    @Override public void onForwardClicked() { seekBy(10000); startControlsTimer(); }
+                    @Override public void onSkipOpeningClicked() {
+                        seekBy(87000);
+                        if (!skipOpeningToastShown) {
+                            skipOpeningToastShown = true;
+                            Toast.makeText(EpisodeDetailActivity.this, "Opening saltado OP", Toast.LENGTH_SHORT).show();
                         }
-                        @Override public void onLanguageSheetRequested() { showLanguageSheet(); }
-                        @Override public void onSeekToPosition(long positionMs) { seekToPosition(positionMs); startControlsTimer(); }
-                        @Override public void onSeekTrackingStarted() {
-                            isSeeking = true;
-                            if (playbackActionCoordinator != null) playbackActionCoordinator.cancelControlsTimer();
-                        }
-                        @Override public void onSeekProgressChanged(int progress, boolean fromUser) {}
-                        @Override public long getVideoDurationMs() { return EpisodeDetailActivity.this.getVideoDurationMs(); }
-                        @Override public String formatTime(long millis) { return EpisodeDetailActivity.this.formatTime(millis); }
+                        startControlsTimer();
                     }
-            );
-
-            hidePlayerControlsImmediate();
-        }
-    }
-
-    private void adjustControlSizesForOrientation() {
-        boolean isLandscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
-        float density = getResources().getDisplayMetrics().density;
-        EpisodeControlsBinder.adjustControlSizesForOrientation(
-                isLandscape,
-                density,
-                btnSkipOpening,
-                btnRewind,
-                btnPlayPause,
-                btnForward,
-                tvCurrentTime,
-                tvTotalTime
+                    @Override public void onLanguageSheetRequested() { showLanguageSheet(); }
+                    @Override public void onSeekToPosition(long positionMs) { seekToPosition(positionMs); startControlsTimer(); }
+                    @Override public void onSeekTrackingStarted() {
+                        isSeeking = true;
+                        if (playbackActionCoordinator != null) playbackActionCoordinator.cancelControlsTimer();
+                    }
+                    @Override public void onSeekProgressChanged(int progress, boolean fromUser) {}
+                    @Override public long getVideoDurationMs() { return EpisodeDetailActivity.this.getVideoDurationMs(); }
+                    @Override public String formatTime(long millis) { return EpisodeDetailActivity.this.formatTime(millis); }
+                    @Override public void syncNextEpisodeUi() { EpisodeDetailActivity.this.syncNextEpisodeUi(); }
+                    @Override public void hidePlayerControlsImmediate() { EpisodeDetailActivity.this.hidePlayerControlsImmediate(); }
+                }
         );
     }
 
+    private void adjustControlSizesForOrientation() {
+        EpisodeUiInitializer.adjustControlSizesForOrientation(this, collectViewsHolder());
+    }
+
     private void setupGestureDetector() {
-        gestureController = new EpisodePlayerGestureController(
-                playerContainer,
-                playerTouchOverlay,
-                customControlsContainer,
-                ivSeekFeedbackLeft,
-                ivSeekFeedbackRight,
-                new EpisodePlayerGestureController.GestureListener() {
+        gestureController = EpisodeUiInitializer.setupGestureDetector(
+                collectViewsHolder(),
+                playbackActionCoordinator,
+                new EpisodeUiInitializer.GestureCallbacks() {
                     @Override public void onSingleTapToggleControls() { toggleControls(); }
                     @Override public void onSingleTapHideControlsImmediate() { hidePlayerControlsImmediate(); }
                     @Override public boolean areControlsVisible() {
-                        return playbackActionCoordinator != null ? playbackActionCoordinator.areControlsVisible() : false;
+                        return playbackActionCoordinator != null && playbackActionCoordinator.areControlsVisible();
                     }
                     @Override public void onDoubleTapSeek(long millis, boolean forward) { seekBy(millis, false); }
                     @Override public void onDoubleTapTogglePlayPause() { togglePlayPause(); }
                 }
         );
-        gestureController.setupTouchListeners();
     }
 
     private void togglePlayPause() {
@@ -1139,17 +1104,12 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void setupToolbar() {
-        if (toolbar == null) toolbar = findViewById(R.id.toolbar);
-        setSupportActionBar(toolbar);
-        if (getSupportActionBar() != null) getSupportActionBar().setDisplayHomeAsUpEnabled(true);
-        toolbar.setNavigationOnClickListener(v -> getOnBackPressedDispatcher().onBackPressed());
+        EpisodeUiInitializer.setupToolbar(this, toolbar);
     }
 
     private void setupServerRecyclerView() {
         serverList = new ArrayList<>();
-        serverAdapter = new ServerAdapter(this, serverList, this);
-        rvServers.setLayoutManager(new LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false));
-        rvServers.setAdapter(serverAdapter);
+        serverAdapter = EpisodeUiInitializer.setupServerRecyclerView(this, rvServers, serverList, this);
     }
 
     @SuppressLint("SetJavaScriptEnabled")
