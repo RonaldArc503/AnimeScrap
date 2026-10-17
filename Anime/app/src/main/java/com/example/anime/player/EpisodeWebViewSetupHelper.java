@@ -48,7 +48,6 @@ public final class EpisodeWebViewSetupHelper {
         void showResumeFeedback(long savedMs);
         boolean isPageLoadedSuccessfully();
         void setPageLoadedSuccessfully(boolean loaded);
-        int getCurrentServerIndex();
         @Nullable List<Server> getServerList();
         void simulateUserTapOnWebViewCenter(boolean oneShot);
         void dispatchCenterTap();
@@ -73,12 +72,14 @@ public final class EpisodeWebViewSetupHelper {
 
     private final Callback callback;
     private final EpisodePlaybackState playbackState;
+    private final EpisodePlaybackOrchestrator.Selection selection;
     private final WebJsExecutionGate webJsExecutionGate;
     private final Handler mainHandler;
 
-    public EpisodeWebViewSetupHelper(@NonNull Callback callback, @NonNull WebJsExecutionGate webJsExecutionGate, EpisodePlaybackState playbackState) {
+    public EpisodeWebViewSetupHelper(@NonNull Callback callback, @NonNull WebJsExecutionGate webJsExecutionGate, EpisodePlaybackState playbackState, EpisodePlaybackOrchestrator.Selection selection) {
         this.callback = callback;
         this.playbackState = playbackState;
+        this.selection = selection;
         this.webJsExecutionGate = webJsExecutionGate;
         this.mainHandler = new Handler(Looper.getMainLooper());
     }
@@ -217,16 +218,16 @@ public final class EpisodeWebViewSetupHelper {
                 callback.setPageLoadedSuccessfully(true);
                 callback.forceWebAutoplayLoop(view);
                 ensureWebPlaybackStarts(view);
-                final int pageLoadServerIndex = callback.getCurrentServerIndex();
+                final int pageLoadServerIndex = selection.getCurrentServerIndex();
                 mainHandler.postDelayed(() -> {
                     List<Server> servers = callback.getServerList();
                     if (!playbackState.isPlaying()
-                            && callback.getCurrentServerIndex() == pageLoadServerIndex
+                            && selection.getCurrentServerIndex() == pageLoadServerIndex
                             && pageLoadServerIndex >= 0
                             && servers != null
                             && pageLoadServerIndex < servers.size()) {
                         view.evaluateJavascript(WebPlayerScriptProvider.SCRIPT_CHECK_PLAYING_OR_PAUSED, r -> {
-                            if (!playbackState.isPlaying() && callback.getCurrentServerIndex() == pageLoadServerIndex) {
+                            if (!playbackState.isPlaying() && selection.getCurrentServerIndex() == pageLoadServerIndex) {
                                 String clean = r == null ? "" : r.replace("\"", "").toLowerCase();
                                 if ("paused".equals(clean) || "no-video".equals(clean)) {
                                     callback.forceWebAutoplayLoop(view);
@@ -310,13 +311,13 @@ public final class EpisodeWebViewSetupHelper {
 
     public void ensureWebPlaybackStarts(@NonNull WebView view) {
         final long currentGen = callback.incrementWebBootstrapGeneration();
-        final int pageServerIndex = callback.getCurrentServerIndex();
+        final int pageServerIndex = selection.getCurrentServerIndex();
         final int[] attempts = {0};
         final int maxAttempts = callback.isLatinoYTSource() ? 4 : 14;
         final Runnable[] verifier = {null};
         verifier[0] = () -> {
-            if (currentGen != callback.getWebBootstrapGeneration() || callback.getCurrentServerIndex() != pageServerIndex) return;
-            if (callback.isActivityFinishingOrDestroyed() || !callback.isWebViewValid(view) || callback.getCurrentServerIndex() < 0 || playbackState.isPlaying()) return;
+            if (currentGen != callback.getWebBootstrapGeneration() || selection.getCurrentServerIndex() != pageServerIndex) return;
+            if (callback.isActivityFinishingOrDestroyed() || !callback.isWebViewValid(view) || selection.getCurrentServerIndex() < 0 || playbackState.isPlaying()) return;
             attempts[0]++;
             List<Server> servers = callback.getServerList();
             final Server activeServer = (pageServerIndex >= 0 && servers != null && pageServerIndex < servers.size()) ? servers.get(pageServerIndex) : null;
@@ -337,8 +338,8 @@ public final class EpisodeWebViewSetupHelper {
                     WebPlayerScriptProvider.SCRIPT_BOOTSTRAP_AUTOPLAY,
                     result -> {
                         webJsExecutionGate.release();
-                        if (currentGen != callback.getWebBootstrapGeneration() || callback.getCurrentServerIndex() != pageServerIndex) return;
-                        if (callback.isActivityFinishingOrDestroyed() || !callback.isWebViewValid(view) || callback.getCurrentServerIndex() < 0 || playbackState.isPlaying()) return;
+                        if (currentGen != callback.getWebBootstrapGeneration() || selection.getCurrentServerIndex() != pageServerIndex) return;
+                        if (callback.isActivityFinishingOrDestroyed() || !callback.isWebViewValid(view) || selection.getCurrentServerIndex() < 0 || playbackState.isPlaying()) return;
                         String state = (result == null ? "" : result.replace("\"", "")).toLowerCase();
                         boolean playable;
                         if (isJKNative) {

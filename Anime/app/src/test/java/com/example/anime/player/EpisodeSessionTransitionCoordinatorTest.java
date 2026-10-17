@@ -27,7 +27,7 @@ public class EpisodeSessionTransitionCoordinatorTest {
         coordinator = new EpisodeSessionTransitionCoordinator(host, item -> {
             history.add(item);
             host.events.add("history");
-        }, host.state);
+        }, host.state, host.selection);
         coordinator.parseEpisodeUrl();
         host.events.clear();
     }
@@ -62,8 +62,8 @@ public class EpisodeSessionTransitionCoordinatorTest {
         coordinator.navigateToEpisode(5);
 
         for (String reset : Arrays.asList("cancelTimeout", "invalidateWebTiming", "stopEndChecker",
-                "cancelCountdown", "hideOverlay", "server:-1",
-                "fallback:false", "loaded:false", "autoFullscreen:true",
+                "cancelCountdown", "hideOverlay",
+                 "loaded:false", "autoFullscreen:true",
                 "resetWatched", "marked:false", "openingToast:false", "resetNavigation",
                 "releaseExo", "resetWebView", "clearServers", "notifyServers")) {
             assertBefore(reset, "load");
@@ -212,6 +212,8 @@ public class EpisodeSessionTransitionCoordinatorTest {
         int number = -1;
         boolean finishing;
         boolean fullscreen;
+        final EpisodePlaybackOrchestrator.Selection selection = new EpisodePlaybackOrchestrator.Selection();
+        { selection.setCurrentServerIndex(2); selection.setRuntimeFallbackAttempted(true); }
         final EpisodePlaybackState state = new EpisodePlaybackState();
         { state.setRecoveryPositionMs(123_000); state.setPlayingBeforePause(true); state.setPlaying(true); }
         String playerTitle;
@@ -230,8 +232,6 @@ public class EpisodeSessionTransitionCoordinatorTest {
         @Override public void setAnimeEpisodeUrlSuffix(String suffix) { this.suffix = suffix; }
         @Override public boolean isFullscreenMode() { return fullscreen; }
         @Override public void setAutoEnterFullscreenPending(boolean pending) { events.add("autoFullscreen:" + pending); }
-        @Override public void setCurrentServerIndex(int index) { events.add("server:" + index); }
-        @Override public void setRuntimeFallbackAttempted(boolean attempted) { events.add("fallback:" + attempted); }
         @Override public void setPageLoadedSuccessfully(boolean loaded) { events.add("loaded:" + loaded); }
         @Override public void setEpisodeMarkedWatched(boolean marked) { events.add("marked:" + marked); }
         @Override public void setSkipOpeningToastShown(boolean shown) { events.add("openingToast:" + shown); }
@@ -252,6 +252,8 @@ public class EpisodeSessionTransitionCoordinatorTest {
         @Override public void updatePlayerTitles(String title, String episodeText) { events.add("title"); playerTitle = title + " / " + episodeText; }
         @Override public void loadEpisodeData() {
             assertEquals("Reset recovery before loading", 0L, state.getRecoveryPositionMs());
+            assertEquals(-1, selection.getCurrentServerIndex());
+            assertFalse(selection.isRuntimeFallbackAttempted());
             assertFalse(state.wasPlayingBeforePause());
             assertFalse(state.isPlaying());
             events.add("load");

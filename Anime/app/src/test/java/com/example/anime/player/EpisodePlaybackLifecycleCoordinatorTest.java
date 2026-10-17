@@ -16,7 +16,7 @@ public class EpisodePlaybackLifecycleCoordinatorTest {
     private final List<String> events = new ArrayList<>();
     private final List<EpisodePlaybackState.RecoverySnapshot> saves = new ArrayList<>();
     private List<Server> servers;
-    private int serverIndex = -1;
+    private final EpisodePlaybackOrchestrator.Selection selection = new EpisodePlaybackOrchestrator.Selection();
     private String directUrl;
     private final EpisodePlaybackLifecycleCoordinator.Host host =
             (EpisodePlaybackLifecycleCoordinator.Host) Proxy.newProxyInstance(
@@ -24,7 +24,6 @@ public class EpisodePlaybackLifecycleCoordinatorTest {
                     new Class<?>[] { EpisodePlaybackLifecycleCoordinator.Host.class }, (proxy, method, args) -> {
                         switch (method.getName()) {
                             case "getExoPlayer": return motor.player;
-                            case "getCurrentServerIndex": return serverIndex;
                             case "getServerList": return servers;
                             case "getCurrentServerDirectUrl": return directUrl;
                             case "saveCurrentProgressSnapshot": saves.add(state.recoverySnapshot()); break;
@@ -37,7 +36,7 @@ public class EpisodePlaybackLifecycleCoordinatorTest {
                     });
     private final EpisodePlaybackLifecycleCoordinator lifecycle = new EpisodePlaybackLifecycleCoordinator(
             host, new WebJsExecutionGate(), new EpisodeUiInitializer.Views(), state,
-            active -> events.add("session:" + active));
+            active -> events.add("session:" + active), selection);
 
     @Test public void pauseCapturesRealPositionBeforePlayerPauseAndSaving() {
         motor.position = 123_000;
@@ -119,7 +118,7 @@ public class EpisodePlaybackLifecycleCoordinatorTest {
     @Test public void startCanRecoverMissingMotorFromCurrentServer() {
         motor.player = null;
         servers = Arrays.asList((Server) null);
-        serverIndex = 0;
+        selection.setCurrentServerIndex(0);
         directUrl = "https://example.test/video.mp4";
         state.setPlayingBeforePause(true);
         lifecycle.onStart();

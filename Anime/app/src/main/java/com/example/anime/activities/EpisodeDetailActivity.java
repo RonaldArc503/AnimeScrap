@@ -126,10 +126,8 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -221,12 +219,11 @@ public class EpisodeDetailActivity extends AppCompatActivity
     // Keep the original unfiltered episode data so dialogs and heuristics can inspect all servers
     private JKAnimeScraper.EpisodeData currentEpisodeData;
     private AnimeItem animeItem;
-    private int currentServerIndex = -1;
+    private final EpisodePlaybackOrchestrator.Selection serverSelection = new EpisodePlaybackOrchestrator.Selection();
     private String currentExoVideoUrl = null;
     private int exoErrorRetryCount = 0;
     private static final int MAX_EXO_ERROR_RETRIES = 2;
     private boolean pageLoadedSuccessfully = false;
-    private final Set<Integer> attemptedAutoServerIndexes = new LinkedHashSet<>();
     private EpisodeServerTimeoutController timeoutController;
     private EpisodeProgressSyncCoordinator progressCoordinator;
     private EpisodeFullscreenController fullscreenController;
@@ -255,7 +252,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private EpisodeVisualLoadingHelper visualLoadingHelper;
 
-    private int serverRetryCount = 0;
     private ExoPlayerStallMonitor stallMonitor;
 
     private EpisodePlayerGestureController gestureController;
@@ -266,7 +262,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private EpisodeWebTimingCoordinator webTimingCoordinator;
     private boolean episodeMarkedWatched = false;
     private long webBootstrapGeneration = 0L;
-    private long currentServerStartedAtMs = 0L;
     private String currentPlaybackHost = "";
 
     // Nuevos managers unificados
@@ -275,7 +270,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private boolean managersInitialized = false;
     private final AnimeSourceResolver av1SourceResolver = new AnimeSourceResolver();
     private final EpisodeCrossSourceResolver crossSourceResolver = new EpisodeCrossSourceResolver();
-    private boolean runtimeFallbackAttempted = false;
     private boolean currentEpisodeUsesAv1Data = false;
     private EpisodeDataLoader dataLoader;
 
@@ -291,13 +285,13 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private ImageView ivSeekFeedbackLeft;
     private ImageView ivSeekFeedbackRight;
     private boolean isJKAnimeNativePlayer() {
-        if (currentServerIndex < 0 || currentServerIndex >= serverList.size()) return false;
-        return EpisodeServerResolver.isJkLikeServer(serverList.get(currentServerIndex));
+        if (serverSelection.getCurrentServerIndex() < 0 || serverSelection.getCurrentServerIndex() >= serverList.size()) return false;
+        return EpisodeServerResolver.isJkLikeServer(serverList.get(serverSelection.getCurrentServerIndex()));
     }
 
     private boolean isCurrentServerJkLike() {
-        if (currentServerIndex < 0 || currentServerIndex >= serverList.size()) return false;
-        return EpisodeServerResolver.isJkLikeServer(serverList.get(currentServerIndex));
+        if (serverSelection.getCurrentServerIndex() < 0 || serverSelection.getCurrentServerIndex() >= serverList.size()) return false;
+        return EpisodeServerResolver.isJkLikeServer(serverList.get(serverSelection.getCurrentServerIndex()));
     }
 
     private boolean isJkLikeServer(@Nullable Server server) {
@@ -328,7 +322,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             playbackState.restoreRecovery(new EpisodePlaybackState.RecoverySnapshot(
                     savedInstanceState.getLong("exoPlayerPosition", 0),
                     savedInstanceState.getBoolean("wasExoPlayerPlaying", false)));
-            currentServerIndex = savedInstanceState.getInt("currentServerIndex", -1);
+            serverSelection.setCurrentServerIndex(savedInstanceState.getInt("currentServerIndex", -1));
             animeItem = (AnimeItem) savedInstanceState.getSerializable("animeItem");
             replayFromStartRequested = savedInstanceState.getBoolean(ContinueWatchingManager.EXTRA_REPLAY_FROM_START, false);
         }
@@ -351,8 +345,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
         webTimingCoordinator = new EpisodeWebTimingCoordinator(createWebTimingCallback(), webJsExecutionGate);
         webTimingCoordinator.setUltraStableWebViewMode(ultraStableWebViewMode);
         exoPlaybackController = new EpisodeExoPlaybackController(createExoPlaybackCallback(), playbackState);
-        playbackOrchestrator = new EpisodePlaybackOrchestrator(createPlaybackOrchestratorCallback(), executor, playbackState);
-        webViewSetupHelper = new EpisodeWebViewSetupHelper(createWebViewSetupCallback(), webJsExecutionGate, playbackState);
+        playbackOrchestrator = new EpisodePlaybackOrchestrator(createPlaybackOrchestratorCallback(), executor, playbackState,
+                serverSelection, () -> serverUiCoordinator, timeoutController);
+        webViewSetupHelper = new EpisodeWebViewSetupHelper(createWebViewSetupCallback(), webJsExecutionGate, playbackState, serverSelection);
         watchedCoordinator = new EpisodeWatchedStateCoordinator(
                 this,
                 new EpisodeWatchedCallback(
@@ -365,11 +360,12 @@ public class EpisodeDetailActivity extends AppCompatActivity
         playbackTimeCoordinator = new EpisodePlaybackTimeCoordinator(
                 createTimeCoordinatorHost(), uiViews, webTimingCoordinator, exoPlaybackController, nextOverlayController, playbackState);
         playbackActionCoordinator = new EpisodePlaybackActionCoordinator(createPlaybackActionCallback(), uiViews, playbackTimeCoordinator, playbackState);
-        serverUiCoordinator = new EpisodeServerUiCoordinator(createServerUiCallback(), uiViews, playbackState);
-        playbackEngineCoordinator = new EpisodePlaybackEngineCoordinator(createPlaybackEngineHost(), uiViews, playbackState);
-        lifecycleCoordinator = new EpisodePlaybackLifecycleCoordinator(createLifecycleHost(), webJsExecutionGate, uiViews, playbackState);
-        episodeDataPresenter = new EpisodeDataPresenter(createDataPresenterHost(), uiViews);
-        sessionTransitionCoordinator = new EpisodeSessionTransitionCoordinator(createSessionTransitionHost(), playbackState);
+        serverUiCoordinator = new EpisodeServerUiCoordinator(createServerUiCallback(), uiViews, playbackState,
+                serverSelection, () -> playbackOrchestrator, timeoutController);
+        playbackEngineCoordinator = new EpisodePlaybackEngineCoordinator(createPlaybackEngineHost(), uiViews, playbackState, serverSelection);
+        lifecycleCoordinator = new EpisodePlaybackLifecycleCoordinator(createLifecycleHost(), webJsExecutionGate, uiViews, playbackState, serverSelection);
+        episodeDataPresenter = new EpisodeDataPresenter(createDataPresenterHost(), uiViews, playbackOrchestrator, serverSelection);
+        sessionTransitionCoordinator = new EpisodeSessionTransitionCoordinator(createSessionTransitionHost(), playbackState, serverSelection);
 
         // Defer non-critical initialization to reduce main thread blocking (fixes 1725ms onCreate)
         mainHandler.post(() -> {
@@ -483,15 +479,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         }, playbackState);
 
         timeoutController = new EpisodeServerTimeoutController(serverName -> {
-            if (!playbackState.isPlaying() && !playbackState.isUserPaused() && !pageLoadedSuccessfully) {
-                Log.w(TAG, "Timeout: " + serverName);
-                if (exoPlayer != null && isCurrentEpisodeAv1Playback()) {
-                    Log.w(TAG, "ExoPlayer timeout on AV1, falling back to WebView for: " + serverName);
-                    fallbackToWebView();
-                    return;
-                }
-                onServerLoadFailed();
-            }
+            if (playbackOrchestrator != null) playbackOrchestrator.onServerTimeout(serverName);
         });
     }
 
@@ -595,8 +583,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private boolean isProblematicWebFullscreenServer() {
-        if (currentServerIndex < 0 || currentServerIndex >= serverList.size()) return false;
-        return EpisodeFullscreenController.isProblematicWebFullscreenServer(serverList.get(currentServerIndex));
+        if (serverSelection.getCurrentServerIndex() < 0 || serverSelection.getCurrentServerIndex() >= serverList.size()) return false;
+        return EpisodeFullscreenController.isProblematicWebFullscreenServer(serverList.get(serverSelection.getCurrentServerIndex()));
     }
 
     private long getWebBootstrapVerifyIntervalMs() {
@@ -630,8 +618,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private boolean shouldFallbackToWebViewOnExoError(@Nullable androidx.media3.common.PlaybackException error) {
-        String currentUrl = (currentServerIndex >= 0 && currentServerIndex < serverList.size() && serverList.get(currentServerIndex) != null)
-                ? serverList.get(currentServerIndex).getEmbedUrl()
+        String currentUrl = (serverSelection.getCurrentServerIndex() >= 0 && serverSelection.getCurrentServerIndex() < serverList.size() && serverList.get(serverSelection.getCurrentServerIndex()) != null)
+                ? serverList.get(serverSelection.getCurrentServerIndex()).getEmbedUrl()
                 : null;
         return EpisodeMediaSourceHelper.shouldFallbackToWebViewOnExoError(
                 error,
@@ -820,13 +808,13 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private boolean isCurrentServerMoonLike() {
-        if (currentServerIndex < 0 || currentServerIndex >= serverList.size()) return false;
-        return EpisodeServerResolver.isMoonLikeServer(serverList.get(currentServerIndex));
+        if (serverSelection.getCurrentServerIndex() < 0 || serverSelection.getCurrentServerIndex() >= serverList.size()) return false;
+        return EpisodeServerResolver.isMoonLikeServer(serverList.get(serverSelection.getCurrentServerIndex()));
     }
 
     private boolean isCurrentServerVoeLike() {
-        if (currentServerIndex < 0 || currentServerIndex >= serverList.size()) return false;
-        return EpisodeServerResolver.isVoeLikeServer(serverList.get(currentServerIndex));
+        if (serverSelection.getCurrentServerIndex() < 0 || serverSelection.getCurrentServerIndex() >= serverList.size()) return false;
+        return EpisodeServerResolver.isVoeLikeServer(serverList.get(serverSelection.getCurrentServerIndex()));
     }
 
     private void displayAnimeInfo() {
@@ -873,42 +861,13 @@ public class EpisodeDetailActivity extends AppCompatActivity
         }
     }
 
-    private List<Server> sortServersByPriority(List<Server> servers) {
-        return serverUiCoordinator != null ? serverUiCoordinator.sortServersByPriority(servers) : servers;
-    }
 
-    private int getAv1ServerPriority(Server server) {
-        return EpisodeServerPriorityManager.getAv1ServerPriority(server);
-    }
 
-    private boolean isFastStartPreferredServer(Server server) {
-        return EpisodeServerPriorityManager.isFastStartPreferredServer(server, isCurrentEpisodeAv1Playback());
-    }
 
-    private int findPreferredAv1HlsIndex(List<Server> servers) {
-        String langCode = languageManager != null ? languageManager.getCurrentLanguage() : null;
-        return EpisodeServerPriorityManager.findPreferredAv1HlsIndex(servers, langCode);
-    }
 
-    private boolean isAv1HlsServer(@Nullable Server server) {
-        return EpisodeServerPriorityManager.isAv1HlsServer(server);
-    }
 
-    private void autoPlayBestServer() {
-        if (serverUiCoordinator != null) {
-            serverUiCoordinator.autoPlayBestServer();
-        }
-    }
 
-    private int resolveNextServerIndex() {
-        return serverUiCoordinator != null ? serverUiCoordinator.resolveNextServerIndex() : -1;
-    }
 
-    private void playServer(int position) {
-        if (playbackOrchestrator != null) {
-            playbackOrchestrator.playServer(position);
-        }
-    }
 
     private boolean isDirectPlayableVideoUrl(String url) {
         return EpisodeServerPriorityManager.isDirectPlayableVideoUrl(url);
@@ -966,25 +925,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
         }
     }
 
-    private void tryNextServer() {
-        if (playbackOrchestrator != null) {
-            playbackOrchestrator.tryNextServer();
-        }
-    }
 
-    private void attemptRuntimeFallbackToJk() {
-        if (playbackOrchestrator != null) {
-            playbackOrchestrator.attemptRuntimeFallbackToJk();
-        }
-    }
 
-    private void startTimeout() {
-        String serverName = (currentServerIndex >= 0 && currentServerIndex < serverList.size())
-                ? serverList.get(currentServerIndex).getNombre() : "";
-        if (timeoutController != null) {
-            timeoutController.startTimeout(serverName, isLatinoYTSource(), serverRetryCount);
-        }
-    }
 
     public void cancelTimeout() {
         if (timeoutController != null) {
@@ -993,12 +935,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     @Override public void onServerClick(Server server, int position) {
-        cancelTimeout(); serverAdapter.setSelected(position); playbackState.setRecoveryPositionMs(0); playbackState.setPlayingBeforePause(false);
-        playbackState.setUserPaused(false); exoErrorRetryCount = 0;
-        if (exoPlaybackController != null) exoPlaybackController.resetErrorRetryCount();
-        attemptedAutoServerIndexes.clear();
-        if (webViewPlayer != null) webViewPlayer.evaluateJavascript(WebPlayerScriptProvider.SCRIPT_WINDOW_CONFIRM_OVERRIDE, null);
-        playServer(position);
+        if (playbackOrchestrator != null) playbackOrchestrator.selectManualServer(position);
     }
 
     private void openInBrowser() {
@@ -1050,8 +987,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private boolean isCurrentServerAlphaLike() {
-        if (currentServerIndex < 0 || currentServerIndex >= serverList.size()) return false;
-        return EpisodeFullscreenController.isCurrentServerAlphaLike(serverList.get(currentServerIndex));
+        if (serverSelection.getCurrentServerIndex() < 0 || serverSelection.getCurrentServerIndex() >= serverList.size()) return false;
+        return EpisodeFullscreenController.isCurrentServerAlphaLike(serverList.get(serverSelection.getCurrentServerIndex()));
     }
 
     private void applyAlphaFullscreenHack() {
@@ -1126,9 +1063,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
         }
     }
 
-    private int getSavedSuccessfulServerIndex() {
-        return serverUiCoordinator != null ? serverUiCoordinator.getSavedSuccessfulServerIndex() : -1;
-    }
 
     private void saveProgressMs(long progressMs) {
         if (progressCoordinator != null) {
@@ -1177,23 +1111,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
         }
     }
 
-    private void showTryingServerUi(int position, @NonNull String serverName) {
-        if (serverUiCoordinator != null) {
-            serverUiCoordinator.showTryingServerUi(position, serverName);
-        }
-    }
 
-    private void showConnectingBackupServerUi() {
-        if (serverUiCoordinator != null) {
-            serverUiCoordinator.showConnectingBackupServerUi();
-        }
-    }
 
-    private void showAllServersFailedUi() {
-        if (serverUiCoordinator != null) {
-            serverUiCoordinator.showAllServersFailedUi();
-        }
-    }
 
     private void releaseExoPlayerForFallback() {
         if (playbackEngineCoordinator != null) {
@@ -1215,27 +1134,27 @@ public class EpisodeDetailActivity extends AppCompatActivity
         return new EpisodePlaybackOrchestrator.Callback() {
             @Override public boolean isHostFinishing() { return isFinishing(); }
             @Override public boolean isHostDestroyed() { return isDestroyed(); }
-            @Override public int getCurrentServerIndex() { return currentServerIndex; }
-            @Override public void setCurrentServerIndex(int index) { currentServerIndex = index; }
+            @Override public boolean hasNativePlayer() { return exoPlayer != null; }
             @Override public boolean isPageLoadedSuccessfully() { return pageLoadedSuccessfully; }
             @Override public void setPageLoadedSuccessfully(boolean loaded) { pageLoadedSuccessfully = loaded; }
             @Override public void setAutoNextTriggered(boolean triggered) { EpisodeDetailActivity.this.setAutoNextTriggered(triggered); }
-            @Override public void setCurrentServerStartedAtMs(long startedAtMs) { currentServerStartedAtMs = startedAtMs; }
             @Override public List<Server> getServerList() { return serverList; }
-            @Override public Set<Integer> getAttemptedAutoServerIndexes() { return attemptedAutoServerIndexes; }
-            @Override public void addAttemptedAutoServerIndex(int index) { attemptedAutoServerIndexes.add(index); }
-            @Override public void clearAttemptedAutoServerIndexes() { attemptedAutoServerIndexes.clear(); }
-            @Override public int getServerRetryCount() { return serverRetryCount; }
-            @Override public void setServerRetryCount(int count) { serverRetryCount = count; }
-            @Override public boolean isRuntimeFallbackAttempted() { return runtimeFallbackAttempted; }
-            @Override public void setRuntimeFallbackAttempted(boolean attempted) { runtimeFallbackAttempted = attempted; }
             @Override public boolean isCurrentEpisodeAv1Playback() { return EpisodeDetailActivity.this.isCurrentEpisodeAv1Playback(); }
             @Override public void setCurrentEpisodeUsesAv1Data(boolean usesAv1) { currentEpisodeUsesAv1Data = usesAv1; }
             @Override public boolean isLatinoYTSource() { return EpisodeDetailActivity.this.isLatinoYTSource(); }
             @Override public boolean isAnimeV1Source() { return EpisodeDetailActivity.this.isAnimeV1Source(); }
-            @Override public int resolveNextServerIndex() { return EpisodeDetailActivity.this.resolveNextServerIndex(); }
-            @Override public List<Server> sortServersByPriority(List<Server> servers) { return EpisodeDetailActivity.this.sortServersByPriority(servers); }
             @Override @Nullable public AnimeItem getAnimeItem() { return animeItem; }
+            @Override public PlayerLanguageManager getLanguageManager() { return languageManager; }
+            @Override public void onManualServerSelected(int position) {
+                cancelTimeout();
+                serverAdapter.setSelected(position);
+                playbackState.setRecoveryPositionMs(0);
+                playbackState.setPlayingBeforePause(false);
+                playbackState.setUserPaused(false);
+                exoErrorRetryCount = 0;
+                if (exoPlaybackController != null) exoPlaybackController.resetErrorRetryCount();
+                if (webViewPlayer != null) webViewPlayer.evaluateJavascript(WebPlayerScriptProvider.SCRIPT_WINDOW_CONFIRM_OVERRIDE, null);
+            }
             @Override public float getLastKnownWebCurrentTimeSec() {
                 return webTimingCoordinator != null ? webTimingCoordinator.getLastKnownWebCurrentTimeSec() : 0f;
             }
@@ -1263,15 +1182,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public void setCurrentPlaybackHost(@NonNull String host) { currentPlaybackHost = host; }
             @Override public void hideNextEpisodeOverlay() { if (nextOverlayController != null) nextOverlayController.hide(); }
             @Override public void hidePlayerControlsImmediate() { if (playbackActionCoordinator != null) playbackActionCoordinator.hidePlayerControlsImmediate(); }
-            @Override public void showTryingServerUi(int position, @NonNull String serverName) {
-                EpisodeDetailActivity.this.showTryingServerUi(position, serverName);
-            }
-            @Override public void showConnectingBackupServerUi() {
-                EpisodeDetailActivity.this.showConnectingBackupServerUi();
-            }
-            @Override public void onAllServersFailed() {
-                EpisodeDetailActivity.this.showAllServersFailedUi();
-            }
             @Override public void playWithWebView(@NonNull String embedUrl) {
                 EpisodeDetailActivity.this.playWithWebView(embedUrl);
             }
@@ -1287,9 +1197,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public void resetErrorRetryCount() {
                 exoErrorRetryCount = 0;
                 if (exoPlaybackController != null) exoPlaybackController.resetErrorRetryCount();
-            }
-            @Override public void postDelayedToWebView(@NonNull Runnable r, long delayMs) {
-                if (webViewPlayer != null) webViewPlayer.postDelayed(r, delayMs);
             }
             @Override @Nullable public EpisodeDataLoader getDataLoader() { return dataLoader; }
             @Override public void onBackupServersReady(@NonNull List<Server> backupServers, long resumeMs) {
@@ -1325,7 +1232,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public void showResumeFeedback(long savedMs) { EpisodeDetailActivity.this.showResumeFeedback(savedMs); }
             @Override public boolean isPageLoadedSuccessfully() { return EpisodeDetailActivity.this.pageLoadedSuccessfully; }
             @Override public void setPageLoadedSuccessfully(boolean loaded) { EpisodeDetailActivity.this.pageLoadedSuccessfully = loaded; }
-            @Override public int getCurrentServerIndex() { return EpisodeDetailActivity.this.currentServerIndex; }
             @Override @Nullable public List<Server> getServerList() { return EpisodeDetailActivity.this.serverList; }
             @Override public void simulateUserTapOnWebViewCenter(boolean oneShot) { EpisodeDetailActivity.this.simulateUserTapOnWebViewCenter(oneShot); }
             @Override public void dispatchCenterTap() { EpisodeDetailActivity.this.dispatchCenterTap(); }
@@ -1442,12 +1348,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public Context getContext() { return EpisodeDetailActivity.this; }
             @Override public ServerAdapter getServerAdapter() { return EpisodeDetailActivity.this.serverAdapter; }
             @Override public List<Server> getServerList() { return EpisodeDetailActivity.this.serverList; }
-            @Override public int getCurrentServerIndex() { return EpisodeDetailActivity.this.currentServerIndex; }
             @Nullable @Override public AnimeItem getAnimeItem() { return EpisodeDetailActivity.this.animeItem; }
-            @Nullable @Override public PlayerLanguageManager getLanguageManager() { return EpisodeDetailActivity.this.languageManager; }
-            @NonNull @Override public Set<Integer> getAttemptedAutoServerIndexes() { return EpisodeDetailActivity.this.attemptedAutoServerIndexes; }
-            @Override public boolean isCurrentEpisodeAv1Playback() { return EpisodeDetailActivity.this.isCurrentEpisodeAv1Playback(); }
-            @Override public boolean isLatinoYTSource() { return EpisodeDetailActivity.this.isLatinoYTSource(); }
             @Override public boolean isFullscreenMode() { return EpisodeDetailActivity.this.isFullscreenMode; }
             @Override public void startLoadingAnimation() { EpisodeDetailActivity.this.startLoadingAnimation(); }
             @Override public void stopLoadingAnimation() { EpisodeDetailActivity.this.stopLoadingAnimation(); }
@@ -1459,9 +1360,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public void triggerWebVideoFullscreenIfPossible() { EpisodeDetailActivity.this.triggerWebVideoFullscreenIfPossible(); }
             @Override public void syncPlayPauseIconFromCurrentPlayer() { EpisodeDetailActivity.this.syncPlayPauseIconFromCurrentPlayer(); }
             @Override public void forceWebAudioUnmuteOnce() { EpisodeDetailActivity.this.forceWebAudioUnmuteOnce(); }
-            @Override public void cancelTimeout() { EpisodeDetailActivity.this.cancelTimeout(); }
-            @Override public void tryNextServer() { EpisodeDetailActivity.this.tryNextServer(); }
-            @Override public void playServer(int position) { EpisodeDetailActivity.this.playServer(position); }
             @Override public void postDelayedRevealPlayback(long delayMs) {
                 mainHandler.removeCallbacks(revealPlaybackRunnable);
                 mainHandler.postDelayed(revealPlaybackRunnable, delayMs);
@@ -1482,7 +1380,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public long getSavedProgressMs() { return EpisodeDetailActivity.this.getSavedProgressMs(); }
             @Nullable @Override public AnimeItem getAnimeItem() { return EpisodeDetailActivity.this.animeItem; }
             @NonNull @Override public String getUserAgent() { return EpisodeDetailActivity.this.USER_AGENT; }
-            @Override public int getCurrentServerIndex() { return EpisodeDetailActivity.this.currentServerIndex; }
             @Nullable @Override public List<Server> getServerList() { return EpisodeDetailActivity.this.serverList; }
             @Nullable @Override public PlayerLanguageManager getLanguageManager() { return EpisodeDetailActivity.this.languageManager; }
             @Nullable @Override public AudioOptimizer getAudioOptimizer() { return EpisodeDetailActivity.this.audioOptimizer; }
@@ -1503,7 +1400,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public void resetStallMonitor() { if (EpisodeDetailActivity.this.stallMonitor != null) EpisodeDetailActivity.this.stallMonitor.reset(); }
             @Override public void stopTimeUpdater() { if (playbackTimeCoordinator != null) playbackTimeCoordinator.stopTimeUpdater(); }
             @Override public void startTimeUpdater() { if (playbackTimeCoordinator != null) playbackTimeCoordinator.startTimeUpdater(); }
-            @Override public void startTimeout() { EpisodeDetailActivity.this.startTimeout(); }
+            @Override public void startTimeout() { if (playbackOrchestrator != null) playbackOrchestrator.startTimeout(); }
             @Override public void cancelTimeout() { EpisodeDetailActivity.this.cancelTimeout(); }
             @Override public void startWebPlaybackProbe() { EpisodeDetailActivity.this.startWebPlaybackProbe(); }
             @Override public void cancelWebPlaybackProbe() { EpisodeDetailActivity.this.cancelWebPlaybackProbe(); }
@@ -1533,8 +1430,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Nullable @Override public androidx.media3.exoplayer.ExoPlayer getExoPlayer() { return EpisodeDetailActivity.this.exoPlayer; }
             @Nullable @Override public AnimeItem getAnimeItem() { return EpisodeDetailActivity.this.animeItem; }
             @Override public void setAnimeItem(@Nullable AnimeItem item) { EpisodeDetailActivity.this.animeItem = item; }
-            @Override public int getCurrentServerIndex() { return EpisodeDetailActivity.this.currentServerIndex; }
-            @Override public void setCurrentServerIndex(int index) { EpisodeDetailActivity.this.currentServerIndex = index; }
             @Nullable @Override public List<Server> getServerList() { return EpisodeDetailActivity.this.serverList; }
             @Override public boolean isReplayFromStartRequested() { return EpisodeDetailActivity.this.replayFromStartRequested; }
             @Override public void setReplayFromStartRequested(boolean requested) { EpisodeDetailActivity.this.replayFromStartRequested = requested; }
@@ -1573,17 +1468,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Nullable @Override public List<Server> getServerList() { return EpisodeDetailActivity.this.serverList; }
             @Nullable @Override public JKAnimeScraper.EpisodeData getCurrentEpisodeData() { return EpisodeDetailActivity.this.currentEpisodeData; }
             @Override public void setCurrentEpisodeData(@Nullable JKAnimeScraper.EpisodeData data) { EpisodeDetailActivity.this.currentEpisodeData = data; }
-            @NonNull @Override public Set<Integer> getAttemptedAutoServerIndexes() { return EpisodeDetailActivity.this.attemptedAutoServerIndexes; }
-            @Override public int getCurrentServerIndex() { return EpisodeDetailActivity.this.currentServerIndex; }
-            @Override public void setCurrentServerIndex(int index) { EpisodeDetailActivity.this.currentServerIndex = index; }
-            @Override public void setServerRetryCount(int count) { EpisodeDetailActivity.this.serverRetryCount = count; }
             @Override public boolean isAnimeAV1Source() { return EpisodeDetailActivity.this.isAnimeAV1Source(); }
             @Override public boolean isCurrentEpisodeAv1Playback() { return EpisodeDetailActivity.this.isCurrentEpisodeAv1Playback(); }
-            @Override public int getSavedSuccessfulServerIndex() { return EpisodeDetailActivity.this.getSavedSuccessfulServerIndex(); }
-            @Override public int findPreferredAv1HlsIndex(@NonNull List<Server> servers) { return EpisodeDetailActivity.this.findPreferredAv1HlsIndex(servers); }
-            @NonNull @Override public List<Server> sortServersByPriority(@NonNull List<Server> servers) { return EpisodeDetailActivity.this.sortServersByPriority(servers); }
-            @Override public void autoPlayBestServer() { EpisodeDetailActivity.this.autoPlayBestServer(); }
-            @Override public void playServer(int index) { EpisodeDetailActivity.this.playServer(index); }
             @Override public void prefetchNextEpisode() { EpisodeDetailActivity.this.prefetchNextEpisode(); }
             @Override public void parseEpisodeUrl() { EpisodeDetailActivity.this.parseEpisodeUrl(); }
             @Override public void setupEpisodeNavButtons() { EpisodeDetailActivity.this.setupEpisodeNavButtons(); }
@@ -1609,8 +1495,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
             @Override public boolean isFullscreenMode() { return EpisodeDetailActivity.this.isFullscreenMode; }
             @Override public void setAutoEnterFullscreenPending(boolean pending) { EpisodeDetailActivity.this.autoEnterFullscreenPending = pending; }
-            @Override public void setCurrentServerIndex(int index) { EpisodeDetailActivity.this.currentServerIndex = index; }
-            @Override public void setRuntimeFallbackAttempted(boolean attempted) { EpisodeDetailActivity.this.runtimeFallbackAttempted = attempted; }
             @Override public void setPageLoadedSuccessfully(boolean loaded) { EpisodeDetailActivity.this.pageLoadedSuccessfully = loaded; }
             @Override public void setEpisodeMarkedWatched(boolean marked) { EpisodeDetailActivity.this.episodeMarkedWatched = marked; }
             @Override public void setSkipOpeningToastShown(boolean shown) { EpisodeDetailActivity.this.skipOpeningToastShown = shown; }
@@ -1926,7 +1810,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         return new EpisodeWebPlaybackProbeCallback(new EpisodeWebPlaybackProbeCallback.Host() {
             @Override public boolean isUltraStableWebViewMode() { return ultraStableWebViewMode; }
             @Override public boolean isCurrentServerMoonLike() { return EpisodeDetailActivity.this.isCurrentServerMoonLike(); }
-            @Override public long getCurrentServerStartedAtMs() { return currentServerStartedAtMs; }
+            @Override public long getCurrentServerStartedAtMs() { return serverSelection.getCurrentServerStartedAtMs(); }
             @Nullable @Override public String getCurrentPlaybackHost() { return currentPlaybackHost; }
             @Override public void onPlaybackStarted() {
                 cancelTimeout();
@@ -1995,7 +1879,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
             @Override
             public void resetRuntimeFallback() {
-                runtimeFallbackAttempted = false;
+                serverSelection.setRuntimeFallbackAttempted(false);
             }
 
             @Override
@@ -2084,8 +1968,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private String getCurrentServerDirectUrl() {
-        if (currentServerIndex < 0 || currentServerIndex >= serverList.size()) return null;
-        return EpisodeUrlHelper.getCurrentServerDirectUrl(serverList.get(currentServerIndex), isLatinoYTSource());
+        if (serverSelection.getCurrentServerIndex() < 0 || serverSelection.getCurrentServerIndex() >= serverList.size()) return null;
+        return EpisodeUrlHelper.getCurrentServerDirectUrl(serverList.get(serverSelection.getCurrentServerIndex()), isLatinoYTSource());
     }
 
     @Override protected void onDestroy() {
@@ -2136,7 +2020,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     public MaterialButton getBtnNextEpisode() { return btnNextEpisode; }
     public ImageButton getBtnPlayPause() { return btnPlayPause; }
-    public void startTimeoutTimer() { startTimeout(); }
+    public void startTimeoutTimer() { if (playbackOrchestrator != null) playbackOrchestrator.startTimeout(); }
     public void restoreVideoProgress() {}
 
     public void reloadForNewEpisode(AnimeItem newItem) {

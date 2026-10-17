@@ -42,8 +42,6 @@ public class EpisodeSessionTransitionCoordinator {
         // Banderas de estado de reproducción
         boolean isFullscreenMode();
         void setAutoEnterFullscreenPending(boolean pending);
-        void setCurrentServerIndex(int index);
-        void setRuntimeFallbackAttempted(boolean attempted);
         void setPageLoadedSuccessfully(boolean loaded);
         void setEpisodeMarkedWatched(boolean marked);
         void setSkipOpeningToastShown(boolean shown);
@@ -76,20 +74,22 @@ public class EpisodeSessionTransitionCoordinator {
 
     private final Host host;
     private final EpisodePlaybackState playbackState;
+    private final EpisodePlaybackOrchestrator.Selection selection;
     private final Consumer<AnimeItem> recordEpisodeHistory;
 
-    public EpisodeSessionTransitionCoordinator(@NonNull Host host, EpisodePlaybackState playbackState) {
+    public EpisodeSessionTransitionCoordinator(@NonNull Host host, EpisodePlaybackState playbackState, EpisodePlaybackOrchestrator.Selection selection) {
         this(host, item -> {
             Context context = host.getContext();
             DismissedContinueWatchingManager.undismissAnime(context, item.getTitulo(), item.getDetailUrl());
             HomeFragment.saveToHistory(context, item);
-        }, playbackState);
+        }, playbackState, selection);
     }
 
     // Permite probar las transiciones sin escribir en el historial del dispositivo.
-    EpisodeSessionTransitionCoordinator(@NonNull Host host, @NonNull Consumer<AnimeItem> recordEpisodeHistory, EpisodePlaybackState playbackState) {
+    EpisodeSessionTransitionCoordinator(@NonNull Host host, @NonNull Consumer<AnimeItem> recordEpisodeHistory, EpisodePlaybackState playbackState, EpisodePlaybackOrchestrator.Selection selection) {
         this.host = host;
         this.playbackState = playbackState;
+        this.selection = selection;
         this.recordEpisodeHistory = recordEpisodeHistory;
     }
 
@@ -139,9 +139,9 @@ public class EpisodeSessionTransitionCoordinator {
 
         playbackState.setRecoveryPositionMs(0L);
         playbackState.setPlayingBeforePause(false);
-        host.setCurrentServerIndex(-1);
+        selection.setCurrentServerIndex(-1);
         playbackState.setPlaying(false);
-        host.setRuntimeFallbackAttempted(false);
+        selection.setRuntimeFallbackAttempted(false);
         host.setPageLoadedSuccessfully(false);
         host.setAutoEnterFullscreenPending(true);
         host.resetWatchedCoordinator();

@@ -21,13 +21,12 @@ import com.example.anime.models.Server;
 import com.example.anime.network.JKAnimeScraper;
 
 import java.util.List;
-import java.util.Set;
 
 /**
  * Presentador desacoplado de datos de episodio y selección inicial de servidores (Fase 30):
  * - Presentación visual de metadatos del anime y episodio (títulos, carátula, sinopsis, badges).
  * - Ordenamiento y filtrado de servidores por idioma y prioridad (DUB vs SUB).
- * - Árbol de decisión para el primer servidor a reproducir (memoria previa, HLS, preferencia de idioma, mejor fallback).
+ * - Delegacion de la seleccion inicial al orquestador (memoria previa, HLS e idioma).
  * - Recarga reactiva de servidores al conmutar el idioma de audio.
  */
 public class EpisodeDataPresenter {
@@ -44,17 +43,8 @@ public class EpisodeDataPresenter {
         @Nullable List<Server> getServerList();
         @Nullable JKAnimeScraper.EpisodeData getCurrentEpisodeData();
         void setCurrentEpisodeData(@Nullable JKAnimeScraper.EpisodeData data);
-        @NonNull Set<Integer> getAttemptedAutoServerIndexes();
-        int getCurrentServerIndex();
-        void setCurrentServerIndex(int index);
-        void setServerRetryCount(int count);
         boolean isAnimeAV1Source();
         boolean isCurrentEpisodeAv1Playback();
-        int getSavedSuccessfulServerIndex();
-        int findPreferredAv1HlsIndex(@NonNull List<Server> servers);
-        @NonNull List<Server> sortServersByPriority(@NonNull List<Server> servers);
-        void autoPlayBestServer();
-        void playServer(int index);
         void prefetchNextEpisode();
         void parseEpisodeUrl();
         void setupEpisodeNavButtons();
@@ -64,11 +54,16 @@ public class EpisodeDataPresenter {
     }
 
     private final Host host;
+    private final EpisodePlaybackOrchestrator orchestrator;
+    private final EpisodePlaybackOrchestrator.Selection selection;
     private final EpisodeUiInitializer.Views views;
     private final Context context;
 
-    public EpisodeDataPresenter(@NonNull Host host, @NonNull EpisodeUiInitializer.Views views) {
+    public EpisodeDataPresenter(@NonNull Host host, @NonNull EpisodeUiInitializer.Views views,
+            EpisodePlaybackOrchestrator orchestrator, EpisodePlaybackOrchestrator.Selection selection) {
         this.host = host;
+        this.orchestrator = orchestrator;
+        this.selection = selection;
         this.views = views;
         this.context = host.getContext();
     }
@@ -148,10 +143,10 @@ public class EpisodeDataPresenter {
             return;
         }
 
-        List<Server> sorted = host.sortServersByPriority(data.servers);
+        List<Server> sorted = orchestrator.sortServersByPriority(data.servers);
         Log.d(TAG, "Showing all servers in row: " + sorted.size() + " total");
 
-        host.getAttemptedAutoServerIndexes().clear();
+        selection.clearAttemptedAutoServerIndexes();
         List<Server> serverList = host.getServerList();
         if (serverList != null) {
             serverList.clear();
@@ -164,49 +159,7 @@ public class EpisodeDataPresenter {
             tvServersLabel.setText(context.getString(R.string.servers_available) + " (" + serverList.size() + ")");
         }
 
-        // 1. REGLA DE MEMORIA POR EPISODIO:
-        int savedServerIndex = host.getSavedSuccessfulServerIndex();
-        if (serverList != null && savedServerIndex >= 0 && savedServerIndex < serverList.size()) {
-            Log.d(TAG, "applyEpisodeData: Usando servidor exitoso guardado para este episodio (pos=" + savedServerIndex + ") -> " + serverList.get(savedServerIndex).getNombre());
-            host.setCurrentServerIndex(savedServerIndex);
-            host.playServer(savedServerIndex);
-            host.prefetchNextEpisode();
-            return;
-        }
-
-        // 2. Si no hay servidor guardado previo para este episodio:
-        if (host.isCurrentEpisodeAv1Playback() && serverList != null) {
-            int hlsIndex = host.findPreferredAv1HlsIndex(serverList);
-            if (hlsIndex >= 0) {
-                host.setCurrentServerIndex(hlsIndex);
-                host.playServer(hlsIndex);
-                host.prefetchNextEpisode();
-                return;
-            }
-        }
-
-        // 3. Buscar servidor según preferencia de idioma
-        PlayerLanguageManager languageManager = host.getLanguageManager();
-        if (host.isCurrentEpisodeAv1Playback() && languageManager != null && serverList != null && !serverList.isEmpty()) {
-            int preferredIndex = languageManager.findBestServerIndex(serverList);
-            if (preferredIndex > 0) {
-                host.setCurrentServerIndex(preferredIndex);
-                host.playServer(preferredIndex);
-                host.prefetchNextEpisode();
-                return;
-            }
-            if (preferredIndex == 0 && languageManager.isSpanish()
-                    && serverList.get(0).getLanguage() != null
-                    && "es".equals(serverList.get(0).getLanguage().getCode())) {
-                host.setCurrentServerIndex(0);
-                host.playServer(0);
-                host.prefetchNextEpisode();
-                return;
-            }
-        }
-
-        // 4. Fallback: seleccionar el mejor servidor automáticamente
-        host.autoPlayBestServer();
+        orchestrator.playInitialServer();
         host.prefetchNextEpisode();
     }
 
@@ -223,20 +176,20 @@ public class EpisodeDataPresenter {
         PlayerLanguageManager languageManager = host.getLanguageManager();
         if (languageManager == null) return;
 
-        List<Server> filtered = host.sortServersByPriority(languageManager.filterServers(sourceServers));
+        List<Server> filtered = orchestrator.sortServersByPriority(languageManager.filterServers(sourceServers));
         if (filtered == null || filtered.isEmpty()) return;
 
         if (filtered.equals(serverList) && filtered.size() == serverList.size()) {
             return;
         }
 
-        host.getAttemptedAutoServerIndexes().clear();
-        host.setServerRetryCount(0);
+        selection.clearAttemptedAutoServerIndexes();
+        selection.setServerRetryCount(0);
         serverList.clear();
         serverList.addAll(filtered);
         ServerAdapter serverAdapter = host.getServerAdapter();
         if (serverAdapter != null) serverAdapter.notifyDataSetChanged();
 
-        if (!serverList.isEmpty()) host.playServer(0);
+        if (!serverList.isEmpty()) orchestrator.playServer(0);
     }
 }

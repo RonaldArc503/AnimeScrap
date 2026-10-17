@@ -1,7 +1,5 @@
 package com.example.anime.player;
 
-import android.os.Handler;
-import android.os.Looper;
 import android.util.Log;
 
 import androidx.annotation.NonNull;
@@ -28,12 +26,22 @@ public class EpisodeServerTimeoutController {
     }
 
     private final TimeoutListener listener;
-    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final EpisodePlayerScheduler mainHandler;
+    private final java.util.function.Consumer<String> trace;
+    private long generation;
+    private boolean released;
     @Nullable
     private Runnable timeoutRunnable;
 
     public EpisodeServerTimeoutController(@NonNull TimeoutListener listener) {
+        this(listener, EpisodePlayerScheduler.mainThread(), message -> Log.d(TAG, message));
+    }
+
+    EpisodeServerTimeoutController(TimeoutListener listener, EpisodePlayerScheduler scheduler,
+            java.util.function.Consumer<String> trace) {
         this.listener = listener;
+        this.mainHandler = scheduler;
+        this.trace = trace;
     }
 
     /**
@@ -69,13 +77,15 @@ public class EpisodeServerTimeoutController {
      * Inicia el temporizador de carga adaptativo para el servidor actual.
      */
     public void startTimeout(@Nullable String serverName, boolean isLatinoSource, int retryCount) {
+        if (released) return;
         cancelTimeout();
+        final long expectedGeneration = generation;
         long adaptiveTimeout = calculateTimeout(serverName, isLatinoSource, retryCount);
         final String currentName = serverName != null ? serverName : "";
-        Log.d(TAG, "Timeout: " + adaptiveTimeout + "ms retry#" + retryCount + " server:" + currentName);
+        trace.accept("Timeout: " + adaptiveTimeout + "ms retry#" + retryCount + " server:" + currentName);
 
         timeoutRunnable = () -> {
-            if (listener != null) {
+            if (!released && expectedGeneration == generation && listener != null) {
                 listener.onTimeout(currentName);
             }
         };
@@ -86,8 +96,9 @@ public class EpisodeServerTimeoutController {
      * Cancela el temporizador de timeout activo.
      */
     public void cancelTimeout() {
+        generation++;
         if (timeoutRunnable != null) {
-            mainHandler.removeCallbacks(timeoutRunnable);
+            mainHandler.remove(timeoutRunnable);
             timeoutRunnable = null;
         }
     }
@@ -97,6 +108,7 @@ public class EpisodeServerTimeoutController {
      */
     public void release() {
         cancelTimeout();
-        mainHandler.removeCallbacksAndMessages(null);
+        released = true;
+        mainHandler.clear();
     }
 }

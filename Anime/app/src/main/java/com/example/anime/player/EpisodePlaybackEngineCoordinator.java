@@ -53,7 +53,6 @@ public class EpisodePlaybackEngineCoordinator {
         long getSavedProgressMs();
         @Nullable AnimeItem getAnimeItem();
         @NonNull String getUserAgent();
-        int getCurrentServerIndex();
         @Nullable List<Server> getServerList();
         @Nullable PlayerLanguageManager getLanguageManager();
         @Nullable AudioOptimizer getAudioOptimizer();
@@ -92,12 +91,14 @@ public class EpisodePlaybackEngineCoordinator {
 
     private final Host host;
     private final EpisodePlaybackState playbackState;
+    private final EpisodePlaybackOrchestrator.Selection selection;
     private final EpisodeUiInitializer.Views views;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
-    public EpisodePlaybackEngineCoordinator(@NonNull Host host, @NonNull EpisodeUiInitializer.Views views, EpisodePlaybackState playbackState) {
+    public EpisodePlaybackEngineCoordinator(@NonNull Host host, @NonNull EpisodeUiInitializer.Views views, EpisodePlaybackState playbackState, EpisodePlaybackOrchestrator.Selection selection) {
         this.host = host;
         this.playbackState = playbackState;
+        this.selection = selection;
         this.views = views;
     }
 
@@ -307,7 +308,7 @@ public class EpisodePlaybackEngineCoordinator {
 
         host.postDelayedRevealPlayback(300L);
 
-        int currentServerIndex = host.getCurrentServerIndex();
+        int currentServerIndex = selection.getCurrentServerIndex();
         List<Server> serverList = host.getServerList();
         if (serverList != null && currentServerIndex >= 0 && currentServerIndex < serverList.size()) {
             host.setServerActive(currentServerIndex);

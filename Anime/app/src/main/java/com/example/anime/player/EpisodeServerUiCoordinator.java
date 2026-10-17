@@ -1,8 +1,6 @@
 package com.example.anime.player;
 
 import android.content.Context;
-import android.os.Handler;
-import android.os.Looper;
 import android.view.View;
 import android.webkit.WebView;
 import android.widget.ImageButton;
@@ -19,12 +17,11 @@ import com.example.anime.models.AnimeItem;
 import com.example.anime.models.Server;
 
 import java.util.List;
-import java.util.Set;
 
 /**
  * Coordinador desacoplado para la gestión de estados visuales de servidores,
  * actualizaciones en ServerAdapter (selected, active, error), toasts informativos,
- * resolución de mejor servidor y persistencia del servidor preferido.
+ * persistencia del servidor preferido y presentacion de resultados del orquestador.
  * Extraído quirúrgicamente de EpisodeDetailActivity (Fase 27).
  */
 public class EpisodeServerUiCoordinator {
@@ -33,12 +30,7 @@ public class EpisodeServerUiCoordinator {
         @Nullable Context getContext();
         @Nullable ServerAdapter getServerAdapter();
         @Nullable List<Server> getServerList();
-        int getCurrentServerIndex();
         @Nullable AnimeItem getAnimeItem();
-        @Nullable PlayerLanguageManager getLanguageManager();
-        @NonNull Set<Integer> getAttemptedAutoServerIndexes();
-        boolean isCurrentEpisodeAv1Playback();
-        boolean isLatinoYTSource();
         boolean isFullscreenMode();
         void startLoadingAnimation();
         void stopLoadingAnimation();
@@ -50,9 +42,6 @@ public class EpisodeServerUiCoordinator {
         void triggerWebVideoFullscreenIfPossible();
         void syncPlayPauseIconFromCurrentPlayer();
         void forceWebAudioUnmuteOnce();
-        void cancelTimeout();
-        void tryNextServer();
-        void playServer(int position);
         void postDelayedRevealPlayback(long delayMs);
         long getPlayPauseSyncDelayMs();
     }
@@ -60,16 +49,31 @@ public class EpisodeServerUiCoordinator {
     private final Callback callback;
     private final EpisodePlaybackState playbackState;
     private final EpisodeUiInitializer.Views views;
-    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final EpisodePlayerScheduler mainHandler;
+    private final EpisodePlaybackOrchestrator.Selection selection;
+    private final java.util.function.Supplier<EpisodePlaybackOrchestrator> orchestrator;
+    private final EpisodeServerTimeoutController timeout;
 
-    public EpisodeServerUiCoordinator(@NonNull Callback callback, @NonNull EpisodeUiInitializer.Views views, EpisodePlaybackState playbackState) {
+    public EpisodeServerUiCoordinator(@NonNull Callback callback, @NonNull EpisodeUiInitializer.Views views, EpisodePlaybackState playbackState,
+            EpisodePlaybackOrchestrator.Selection selection, java.util.function.Supplier<EpisodePlaybackOrchestrator> orchestrator,
+            EpisodeServerTimeoutController timeout) {
+        this(callback, views, playbackState, selection, orchestrator, timeout, EpisodePlayerScheduler.mainThread());
+    }
+
+    EpisodeServerUiCoordinator(Callback callback, EpisodeUiInitializer.Views views, EpisodePlaybackState playbackState,
+            EpisodePlaybackOrchestrator.Selection selection, java.util.function.Supplier<EpisodePlaybackOrchestrator> orchestrator,
+            EpisodeServerTimeoutController timeout, EpisodePlayerScheduler scheduler) {
+        this.selection = selection;
+        this.orchestrator = orchestrator;
+        this.timeout = timeout;
+        this.mainHandler = scheduler;
         this.callback = callback;
         this.playbackState = playbackState;
         this.views = views;
     }
 
     public void release() {
-        mainHandler.removeCallbacksAndMessages(null);
+        mainHandler.clear();
     }
 
     public void showTryingServerUi(int position, @NonNull String serverName) {
@@ -158,7 +162,7 @@ public class EpisodeServerUiCoordinator {
     }
 
     public void onServerLoadSuccess() {
-        int currentServerIndex = callback.getCurrentServerIndex();
+        int currentServerIndex = selection.getCurrentServerIndex();
         List<Server> serverList = callback.getServerList();
         if (currentServerIndex < 0 || serverList == null || currentServerIndex >= serverList.size()) return;
 
@@ -208,12 +212,12 @@ public class EpisodeServerUiCoordinator {
     }
 
     public void onServerLoadFailed() {
-        int currentServerIndex = callback.getCurrentServerIndex();
+        int currentServerIndex = selection.getCurrentServerIndex();
         List<Server> serverList = callback.getServerList();
         if (currentServerIndex < 0 || playbackState.isPlaying() || playbackState.isUserPaused() || serverList == null || currentServerIndex >= serverList.size()) {
             return;
         }
-        callback.cancelTimeout();
+        timeout.cancelTimeout();
         ServerAdapter serverAdapter = callback.getServerAdapter();
         if (serverAdapter != null) {
             serverAdapter.setError(currentServerIndex);
@@ -225,13 +229,13 @@ public class EpisodeServerUiCoordinator {
         if (context != null) {
             Toast.makeText(context, String.format(context.getString(R.string.server_failed), serverList.get(currentServerIndex).getNombre()), Toast.LENGTH_SHORT).show();
         }
-        callback.tryNextServer();
+        orchestrator.get().tryNextServer();
     }
 
     public void saveSuccessfulServerPreference() {
         Context context = callback.getContext();
         AnimeItem animeItem = callback.getAnimeItem();
-        int currentServerIndex = callback.getCurrentServerIndex();
+        int currentServerIndex = selection.getCurrentServerIndex();
         List<Server> serverList = callback.getServerList();
         if (context == null || animeItem == null || serverList == null || currentServerIndex < 0 || currentServerIndex >= serverList.size()) return;
         EpisodePlaybackStorageHelper.saveSuccessfulServerPreference(context, animeItem.getDetailUrl(), serverList.get(currentServerIndex));
@@ -252,37 +256,4 @@ public class EpisodeServerUiCoordinator {
         return EpisodePlaybackStorageHelper.getSavedSuccessfulServerIndex(context, animeItem.getDetailUrl(), serverList);
     }
 
-    public void autoPlayBestServer() {
-        List<Server> serverList = callback.getServerList();
-        if (serverList == null || serverList.isEmpty()) return;
-        int savedIndex = getSavedSuccessfulServerIndex();
-        PlayerLanguageManager languageManager = callback.getLanguageManager();
-        String langCode = languageManager != null ? languageManager.getCurrentLanguage() : "es";
-        int targetIndex = EpisodeServerPriorityManager.resolveBestServerIndex(
-                serverList,
-                callback.getAttemptedAutoServerIndexes(),
-                savedIndex,
-                callback.isCurrentEpisodeAv1Playback(),
-                langCode,
-                callback.isLatinoYTSource()
-        );
-        callback.playServer(targetIndex >= 0 ? targetIndex : 0);
-    }
-
-    public int resolveNextServerIndex() {
-        List<Server> serverList = callback.getServerList();
-        if (serverList == null) return -1;
-        return EpisodeServerPriorityManager.resolveNextServerIndex(
-                serverList,
-                callback.getAttemptedAutoServerIndexes(),
-                callback.isCurrentEpisodeAv1Playback(),
-                callback.isLatinoYTSource()
-        );
-    }
-
-    public List<Server> sortServersByPriority(List<Server> servers) {
-        PlayerLanguageManager languageManager = callback.getLanguageManager();
-        String langCode = languageManager != null ? languageManager.getCurrentLanguage() : "es";
-        return EpisodeServerPriorityManager.sortServersByPriority(servers, callback.isCurrentEpisodeAv1Playback(), langCode);
-    }
 }

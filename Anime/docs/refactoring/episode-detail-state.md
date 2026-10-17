@@ -1,7 +1,7 @@
 # EpisodeDetail: modulo 2 - propietario del estado de reproduccion
 
 Fecha: 2026-10-17
-Estado: aplicado; pendiente de validacion en dispositivo por el usuario.
+Estado: aplicado y validado por el usuario antes de comenzar el modulo 3.
 Base: modulo 1 validado por el usuario.
 
 ## Objetivo y resultado
