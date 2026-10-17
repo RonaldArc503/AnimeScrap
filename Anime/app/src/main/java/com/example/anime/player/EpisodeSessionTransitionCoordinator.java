@@ -13,6 +13,8 @@ import com.example.anime.DismissedContinueWatchingManager;
 import com.example.anime.HomeFragment;
 import com.example.anime.models.AnimeItem;
 
+import java.util.function.Consumer;
+
 /**
  * Coordinador de transición de sesión entre episodios y navegación externa (Fase 32):
  * - Gestión atómica de transición entre episodios (navigateToEpisode).
@@ -76,9 +78,20 @@ public class EpisodeSessionTransitionCoordinator {
     }
 
     private final Host host;
+    private final Consumer<AnimeItem> recordEpisodeHistory;
 
     public EpisodeSessionTransitionCoordinator(@NonNull Host host) {
+        this(host, item -> {
+            Context context = host.getContext();
+            DismissedContinueWatchingManager.undismissAnime(context, item.getTitulo(), item.getDetailUrl());
+            HomeFragment.saveToHistory(context, item);
+        });
+    }
+
+    // Permite probar las transiciones sin escribir en el historial del dispositivo.
+    EpisodeSessionTransitionCoordinator(@NonNull Host host, @NonNull Consumer<AnimeItem> recordEpisodeHistory) {
         this.host = host;
+        this.recordEpisodeHistory = recordEpisodeHistory;
     }
 
     public void parseEpisodeUrl() {
@@ -101,18 +114,22 @@ public class EpisodeSessionTransitionCoordinator {
         AnimeItem currentItem = host.getAnimeItem();
         if (currentItem == null) return;
 
+        transitionToEpisode(currentItem, episodeNumber, buildEpisodeUrl(episodeNumber));
+    }
+
+    private void transitionToEpisode(@NonNull AnimeItem sourceItem, int episodeNumber, @NonNull String newUrl) {
+        // Guardar mientras el Host conserva la identidad y posicion del episodio saliente.
         host.invalidatePlaybackTiming();
         host.saveCurrentProgressSnapshot();
 
-        String newUrl = buildEpisodeUrl(episodeNumber);
         AnimeItem newItem = new AnimeItem(
-                currentItem.getTitulo(),
+                sourceItem.getTitulo(),
                 "Episodio " + episodeNumber,
-                currentItem.getImagenUrl(),
+                sourceItem.getImagenUrl(),
                 newUrl,
-                currentItem.getDayOfWeek()
+                sourceItem.getDayOfWeek()
         );
-        newItem.setFuente(currentItem.getFuente());
+        newItem.setFuente(sourceItem.getFuente());
 
         boolean wasFullscreen = host.isFullscreenMode();
         host.cancelTimeout();
@@ -139,9 +156,7 @@ public class EpisodeSessionTransitionCoordinator {
         host.notifyServerAdapterChanged();
 
         host.setAnimeItem(newItem);
-        Context context = host.getContext();
-        DismissedContinueWatchingManager.undismissAnime(context, newItem.getTitulo(), newItem.getDetailUrl());
-        HomeFragment.saveToHistory(context, newItem);
+        recordEpisodeHistory.accept(newItem);
         parseEpisodeUrl();
 
         host.displayAnimeInfo();
@@ -156,9 +171,11 @@ public class EpisodeSessionTransitionCoordinator {
     }
 
     public void reloadForNewEpisode(@NonNull AnimeItem newItem) {
-        host.setAnimeItem(newItem);
-        parseEpisodeUrl();
-        navigateToEpisode(host.getCurrentEpisodeNumber());
+        if (host.isHostFinishingOrDestroyed()) return;
+
+        EpisodeUrlHelper.ParsedEpisodeUrl target = EpisodeUrlHelper.parseEpisodeUrl(newItem.getDetailUrl());
+        String newUrl = EpisodeUrlHelper.buildEpisodeUrl(target.baseUrl, target.episodeNumber, target.urlSuffix);
+        transitionToEpisode(newItem, target.episodeNumber, newUrl);
     }
 
     public void openAnimeDetail() {
