@@ -4,45 +4,41 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import java.util.function.LongConsumer;
+import java.util.function.BooleanSupplier;
 
 /** Adaptador de tiempos WebView con estado reducido, presentacion y acciones de fin separados. */
 public final class EpisodeWebTimingCallback implements EpisodeWebTimingCoordinator.Callback {
-    public interface Host {
-        boolean isPlaying();
-        boolean isUserPaused();
-        boolean isSeeking();
-        boolean isActivityPaused();
-        boolean isEpisodeMarkedWatched();
-        void onPlaybackPausedChanged(boolean paused);
-    }
-
-    private final Host host;
+    private final EpisodePlaybackState playbackState;
+    private final BooleanSupplier episodeMarkedWatched;
     private final EpisodeWebProgressPresenter progress;
     private final EpisodeWebEndActions endActions;
     private final LongConsumer saveDuration;
 
     public EpisodeWebTimingCallback(
-            @NonNull Host host,
+            @NonNull EpisodePlaybackState playbackState,
+            @NonNull BooleanSupplier episodeMarkedWatched,
             @NonNull EpisodeWebProgressPresenter progress,
             @NonNull EpisodeWebEndActions endActions,
             @NonNull LongConsumer saveDuration) {
-        this.host = host;
+        this.playbackState = playbackState;
+        this.episodeMarkedWatched = episodeMarkedWatched;
         this.progress = progress;
         this.endActions = endActions;
         this.saveDuration = saveDuration;
     }
 
-    @Override public boolean isPlaying() { return host.isPlaying(); }
-    @Override public boolean isUserPaused() { return host.isUserPaused(); }
-    @Override public boolean isSeeking() { return host.isSeeking(); }
-    @Override public boolean isActivityPaused() { return host.isActivityPaused(); }
+    @Override public boolean isPlaying() { return playbackState.isPlaying(); }
+    @Override public boolean isUserPaused() { return playbackState.isUserPaused(); }
+    @Override public boolean isSeeking() { return playbackState.isSeeking(); }
+    @Override public boolean isActivityPaused() { return playbackState.isActivityPaused(); }
     @Override public boolean isAutoNextTriggered() { return endActions.isAutoNextTriggered(); }
     @Nullable @Override public Boolean getNextEpisodeAvailable() { return endActions.getNextEpisodeAvailable(); }
-    @Override public boolean isEpisodeMarkedWatched() { return host.isEpisodeMarkedWatched(); }
+    @Override public boolean isEpisodeMarkedWatched() { return episodeMarkedWatched.getAsBoolean(); }
 
     @Override
     public void onRealTimingUpdated(float currentSec, float durationSec, boolean paused, boolean updateOverlay) {
-        host.onPlaybackPausedChanged(paused);
+        playbackState.setPlaying(!paused);
+        playbackState.setUserPaused(paused);
         progress.onRealTimingUpdated(currentSec, durationSec, paused, updateOverlay);
     }
 

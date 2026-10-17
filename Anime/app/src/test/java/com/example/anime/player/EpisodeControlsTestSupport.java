@@ -30,7 +30,9 @@ final class EpisodeControlsTestSupport {
             EpisodePlaybackActionCoordinator.Callback {
         final List<String> events = new ArrayList<>();
         long position = 50_000, duration = 200_000;
-        boolean playing = true, paused, seeking, inactive, finishing, watched;
+        boolean playing = true, finishing, watched;
+        final EpisodePlaybackState state = new EpisodePlaybackState();
+        { state.setPlaying(true); state.setRecoveryPositionMs(50_000); }
         boolean openingToastShown;
         int openingToasts, watchedMarks;
         ExoPlayer player = (ExoPlayer) Proxy.newProxyInstance(ExoPlayer.class.getClassLoader(),
@@ -48,12 +50,6 @@ final class EpisodeControlsTestSupport {
                     }
                 });
         @Override public ExoPlayer getExoPlayer() { return player; }
-        @Override public boolean isPlaying() { return playing; }
-        @Override public void setPlaying(boolean value) { playing = value; }
-        @Override public boolean isSeeking() { return seeking; }
-        @Override public void setSeeking(boolean value) { seeking = value; events.add("seeking:" + value); }
-        @Override public void setUserPaused(boolean value) { paused = value; }
-        @Override public boolean isActivityPaused() { return inactive; }
         @Override public boolean isHostFinishingOrDestroyed() { return finishing; }
         @Override public void onOpeningSkipped() {
             events.add("opening");
@@ -61,7 +57,6 @@ final class EpisodeControlsTestSupport {
         }
         @Override public void onLanguageSheetRequested() { events.add("language"); }
         @Override public void cancelExoLongBufferingCheck() { events.add("cancelBuffering"); }
-        @Override public long getExoPlayerPosition() { return position; }
         @Override public String getCurrentExoVideoUrl() { return null; }
         @Override public void retryExoPlayback(String url, long positionMs, boolean playWhenReady) {
             throw new AssertionError("Unexpected retry");
@@ -84,8 +79,8 @@ final class EpisodeControlsTestSupport {
         final Scheduler timeQueue = new Scheduler();
         final Scheduler controlsQueue = new Scheduler();
         final EpisodePlaybackTimeCoordinator time = new EpisodePlaybackTimeCoordinator(
-                host, views, null, null, null, timeQueue);
+                host, views, null, null, null, timeQueue, host.state);
         final EpisodePlaybackActionCoordinator actions = new EpisodePlaybackActionCoordinator(
-                host, views, time, controlsQueue);
+                host, views, time, controlsQueue, host.state);
     }
 }

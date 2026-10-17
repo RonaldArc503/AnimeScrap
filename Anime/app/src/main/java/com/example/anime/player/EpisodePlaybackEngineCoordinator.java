@@ -50,8 +50,6 @@ public class EpisodePlaybackEngineCoordinator {
         void setTrackSelector(@Nullable DefaultTrackSelector selector);
         @Nullable AudioTrackHelper getAudioTrackHelper();
         void setAudioTrackHelper(@Nullable AudioTrackHelper helper);
-        void setWasExoPlayerPlaying(boolean playing);
-        long getExoPlayerPosition();
         long getSavedProgressMs();
         @Nullable AnimeItem getAnimeItem();
         @NonNull String getUserAgent();
@@ -63,10 +61,7 @@ public class EpisodePlaybackEngineCoordinator {
         void setCurrentPlaybackHost(@NonNull String host);
         void setCurrentExoVideoUrl(@Nullable String url);
         void resetExoErrorRetryCount();
-        void setPlaying(boolean isPlaying);
-        void setUserPaused(boolean isPaused);
         void setPageLoadedSuccessfully(boolean loaded);
-        boolean isPlaying();
         boolean isJKAnimeDirectUrl(@Nullable String url);
         boolean isFullscreenMode();
         void invalidatePlaybackTiming();
@@ -96,11 +91,13 @@ public class EpisodePlaybackEngineCoordinator {
     }
 
     private final Host host;
+    private final EpisodePlaybackState playbackState;
     private final EpisodeUiInitializer.Views views;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
-    public EpisodePlaybackEngineCoordinator(@NonNull Host host, @NonNull EpisodeUiInitializer.Views views) {
+    public EpisodePlaybackEngineCoordinator(@NonNull Host host, @NonNull EpisodeUiInitializer.Views views, EpisodePlaybackState playbackState) {
         this.host = host;
+        this.playbackState = playbackState;
         this.views = views;
     }
 
@@ -118,7 +115,7 @@ public class EpisodePlaybackEngineCoordinator {
             exoPlayer.release();
             host.setExoPlayer(null);
         }
-        host.setWasExoPlayerPlaying(false);
+        playbackState.setPlayingBeforePause(false);
         host.setTrackSelector(null);
         host.setAudioTrackHelper(null);
     }
@@ -138,7 +135,7 @@ public class EpisodePlaybackEngineCoordinator {
             host.setExoPlayer(null);
         }
 
-        host.setWasExoPlayerPlaying(false);
+        playbackState.setPlayingBeforePause(false);
         host.setTrackSelector(null);
         host.setAudioTrackHelper(null);
         host.stopTimeUpdater();
@@ -170,31 +167,31 @@ public class EpisodePlaybackEngineCoordinator {
         webViewPlayer.loadUrl(EpisodeUrlHelper.prepareEmbedUrlForAutoplay(embedUrl), headers);
 
         webViewPlayer.postDelayed(() -> {
-            if (!host.isPlaying()) host.simulateUserTapOnWebViewCenter(true);
+            if (!playbackState.isPlaying()) host.simulateUserTapOnWebViewCenter(true);
         }, 1200);
 
         if (embedUrl.contains("byse")) {
-            webViewPlayer.postDelayed(() -> { if (!host.isPlaying()) host.dispatchCenterTap(); }, 600);
-            webViewPlayer.postDelayed(() -> { if (!host.isPlaying()) host.dispatchCenterTap(); }, 1400);
-            webViewPlayer.postDelayed(() -> { if (!host.isPlaying()) host.dispatchCenterTap(); }, 2400);
-            webViewPlayer.postDelayed(() -> { if (!host.isPlaying()) host.dispatchCenterTap(); }, 3500);
+            webViewPlayer.postDelayed(() -> { if (!playbackState.isPlaying()) host.dispatchCenterTap(); }, 600);
+            webViewPlayer.postDelayed(() -> { if (!playbackState.isPlaying()) host.dispatchCenterTap(); }, 1400);
+            webViewPlayer.postDelayed(() -> { if (!playbackState.isPlaying()) host.dispatchCenterTap(); }, 2400);
+            webViewPlayer.postDelayed(() -> { if (!playbackState.isPlaying()) host.dispatchCenterTap(); }, 3500);
         }
         if (embedUrl.contains("uns.bio") || embedUrl.contains("upnshare")) {
-            webViewPlayer.postDelayed(() -> { if (!host.isPlaying() && webViewPlayer != null) host.forceWebAutoplayLoop(webViewPlayer); }, 1500);
-            webViewPlayer.postDelayed(() -> { if (!host.isPlaying() && webViewPlayer != null) { host.forceWebAutoplayLoop(webViewPlayer); host.dispatchCenterTap(); } }, 2500);
-            webViewPlayer.postDelayed(() -> { if (!host.isPlaying() && webViewPlayer != null) { host.forceWebAutoplayLoop(webViewPlayer); host.dispatchCenterTap(); } }, 3500);
+            webViewPlayer.postDelayed(() -> { if (!playbackState.isPlaying() && webViewPlayer != null) host.forceWebAutoplayLoop(webViewPlayer); }, 1500);
+            webViewPlayer.postDelayed(() -> { if (!playbackState.isPlaying() && webViewPlayer != null) { host.forceWebAutoplayLoop(webViewPlayer); host.dispatchCenterTap(); } }, 2500);
+            webViewPlayer.postDelayed(() -> { if (!playbackState.isPlaying() && webViewPlayer != null) { host.forceWebAutoplayLoop(webViewPlayer); host.dispatchCenterTap(); } }, 3500);
         }
 
         boolean isJKNativeEmbed = host.isJKAnimeDirectUrl(embedUrl);
         if (isJKNativeEmbed) {
             webViewPlayer.postDelayed(() -> {
-                if (!host.isPlaying()) {
+                if (!playbackState.isPlaying()) {
                     host.simulateUserTapOnWebViewCenter(false);
                     if (webViewPlayer != null) host.forceJKAnimeAutoplay(webViewPlayer);
                 }
             }, 1500);
             webViewPlayer.postDelayed(() -> {
-                if (!host.isPlaying()) {
+                if (!playbackState.isPlaying()) {
                     host.simulateUserTapOnWebViewCenter(false);
                     if (webViewPlayer != null) host.forceJKAnimeAutoplay(webViewPlayer);
                 }
@@ -213,8 +210,8 @@ public class EpisodePlaybackEngineCoordinator {
         host.cancelTimeout();
         host.setCurrentExoVideoUrl(videoUrl);
         host.resetExoErrorRetryCount();
-        host.setPlaying(false);
-        host.setUserPaused(false);
+        playbackState.setPlaying(false);
+        playbackState.setUserPaused(false);
         host.setPageLoadedSuccessfully(false);
         host.resetStallMonitor();
         host.setTrackSelector(null);
@@ -289,7 +286,7 @@ public class EpisodePlaybackEngineCoordinator {
         host.startTimeout();
 
         long savedMs = host.getSavedProgressMs();
-        long targetPositionMs = Math.max(host.getExoPlayerPosition(), savedMs);
+        long targetPositionMs = Math.max(playbackState.getRecoveryPositionMs(), savedMs);
         if (targetPositionMs > 500) {
             Log.d(TAG, "Restoring playback position: " + targetPositionMs + "ms");
             exoPlayer.seekTo(targetPositionMs);

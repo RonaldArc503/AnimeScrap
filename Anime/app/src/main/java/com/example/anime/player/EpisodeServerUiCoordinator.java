@@ -39,9 +39,6 @@ public class EpisodeServerUiCoordinator {
         @NonNull Set<Integer> getAttemptedAutoServerIndexes();
         boolean isCurrentEpisodeAv1Playback();
         boolean isLatinoYTSource();
-        boolean isPlaying();
-        void setPlaying(boolean playing);
-        boolean isUserPaused();
         boolean isFullscreenMode();
         void startLoadingAnimation();
         void stopLoadingAnimation();
@@ -61,11 +58,13 @@ public class EpisodeServerUiCoordinator {
     }
 
     private final Callback callback;
+    private final EpisodePlaybackState playbackState;
     private final EpisodeUiInitializer.Views views;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
-    public EpisodeServerUiCoordinator(@NonNull Callback callback, @NonNull EpisodeUiInitializer.Views views) {
+    public EpisodeServerUiCoordinator(@NonNull Callback callback, @NonNull EpisodeUiInitializer.Views views, EpisodePlaybackState playbackState) {
         this.callback = callback;
+        this.playbackState = playbackState;
         this.views = views;
     }
 
@@ -163,7 +162,7 @@ public class EpisodeServerUiCoordinator {
         List<Server> serverList = callback.getServerList();
         if (currentServerIndex < 0 || serverList == null || currentServerIndex >= serverList.size()) return;
 
-        callback.setPlaying(true);
+        playbackState.setPlaying(true);
         WebView webViewPlayer = views.webViewPlayer;
         if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
             webViewPlayer.postDelayed(callback::forceWebAudioUnmuteOnce, 300);
@@ -211,7 +210,7 @@ public class EpisodeServerUiCoordinator {
     public void onServerLoadFailed() {
         int currentServerIndex = callback.getCurrentServerIndex();
         List<Server> serverList = callback.getServerList();
-        if (currentServerIndex < 0 || callback.isPlaying() || callback.isUserPaused() || serverList == null || currentServerIndex >= serverList.size()) {
+        if (currentServerIndex < 0 || playbackState.isPlaying() || playbackState.isUserPaused() || serverList == null || currentServerIndex >= serverList.size()) {
             return;
         }
         callback.cancelTimeout();

@@ -8,8 +8,6 @@ import java.util.function.Supplier;
 /** Conecta la sonda con el coordinador de tiempos y un contrato reducido del reproductor. */
 public final class EpisodeWebPlaybackProbeCallback implements WebPlaybackProbeController.ProbeCallback {
     public interface Host {
-        boolean isPlaying();
-        boolean isUserPaused();
         boolean isUltraStableWebViewMode();
         boolean isCurrentServerMoonLike();
         long getCurrentServerStartedAtMs();
@@ -19,24 +17,26 @@ public final class EpisodeWebPlaybackProbeCallback implements WebPlaybackProbeCo
     }
 
     private final Host host;
+    private final EpisodePlaybackState playbackState;
     private final Supplier<EpisodeWebTimingCoordinator> webTiming;
 
     public EpisodeWebPlaybackProbeCallback(
             @NonNull Host host,
-            @NonNull Supplier<EpisodeWebTimingCoordinator> webTiming) {
+            @NonNull Supplier<EpisodeWebTimingCoordinator> webTiming, EpisodePlaybackState playbackState) {
         this.host = host;
+        this.playbackState = playbackState;
         // El coordinador de tiempos se inicializa despues de crear la sonda.
         this.webTiming = webTiming;
     }
 
     @Override
     public boolean isPlaying() {
-        return host.isPlaying();
+        return playbackState.isPlaying();
     }
 
     @Override
     public boolean isUserPaused() {
-        return host.isUserPaused();
+        return playbackState.isUserPaused();
     }
 
     @Override

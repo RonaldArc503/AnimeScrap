@@ -51,7 +51,6 @@ public class EpisodeProgressSyncCoordinator {
 
         boolean isManagersInitialized();
 
-        boolean isPlaying();
 
         boolean isExoPlayerActive();
 
@@ -93,6 +92,7 @@ public class EpisodeProgressSyncCoordinator {
     private final Context context;
     private final LocalPersistenceManager localPersistenceManager;
     private final SyncCallback callback;
+    private final EpisodePlaybackState playbackState;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final Handler progressSaveHandler = new Handler(Looper.getMainLooper());
@@ -111,10 +111,11 @@ public class EpisodeProgressSyncCoordinator {
     public EpisodeProgressSyncCoordinator(
             @NonNull Context context,
             @Nullable LocalPersistenceManager localPersistenceManager,
-            @NonNull SyncCallback callback) {
+            @NonNull SyncCallback callback, EpisodePlaybackState playbackState) {
         this.context = context.getApplicationContext();
         this.localPersistenceManager = localPersistenceManager;
         this.callback = callback;
+        this.playbackState = playbackState;
     }
 
     /**
@@ -344,7 +345,7 @@ public class EpisodeProgressSyncCoordinator {
         progressSaver = new Runnable() {
             @Override
             public void run() {
-                if (callback.isPlaying()) {
+                if (playbackState.isPlaying()) {
                     AnimeItem animeItem = callback.getAnimeItem();
                     String episodeUrl = animeItem != null ? animeItem.getDetailUrl() : null;
                     if (callback.isWebPlayerActive()) {

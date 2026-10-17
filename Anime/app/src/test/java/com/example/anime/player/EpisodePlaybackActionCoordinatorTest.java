@@ -35,12 +35,12 @@ public class EpisodePlaybackActionCoordinatorTest {
         Fixture f = new Fixture();
         f.actions.onPlayPauseClicked();
         assertFalse(f.host.playing);
-        assertTrue(f.host.paused);
+        assertTrue(f.host.state.isUserPaused());
         assertTrue(f.host.events.contains("cancelBuffering"));
         assertEquals(3500, f.controlsQueue.onlyDelay());
         f.actions.onPlayPauseClicked();
         assertTrue(f.host.playing);
-        assertFalse(f.host.paused);
+        assertFalse(f.host.state.isUserPaused());
     }
 
     @Test public void doubleTapSeeksWithoutShowingControlsOrStartingTimer() {
@@ -56,7 +56,7 @@ public class EpisodePlaybackActionCoordinatorTest {
         Fixture f = new Fixture();
         f.actions.onDoubleTapTogglePlayPause();
         assertFalse(f.host.playing);
-        assertTrue(f.host.paused);
+        assertTrue(f.host.state.isUserPaused());
         assertTrue(f.controlsQueue.tasks.isEmpty());
     }
 
@@ -64,12 +64,12 @@ public class EpisodePlaybackActionCoordinatorTest {
         Fixture f = new Fixture();
         f.actions.startControlsTimer();
         f.actions.onSeekTrackingStarted();
-        assertTrue(f.host.seeking);
+        assertTrue(f.host.state.isSeeking());
         assertTrue(f.controlsQueue.tasks.isEmpty());
         assertEquals(200_000, f.actions.getVideoDurationMs());
         EpisodeControlsBinder.finishSeekTracking(750, f.actions);
         assertEquals(150_000, f.host.position);
-        assertFalse(f.host.seeking);
+        assertFalse(f.host.state.isSeeking());
         assertEquals(3500, f.controlsQueue.onlyDelay());
     }
 
@@ -79,7 +79,7 @@ public class EpisodePlaybackActionCoordinatorTest {
         f.actions.onSeekTrackingStarted();
         EpisodeControlsBinder.finishSeekTracking(750, f.actions);
         assertEquals(50_000, f.host.position);
-        assertFalse(f.host.seeking);
+        assertFalse(f.host.state.isSeeking());
         assertEquals(3500, f.controlsQueue.onlyDelay());
     }
 
@@ -89,18 +89,18 @@ public class EpisodePlaybackActionCoordinatorTest {
         f.actions.onSeekTrackingStarted();
         EpisodeControlsBinder.finishSeekTracking(750, f.actions);
         assertFalse(f.host.playing);
-        assertTrue(f.host.paused);
+        assertTrue(f.host.state.isUserPaused());
         assertEquals(150_000, f.host.position);
     }
 
     @Test public void cancelledDragDoesNotSeekOrScheduleWhenResuming() {
         Fixture f = new Fixture();
         f.actions.onSeekTrackingStarted();
-        f.host.inactive = true;
+        f.host.state.setActivityPaused(true);
         f.actions.pauseInteraction();
-        assertFalse(f.host.seeking);
+        assertFalse(f.host.state.isSeeking());
         assertTrue(f.controlsQueue.tasks.isEmpty());
-        f.host.inactive = false;
+        f.host.state.setActivityPaused(false);
         EpisodeControlsBinder.finishSeekTracking(750, f.actions);
         assertEquals(50_000, f.host.position);
         assertTrue(f.controlsQueue.tasks.isEmpty());
@@ -108,11 +108,11 @@ public class EpisodePlaybackActionCoordinatorTest {
 
     @Test public void pausedScreenDoesNotHandleButtonsOrGestures() {
         Fixture f = new Fixture();
-        f.host.inactive = true;
+        f.host.state.setActivityPaused(true);
         pressAll(f.actions);
         assertEquals(50_000, f.host.position);
         assertTrue(f.host.playing);
-        assertFalse(f.host.seeking);
+        assertFalse(f.host.state.isSeeking());
         assertFalse(f.host.events.contains("language"));
         assertTrue(f.controlsQueue.tasks.isEmpty());
     }
@@ -157,7 +157,7 @@ public class EpisodePlaybackActionCoordinatorTest {
         Runnable alreadyDequeued = f.controlsQueue.onlyTask();
         f.actions.onSeekTrackingStarted();
         f.actions.destroy();
-        assertFalse(f.host.seeking);
+        assertFalse(f.host.state.isSeeking());
         assertEquals(1, f.controlsQueue.clears);
         alreadyDequeued.run();
         pressAll(f.actions);
@@ -165,6 +165,17 @@ public class EpisodePlaybackActionCoordinatorTest {
         assertEquals(50_000, f.host.position);
         assertTrue(f.controlsQueue.tasks.isEmpty());
         assertFalse(f.actions.isCurrentTimingGeneration(f.time.getPlaybackTimingGeneration()));
+    }
+
+    @Test public void restoringSharedStateDoesNotReviveInvalidatedWebGeneration() {
+        Fixture f = new Fixture();
+        long previousGeneration = f.time.getPlaybackTimingGeneration();
+        f.time.invalidatePlaybackTiming();
+        f.host.state.restoreRecovery(new EpisodePlaybackState.RecoverySnapshot(123_000, true));
+        f.host.state.setPlaying(true);
+        f.host.state.setUserPaused(false);
+        assertFalse(f.actions.isCurrentTimingGeneration(previousGeneration));
+        assertTrue(f.actions.isCurrentTimingGeneration(f.time.getPlaybackTimingGeneration()));
     }
 
     private static void pressAll(EpisodePlaybackActionCoordinator actions) {

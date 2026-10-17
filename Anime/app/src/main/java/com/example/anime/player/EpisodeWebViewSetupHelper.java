@@ -48,7 +48,6 @@ public final class EpisodeWebViewSetupHelper {
         void showResumeFeedback(long savedMs);
         boolean isPageLoadedSuccessfully();
         void setPageLoadedSuccessfully(boolean loaded);
-        boolean isPlaying();
         int getCurrentServerIndex();
         @Nullable List<Server> getServerList();
         void simulateUserTapOnWebViewCenter(boolean oneShot);
@@ -57,7 +56,6 @@ public final class EpisodeWebViewSetupHelper {
         void scheduleFullscreenReapply();
         boolean isCurrentServerMoonLike();
         boolean isCurrentServerVoeLike();
-        boolean isUserPaused();
         @NonNull String getCurrentPlaybackHost();
         void setCurrentPlaybackHost(@NonNull String host);
         long getWebBootstrapGeneration();
@@ -74,11 +72,13 @@ public final class EpisodeWebViewSetupHelper {
     }
 
     private final Callback callback;
+    private final EpisodePlaybackState playbackState;
     private final WebJsExecutionGate webJsExecutionGate;
     private final Handler mainHandler;
 
-    public EpisodeWebViewSetupHelper(@NonNull Callback callback, @NonNull WebJsExecutionGate webJsExecutionGate) {
+    public EpisodeWebViewSetupHelper(@NonNull Callback callback, @NonNull WebJsExecutionGate webJsExecutionGate, EpisodePlaybackState playbackState) {
         this.callback = callback;
+        this.playbackState = playbackState;
         this.webJsExecutionGate = webJsExecutionGate;
         this.mainHandler = new Handler(Looper.getMainLooper());
     }
@@ -220,17 +220,17 @@ public final class EpisodeWebViewSetupHelper {
                 final int pageLoadServerIndex = callback.getCurrentServerIndex();
                 mainHandler.postDelayed(() -> {
                     List<Server> servers = callback.getServerList();
-                    if (!callback.isPlaying()
+                    if (!playbackState.isPlaying()
                             && callback.getCurrentServerIndex() == pageLoadServerIndex
                             && pageLoadServerIndex >= 0
                             && servers != null
                             && pageLoadServerIndex < servers.size()) {
                         view.evaluateJavascript(WebPlayerScriptProvider.SCRIPT_CHECK_PLAYING_OR_PAUSED, r -> {
-                            if (!callback.isPlaying() && callback.getCurrentServerIndex() == pageLoadServerIndex) {
+                            if (!playbackState.isPlaying() && callback.getCurrentServerIndex() == pageLoadServerIndex) {
                                 String clean = r == null ? "" : r.replace("\"", "").toLowerCase();
                                 if ("paused".equals(clean) || "no-video".equals(clean)) {
                                     callback.forceWebAutoplayLoop(view);
-                                    if (!callback.isPlaying()) {
+                                    if (!playbackState.isPlaying()) {
                                         callback.simulateUserTapOnWebViewCenter(false);
                                     }
                                 } else if ("playing".equals(clean)) {
@@ -254,7 +254,7 @@ public final class EpisodeWebViewSetupHelper {
                         Log.w(TAG, "Ignored onReceivedError for Moon: " + failingUrl);
                         return;
                     }
-                    if (callback.isUserPaused() || callback.isPageLoadedSuccessfully()) {
+                    if (playbackState.isUserPaused() || callback.isPageLoadedSuccessfully()) {
                         Log.w(TAG, "Ignored onReceivedError because playback is paused or already loaded: " + failingUrl);
                         return;
                     }
@@ -268,7 +268,7 @@ public final class EpisodeWebViewSetupHelper {
                 if (request != null && request.isForMainFrame()) {
                     int code = errorResponse != null ? errorResponse.getStatusCode() : 0;
                     if (code == 404 || code == 410) {
-                        if (callback.isUserPaused() || callback.isPageLoadedSuccessfully()) {
+                        if (playbackState.isUserPaused() || callback.isPageLoadedSuccessfully()) {
                             Log.w(TAG, "Ignored onReceivedHttpError because playback is paused or already loaded: " + code);
                             return;
                         }
@@ -316,7 +316,7 @@ public final class EpisodeWebViewSetupHelper {
         final Runnable[] verifier = {null};
         verifier[0] = () -> {
             if (currentGen != callback.getWebBootstrapGeneration() || callback.getCurrentServerIndex() != pageServerIndex) return;
-            if (callback.isActivityFinishingOrDestroyed() || !callback.isWebViewValid(view) || callback.getCurrentServerIndex() < 0 || callback.isPlaying()) return;
+            if (callback.isActivityFinishingOrDestroyed() || !callback.isWebViewValid(view) || callback.getCurrentServerIndex() < 0 || playbackState.isPlaying()) return;
             attempts[0]++;
             List<Server> servers = callback.getServerList();
             final Server activeServer = (pageServerIndex >= 0 && servers != null && pageServerIndex < servers.size()) ? servers.get(pageServerIndex) : null;
@@ -338,7 +338,7 @@ public final class EpisodeWebViewSetupHelper {
                     result -> {
                         webJsExecutionGate.release();
                         if (currentGen != callback.getWebBootstrapGeneration() || callback.getCurrentServerIndex() != pageServerIndex) return;
-                        if (callback.isActivityFinishingOrDestroyed() || !callback.isWebViewValid(view) || callback.getCurrentServerIndex() < 0 || callback.isPlaying()) return;
+                        if (callback.isActivityFinishingOrDestroyed() || !callback.isWebViewValid(view) || callback.getCurrentServerIndex() < 0 || playbackState.isPlaying()) return;
                         String state = (result == null ? "" : result.replace("\"", "")).toLowerCase();
                         boolean playable;
                         if (isJKNative) {
@@ -367,7 +367,7 @@ public final class EpisodeWebViewSetupHelper {
                         }
                         if (attempts[0] < maxAttempts) {
                             mainHandler.postDelayed(verifier[0], callback.getWebBootstrapVerifyIntervalMs());
-                        } else if (!callback.isPlaying()) {
+                        } else if (!playbackState.isPlaying()) {
                             if (state.equals("iframe-ready") || state.equals("ready-paused")) {
                                 Log.d(TAG, "Iframe/ready-paused after max attempts, assuming cross-origin or ready playback: " + state);
                                 callback.onServerLoadSuccess();

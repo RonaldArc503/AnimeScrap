@@ -1,7 +1,7 @@
 # EpisodeDetail: modulo 1 - integracion de controles, gestos y tiempos
 
 Fecha: 2026-10-17
-Estado: aplicado; validacion en dispositivo pendiente del usuario.
+Estado: aplicado y validado por el usuario antes de comenzar el modulo 2.
 Base: entrega 0 validada por el usuario.
 
 ## Resultado

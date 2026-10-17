@@ -15,6 +15,7 @@ import com.example.anime.models.AnimeItem;
 import com.example.anime.models.Server;
 
 import java.util.List;
+import java.util.function.Consumer;
 
 /**
  * Coordinador desacoplado del ciclo de vida de reproducción (Fase 29):
@@ -30,19 +31,11 @@ public class EpisodePlaybackLifecycleCoordinator {
         @Nullable ExoPlayer getExoPlayer();
         @Nullable AnimeItem getAnimeItem();
         void setAnimeItem(@Nullable AnimeItem item);
-        long getExoPlayerPosition();
-        void setExoPlayerPosition(long positionMs);
-        boolean wasExoPlayerPlaying();
-        void setWasExoPlayerPlaying(boolean wasPlaying);
-        boolean isUserPaused();
-        void setUserPaused(boolean paused);
         int getCurrentServerIndex();
         void setCurrentServerIndex(int index);
         @Nullable List<Server> getServerList();
         boolean isReplayFromStartRequested();
         void setReplayFromStartRequested(boolean requested);
-        void setActivityPaused(boolean paused);
-        boolean isActivityPaused();
         void stopLoadingAnimation();
         void stopTimeUpdater();
         void startTimeUpdater();
@@ -67,14 +60,24 @@ public class EpisodePlaybackLifecycleCoordinator {
     }
 
     private final Host host;
+    private final EpisodePlaybackState playbackState;
     private final EpisodeUiInitializer.Views views;
     private final WebJsExecutionGate webJsExecutionGate;
+    private final Consumer<Boolean> setPlaybackSessionActive;
 
     public EpisodePlaybackLifecycleCoordinator(@NonNull Host host, @NonNull WebJsExecutionGate webJsExecutionGate,
-            @NonNull EpisodeUiInitializer.Views views) {
+            @NonNull EpisodeUiInitializer.Views views, EpisodePlaybackState playbackState) {
+        this(host, webJsExecutionGate, views, playbackState, ContinueWatchingTracker::setPlaybackSessionActive);
+    }
+
+    EpisodePlaybackLifecycleCoordinator(Host host, WebJsExecutionGate webJsExecutionGate,
+            EpisodeUiInitializer.Views views, EpisodePlaybackState playbackState,
+            Consumer<Boolean> setPlaybackSessionActive) {
         this.host = host;
+        this.playbackState = playbackState;
         this.views = views;
         this.webJsExecutionGate = webJsExecutionGate;
+        this.setPlaybackSessionActive = setPlaybackSessionActive;
     }
 
     private boolean tryAcquireWebJsSlot() {
@@ -91,7 +94,7 @@ public class EpisodePlaybackLifecycleCoordinator {
     }
 
     public void onPause() {
-        host.setActivityPaused(true);
+        playbackState.setActivityPaused(true);
         host.stopLoadingAnimation();
         host.stopTimeUpdater();
         host.stopCountdownTicker();
@@ -102,8 +105,8 @@ public class EpisodePlaybackLifecycleCoordinator {
 
         ExoPlayer exoPlayer = host.getExoPlayer();
         if (exoPlayer != null) {
-            host.setExoPlayerPosition(exoPlayer.getCurrentPosition());
-            host.setWasExoPlayerPlaying(exoPlayer.isPlaying());
+            playbackState.setRecoveryPositionMs(exoPlayer.getCurrentPosition());
+            playbackState.setPlayingBeforePause(exoPlayer.isPlaying());
             exoPlayer.pause();
         }
 
@@ -120,22 +123,22 @@ public class EpisodePlaybackLifecycleCoordinator {
     }
 
     public void onResume() {
-        host.setActivityPaused(false);
+        playbackState.setActivityPaused(false);
 
         ExoPlayer exoPlayer = host.getExoPlayer();
-        boolean wasPlaying = host.wasExoPlayerPlaying();
+        boolean wasPlaying = playbackState.wasPlayingBeforePause();
         if (exoPlayer != null) {
             long currentPos = exoPlayer.getCurrentPosition();
-            long savedPos = host.getExoPlayerPosition();
+            long savedPos = playbackState.getRecoveryPositionMs();
             if (savedPos > 0 && Math.abs(currentPos - savedPos) > 1500) {
                 exoPlayer.seekTo(savedPos);
             }
             if (wasPlaying) {
-                host.setUserPaused(false);
+                playbackState.setUserPaused(false);
                 exoPlayer.play();
                 host.startExoStallMonitor();
             } else {
-                host.setUserPaused(true);
+                playbackState.setUserPaused(true);
                 exoPlayer.pause();
                 host.stopExoStallMonitor();
             }
@@ -147,7 +150,7 @@ public class EpisodePlaybackLifecycleCoordinator {
         if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
             webViewPlayer.onResume();
             webViewPlayer.resumeTimers();
-            final boolean resumeWebPlaying = wasPlaying || (!host.isLastKnownWebPaused() && !host.isUserPaused());
+            final boolean resumeWebPlaying = wasPlaying || (!host.isLastKnownWebPaused() && !playbackState.isUserPaused());
             webViewPlayer.postDelayed(() -> {
                 if (!tryAcquireWebJsSlot()) return;
                 long tMs = host.getSavedProgressMs();
@@ -163,11 +166,11 @@ public class EpisodePlaybackLifecycleCoordinator {
     }
 
     public void onStop() {
-        ContinueWatchingTracker.setPlaybackSessionActive(false);
+        setPlaybackSessionActive.accept(false);
         ExoPlayer exoPlayer = host.getExoPlayer();
         if (exoPlayer != null) {
-            host.setExoPlayerPosition(exoPlayer.getCurrentPosition());
-            host.setWasExoPlayerPlaying(exoPlayer.isPlaying());
+            playbackState.setRecoveryPositionMs(exoPlayer.getCurrentPosition());
+            playbackState.setPlayingBeforePause(exoPlayer.isPlaying());
             exoPlayer.pause();
         }
         host.saveCurrentProgressSnapshot();
@@ -176,9 +179,9 @@ public class EpisodePlaybackLifecycleCoordinator {
     }
 
     public void onStart() {
-        ContinueWatchingTracker.setPlaybackSessionActive(true);
+        setPlaybackSessionActive.accept(true);
         ExoPlayer exoPlayer = host.getExoPlayer();
-        boolean wasPlaying = host.wasExoPlayerPlaying();
+        boolean wasPlaying = playbackState.wasPlayingBeforePause();
         int serverIndex = host.getCurrentServerIndex();
         List<Server> serverList = host.getServerList();
 
@@ -199,8 +202,9 @@ public class EpisodePlaybackLifecycleCoordinator {
     }
 
     public void onSaveInstanceState(@NonNull Bundle outState) {
-        outState.putLong("exoPlayerPosition", host.getExoPlayerPosition());
-        outState.putBoolean("wasExoPlayerPlaying", host.wasExoPlayerPlaying());
+        EpisodePlaybackState.RecoverySnapshot recovery = playbackState.recoverySnapshot();
+        outState.putLong("exoPlayerPosition", recovery.positionMs);
+        outState.putBoolean("wasExoPlayerPlaying", recovery.wasPlaying);
         outState.putInt("currentServerIndex", host.getCurrentServerIndex());
         AnimeItem animeItem = host.getAnimeItem();
         if (animeItem != null) {
@@ -211,8 +215,9 @@ public class EpisodePlaybackLifecycleCoordinator {
 
     public void onRestoreInstanceState(@Nullable Bundle savedInstanceState) {
         if (savedInstanceState == null) return;
-        host.setExoPlayerPosition(savedInstanceState.getLong("exoPlayerPosition", 0));
-        host.setWasExoPlayerPlaying(savedInstanceState.getBoolean("wasExoPlayerPlaying", false));
+        playbackState.restoreRecovery(new EpisodePlaybackState.RecoverySnapshot(
+                savedInstanceState.getLong("exoPlayerPosition", 0),
+                savedInstanceState.getBoolean("wasExoPlayerPlaying", false)));
         host.setCurrentServerIndex(savedInstanceState.getInt("currentServerIndex", -1));
         AnimeItem saved = (AnimeItem) savedInstanceState.getSerializable("animeItem");
         if (saved != null && host.getAnimeItem() == null) {

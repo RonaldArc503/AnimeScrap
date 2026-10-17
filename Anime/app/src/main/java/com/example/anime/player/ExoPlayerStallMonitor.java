@@ -50,11 +50,9 @@ public class ExoPlayerStallMonitor {
         @Nullable
         DefaultTrackSelector getTrackSelector();
 
-        boolean isSeeking();
 
         boolean isPageLoadedSuccessfully();
 
-        boolean isUserPaused();
 
         boolean isCurrentServerJkLike();
 
@@ -65,6 +63,7 @@ public class ExoPlayerStallMonitor {
 
     private final Context context;
     private final Callback callback;
+    private final EpisodePlaybackState playbackState;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     @Nullable
@@ -83,9 +82,10 @@ public class ExoPlayerStallMonitor {
     private boolean exoLowBitrateFallbackApplied = false;
     private int exoStabilityLevel = 0;
 
-    public ExoPlayerStallMonitor(@NonNull Context context, @NonNull Callback callback) {
+    public ExoPlayerStallMonitor(@NonNull Context context, @NonNull Callback callback, EpisodePlaybackState playbackState) {
         this.context = context.getApplicationContext();
         this.callback = callback;
+        this.playbackState = playbackState;
     }
 
     public void start() {
@@ -118,7 +118,7 @@ public class ExoPlayerStallMonitor {
                 boolean ready = currentPlayer.getPlaybackState() == Player.STATE_READY;
                 boolean playing = currentPlayer.isPlaying();
 
-                if (ready && playing && !callback.isSeeking() && callback.isPageLoadedSuccessfully()) {
+                if (ready && playing && !playbackState.isSeeking() && callback.isPageLoadedSuccessfully()) {
                     long elapsed = now - exoLastObservedRealtimeMs;
                     long advanced = currentPosition - exoLastObservedPositionMs;
                     if (elapsed >= EXO_STALL_MIN_ELAPSED_MS && advanced < EXO_STALL_MIN_POSITION_ADVANCE_MS) {
@@ -154,7 +154,7 @@ public class ExoPlayerStallMonitor {
 
     public void recoverFromPlaybackStall() {
         ExoPlayer player = callback.getPlayer();
-        if (player == null || callback.isUserPaused() || !player.getPlayWhenReady()) return;
+        if (player == null || playbackState.isUserPaused() || !player.getPlayWhenReady()) return;
         exoStallRecoveryAttempts++;
         exoLastRecoveryAtMs = System.currentTimeMillis();
         Log.w(TAG, "ExoPlayer stall detectado. Intento=" + exoStallRecoveryAttempts + " pos=" + player.getCurrentPosition() + "ms");
@@ -181,7 +181,7 @@ public class ExoPlayerStallMonitor {
             ExoPlayer player = callback.getPlayer();
             if (player == null) return;
             if (player.getPlaybackState() != Player.STATE_BUFFERING) return;
-            if (callback.isUserPaused() || !player.getPlayWhenReady()) {
+            if (playbackState.isUserPaused() || !player.getPlayWhenReady()) {
                 Log.d(TAG, "ExoPlayer long buffering check ignorado porque la reproducción está en pausa");
                 return;
             }

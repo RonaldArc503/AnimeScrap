@@ -34,10 +34,6 @@ public final class EpisodePlaybackOrchestrator {
         boolean isHostDestroyed();
         int getCurrentServerIndex();
         void setCurrentServerIndex(int index);
-        boolean isPlaying();
-        void setPlaying(boolean playing);
-        boolean isUserPaused();
-        void setUserPaused(boolean paused);
         boolean isPageLoadedSuccessfully();
         void setPageLoadedSuccessfully(boolean loaded);
         void setAutoNextTriggered(boolean triggered);
@@ -57,8 +53,6 @@ public final class EpisodePlaybackOrchestrator {
         int resolveNextServerIndex();
         List<Server> sortServersByPriority(List<Server> servers);
         @Nullable AnimeItem getAnimeItem();
-        long getExoPlayerPosition();
-        void setExoPlayerPosition(long positionMs);
         float getLastKnownWebCurrentTimeSec();
         void setLastKnownWebCurrentTimeSec(float sec);
         void invalidatePlaybackTiming();
@@ -85,11 +79,13 @@ public final class EpisodePlaybackOrchestrator {
     }
 
     private final Callback callback;
+    private final EpisodePlaybackState playbackState;
     private final ExecutorService executor;
     private final Handler mainHandler;
 
-    public EpisodePlaybackOrchestrator(@NonNull Callback callback, @NonNull ExecutorService executor) {
+    public EpisodePlaybackOrchestrator(@NonNull Callback callback, @NonNull ExecutorService executor, EpisodePlaybackState playbackState) {
         this.callback = callback;
+        this.playbackState = playbackState;
         this.executor = executor;
         this.mainHandler = new Handler(Looper.getMainLooper());
     }
@@ -109,8 +105,8 @@ public final class EpisodePlaybackOrchestrator {
         callback.removeRevealPlaybackCallbacks();
         callback.addAttemptedAutoServerIndex(position);
         callback.setCurrentServerIndex(position);
-        callback.setPlaying(false);
-        callback.setUserPaused(false);
+        playbackState.setPlaying(false);
+        playbackState.setUserPaused(false);
         callback.resetErrorRetryCount();
         callback.setPageLoadedSuccessfully(false);
         callback.setAutoNextTriggered(false);
@@ -162,7 +158,7 @@ public final class EpisodePlaybackOrchestrator {
             if (EpisodeServerPriorityManager.isDirectPlayableVideoUrl(finalDirectUrl)) {
                 mainHandler.post(() -> {
                     if (callback.getCurrentServerIndex() != requestedPosition
-                            || callback.isPlaying()
+                            || playbackState.isPlaying()
                             || callback.isHostFinishing()
                             || callback.isHostDestroyed()) {
                         return;
@@ -194,8 +190,8 @@ public final class EpisodePlaybackOrchestrator {
         if (callback.isRuntimeFallbackAttempted()) return;
         callback.setRuntimeFallbackAttempted(true);
 
-        final long resumeMs = (callback.getExoPlayerPosition() > 0)
-                ? callback.getExoPlayerPosition() : (long)(callback.getLastKnownWebCurrentTimeSec() * 1000f);
+        final long resumeMs = (playbackState.getRecoveryPositionMs() > 0)
+                ? playbackState.getRecoveryPositionMs() : (long)(callback.getLastKnownWebCurrentTimeSec() * 1000f);
         final AnimeItem animeItem = callback.getAnimeItem();
         final String currentEpUrl = animeItem != null ? animeItem.getDetailUrl() : "";
 

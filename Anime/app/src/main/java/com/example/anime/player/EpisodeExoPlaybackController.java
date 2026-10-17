@@ -30,10 +30,6 @@ public final class EpisodeExoPlaybackController {
     public static final int MAX_EXO_ERROR_RETRIES = 2;
 
     public interface Callback {
-        boolean isUserPaused();
-        void setUserPaused(boolean paused);
-        boolean isPlaying();
-        void setPlaying(boolean playing);
         boolean isPageLoadedSuccessfully();
         void setPageLoadedSuccessfully(boolean loaded);
         boolean isEpisodeMarkedWatched();
@@ -54,8 +50,6 @@ public final class EpisodeExoPlaybackController {
         void onFallbackToWebView();
         void onRetryExoPlayback(@NonNull String videoUrl, long positionMs);
         @Nullable String getCurrentExoVideoUrl();
-        long getExoPlayerPosition();
-        void setExoPlayerPosition(long positionMs);
         long getSavedProgressMs();
         boolean shouldFallbackToWebViewOnExoError(@Nullable PlaybackException error);
         boolean isCurrentEpisodeAv1Playback();
@@ -70,6 +64,7 @@ public final class EpisodeExoPlaybackController {
     }
 
     private final Callback callback;
+    private final EpisodePlaybackState playbackState;
     private final Handler mainHandler;
     private final Handler countdownHandler;
 
@@ -80,8 +75,9 @@ public final class EpisodeExoPlaybackController {
     @Nullable private Player.Listener playerListener = null;
     @Nullable private Runnable blankVideoWatchdog = null;
 
-    public EpisodeExoPlaybackController(@NonNull Callback callback) {
+    public EpisodeExoPlaybackController(@NonNull Callback callback, EpisodePlaybackState playbackState) {
         this.callback = callback;
+        this.playbackState = playbackState;
         this.mainHandler = new Handler(Looper.getMainLooper());
         this.countdownHandler = new Handler(Looper.getMainLooper());
     }
@@ -177,13 +173,13 @@ public final class EpisodeExoPlaybackController {
         cancelBlankVideoWatchdog();
         callback.onStopStallMonitor();
         callback.onCancelLongBufferingCheck();
-        Log.e(TAG, "ExoPlayer error: " + error.getMessage() + " (isUserPaused=" + callback.isUserPaused() + ", pageLoadedSuccessfully=" + callback.isPageLoadedSuccessfully() + ")");
-        callback.setPlaying(false);
+        Log.e(TAG, "ExoPlayer error: " + error.getMessage() + " (isUserPaused=" + playbackState.isUserPaused() + ", pageLoadedSuccessfully=" + callback.isPageLoadedSuccessfully() + ")");
+        playbackState.setPlaying(false);
 
-        if (callback.isUserPaused()) {
+        if (playbackState.isUserPaused()) {
             Log.d(TAG, "ExoPlayer error ignorado porque el usuario tiene el video en pausa (socket cerrado por inactividad).");
             if (activePlayer != null) {
-                callback.setExoPlayerPosition(Math.max(callback.getExoPlayerPosition(), activePlayer.getCurrentPosition()));
+                playbackState.setRecoveryPositionMs(Math.max(playbackState.getRecoveryPositionMs(), activePlayer.getCurrentPosition()));
             }
             mainHandler.post(() -> callback.onSetPlayPauseIcon(false));
             return;
@@ -191,7 +187,7 @@ public final class EpisodeExoPlaybackController {
 
         if (callback.isPageLoadedSuccessfully() && errorRetryCount < MAX_EXO_ERROR_RETRIES) {
             errorRetryCount++;
-            long retryPos = activePlayer != null ? Math.max(0, activePlayer.getCurrentPosition()) : callback.getExoPlayerPosition();
+            long retryPos = activePlayer != null ? Math.max(0, activePlayer.getCurrentPosition()) : playbackState.getRecoveryPositionMs();
             if (retryPos <= 0) retryPos = callback.getSavedProgressMs();
             final long finalRetryPos = retryPos;
             Log.w(TAG, "ExoPlayer error en stream activo. Reintentando reconexión (" + errorRetryCount + "/" + MAX_EXO_ERROR_RETRIES + ") en " + finalRetryPos + "ms");
@@ -227,9 +223,9 @@ public final class EpisodeExoPlaybackController {
     }
 
     private void handleIsPlayingChanged(boolean isPlayingNow) {
-        callback.setPlaying(isPlayingNow);
+        playbackState.setPlaying(isPlayingNow);
         if (isPlayingNow) {
-            callback.setUserPaused(false);
+            playbackState.setUserPaused(false);
             callback.onStartStallMonitor();
             callback.onCancelTimeout();
             callback.onCancelLongBufferingCheck();
@@ -241,7 +237,7 @@ public final class EpisodeExoPlaybackController {
             callback.onStopStallMonitor();
             callback.onCancelLongBufferingCheck();
             if (activePlayer != null && !activePlayer.getPlayWhenReady()) {
-                callback.setUserPaused(true);
+                playbackState.setUserPaused(true);
             }
         }
         mainHandler.post(() -> {

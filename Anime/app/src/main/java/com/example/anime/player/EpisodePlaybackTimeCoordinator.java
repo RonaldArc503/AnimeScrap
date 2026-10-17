@@ -20,8 +20,6 @@ public class EpisodePlaybackTimeCoordinator {
 
     public interface TimeCoordinatorHost {
         @Nullable Player getExoPlayer();
-        boolean isSeeking();
-        boolean isPlaying();
         int getCurrentEpisodeNumber();
         @Nullable String getAnimeBaseUrl();
         @Nullable Boolean getNextEpisodeAvailable();
@@ -30,6 +28,7 @@ public class EpisodePlaybackTimeCoordinator {
     }
 
     private final TimeCoordinatorHost host;
+    private final EpisodePlaybackState playbackState;
     private final EpisodeUiInitializer.Views views;
     private final EpisodePlayerScheduler timeHandler;
     @Nullable private final EpisodeWebTimingCoordinator webTiming;
@@ -58,7 +57,7 @@ public class EpisodePlaybackTimeCoordinator {
                     syncOverlayFromRealPosition(
                             (long) (durationSec * 1000f),
                             (long) (curSec * 1000f),
-                            host.isPlaying() && !webTimingCoordinator.isLastKnownWebPaused()
+                            playbackState.isPlaying() && !webTimingCoordinator.isLastKnownWebPaused()
                     );
                 }
             }
@@ -68,14 +67,15 @@ public class EpisodePlaybackTimeCoordinator {
 
     public EpisodePlaybackTimeCoordinator(@NonNull TimeCoordinatorHost host, @NonNull EpisodeUiInitializer.Views views,
             @Nullable EpisodeWebTimingCoordinator webTiming, @Nullable EpisodeExoPlaybackController exoPlayback,
-            @Nullable EpisodeNextOverlayController nextOverlay) {
-        this(host, views, webTiming, exoPlayback, nextOverlay, EpisodePlayerScheduler.mainThread());
+            @Nullable EpisodeNextOverlayController nextOverlay, EpisodePlaybackState playbackState) {
+        this(host, views, webTiming, exoPlayback, nextOverlay, EpisodePlayerScheduler.mainThread(), playbackState);
     }
 
     EpisodePlaybackTimeCoordinator(TimeCoordinatorHost host, EpisodeUiInitializer.Views views,
             EpisodeWebTimingCoordinator webTiming, EpisodeExoPlaybackController exoPlayback,
-            EpisodeNextOverlayController nextOverlay, EpisodePlayerScheduler scheduler) {
+            EpisodeNextOverlayController nextOverlay, EpisodePlayerScheduler scheduler, EpisodePlaybackState playbackState) {
         this.host = host;
+        this.playbackState = playbackState;
         this.views = views;
         this.webTiming = webTiming;
         this.exoPlayback = exoPlayback;
@@ -101,7 +101,7 @@ public class EpisodePlaybackTimeCoordinator {
 
     public void updateTimeDisplay() {
         if (destroyed) return;
-        if (host == null || host.isSeeking()) return;
+        if (host == null || playbackState.isSeeking()) return;
         Player exoPlayer = host.getExoPlayer();
         TextView tvCurrentTime = views.tvCurrentTime;
         TextView tvTotalTime = views.tvTotalTime;
@@ -263,7 +263,7 @@ public class EpisodePlaybackTimeCoordinator {
         WebView webViewPlayer = views.webViewPlayer;
         if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
             EpisodeWebTimingCoordinator webTimingCoordinator = webTiming;
-            return host.isPlaying() && (webTimingCoordinator == null || !webTimingCoordinator.isLastKnownWebPaused());
+            return playbackState.isPlaying() && (webTimingCoordinator == null || !webTimingCoordinator.isLastKnownWebPaused());
         }
         return false;
     }

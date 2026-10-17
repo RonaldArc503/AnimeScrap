@@ -28,24 +28,18 @@ public final class EpisodePlaybackActionCoordinator implements
     public interface Callback {
         boolean isHostFinishingOrDestroyed();
         @Nullable ExoPlayer getExoPlayer();
-        boolean isPlaying();
-        void setPlaying(boolean playing);
-        void setUserPaused(boolean paused);
         void cancelExoLongBufferingCheck();
-        long getExoPlayerPosition();
         @Nullable String getCurrentExoVideoUrl();
         void retryExoPlayback(@NonNull String videoUrl, long positionMs, boolean playWhenReady);
         void simulateUserTapOnWebViewCenter(boolean oneShot);
         void updatePlayerNavControlsVisibility();
         void runOnUiThread(@NonNull Runnable r);
-        boolean isActivityPaused();
-        boolean isSeeking();
-        void setSeeking(boolean seeking);
         void onOpeningSkipped();
         void onLanguageSheetRequested();
     }
 
     private final Callback callback;
+    private final EpisodePlaybackState playbackState;
     private final EpisodeUiInitializer.Views views;
     private final EpisodePlayerScheduler controlsHandler;
     private final EpisodePlaybackTimeCoordinator time;
@@ -55,18 +49,19 @@ public final class EpisodePlaybackActionCoordinator implements
     private boolean controlsVisible = false;
 
     public EpisodePlaybackActionCoordinator(@NonNull Callback callback, @NonNull EpisodeUiInitializer.Views views,
-            @NonNull EpisodePlaybackTimeCoordinator time) {
-        this(callback, views, time, EpisodePlayerScheduler.mainThread());
+            @NonNull EpisodePlaybackTimeCoordinator time, EpisodePlaybackState playbackState) {
+        this(callback, views, time, EpisodePlayerScheduler.mainThread(), playbackState);
     }
 
     EpisodePlaybackActionCoordinator(Callback callback, EpisodeUiInitializer.Views views,
-            EpisodePlaybackTimeCoordinator time, EpisodePlayerScheduler scheduler) {
+            EpisodePlaybackTimeCoordinator time, EpisodePlayerScheduler scheduler, EpisodePlaybackState playbackState) {
         this.callback = callback;
+        this.playbackState = playbackState;
         this.views = views;
         this.time = time;
         this.controlsHandler = scheduler;
         this.hideControlsRunnable = () -> {
-            if (destroyed || !callback.isPlaying()) return;
+            if (destroyed || !playbackState.isPlaying()) return;
             hidePlayerControlsImmediate();
         };
     }
@@ -95,15 +90,15 @@ public final class EpisodePlaybackActionCoordinator implements
         if (exoPlayer != null) {
             if (exoPlayer.isPlaying()) {
                 exoPlayer.pause();
-                callback.setPlaying(false);
-                callback.setUserPaused(true);
+                playbackState.setPlaying(false);
+                playbackState.setUserPaused(true);
                 setPlayPauseIcon(false);
                 callback.cancelExoLongBufferingCheck();
             } else {
-                callback.setUserPaused(false);
+                playbackState.setUserPaused(false);
                 // Si el reproductor quedó en error o IDLE tras pausa prolongada por socket cerrado:
                 if (exoPlayer.getPlayerError() != null || exoPlayer.getPlaybackState() == Player.STATE_IDLE) {
-                    long pos = Math.max(callback.getExoPlayerPosition(), exoPlayer.getCurrentPosition());
+                    long pos = Math.max(playbackState.getRecoveryPositionMs(), exoPlayer.getCurrentPosition());
                     Log.d(TAG, "Reanudando ExoPlayer tras error/idle en " + pos + "ms");
                     String currentExoVideoUrl = callback.getCurrentExoVideoUrl();
                     if (currentExoVideoUrl != null && !currentExoVideoUrl.isEmpty()) {
@@ -112,7 +107,7 @@ public final class EpisodePlaybackActionCoordinator implements
                     }
                 }
                 exoPlayer.play();
-                callback.setPlaying(true);
+                playbackState.setPlaying(true);
                 setPlayPauseIcon(true);
             }
         } else {
@@ -128,7 +123,7 @@ public final class EpisodePlaybackActionCoordinator implements
                             }
                             time.applyWebTimingResult(result, true);
                         });
-                if (!callback.isPlaying()) {
+                if (!playbackState.isPlaying()) {
                     callback.simulateUserTapOnWebViewCenter(false);
                 }
             }
@@ -260,7 +255,7 @@ public final class EpisodePlaybackActionCoordinator implements
     }
 
     private boolean canInteract() {
-        return !destroyed && !callback.isActivityPaused() && !callback.isHostFinishingOrDestroyed();
+        return !destroyed && !playbackState.isActivityPaused() && !callback.isHostFinishingOrDestroyed();
     }
 
     @Override public void onPlayPauseClicked() {
@@ -293,18 +288,18 @@ public final class EpisodePlaybackActionCoordinator implements
     }
 
     @Override public void onSeekToPosition(long positionMs) {
-        if (canInteract() && callback.isSeeking()) seekToPosition(positionMs);
+        if (canInteract() && playbackState.isSeeking()) seekToPosition(positionMs);
     }
 
     @Override public void onSeekTrackingStarted() {
         if (!canInteract()) return;
-        callback.setSeeking(true);
+        playbackState.setSeeking(true);
         cancelControlsTimer();
     }
 
     @Override public void onSeekTrackingStopped() {
-        boolean wasSeeking = callback.isSeeking();
-        callback.setSeeking(false);
+        boolean wasSeeking = playbackState.isSeeking();
+        playbackState.setSeeking(false);
         if (wasSeeking && canInteract()) startControlsTimer();
     }
 
@@ -319,13 +314,13 @@ public final class EpisodePlaybackActionCoordinator implements
     @Override public void onDoubleTapTogglePlayPause() { if (canInteract()) togglePlayPause(); }
 
     public void pauseInteraction() {
-        callback.setSeeking(false);
+        playbackState.setSeeking(false);
         cancelControlsTimer();
     }
 
     public void destroy() {
         destroyed = true;
-        callback.setSeeking(false);
+        playbackState.setSeeking(false);
         controlsHandler.clear();
         EpisodeControlsBinder.unbindPlaybackControls(views);
     }

@@ -27,7 +27,7 @@ public class EpisodeSessionTransitionCoordinatorTest {
         coordinator = new EpisodeSessionTransitionCoordinator(host, item -> {
             history.add(item);
             host.events.add("history");
-        });
+        }, host.state);
         coordinator.parseEpisodeUrl();
         host.events.clear();
     }
@@ -39,7 +39,6 @@ public class EpisodeSessionTransitionCoordinatorTest {
         assertSavedOutgoingProgress();
         assertEquals("https://jkanime.net/serie-a/5/", host.item.getDetailUrl());
         assertEquals(5, host.number);
-        assertBefore("save", "position:0");
         assertBefore("save", "replaceItem");
         assertBefore("save", "releaseExo");
         assertBefore("save", "resetWebView");
@@ -63,8 +62,8 @@ public class EpisodeSessionTransitionCoordinatorTest {
         coordinator.navigateToEpisode(5);
 
         for (String reset : Arrays.asList("cancelTimeout", "invalidateWebTiming", "stopEndChecker",
-                "cancelCountdown", "hideOverlay", "position:0", "wasPlaying:false", "server:-1",
-                "playing:false", "fallback:false", "loaded:false", "autoFullscreen:true",
+                "cancelCountdown", "hideOverlay", "server:-1",
+                "fallback:false", "loaded:false", "autoFullscreen:true",
                 "resetWatched", "marked:false", "openingToast:false", "resetNavigation",
                 "releaseExo", "resetWebView", "clearServers", "notifyServers")) {
             assertBefore(reset, "load");
@@ -75,7 +74,9 @@ public class EpisodeSessionTransitionCoordinatorTest {
         assertEquals("Serie A / Episodio 5", host.playerTitle);
         assertEquals(1, history.size());
         assertSame(host.item, history.get(0));
-        assertEquals(0L, host.positionMs);
+        assertEquals(0L, host.state.getRecoveryPositionMs());
+        assertFalse(host.state.wasPlayingBeforePause());
+        assertFalse(host.state.isPlaying());
     }
 
     @Test
@@ -86,6 +87,21 @@ public class EpisodeSessionTransitionCoordinatorTest {
 
         assertBefore("load", "fullscreen");
         assertBefore("fullscreen", "scrollTop");
+    }
+
+    @Test
+    public void transitionResetsOnlyTheSamePlaybackFieldsAsBefore() {
+        host.state.setUserPaused(true);
+        host.state.setSeeking(true);
+        host.state.setActivityPaused(true);
+        coordinator.navigateToEpisode(5);
+        assertSavedOutgoingProgress();
+        assertEquals(0, host.state.getRecoveryPositionMs());
+        assertFalse(host.state.wasPlayingBeforePause());
+        assertFalse(host.state.isPlaying());
+        assertTrue(host.state.isUserPaused());
+        assertTrue(host.state.isSeeking());
+        assertTrue(host.state.isActivityPaused());
     }
 
     @Test
@@ -196,7 +212,8 @@ public class EpisodeSessionTransitionCoordinatorTest {
         int number = -1;
         boolean finishing;
         boolean fullscreen;
-        long positionMs = 123_000L;
+        final EpisodePlaybackState state = new EpisodePlaybackState();
+        { state.setRecoveryPositionMs(123_000); state.setPlayingBeforePause(true); state.setPlaying(true); }
         String playerTitle;
         final List<String> events = new ArrayList<>();
         final List<Snapshot> snapshots = new ArrayList<>();
@@ -213,16 +230,13 @@ public class EpisodeSessionTransitionCoordinatorTest {
         @Override public void setAnimeEpisodeUrlSuffix(String suffix) { this.suffix = suffix; }
         @Override public boolean isFullscreenMode() { return fullscreen; }
         @Override public void setAutoEnterFullscreenPending(boolean pending) { events.add("autoFullscreen:" + pending); }
-        @Override public void setExoPlayerPosition(long positionMs) { events.add("position:" + positionMs); this.positionMs = positionMs; }
-        @Override public void setWasExoPlayerPlaying(boolean wasPlaying) { events.add("wasPlaying:" + wasPlaying); }
         @Override public void setCurrentServerIndex(int index) { events.add("server:" + index); }
-        @Override public void setPlaying(boolean playing) { events.add("playing:" + playing); }
         @Override public void setRuntimeFallbackAttempted(boolean attempted) { events.add("fallback:" + attempted); }
         @Override public void setPageLoadedSuccessfully(boolean loaded) { events.add("loaded:" + loaded); }
         @Override public void setEpisodeMarkedWatched(boolean marked) { events.add("marked:" + marked); }
         @Override public void setSkipOpeningToastShown(boolean shown) { events.add("openingToast:" + shown); }
         @Override public void invalidatePlaybackTiming() { events.add("invalidatePlaybackTiming"); }
-        @Override public void saveCurrentProgressSnapshot() { events.add("save"); snapshots.add(new Snapshot(item, number, positionMs)); }
+        @Override public void saveCurrentProgressSnapshot() { events.add("save"); snapshots.add(new Snapshot(item, number, state.getRecoveryPositionMs())); }
         @Override public void cancelTimeout() { events.add("cancelTimeout"); }
         @Override public void invalidateWebTiming() { events.add("invalidateWebTiming"); }
         @Override public void stopExoPlayerEndChecker() { events.add("stopEndChecker"); }
@@ -236,7 +250,12 @@ public class EpisodeSessionTransitionCoordinatorTest {
         @Override public void notifyServerAdapterChanged() { events.add("notifyServers"); }
         @Override public void displayAnimeInfo() { events.add("displayInfo"); }
         @Override public void updatePlayerTitles(String title, String episodeText) { events.add("title"); playerTitle = title + " / " + episodeText; }
-        @Override public void loadEpisodeData() { events.add("load"); }
+        @Override public void loadEpisodeData() {
+            assertEquals("Reset recovery before loading", 0L, state.getRecoveryPositionMs());
+            assertFalse(state.wasPlayingBeforePause());
+            assertFalse(state.isPlaying());
+            events.add("load");
+        }
         @Override public void reapplyFullscreen() { events.add("fullscreen"); }
         @Override public void scrollToTop() { events.add("scrollTop"); }
         @Override public void startActivity(Intent intent) { throw new AssertionError("No se esperan intents en transiciones internas"); }
