@@ -17,8 +17,6 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import android.view.MotionEvent;
-import android.graphics.drawable.GradientDrawable;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -27,16 +25,14 @@ import androidx.fragment.app.Fragment;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
-import androidx.viewpager2.widget.CompositePageTransformer;
-import androidx.viewpager2.widget.MarginPageTransformer;
-import androidx.viewpager2.widget.ViewPager2;
 
 import com.google.android.material.floatingactionbutton.FloatingActionButton;
 
 import com.facebook.shimmer.ShimmerFrameLayout;
 
 import com.example.anime.adapters.AnimeAdapter;
-import com.example.anime.adapters.CarouselBannerAdapter;
+import com.example.anime.home.HomeCarouselController;
+import com.example.anime.home.HomeCarouselRepository;
 import com.example.anime.adapters.ContinueWatchingAdapter;
 import com.example.anime.data.ContinueWatchingHistoryManager;
 import com.example.anime.managers.AnimeSourceResolver;
@@ -47,7 +43,6 @@ import com.example.anime.network.JKAnimeScraper;
 import com.example.anime.network.AnimeV1Scraper;
 import com.example.anime.network.AnimeAV1Scraper;
 import com.example.anime.network.JikanApiClient;
-import com.example.anime.network.AniListApiClient;
 import com.example.anime.utils.EpisodeAvailabilityChecker;
 import com.example.anime.utils.LocalJsonCacheManager;
 import com.example.anime.utils.NextEpisodeValidator;
@@ -80,7 +75,6 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     private static final long CONTINUE_NOOP_PROGRESS_DELTA_MS = ContinueWatchingHistoryManager.CONTINUE_NOOP_PROGRESS_DELTA_MS;
 
     private static final long HOME_RECENT_CACHE_TTL_MS = 20 * 60 * 1000L;
-    private static final long HOME_CAROUSEL_CACHE_TTL_MS = 60 * 60 * 1000L;
     private static final long HOME_GENRE_CACHE_TTL_MS = 6 * 60 * 60 * 1000L;
     private static final long HOME_RECOMMENDATIONS_CACHE_TTL_MS = 45 * 60 * 1000L;
     private static final long HOME_POPULAR_CACHE_TTL_MS = 2 * 60 * 60 * 1000L;
@@ -97,9 +91,6 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     // Cache en memoria thread-safe para evitar requests cada vez que se recrea HomeFragment.
     private static final List<AnimeItem> HOME_RECENT_MEM_CACHE = new CopyOnWriteArrayList<>();
     private static volatile long HOME_RECENT_MEM_CACHE_AT = 0L;
-
-    private static final List<AnimeItem> HOME_CAROUSEL_MEM_CACHE = new CopyOnWriteArrayList<>();
-    private static volatile long HOME_CAROUSEL_MEM_CACHE_AT = 0L;
 
     private static final Map<String, List<AnimeItem>> HOME_GENRE_MEM_CACHE = new ConcurrentHashMap<>();
     private static final Map<String, Long> HOME_GENRE_MEM_CACHE_AT = new ConcurrentHashMap<>();
@@ -140,7 +131,6 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     private TextView tvErrorMessage;
     private MaterialButton btnRetry;
     private ShimmerFrameLayout shimmerRecent;
-    private ShimmerFrameLayout shimmerCarouselHero;
 
     // Secciones existentes
     private LinearLayout sectionContinueWatching;
@@ -153,22 +143,8 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     private RecyclerView rvContinueWatching;
     private RecyclerView rvRecent;
 
-    // Carousel
-    private ViewPager2 vpCarousel;
-    private CarouselBannerAdapter carouselAdapter;
-    private List<AnimeItem> carouselItems = new ArrayList<>();
-    private LinearLayout dotsIndicator;
-    private final Handler carouselHandler = new Handler(Looper.getMainLooper());
-    private static final long CAROUSEL_AUTO_SCROLL_INTERVAL_MS = 7000L;
-    private final Runnable carouselRunnable = new Runnable() {
-        @Override
-        public void run() {
-            if (vpCarousel != null && carouselItems != null && !carouselItems.isEmpty() && isResumed()) {
-                vpCarousel.setCurrentItem(vpCarousel.getCurrentItem() + 1, true);
-                carouselHandler.postDelayed(this, CAROUSEL_AUTO_SCROLL_INTERVAL_MS);
-            }
-        }
-    };
+    private HomeCarouselRepository carouselRepository;
+    private HomeCarouselController carouselController;
 
     private TextView tvClearHistory;
 
@@ -234,6 +210,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         localJsonCache = LocalJsonCacheManager.getInstance(requireContext());
         recommendationManager = new RecommendationManager(requireContext());
         animeSourceResolver = new AnimeSourceResolver();
+        carouselRepository = new HomeCarouselRepository(localJsonCache, animeSourceResolver);
         bindViews(view);
         setupAdapters();
         setupListeners();
@@ -251,7 +228,6 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         tvErrorMessage          = view.findViewById(R.id.tvErrorMessage);
         btnRetry                = view.findViewById(R.id.btnRetry);
         shimmerRecent           = view.findViewById(R.id.shimmerRecent);
-        shimmerCarouselHero     = view.findViewById(R.id.shimmerCarouselHero);
 
         sectionContinueWatching = view.findViewById(R.id.sectionContinueWatching);
         sectionRecent           = view.findViewById(R.id.sectionRecent);
@@ -262,16 +238,13 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         tvClearHistory = view.findViewById(R.id.tvClearHistory);
         tvClearHistory.setVisibility(View.GONE);
 
-        // Carousel
-        vpCarousel = view.findViewById(R.id.vpCarousel);
-        dotsIndicator = view.findViewById(R.id.dotsIndicator);
-        carouselAdapter = new CarouselBannerAdapter(
-            requireContext(),
-            carouselItems,
-            anime -> openAnimeDetail(anime)   // always open anime detail
-        );
-        vpCarousel.setAdapter(carouselAdapter);
-        setupCarouselInteractions();
+        carouselController = new HomeCarouselController(
+                view.findViewById(R.id.vpCarousel),
+                view.findViewById(R.id.dotsIndicator),
+                view.findViewById(R.id.shimmerCarouselHero),
+                carouselRepository,
+                executor,
+                this::openAnimeDetail);
 
         // Contenedor de géneros
         genreContainer = view.findViewById(R.id.genreContainer);
@@ -358,8 +331,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     }
 
     private void loadContent(boolean forceRefresh) {
-        loadCarouselBanners(forceRefresh);
-        startCarouselAutoScroll();
+        if (carouselController != null) carouselController.load(forceRefresh);
         loadContinueWatching();
         if (forceRefresh) {
             lastWatchedScanMs = 0L;
@@ -911,367 +883,6 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     // --------------------------------------
     // Existing Methods
     // --------------------------------------
-
-    private boolean isHighDefinitionUrl(String url) {
-        if (url == null || url.trim().isEmpty()) return false;
-        if (url.contains("pandrama.online") || url.contains("animev1.com")) return false;
-        return url.startsWith("http://") || url.startsWith("https://");
-    }
-
-    private void setCarouselLoading(boolean loading) {
-        if (shimmerCarouselHero != null) {
-            if (loading) {
-                shimmerCarouselHero.setVisibility(View.VISIBLE);
-                shimmerCarouselHero.startShimmer();
-            } else {
-                shimmerCarouselHero.stopShimmer();
-                shimmerCarouselHero.setVisibility(View.GONE);
-            }
-        }
-        if (vpCarousel != null) {
-            vpCarousel.setVisibility(loading ? View.INVISIBLE : View.VISIBLE);
-        }
-    }
-
-    private void loadCarouselBanners(boolean forceRefresh) {
-        // Purgar cache en memoria si contiene URLs muertas o de baja resolución (no-HD)
-        boolean hasStaleOrLowResInMem = false;
-        for (AnimeItem it : HOME_CAROUSEL_MEM_CACHE) {
-            if (it == null || it.getImagenUrl() == null || !isHighDefinitionUrl(it.getImagenUrl())
-                    || it.getImagenUrl().contains("pandrama.online") || it.getImagenUrl().contains("animev1.com")) {
-                hasStaleOrLowResInMem = true;
-                break;
-            }
-        }
-        if (hasStaleOrLowResInMem) {
-            HOME_CAROUSEL_MEM_CACHE.clear();
-            HOME_CAROUSEL_MEM_CACHE_AT = 0L;
-        }
-
-        if (!forceRefresh && isCacheFresh(HOME_CAROUSEL_MEM_CACHE_AT, HOME_CAROUSEL_CACHE_TTL_MS)
-                && !HOME_CAROUSEL_MEM_CACHE.isEmpty()) {
-            carouselItems.clear();
-            carouselItems.addAll(copyAnimeItems(HOME_CAROUSEL_MEM_CACHE));
-            if (carouselAdapter != null) carouselAdapter.notifyDataSetChanged();
-            setCarouselLoading(false);
-            initCarouselPosition();
-            Log.d("HomeFragment", "Carousel cache hit: " + carouselItems.size());
-            return;
-        }
-
-        LocalJsonCacheManager.CacheEntry diskCarouselEntry =
-                !forceRefresh && localJsonCache != null
-                        ? localJsonCache.getEntry(LocalJsonCacheManager.KEY_HOME_CAROUSEL)
-                        : null;
-        boolean shouldRefreshFromNetwork = true;
-        if (diskCarouselEntry != null) {
-            List<AnimeItem> cachedItems = localJsonCache.parseAnimeItemList(diskCarouselEntry);
-            boolean hasCorruptOrLowResImages = false;
-            if (cachedItems != null) {
-                for (AnimeItem item : cachedItems) {
-                    if (item == null || item.getImagenUrl() == null
-                            || !isHighDefinitionUrl(item.getImagenUrl())
-                            || item.getImagenUrl().contains("pandrama.online")
-                            || item.getImagenUrl().contains("animev1.com")) {
-                        hasCorruptOrLowResImages = true;
-                        break;
-                    }
-                }
-            }
-
-            if (hasCorruptOrLowResImages) {
-                Log.w("HomeFragment", "Stale low-res carousel disk cache detected, purging to force HD refresh...");
-                if (localJsonCache != null) localJsonCache.invalidate(LocalJsonCacheManager.KEY_HOME_CAROUSEL);
-                HOME_CAROUSEL_MEM_CACHE.clear();
-                cachedItems = null;
-            }
-
-            if (cachedItems != null && !cachedItems.isEmpty()) {
-                HOME_CAROUSEL_MEM_CACHE.clear();
-                HOME_CAROUSEL_MEM_CACHE.addAll(copyAnimeItems(cachedItems));
-                HOME_CAROUSEL_MEM_CACHE_AT = diskCarouselEntry.savedAtMs > 0L
-                        ? diskCarouselEntry.savedAtMs
-                        : System.currentTimeMillis();
-
-                carouselItems.clear();
-                carouselItems.addAll(copyAnimeItems(cachedItems));
-                if (carouselAdapter != null) carouselAdapter.notifyDataSetChanged();
-                setCarouselLoading(false);
-                initCarouselPosition();
-                Log.d("HomeFragment", "Carousel cache hit (disk): " + cachedItems.size()
-                        + " fresh=" + diskCarouselEntry.isFresh());
-
-                if (diskCarouselEntry.isFresh()) {
-                    shouldRefreshFromNetwork = false;
-                }
-            }
-        }
-
-        if (!shouldRefreshFromNetwork) {
-            return;
-        }
-
-        setCarouselLoading(carouselItems.isEmpty());
-
-        executor.execute(() -> {
-            try {
-                // 1. Obtener animes populares directamente de AniList (Ultra HD 1000x1500 px garantizado)
-                List<AnimeItem> featured = new ArrayList<>();
-                try {
-                    List<AniListApiClient.AniListMedia> trending = AniListApiClient.fetchTrending(12);
-                    if (trending != null && !trending.isEmpty()) {
-                        for (AniListApiClient.AniListMedia media : trending) {
-                            if (featured.size() >= 10) break;
-                            try {
-                                AnimeItem resolved = animeSourceResolver != null
-                                        ? animeSourceResolver.resolveAniListToAnimeAV1(media)
-                                        : null;
-                                if (resolved != null) {
-                                    featured.add(resolved);
-                                }
-                            } catch (Exception e) {
-                                Log.w("HomeFragment", "Error resolviendo anime de AniList: " + media.getPreferredTitle(), e);
-                            }
-                        }
-                    }
-                } catch (Exception e) {
-                    Log.w("HomeFragment", "Error consultando trending en AniList", e);
-                }
-
-                // 2. Si AniList no completó al menos 4, complementar con Jikan API v4
-                if (featured.size() < 4) {
-                    try {
-                        List<JikanApiClient.JikanSeasonAnime> seasonPopular = JikanApiClient.fetchCurrentSeasonPopular(15);
-                        if (seasonPopular != null && !seasonPopular.isEmpty()) {
-                            for (JikanApiClient.JikanSeasonAnime jikanAnime : seasonPopular) {
-                                if (featured.size() >= 10) break;
-                                try {
-                                    AnimeItem resolved = animeSourceResolver != null
-                                            ? animeSourceResolver.resolveJikanToAnimeAV1(jikanAnime)
-                                            : null;
-                                    if (resolved != null) {
-                                        boolean alreadyAdded = false;
-                                        for (AnimeItem existing : featured) {
-                                            if (existing != null && existing.getDetailUrl() != null
-                                                    && existing.getDetailUrl().equalsIgnoreCase(resolved.getDetailUrl())) {
-                                                alreadyAdded = true;
-                                                break;
-                                            }
-                                        }
-                                        if (!alreadyAdded) featured.add(resolved);
-                                    }
-                                } catch (Exception e) {
-                                    Log.w("HomeFragment", "Error resolviendo anime para carrusel: " + jikanAnime.title, e);
-                                }
-                            }
-                        }
-                    } catch (Exception e) {
-                        Log.w("HomeFragment", "Error consultando temporada actual en Jikan", e);
-                    }
-                }
-
-                // 3. Fallback a AnimeAV1 enriquecido con AniList / Kitsu HD
-                if (featured.size() < 4) {
-                    try {
-                        List<AnimeItem> av1Fallback = AnimeAV1Scraper.fetchByGenre("accion", 1, 8);
-                        for (AnimeItem item : av1Fallback) {
-                            if (item == null) continue;
-                            item.setAnime(true);
-                            item.setFuente("animeav1");
-                            if (item.getEpisodio() == null || item.getEpisodio().isEmpty()) {
-                                item.setEpisodio("DESTACADO");
-                            }
-                            // Enriquecer fallback con arte HD de AniList o Kitsu
-                            try {
-                                AniListApiClient.Artwork art = AniListApiClient.fetchArtwork(0, item.getTitulo());
-                                if (art != null && !art.getBestCarouselImage().isEmpty()) {
-                                    item.setImagenUrl(art.getBestCarouselImage());
-                                }
-                            } catch (Exception e) {
-                                Log.w("HomeFragment", "Error enriqueciendo fallback con AniList HD", e);
-                            }
-
-                            boolean alreadyAdded = false;
-                            for (AnimeItem existing : featured) {
-                                if (existing != null && existing.getDetailUrl() != null
-                                        && existing.getDetailUrl().equalsIgnoreCase(item.getDetailUrl())) {
-                                    alreadyAdded = true;
-                                    break;
-                                }
-                            }
-                            if (!alreadyAdded) {
-                                featured.add(item);
-                            }
-                            if (featured.size() >= 8) break;
-                        }
-                    } catch (Exception e) {
-                        Log.w("HomeFragment", "Fallback de AnimeAV1 para carrusel fallo", e);
-                    }
-                }
-
-                if (!featured.isEmpty()) {
-                    HOME_CAROUSEL_MEM_CACHE.clear();
-                    HOME_CAROUSEL_MEM_CACHE.addAll(copyAnimeItems(featured));
-                    HOME_CAROUSEL_MEM_CACHE_AT = System.currentTimeMillis();
-                    if (localJsonCache != null) {
-                        localJsonCache.putAnimeItemList(
-                                LocalJsonCacheManager.KEY_HOME_CAROUSEL,
-                                featured,
-                                HOME_CAROUSEL_CACHE_TTL_MS
-                        );
-                    }
-
-                    int currentReal = (carouselItems != null && !carouselItems.isEmpty() && vpCarousel != null)
-                            ? (vpCarousel.getCurrentItem() % carouselItems.size()) : 0;
-                    carouselItems.clear();
-                    carouselItems.addAll(featured);
-                    mainHandler.post(() -> {
-                        if (carouselAdapter != null) carouselAdapter.notifyDataSetChanged();
-                        setCarouselLoading(false);
-                        if (vpCarousel != null && !featured.isEmpty()) {
-                            int count = featured.size();
-                            int center = (Integer.MAX_VALUE / 2) - ((Integer.MAX_VALUE / 2) % count) + (currentReal % count);
-                            vpCarousel.setCurrentItem(center, false);
-                            setupDots(count, currentReal % count);
-                        }
-                        startCarouselAutoScroll();
-                    });
-                    Log.d("HomeFragment", "Carousel cargado: " + featured.size() + " animes de Jikan + AnimeAV1");
-                } else {
-                    Log.w("HomeFragment", "No se pudieron obtener animes para el carrusel");
-                    mainHandler.post(() -> setCarouselLoading(false));
-                }
-            } catch (Exception e) {
-                Log.e("HomeFragment", "Error general cargando carrusel", e);
-                mainHandler.post(() -> setCarouselLoading(false));
-            }
-        });
-    }
-
-    private void setupCarouselInteractions() {
-        if (vpCarousel == null) return;
-
-        // 1. Pausa táctil al mantener el dedo presionado
-        View rvInternal = vpCarousel.getChildAt(0);
-        if (rvInternal != null) {
-            rvInternal.setOnTouchListener((v, event) -> {
-                switch (event.getAction()) {
-                    case MotionEvent.ACTION_DOWN:
-                        stopCarouselAutoScroll();
-                        break;
-                    case MotionEvent.ACTION_UP:
-                    case MotionEvent.ACTION_CANCEL:
-                        startCarouselAutoScroll();
-                        break;
-                }
-                return false;
-            });
-        }
-
-        // 2. Control de estado de arrastre y sincronización de dots fijos
-        vpCarousel.registerOnPageChangeCallback(new ViewPager2.OnPageChangeCallback() {
-            @Override
-            public void onPageScrollStateChanged(int state) {
-                if (state == ViewPager2.SCROLL_STATE_DRAGGING) {
-                    stopCarouselAutoScroll();
-                } else if (state == ViewPager2.SCROLL_STATE_IDLE) {
-                    startCarouselAutoScroll();
-                }
-            }
-
-            @Override
-            public void onPageSelected(int position) {
-                if (carouselItems != null && !carouselItems.isEmpty()) {
-                    int realIndex = position % carouselItems.size();
-                    updateDots(realIndex);
-                }
-            }
-        });
-
-        // 3. Transición suave y cinematográfica (PageTransformer)
-        CompositePageTransformer transformer = new CompositePageTransformer();
-        float density = getResources().getDisplayMetrics().density;
-        transformer.addTransformer(new MarginPageTransformer((int) (8 * density)));
-        transformer.addTransformer((page, position) -> {
-            float factor = 1 - Math.abs(position);
-            page.setScaleY(0.95f + factor * 0.05f);
-            page.setAlpha(0.6f + factor * 0.4f);
-        });
-        vpCarousel.setPageTransformer(transformer);
-    }
-
-    private void setupDots(int totalItems, int activeIndex) {
-        if (dotsIndicator == null || getContext() == null) return;
-        dotsIndicator.removeAllViews();
-        if (totalItems <= 1) return;
-
-        int total = Math.min(totalItems, 8);
-        float density = getResources().getDisplayMetrics().density;
-        int dotH = (int) (4 * density);
-        int margin = (int) (3 * density);
-
-        for (int i = 0; i < total; i++) {
-            boolean isActive = (i == (activeIndex % total));
-            int dotW = (int) ((isActive ? 24 : 7) * density);
-
-            View dot = new View(requireContext());
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dotW, dotH);
-            lp.setMargins(margin, 0, margin, 0);
-            dot.setLayoutParams(lp);
-
-            GradientDrawable shape = new GradientDrawable();
-            shape.setShape(GradientDrawable.RECTANGLE);
-            shape.setCornerRadius(dotH / 2f);
-            shape.setColor(isActive ? 0xFFFF6600 : 0x55FFFFFF);
-            dot.setBackground(shape);
-
-            dotsIndicator.addView(dot);
-        }
-    }
-
-    private void updateDots(int activeIndex) {
-        if (dotsIndicator == null || dotsIndicator.getChildCount() == 0 || getContext() == null) return;
-        int total = dotsIndicator.getChildCount();
-        int active = activeIndex % total;
-        float density = getResources().getDisplayMetrics().density;
-        int dotH = (int) (4 * density);
-
-        for (int i = 0; i < total; i++) {
-            View dot = dotsIndicator.getChildAt(i);
-            if (dot == null) continue;
-            boolean isActive = (i == active);
-            int dotW = (int) ((isActive ? 24 : 7) * density);
-            ViewGroup.LayoutParams lp = dot.getLayoutParams();
-            if (lp.width != dotW) {
-                lp.width = dotW;
-                dot.setLayoutParams(lp);
-            }
-            GradientDrawable shape = new GradientDrawable();
-            shape.setShape(GradientDrawable.RECTANGLE);
-            shape.setCornerRadius(dotH / 2f);
-            shape.setColor(isActive ? 0xFFFF6600 : 0x55FFFFFF);
-            dot.setBackground(shape);
-        }
-    }
-
-    private void initCarouselPosition() {
-        if (vpCarousel == null || carouselItems == null || carouselItems.isEmpty()) return;
-        int count = carouselItems.size();
-        int center = (Integer.MAX_VALUE / 2) - ((Integer.MAX_VALUE / 2) % count);
-        vpCarousel.setCurrentItem(center, false);
-        setupDots(count, 0);
-    }
-
-    private void startCarouselAutoScroll() {
-        stopCarouselAutoScroll();
-        if (vpCarousel != null && carouselItems != null && !carouselItems.isEmpty() && isResumed()) {
-            carouselHandler.postDelayed(carouselRunnable, CAROUSEL_AUTO_SCROLL_INTERVAL_MS);
-        }
-    }
-
-    private void stopCarouselAutoScroll() {
-        carouselHandler.removeCallbacks(carouselRunnable);
-    }
 
     private void loadContinueWatching() {
         hydrateNewEpisodeUrlsFromStorage();
@@ -1861,11 +1472,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
             localJsonCache.invalidate(LocalJsonCacheManager.KEY_HOME_RECENTS);
         }
 
-        HOME_CAROUSEL_MEM_CACHE.clear();
-        HOME_CAROUSEL_MEM_CACHE_AT = 0L;
-        if (localJsonCache != null) {
-            localJsonCache.invalidate(LocalJsonCacheManager.KEY_HOME_CAROUSEL);
-        }
+        if (carouselRepository != null) carouselRepository.clearCache();
 
         HOME_GENRE_MEM_CACHE.clear();
         HOME_GENRE_MEM_CACHE_AT.clear();
@@ -2068,7 +1675,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     @Override
     public void onResume() {
         super.onResume();
-        startCarouselAutoScroll();
+        if (carouselController != null) carouselController.resume();
         homeTrackingActive = true;
         com.example.anime.data.sync.SyncManager.getInstance(requireContext())
                 .addSyncCompleteListener(syncCompleteListener);
@@ -2112,7 +1719,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     @Override
     public void onPause() {
         super.onPause();
-        stopCarouselAutoScroll();
+        if (carouselController != null) carouselController.pause();
         homeTrackingActive = false;
         com.example.anime.data.sync.SyncManager.getInstance(requireContext())
                 .removeSyncCompleteListener(syncCompleteListener);
@@ -2123,10 +1730,12 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
 
     @Override public void onDestroyView() {
         super.onDestroyView();
-        stopCarouselAutoScroll();
+        if (carouselController != null) {
+            carouselController.destroyView();
+            carouselController = null;
+        }
         mainHandler.removeCallbacksAndMessages(null);
         pendingCheckHandler.removeCallbacksAndMessages(null);
-        if (shimmerCarouselHero != null) shimmerCarouselHero.stopShimmer();
         if (shimmerRecent != null) shimmerRecent.stopShimmer();
         for (ShimmerFrameLayout shimmer : activeSectionShimmers) {
             if (shimmer != null) shimmer.stopShimmer();
