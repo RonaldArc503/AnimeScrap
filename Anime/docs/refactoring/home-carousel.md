@@ -59,4 +59,5 @@ Se mantienen los executors y su cierre a cargo del Fragment.
 7. Salir mientras carga y volver: sin cierres ni resultados aplicados a otra vista.
 8. Comprobar recientes, secciones y Continuar viendo como prueba de regresion.
 
-La extraccion de las secciones del Inicio queda pendiente de esta validacion.
+La extraccion posterior de las secciones esta documentada en home-sections.md.
+Su validacion manual es independiente de la del carrusel.
