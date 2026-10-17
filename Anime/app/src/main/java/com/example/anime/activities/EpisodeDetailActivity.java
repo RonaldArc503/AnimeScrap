@@ -157,6 +157,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
                     "(KHTML, like Gecko) Chrome/120.0.6099.230 Mobile Safari/537.36";
 
     // Vistas
+    private EpisodeUiInitializer.Views uiViews;
     private androidx.media3.ui.PlayerView exoPlayerView;
     private androidx.media3.exoplayer.ExoPlayer exoPlayer;
     private androidx.media3.exoplayer.trackselection.DefaultTrackSelector exoTrackSelector;
@@ -432,7 +433,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void initViews() {
-        EpisodeUiInitializer.Views views = EpisodeUiInitializer.bindViews(this, new EpisodeUiInitializer.UiListeners() {
+        uiViews = EpisodeUiInitializer.bindViews(this, new EpisodeUiInitializer.UiListeners() {
             @Override public void onPlayerBackClicked() { persistProgressAndFinish(); }
             @Override public void onPlayerPrevEpisodeClicked() {
                 if (currentEpisodeNumber > 1) navigateToEpisode(currentEpisodeNumber - 1);
@@ -441,7 +442,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public void onToggleFullscreenClicked() { toggleFullscreen(); }
             @Override public void onAnimeDetailClicked() { openAnimeDetail(); }
         });
-        assignViewsFromHolder(views);
+        assignViewsFromHolder(uiViews);
         initPlaybackMonitors();
         updateFullscreenButtonIcon();
     }
@@ -522,45 +523,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
         tvCurrentTime = v.tvCurrentTime;
         tvTotalTime = v.tvTotalTime;
         seekBar = v.seekBar;
-    }
-
-    private EpisodeUiInitializer.Views collectViewsHolder() {
-        EpisodeUiInitializer.Views v = new EpisodeUiInitializer.Views();
-        v.toolbar = toolbar;
-        v.btnPrevEpisode = btnPrevEpisode;
-        v.btnNextEpisode = btnNextEpisode;
-        v.playerContainer = playerContainer;
-        v.exoPlayerView = exoPlayerView;
-        v.webViewPlayer = webViewPlayer;
-        v.loadingOverlay = loadingOverlay;
-        v.progressPlayer = progressPlayer;
-        v.tvLoadingStatus = tvLoadingStatus;
-        v.btnFullscreen = btnFullscreen;
-        v.scrollContent = scrollContent;
-        v.ivThumbnail = ivThumbnail;
-        v.tvTitle = tvTitle;
-        v.tvEpisode = tvEpisode;
-        v.tvSubtitle = tvSubtitle;
-        v.tvCurrentServer = tvCurrentServer;
-        v.tvServersLabel = tvServersLabel;
-        v.tvLatinoBadgeEpisode = tvLatinoBadgeEpisode;
-        v.progressBar = progressBar;
-        v.rvServers = rvServers;
-        v.ivSeekFeedbackLeft = ivSeekFeedbackLeft;
-        v.ivSeekFeedbackRight = ivSeekFeedbackRight;
-        v.playerTouchOverlay = playerTouchOverlay;
-        v.customControlsContainer = customControlsContainer;
-        v.btnPlayPause = btnPlayPause;
-        v.btnPlayerBack = btnPlayerBack;
-        v.btnPlayerPrevEpisode = btnPlayerPrevEpisode;
-        v.btnPlayerNextEpisode = btnPlayerNextEpisode;
-        v.btnSkipOpening = btnSkipOpening;
-        v.btnRewind = btnRewind;
-        v.btnForward = btnForward;
-        v.tvCurrentTime = tvCurrentTime;
-        v.tvTotalTime = tvTotalTime;
-        v.seekBar = seekBar;
-        return v;
     }
 
     private void openAnimeDetail() {
@@ -821,7 +783,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private void setupCustomControls() {
         EpisodeUiInitializer.setupCustomControls(
                 this,
-                collectViewsHolder(),
+                uiViews,
                 playbackActionCoordinator,
                 new EpisodeUiInitializer.CustomControlsCallbacks() {
                     @Override public void onPlayPauseClicked() { togglePlayPause(); startControlsTimer(); }
@@ -851,12 +813,12 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void adjustControlSizesForOrientation() {
-        EpisodeUiInitializer.adjustControlSizesForOrientation(this, collectViewsHolder());
+        EpisodeUiInitializer.adjustControlSizesForOrientation(this, uiViews);
     }
 
     private void setupGestureDetector() {
         gestureController = EpisodeUiInitializer.setupGestureDetector(
-                collectViewsHolder(),
+                uiViews,
                 playbackActionCoordinator,
                 new EpisodeUiInitializer.GestureCallbacks() {
                     @Override public void onSingleTapToggleControls() { toggleControls(); }
