@@ -8,6 +8,10 @@ public class WatchHistoryEntry {
 
     public static final String SUBCOLLECTION = "watchHistory";
 
+    private String trackingStateJson;
+    public String getTrackingStateJson() { return trackingStateJson; }
+    public void setTrackingStateJson(String value) { trackingStateJson = value; }
+
     private String animeId;
 
     private String titulo;

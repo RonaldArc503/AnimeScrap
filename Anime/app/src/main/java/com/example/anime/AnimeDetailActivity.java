@@ -606,10 +606,10 @@ public class AnimeDetailActivity extends AppCompatActivity {
                                 freshTimestamp
                         );
                     }
-                    int fetchedMaxEp = getMaxEpisodeNumber(finalDetail);
-                    if (fetchedMaxEp > 0) {
-                        WatchedManager.setLastKnownEpisodeCount(this, normalizeDetailUrlForCache(finalActiveUrl), fetchedMaxEp);
-                    }
+                    AnimeItem nextTracked = com.example.anime.tracking.WatchTrackingRepository.get(this).reconcile(
+                            finalDetail.getTitle(), finalDetail.getPoster(), finalActiveUrl, finalActiveFuente,
+                            finalDetail, freshTimestamp, false);
+                    if (nextTracked != null) HomeFragment.saveToHistory(this, nextTracked);
                     saveCatalogMetadataIfAppropriate(finalDetail);
                 }
 
@@ -1189,88 +1189,9 @@ public class AnimeDetailActivity extends AppCompatActivity {
     }
 
     private void checkAndAddNextEpisodeToContinueWatching() {
-        if (currentDetail == null || currentDetail.getSeasons() == null) return;
-        if (DismissedContinueWatchingManager.isDismissed(this, currentAnimeTitle, detailUrl)) return;
-
-        boolean hasWatchedEpisode = false;
-
-        for (Season season : currentDetail.getSeasons()) {
-            if (season == null || season.getEpisodes() == null) continue;
-            for (Episode episode : season.getEpisodes()) {
-                if (episode == null) continue;
-                String episodeUrl = episode.getDetailUrl();
-                if (episodeUrl == null || episodeUrl.trim().isEmpty()) continue;
-                String cleanUrl = WatchedManager.cleanUrl(episodeUrl);
-                if (cleanUrl.isEmpty()) continue;
-
-                boolean isWatched = WatchedManager.isWatched(this, cleanUrl, currentAnimeTitle);
-
-                if (!hasWatchedEpisode && isWatched) {
-                    hasWatchedEpisode = true;
-                } else if (hasWatchedEpisode && !isWatched) {
-                    String episodeLabel = episode.getTitle() != null && !episode.getTitle().trim().isEmpty()
-                            ? episode.getTitle().trim()
-                            : (episode.getEpisodeNumber() != null && !episode.getEpisodeNumber().trim().isEmpty()
-                                ? "Episodio " + episode.getEpisodeNumber().trim()
-                                : "Episodio");
-
-                    AnimeItem item = new AnimeItem(
-                            currentAnimeTitle, episodeLabel,
-                            currentAnimePoster, cleanUrl, 0);
-                    item.setFuente(currentAnimeFuente);
-
-                    int epNum = WatchedManager.extractEpisodeNumber(cleanUrl);
-                    int totalAvailableEpisodes = 0;
-                    if (currentDetail.getSeasons() != null) {
-                        for (Season s : currentDetail.getSeasons()) {
-                            if (s != null && s.getEpisodes() != null) {
-                                for (Episode e : s.getEpisodes()) {
-                                    int n = WatchedManager.extractEpisodeNumber(e.getDetailUrl());
-                                    if (n > totalAvailableEpisodes) totalAvailableEpisodes = n;
-                                }
-                            }
-                        }
-                    }
-                    String baseAnimeUrl = WatchedManager.getAnimeBaseUrl(cleanUrl);
-                    int maxWatched = WatchedManager.getMaxWatchedEpisodeForAnime(this, baseAnimeUrl);
-                    boolean isAnimeCompleted = CompletedManager.isCompleted(this, baseAnimeUrl);
-                    int previousKnownEpisodes = WatchedManager.getLastKnownEpisodeCount(this, baseAnimeUrl);
-
-                    boolean isNew = false;
-                    if (!isAnimeCompleted && maxWatched > 0) {
-                        if (previousKnownEpisodes > 0) {
-                            if (totalAvailableEpisodes > previousKnownEpisodes
-                                    && maxWatched >= previousKnownEpisodes
-                                    && epNum == totalAvailableEpisodes) {
-                                isNew = true;
-                            }
-                        } else {
-                            if (maxWatched == totalAvailableEpisodes - 1 && epNum == totalAvailableEpisodes) {
-                                isNew = true;
-                            }
-                        }
-                    }
-
-                    if (totalAvailableEpisodes > 0) {
-                        WatchedManager.setLastKnownEpisodeCount(this, baseAnimeUrl, totalAvailableEpisodes);
-                    }
-
-                    item.setNewEpisode(isNew);
-                    if (isNew) {
-                        HomeFragment.markNewEpisodeFlag(this, cleanUrl);
-                    } else {
-                        HomeFragment.clearNewEpisodeFlag(this, cleanUrl);
-                    }
-
-                    HomeFragment.saveToHistory(this, item);
-                    refreshPrimaryAction(currentDetail.getSeasons(), currentAnimeTitle, currentAnimePoster, currentAnimeFuente);
-
-                    android.util.Log.d("AnimeDetailActivity",
-                            "Auto-added next episode to Continue Watching: " + cleanUrl + " (isNew=" + isNew + ")");
-                    return;
-                }
-            }
-        }
+        // Only refresh the current projection. Network observations reconcile independently.
+        if (currentDetail == null) return;
+        refreshPrimaryAction(currentDetail.getSeasons(), currentAnimeTitle, currentAnimePoster, currentAnimeFuente);
     }
 
     private void bindRelated(AnimeDetail detail, String fuente) {
@@ -2042,7 +1963,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
             int cloudMaxEp = Math.max(cloudMeta.getLastEpisodeNumber(), cloudMeta.getTotalEpisodes());
             int localMaxEp = getMaxEpisodeNumber(detail);
             if (cloudMaxEp > localMaxEp && localMaxEp > 0) {
-                WatchedManager.setLastKnownEpisodeCount(this, normalizeDetailUrlForCache(currentUrl), cloudMaxEp);
+                // Catalog totals are refresh hints, not evidence of playable releases.
                 if (lastNetworkFetchAtMs == 0L) {
                     lastNetworkFetchAtMs = -1L;
                     String activeFuente = currentAnimeFuente != null ? currentAnimeFuente : detectFuente();

@@ -111,10 +111,14 @@ public class ConflictResolver {
 
         // Elegir el dispositivo con progreso más avanzado o más reciente
         boolean useCloud;
-        if (cloud.getEpisodeNumber() > local.getEpisodeNumber()) {
-            useCloud = true;
-        } else if (local.getEpisodeNumber() > cloud.getEpisodeNumber()) {
-            useCloud = false;
+        boolean cloudPartial = cloud.getProgressMs() >= 15_000L;
+        boolean localPartial = local.getProgressMs() >= 15_000L;
+        if (cloudPartial != localPartial) {
+            useCloud = cloudPartial;
+        } else if (cloud.getEpisodeNumber() != local.getEpisodeNumber()) {
+            useCloud = cloud.getLastWatchedAt() != local.getLastWatchedAt()
+                    ? cloud.getLastWatchedAt() > local.getLastWatchedAt()
+                    : cloud.getEpisodeNumber() > local.getEpisodeNumber();
         } else {
             // Mismo episodio
             boolean cloudHasProgress = cloud.getProgressMs() >= 15_000L;
@@ -137,10 +141,8 @@ public class ConflictResolver {
             result = new MergeResult<>(local, true, false);
         }
 
-        // Preservar hasNewEpisode como OR lógico entre ambos dispositivos
-        if (local.isHasNewEpisode() || cloud.isHasNewEpisode()) {
-            result.resolved.setHasNewEpisode(true);
-        }
+        // Novelty is derived from per-episode tracking events by SyncEngine.
+        // Never transfer the previous episode's boolean to another episode.
 
         // Preservar el updatedAt más reciente
         result.resolved.setUpdatedAt(Math.max(local.getUpdatedAt(), cloud.getUpdatedAt()));

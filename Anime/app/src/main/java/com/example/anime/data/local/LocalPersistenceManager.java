@@ -575,6 +575,7 @@ public class LocalPersistenceManager {
         }
         long now = System.currentTimeMillis();
         entity.setUpdatedAt(now);
+        com.example.anime.tracking.WatchTrackingRepository.get(context).playback(entity.getTitulo(), entity.getImagenUrl(), entity.getLastEpisodeUrl(), entity.getFuente(), entity.getProgressMs(), false, entity.getWatchedAt());
 
         // Limpiar cualquier entrada duplicada del mismo anime con ID diferente (ej. legacy vs canónico o JKAnime vs AV1)
         try {
@@ -582,7 +583,7 @@ public class LocalPersistenceManager {
             if (allHistory != null) {
                 for (WatchHistoryEntity h : allHistory) {
                     if (h != null && !h.getAnimeId().equals(entity.getAnimeId())) {
-                        if (com.example.anime.utils.CanonicalAnimeUtil.isSameAnime(
+                        if (com.example.anime.utils.CanonicalAnimeUtil.isSameTrackedAnime(
                                 h.getTitulo(), h.getDetailUrl(), entity.getTitulo(), entity.getDetailUrl())) {
                             if (h.isCompleted() && !entity.isCompleted()) {
                                 entity.setCompleted(true);
@@ -619,6 +620,10 @@ public class LocalPersistenceManager {
             }
             if (existing.getEpisodeNumber() > entity.getEpisodeNumber()) {
                 entity.setEpisodeNumber(existing.getEpisodeNumber());
+                entity.setLastEpisodeNumber(existing.getLastEpisodeNumber());
+                entity.setLastEpisodeUrl(existing.getLastEpisodeUrl());
+                entity.setDetailUrl(existing.getDetailUrl());
+                entity.setFuente(existing.getFuente());
                 entity.setProgressMs(existing.getProgressMs());
                 entity.setDurationMs(existing.getDurationMs());
                 entity.setProgressPercent(existing.getProgressPercent());
@@ -787,6 +792,8 @@ public class LocalPersistenceManager {
         saveEpisodeProgress(episodeUrl, 0L, 0L);
     }
 
+    public LiveData<List<WatchHistoryEntity>> getWatchHistoryLive() { return database.watchHistoryDao().getAllLive(); }
+
     public List<WatchHistoryEntity> getWatchHistory() {
         if (isMainThread()) return new ArrayList<>();
         return consolidateWatchHistory(database.watchHistoryDao().getAll());
@@ -810,7 +817,7 @@ public class LocalPersistenceManager {
             boolean duplicateFound = false;
             for (int i = 0; i < consolidated.size(); i++) {
                 WatchHistoryEntity existing = consolidated.get(i);
-                if (existing != null && com.example.anime.utils.CanonicalAnimeUtil.isSameAnime(
+                if (existing != null && com.example.anime.utils.CanonicalAnimeUtil.isSameTrackedAnime(
                         existing.getTitulo(), existing.getDetailUrl(), item.getTitulo(), item.getDetailUrl())) {
                     duplicateFound = true;
                     if (item.getWatchedAt() > existing.getWatchedAt()
@@ -892,7 +899,7 @@ public class LocalPersistenceManager {
             if (allCW != null) {
                 for (ContinueWatchingEntity cw : allCW) {
                     if (cw != null && !cw.getAnimeId().equals(entity.getAnimeId())) {
-                        if (com.example.anime.utils.CanonicalAnimeUtil.isSameAnime(cw.getTitulo(), cw.getDetailUrl(), entity.getTitulo(), entity.getDetailUrl())) {
+                        if (com.example.anime.utils.CanonicalAnimeUtil.isSameTrackedAnime(cw.getTitulo(), cw.getDetailUrl(), entity.getTitulo(), entity.getDetailUrl())) {
                             database.continueWatchingDao().deleteById(cw.getAnimeId());
                             clearContinueSyncState(cw.getAnimeId());
                             continueWatchingCache.remove(cw.getAnimeId());
@@ -908,6 +915,7 @@ public class LocalPersistenceManager {
             Log.w(TAG, "Error cleaning duplicate continue watching: " + e.getMessage());
         }
 
+        entity.setHasNewEpisode(com.example.anime.tracking.WatchTrackingRepository.get(context).isNew(entity.getTitulo(), cleanEpisodeUrl, entity.getProgressMs()));
         ContinueWatchingEntity existing = database.continueWatchingDao().getById(entity.getAnimeId());
         WatchHistoryEntity history = database.watchHistoryDao().getById(entity.getAnimeId());
         if (history != null && history.isCompleted()) {
@@ -947,10 +955,7 @@ public class LocalPersistenceManager {
                     entity.setLastWatchedAt(now);
                 }
             }
-            // Preservar hasNewEpisode si alguno de los dos lo tenía activo
-            if (existing.isHasNewEpisode() || entity.isHasNewEpisode()) {
-                entity.setHasNewEpisode(true);
-            }
+            entity.setHasNewEpisode(com.example.anime.tracking.WatchTrackingRepository.get(context).isNew(entity.getTitulo(), cleanEpisodeUrl, entity.getProgressMs()));
             // Preservar broadcastDay y lastWeeklyEpisodeDetectedAt
             if ((entity.getBroadcastDay() == null || entity.getBroadcastDay().isEmpty()) && existing.getBroadcastDay() != null) {
                 entity.setBroadcastDay(existing.getBroadcastDay());
@@ -1032,6 +1037,7 @@ public class LocalPersistenceManager {
             return list;
         }
         List<ContinueWatchingEntity> list = database.continueWatchingDao().getAll();
+        continueWatchingCache.clear();
         for (ContinueWatchingEntity cw : list) {
             if (cw != null && cw.getAnimeId() != null) {
                 continueWatchingCache.put(cw.getAnimeId(), cw);
@@ -1047,6 +1053,7 @@ public class LocalPersistenceManager {
     public void getContinueWatchingAsync(ResultCallback<List<ContinueWatchingEntity>> callback) {
         executeAsync(() -> {
             List<ContinueWatchingEntity> result = database.continueWatchingDao().getAll();
+            continueWatchingCache.clear();
             for (ContinueWatchingEntity cw : result) {
                 if (cw != null && cw.getAnimeId() != null) {
                     continueWatchingCache.put(cw.getAnimeId(), cw);
@@ -1258,6 +1265,8 @@ public class LocalPersistenceManager {
             database.continueWatchingDao().deleteAll();
             database.watchedEpisodeDao().deleteAll();
             database.syncQueue().clear();
+            com.example.anime.tracking.WatchTrackingRepository.get(context).clear();
+            context.getSharedPreferences("watch_tracking_scheduler", Context.MODE_PRIVATE).edit().clear().apply();
         });
         continueWatchingCache.clear();
         episodeProgressCache.clear();

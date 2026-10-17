@@ -317,9 +317,7 @@ public final class ContinueWatchingManager {
         DismissedContinueWatchingManager.undismissAnime(context, item.getTitulo(), cleanUrl);
         boolean replayFromStart = WatchedManager.isWatched(context, cleanUrl);
 
-        HomeFragment.clearNewEpisodeFlag(context, cleanUrl);
-        // Limpiar flag en el item para que bridgeContinueWatchingToRoom no lo guarde en Room
-        item.setNewEpisode(false);
+        item.setNewEpisode(com.example.anime.tracking.WatchTrackingRepository.get(context).isNew(item.getTitulo(), cleanUrl, getSavedProgressMs(context, cleanUrl)));
 
         if (replayFromStart) {
             // Reproducción intencional de episodio ya visto: iniciar en 00:00 y no reinsertar en CW.

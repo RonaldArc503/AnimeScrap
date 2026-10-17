@@ -18,7 +18,7 @@ import java.util.Set;
 
 /**
  * Historial de episodios vistos con metadata y progreso.
- * Bridge: también guarda en Room para que SyncManager pueda sincronizar a Firestore.
+ * Bridge: tambiÃ©n guarda en Room para que SyncManager pueda sincronizar a Firestore.
  */
 public class WatchedHistoryManager {
 
@@ -83,7 +83,7 @@ public class WatchedHistoryManager {
         for (WatchedEntry e : list) {
             if (e == null || e.detailUrl == null) continue;
             if (seen.contains(e.detailUrl)) continue;
-            if (com.example.anime.utils.CanonicalAnimeUtil.isSameAnime(e.title, e.detailUrl, item.getTitulo(), cleanUrl)) continue;
+            if (com.example.anime.utils.CanonicalAnimeUtil.isSameTrackedAnime(e.title, e.detailUrl, item.getTitulo(), cleanUrl)) continue;
             merged.add(e);
             seen.add(e.detailUrl);
         }
@@ -94,7 +94,7 @@ public class WatchedHistoryManager {
 
         save(ctx, merged);
 
-        // BRIDGE: Guardar también en Room para que SyncManager sincronice a Firestore
+        // BRIDGE: Guardar tambiÃ©n en Room para que SyncManager sincronice a Firestore
         bridgeToRoom(ctx, item, safeProgress, cleanUrl);
     }
 
@@ -104,7 +104,7 @@ public class WatchedHistoryManager {
     private static void bridgeToRoom(Context ctx, AnimeItem item, long progressMs, String cleanUrl) {
         try {
             String animeBaseUrl = getAnimeBaseUrl(cleanUrl);
-            String canonicalAnimeId = com.example.anime.utils.CanonicalAnimeUtil.getCanonicalAnimeId(item.getTitulo(), cleanUrl);
+            String canonicalAnimeId = com.example.anime.tracking.WatchTrackingRepository.get(ctx).identity(item.getTitulo(), cleanUrl);
             String animeId = !canonicalAnimeId.isEmpty() ? canonicalAnimeId
                     : LocalPersistenceManager.normalizeUrlToId(animeBaseUrl);
             WatchHistoryEntity historyEntity = new WatchHistoryEntity(
@@ -116,7 +116,7 @@ public class WatchedHistoryManager {
             );
             historyEntity.setProgressMs(progressMs);
             historyEntity.setWatchedAt(System.currentTimeMillis());
-            // Extraer número de episodio
+            // Extraer nÃºmero de episodio
             int epNumber = WatchedManager.extractEpisodeNumber(cleanUrl);
             if (epNumber > 0) {
                 historyEntity.setEpisodeNumber(epNumber);
@@ -176,7 +176,7 @@ public class WatchedHistoryManager {
             boolean exists = false;
             for (int i = 0; i < deduplicated.size(); i++) {
                 WatchedEntry existing = deduplicated.get(i);
-                if (com.example.anime.utils.CanonicalAnimeUtil.isSameAnime(
+                if (com.example.anime.utils.CanonicalAnimeUtil.isSameTrackedAnime(
                         existing.title, existing.detailUrl, entry.title, entry.detailUrl)) {
                     exists = true;
                     if (entry.watchedAt > existing.watchedAt) {

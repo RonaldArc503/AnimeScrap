@@ -128,6 +128,16 @@
                                 android:textStyle="bold" />
 
                             <TextView
+                                android:id="@+id/tvRefreshContinue"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="Actualizar"
+                                android:textColor="@color/text_secondary"
+                                android:textSize="12sp"
+                                android:padding="8dp"
+                                android:background="?attr/selectableItemBackgroundBorderless" />
+
+                            <TextView
                                 android:id="@+id/tvClearHistory"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
@@ -141,6 +151,16 @@
                                 android:background="?attr/selectableItemBackgroundBorderless" />
 
                         </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/tvContinueSyncStatus"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:paddingHorizontal="16dp"
+                            android:paddingBottom="6dp"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp"
+                            android:visibility="gone" />
 
                         <androidx.recyclerview.widget.RecyclerView
                             android:id="@+id/rvContinueWatching"

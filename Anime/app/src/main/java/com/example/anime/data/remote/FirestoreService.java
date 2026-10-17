@@ -220,11 +220,16 @@ public class FirestoreService {
         String uid = getCurrentUid();
         if (uid == null) return Tasks.forException(new Exception("No authenticated user"));
 
-        return userRef(uid)
+        DocumentReference reference = userRef(uid)
                 .document(WatchHistoryEntry.SUBCOLLECTION)
                 .collection("items")
-                .document(entry.getAnimeId())
-                .set(entry, SetOptions.merge())
+                .document(entry.getAnimeId());
+        return firestore.<Void>runTransaction(transaction -> {
+                    DocumentSnapshot remote = transaction.get(reference);
+                    entry.setTrackingStateJson(mergeTrackingJson(remote.getString("trackingStateJson"), entry.getTrackingStateJson()));
+                    transaction.set(reference, entry, SetOptions.merge());
+                    return null;
+                })
                 .addOnFailureListener(e ->
                         Log.e(TAG, "Failed to save watch history: " + e.getMessage()));
     }
@@ -285,15 +290,34 @@ public class FirestoreService {
     // Continue Watching
     // ============================================================
 
+    static String mergeTrackingJson(String remote, String local) {
+        com.example.anime.tracking.WatchTrackingState state =
+                com.example.anime.tracking.WatchTrackingRepository.decode(remote);
+        state.merge(com.example.anime.tracking.WatchTrackingRepository.decode(local));
+        return com.example.anime.utils.GsonInstance.getInstance().toJson(state);
+    }
+
     public Task<Void> saveContinueWatching(ContinueWatchingEntry entry) {
         String uid = getCurrentUid();
         if (uid == null) return Tasks.forException(new Exception("No authenticated user"));
 
-        return userRef(uid)
+        DocumentReference reference = userRef(uid)
                 .document(ContinueWatchingEntry.SUBCOLLECTION)
                 .collection("items")
-                .document(entry.getAnimeId())
-                .set(entry, SetOptions.merge())
+                .document(entry.getAnimeId());
+        DocumentReference history = userRef(uid).document(WatchHistoryEntry.SUBCOLLECTION)
+                .collection("items").document(entry.getAnimeId());
+        return firestore.<Void>runTransaction(transaction -> {
+                    DocumentSnapshot remote = transaction.get(reference);
+                    DocumentSnapshot remoteHistory = transaction.get(history);
+                    String merged = mergeTrackingJson(remote.getString("trackingStateJson"), entry.getTrackingStateJson());
+                    entry.setTrackingStateJson(mergeTrackingJson(remoteHistory.getString("trackingStateJson"), merged));
+                    com.example.anime.tracking.WatchTrackingState state =
+                            com.example.anime.tracking.WatchTrackingRepository.decode(entry.getTrackingStateJson());
+                    entry.setHasNewEpisode(state.isNew(entry.getEpisodeNumber(), entry.getProgressMs(), false, System.currentTimeMillis()));
+                    transaction.set(reference, entry, SetOptions.merge());
+                    return null;
+                })
                 .addOnSuccessListener(unused ->
                         Log.d(TAG, "Continue watching saved for: " + entry.getAnimeId()))
                 .addOnFailureListener(e ->

@@ -155,7 +155,7 @@ public class AnimeAdapter extends RecyclerView.Adapter<AnimeAdapter.AnimeViewHol
             } else if (menuItem.getItemId() == 2) {
                 // Marcar como visto - quitar de "Continuar viendo"
                 try {
-                    WatchedManager.markWatched(context, item.getDetailUrl());
+                    WatchedManager.markWatched(context, item.getDetailUrl(), item.getTitulo());
                     Class<?> homeFragmentClass = Class.forName("com.example.anime.HomeFragment");
                     java.lang.reflect.Method removeMethod = homeFragmentClass.getMethod("removeFromHistory", 
                             Context.class, com.example.anime.models.AnimeItem.class);

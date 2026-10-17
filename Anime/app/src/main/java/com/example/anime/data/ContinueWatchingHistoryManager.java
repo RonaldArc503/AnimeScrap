@@ -23,9 +23,9 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Gestor modular para persistencia y sincronización de historial de reproducción
+ * Gestor modular para persistencia y sincronizaciÃ³n de historial de reproducciÃ³n
  * (Continuar Viendo) entre SharedPreferences, Room y flags de nuevos episodios.
- * Extraído de HomeFragment para modularizar el God Object.
+ * ExtraÃ­do de HomeFragment para modularizar el God Object.
  */
 public final class ContinueWatchingHistoryManager {
 
@@ -144,7 +144,7 @@ public final class ContinueWatchingHistoryManager {
                     existingUrl = WatchedManager.cleanUrl(existingUrl);
                     String existingTitle = parts[0];
                     if (!existingUrl.equals(cleanUrl)
-                            && !CanonicalAnimeUtil.isSameAnime(existingTitle, existingUrl, item.getTitulo(), cleanUrl))
+                            && !CanonicalAnimeUtil.isSameTrackedAnime(existingTitle, existingUrl, item.getTitulo(), cleanUrl))
                         entries.add(e);
                 }
             }
@@ -172,8 +172,8 @@ public final class ContinueWatchingHistoryManager {
         String animeBaseUrl = WatchedManager.getAnimeBaseUrl(cleanDetailUrl);
         String fuente = item.getFuente() != null ? item.getFuente() : "";
         long progressMs = ContinueWatchingManager.getSavedProgressMs(context, cleanDetailUrl);
-        boolean hasNewEpisodeFlag = item.isNewEpisode()
-                || readNewEpisodeUrls(context).contains(normalizeEpisodeUrlForFlag(cleanDetailUrl));
+        boolean hasNewEpisodeFlag = com.example.anime.tracking.WatchTrackingRepository.get(context).isNew(item.getTitulo(), cleanDetailUrl, progressMs);
+        item.setNewEpisode(hasNewEpisodeFlag);
 
         if (shouldSkipNoOpContinueUpdate(context, item, cleanDetailUrl, animeBaseUrl, progressMs, hasNewEpisodeFlag, raw)) {
             return;
@@ -209,7 +209,7 @@ public final class ContinueWatchingHistoryManager {
                 String euClean = WatchedManager.cleanUrl(eu);
                 if (euClean.isEmpty()) continue;
                 if (!animeBaseUrl.equals(WatchedManager.getAnimeBaseUrl(euClean))
-                        && !CanonicalAnimeUtil.isSameAnime(p[0], euClean, item.getTitulo(), cleanDetailUrl)) continue;
+                        && !CanonicalAnimeUtil.isSameTrackedAnime(p[0], euClean, item.getTitulo(), cleanDetailUrl)) continue;
                 if (bestTitle == null) {
                     String t = p[0];
                     if (t != null && !t.isEmpty() && !t.contains(".") && !t.startsWith("http")) {
@@ -262,7 +262,7 @@ public final class ContinueWatchingHistoryManager {
                 List<ContinueWatchingEntity> cwList = lpm.getContinueWatching();
                 if (cwList != null) {
                     for (ContinueWatchingEntity cw : cwList) {
-                        if (cw != null && CanonicalAnimeUtil.isSameAnime(cw.getTitulo(), cw.getEpisodeUrl(), finalTitle, cleanDetailUrl)) {
+                        if (cw != null && CanonicalAnimeUtil.isSameTrackedAnime(cw.getTitulo(), cw.getEpisodeUrl(), finalTitle, cleanDetailUrl)) {
                             if (cw.getImagenUrl() != null && !cw.getImagenUrl().trim().isEmpty() && !cw.getImagenUrl().equalsIgnoreCase("null")) {
                                 finalImagen = cw.getImagenUrl().trim();
                                 break;
@@ -323,7 +323,7 @@ public final class ContinueWatchingHistoryManager {
                     String existingTitle = parts[0];
                     if (!existingUrl.equals(cleanDetailUrl)
                             && !animeBaseUrl.equals(existingBaseUrl)
-                            && !CanonicalAnimeUtil.isSameAnime(existingTitle, existingUrl, finalTitle, cleanDetailUrl)) {
+                            && !CanonicalAnimeUtil.isSameTrackedAnime(existingTitle, existingUrl, finalTitle, cleanDetailUrl)) {
                         entries.add(e);
                     }
                 }
@@ -343,7 +343,7 @@ public final class ContinueWatchingHistoryManager {
         }
         try {
             LocalPersistenceManager lpm = LocalPersistenceManager.getInstance(context);
-            String canonicalAnimeId = CanonicalAnimeUtil.getCanonicalAnimeId(item.getTitulo(), cleanUrl);
+            String canonicalAnimeId = com.example.anime.tracking.WatchTrackingRepository.get(context).identity(item.getTitulo(), cleanUrl);
             String animeId = !canonicalAnimeId.isEmpty() ? canonicalAnimeId
                     : LocalPersistenceManager.normalizeUrlToId(animeBaseUrl);
 
@@ -367,12 +367,9 @@ public final class ContinueWatchingHistoryManager {
             if (durationMs > 0 && progressMs > 0) {
                 entity.setProgressPercent((int) Math.min(100L, (progressMs * 100L) / durationMs));
             }
-            long lastWatched = item.getLastWatchedAt() > 0 ? item.getLastWatchedAt() : System.currentTimeMillis();
+            long lastWatched = item.getLastWatchedAt();
             entity.setLastWatchedAt(lastWatched);
-            if (!entity.isHasNewEpisode()
-                    && readNewEpisodeUrls(context).contains(normalizeEpisodeUrlForFlag(cleanUrl))) {
-                entity.setHasNewEpisode(true);
-            }
+            entity.setHasNewEpisode(com.example.anime.tracking.WatchTrackingRepository.get(context).isNew(item.getTitulo(), cleanUrl, progressMs));
             lpm.executeAsync(() -> lpm.saveContinueWatching(entity));
             Log.d(TAG, "Bridge ContinueWatching to Room: " + cleanUrl);
         } catch (Exception e) {
@@ -424,7 +421,7 @@ public final class ContinueWatchingHistoryManager {
 
         ContinueWatchingEntity existing = null;
         try {
-            String animeId = LocalPersistenceManager.normalizeUrlToId(animeBaseUrl);
+            String animeId = com.example.anime.tracking.WatchTrackingRepository.get(context).identity(item.getTitulo(), cleanDetailUrl);
             existing = LocalPersistenceManager.getInstance(context).getContinueWatchingEntry(animeId);
         } catch (Exception ignored) {}
 
@@ -447,14 +444,17 @@ public final class ContinueWatchingHistoryManager {
 
         boolean storedNewFlag = readNewEpisodeUrls(context).contains(normalizeEpisodeUrlForFlag(cleanDetailUrl));
         boolean existingHasNew = storedNewFlag || (existing != null && existing.isHasNewEpisode());
-        boolean newFlagChanged = hasNewEpisodeFlag && !existingHasNew;
+        boolean newFlagChanged = hasNewEpisodeFlag != existingHasNew;
 
         boolean metadataMissing = false;
         if (existing != null) {
             metadataMissing = isBlank(existing.getTitulo()) || isBlank(existing.getImagenUrl());
         }
 
-        return !progressChanged && !newFlagChanged && !metadataMissing;
+        boolean metadataChanged = existing == null || !java.util.Objects.equals(item.getFuente(), existing.getFuente())
+                || !java.util.Objects.equals(item.getTitulo(), existing.getTitulo())
+                || !java.util.Objects.equals(item.getImagenUrl(), existing.getImagenUrl());
+        return !progressChanged && !newFlagChanged && !metadataMissing && !metadataChanged;
     }
 
     public static boolean isValidContinueItem(AnimeItem item) {

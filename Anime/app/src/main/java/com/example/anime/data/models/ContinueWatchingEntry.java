@@ -8,6 +8,10 @@ public class ContinueWatchingEntry {
 
     public static final String SUBCOLLECTION = "continueWatching";
 
+    private String trackingStateJson;
+    public String getTrackingStateJson() { return trackingStateJson; }
+    public void setTrackingStateJson(String value) { trackingStateJson = value; }
+
     private String animeId;
     private String titulo;
     private String imagenUrl;

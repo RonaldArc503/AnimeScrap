@@ -206,7 +206,7 @@ public class SyncPreferencesRestorer {
         if (entries != null) {
             for (ContinueWatchingEntity item : entries) {
                 if (item == null || isEmpty(item.getEpisodeUrl())) continue;
-                if (item.isHasNewEpisode()) {
+                if (com.example.anime.tracking.WatchTrackingRepository.get(context).isNew(item.getTitulo(), item.getEpisodeUrl(), item.getProgressMs())) {
                     String clean = WatchedManager.cleanUrl(item.getEpisodeUrl());
                     if (!clean.isEmpty() && !isWatchedEpisode(watchedEpisodeUrls, clean)) {
                         newEpisodeUrls.add(clean);

@@ -17,11 +17,11 @@ import java.util.List;
 
 /**
  * Helper desacoplado para persistencia en SharedPreferences del reproductor:
- * - Progreso de reproducción en milisegundos y segundos.
+ * - Progreso de reproducciÃ³n en milisegundos y segundos.
  * - Servidor preferido / exitoso por episodio.
  * - Registro de episodios pendientes vistos (regla del 5%).
  *
- * Extraído de EpisodeDetailActivity para modularización quirúrgica segura.
+ * ExtraÃ­do de EpisodeDetailActivity para modularizaciÃ³n quirÃºrgica segura.
  */
 public class EpisodePlaybackStorageHelper {
     /** Limite de E/S del progreso; los contratos de Room y preferencias no cambian. */
@@ -52,8 +52,7 @@ public class EpisodePlaybackStorageHelper {
             String episodeUrl = snapshot.url;
             String cleanEpisodeUrl = WatchedManager.cleanUrl(episodeUrl);
             String animeBaseUrl = EpisodeUrlHelper.getAnimeBaseUrl(cleanEpisodeUrl);
-            String canonicalId = CanonicalAnimeUtil.getCanonicalAnimeId(
-                    animeItem.getTitulo(), cleanEpisodeUrl);
+            String canonicalId = com.example.anime.tracking.WatchTrackingRepository.get(context).identity(animeItem.getTitulo(), cleanEpisodeUrl);
             String animeId = !canonicalId.isEmpty() ? canonicalId
                     : LocalPersistenceManager.normalizeUrlToId(animeBaseUrl);
             boolean legacyWatched = WatchedManager.isWatched(context, cleanEpisodeUrl);
@@ -184,7 +183,7 @@ public class EpisodePlaybackStorageHelper {
             return -1;
         }
 
-        // 1. Comparación por URL normalizada
+        // 1. ComparaciÃ³n por URL normalizada
         String normalizedSavedUrl = normalizeServerUrl(savedUrl);
         if (!normalizedSavedUrl.isEmpty()) {
             for (int i = 0; i < serverList.size(); i++) {
@@ -193,14 +192,14 @@ public class EpisodePlaybackStorageHelper {
             }
         }
 
-        // 2. Comparación por nombre exacto
+        // 2. ComparaciÃ³n por nombre exacto
         if (savedName != null && !savedName.trim().isEmpty()) {
             for (int i = 0; i < serverList.size(); i++) {
                 String name = serverList.get(i).getNombre();
                 if (name != null && name.equalsIgnoreCase(savedName)) return i;
             }
 
-            // 3. Comparación por nombre base
+            // 3. ComparaciÃ³n por nombre base
             String baseSavedName = savedName.split("\\(")[0].trim().toLowerCase();
             if (!baseSavedName.isEmpty()) {
                 for (int i = 0; i < serverList.size(); i++) {

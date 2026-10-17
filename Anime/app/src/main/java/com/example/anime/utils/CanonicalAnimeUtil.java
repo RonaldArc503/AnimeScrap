@@ -53,6 +53,20 @@ public final class CanonicalAnimeUtil {
 
     private CanonicalAnimeUtil() {}
 
+    /** Tracking must not merge different seasons based on fuzzy title similarity. */
+    public static boolean isSameTrackedAnime(@Nullable String titleA, @Nullable String urlA,
+                                             @Nullable String titleB, @Nullable String urlB) {
+        String baseA = WatchedManager.getAnimeBaseUrl(urlA);
+        String baseB = WatchedManager.getAnimeBaseUrl(urlB);
+        if (!baseA.isEmpty() && baseA.equalsIgnoreCase(baseB)) return true;
+        String a = getCanonicalAnimeId(titleA, urlA);
+        String b = getCanonicalAnimeId(titleB, urlB);
+        if (!a.isEmpty() && a.equals(b)) return true;
+        String slugA = extractSlugFromUrl(urlA);
+        String slugB = extractSlugFromUrl(urlB);
+        return !slugA.isEmpty() && slugA.equalsIgnoreCase(slugB);
+    }
+
     /**
      * Normaliza el título de un anime eliminando etiquetas de audio/idioma
      * como "(Audio Latino)", "[Sub Español]", "- Latino", etc.

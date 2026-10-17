@@ -120,6 +120,8 @@ public class NextEpisodeValidator {
                 // ── El episodio ya existe: construir el AnimeItem y notificar ──
                 int nextEpNum = currentEpNumber + 1;
                 AnimeItem nextItem = buildNextItem(currentItem, nextUrl, nextEpNum, false);
+                com.example.anime.ContinueWatchingTracker.reconcileVerifiedEpisode(context, nextItem, false);
+                nextItem.setNewEpisode(com.example.anime.tracking.WatchTrackingRepository.get(context).isNew(nextItem.getTitulo(), nextUrl, 0));
                 // Limpiar cualquier placeholder pendiente de este anime (ya llegó)
                 removePending(context, currentItem.getDetailUrl());
                 mainHandler.post(() -> callback.onResult(nextItem, false));

@@ -171,6 +171,9 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
 
         // Limpiar historial
         tvClearHistory.setOnClickListener(v -> clearHistory());
+        LocalPersistenceManager.getInstance(requireContext()).getWatchHistoryLive().observe(getViewLifecycleOwner(), history -> {
+            if (isAdded() && getView() != null && authService.isLoggedIn()) loadData();
+        });
     }
 
     @Override
@@ -183,6 +186,11 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         } else {
             resetProfileDataViews();
         }
+    }
+
+    @Override public void onHiddenChanged(boolean hidden) {
+        super.onHiddenChanged(hidden);
+        if (!hidden && isAdded() && getView() != null && authService.isLoggedIn()) loadData();
     }
 
     /**
@@ -338,7 +346,7 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
     private void applyRoomUserData(List<FavoriteAnimeEntity> roomFavorites,
                                    List<WatchHistoryEntity> roomHistory,
                                    List<AnimeItem> completed) {
-        if (!isAdded()) return;
+        if (!isAdded() || getView() == null || !authService.isLoggedIn()) return;
         favoritesList.clear();
         if (roomFavorites != null) {
             for (FavoriteAnimeEntity entry : roomFavorites) {

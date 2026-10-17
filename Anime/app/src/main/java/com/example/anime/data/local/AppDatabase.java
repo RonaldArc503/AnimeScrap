@@ -25,9 +25,10 @@ import com.example.anime.data.sync.SyncQueue;
         WatchHistoryEntity.class,
         ContinueWatchingEntity.class,
         WatchedEpisodeEntity.class,
-        SyncOperation.class
+        SyncOperation.class,
+        com.example.anime.data.local.entity.WatchTrackingEntity.class
     },
-    version = 9,
+    version = 10,
     exportSchema = false
 )
 public abstract class AppDatabase extends RoomDatabase {
@@ -40,6 +41,13 @@ public abstract class AppDatabase extends RoomDatabase {
     public abstract ContinueWatchingDao continueWatchingDao();
     public abstract WatchedEpisodeDao watchedEpisodeDao();
     public abstract SyncQueue syncQueue();
+    public abstract com.example.anime.data.local.dao.WatchTrackingDao watchTrackingDao();
+
+    public static final Migration MIGRATION_9_10 = new Migration(9, 10) {
+        @Override public void migrate(SupportSQLiteDatabase database) {
+            database.execSQL("CREATE TABLE IF NOT EXISTS watch_tracking (animeId TEXT NOT NULL PRIMARY KEY, title TEXT, poster TEXT, detailUrl TEXT, source TEXT, stateJson TEXT, updatedAt INTEGER NOT NULL)");
+        }
+    };
 
     static final Migration MIGRATION_7_8 = new Migration(7, 8) {
         @Override
@@ -87,7 +95,9 @@ public abstract class AppDatabase extends RoomDatabase {
                             AppDatabase.class,
                             DB_NAME
                     )
-                    .addMigrations(MIGRATION_7_8, MIGRATION_8_9)
+                    .addMigrations(MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
+                    .fallbackToDestructiveMigration()
+                    .fallbackToDestructiveMigrationOnDowngrade()
                     .build();
                 }
             }

@@ -13,6 +13,9 @@ import java.util.List;
 
 @Dao
 public interface WatchHistoryDao {
+    @Query("SELECT * FROM watch_history ORDER BY watchedAt DESC")
+    androidx.lifecycle.LiveData<List<WatchHistoryEntity>> getAllLive();
+
 
     @Query("SELECT * FROM watch_history ORDER BY watchedAt DESC")
     List<WatchHistoryEntity> getAll();

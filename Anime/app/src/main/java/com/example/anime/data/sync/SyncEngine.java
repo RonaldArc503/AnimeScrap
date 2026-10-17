@@ -138,6 +138,7 @@ public class SyncEngine {
             try {
                 SyncRunStats stats = new SyncRunStats();
                 downloadAndMergeWatchedEpisodes(stats);
+                downloadAndMergeWatchHistory(stats);
                 downloadAndMergeContinueWatching(stats);
                 com.example.anime.data.local.LocalPersistenceManager.getInstance(context).refreshMemoryCacheSync();
                 SyncPreferencesRestorer.restoreFromRoom(context,
@@ -382,8 +383,9 @@ public class SyncEngine {
                 entry.setCompleted(entity.isCompleted());
                 entry.setWatchedAt(entity.getWatchedAt());
                 entry.setProgressPercent(entity.getProgressPercent());
+                entry.setTrackingStateJson(com.example.anime.tracking.WatchTrackingRepository.get(context).json(entity.getAnimeId()));
                 entry.setVersion(entity.getVersion());
-                entry.setUpdatedAt(entity.getUpdatedAt());
+                entry.setUpdatedAt(Math.max(entity.getUpdatedAt(), System.currentTimeMillis()));
                 if (entity.getCompletedAt() > 0) entry.markCompleted();
                 Tasks.await(firestoreService.saveWatchHistory(entry), TASK_TIMEOUT_SECONDS, TimeUnit.SECONDS);
                 return true;
@@ -441,8 +443,9 @@ public class SyncEngine {
                 entry.setDurationMs(entity.getDurationMs());
                 entry.setLastWatchedAt(entity.getLastWatchedAt());
                 entry.setHasNewEpisode(entity.isHasNewEpisode());
+                entry.setTrackingStateJson(com.example.anime.tracking.WatchTrackingRepository.get(context).json(entity.getAnimeId()));
                 entry.setVersion(entity.getVersion());
-                entry.setUpdatedAt(entity.getUpdatedAt());
+                entry.setUpdatedAt(Math.max(entity.getUpdatedAt(), System.currentTimeMillis()));
                 entry.setProgressPercent(entity.getProgressPercent());
                 Tasks.await(firestoreService.saveContinueWatching(entry), TASK_TIMEOUT_SECONDS, TimeUnit.SECONDS);
                 Log.d(TAG, "Continue watching synced to Firestore: " + op.getEntityId()
@@ -573,7 +576,7 @@ public class SyncEngine {
                 });
             }
 
-            // Solo subir favoritos locales faltantes en la primera sincronización completa (lastSync == 0L)
+            // Solo subir favoritos locales faltantes en la primera sincronizaciÃƒÂ³n completa (lastSync == 0L)
             if (lastSync == 0L && localFavorites != null) {
                 for (FavoriteAnimeEntity localFav : localFavorites) {
                     if (localFav == null || localFav.getAnimeId() == null) continue;
@@ -610,7 +613,7 @@ public class SyncEngine {
         try {
             String uid = firestoreService.getCurrentUid();
             android.content.SharedPreferences prefs = getDeltaPrefs();
-            String syncKey = "last_history_sync_" + (uid != null ? uid : "");
+            String syncKey = "last_history_tracking_v2_" + (uid != null ? uid : "");
             boolean hasLocalHistory = !appDatabase.watchHistoryDao().getAll().isEmpty();
             long lastSync = (uid != null && hasLocalHistory) ? prefs.getLong(syncKey, 0L) : 0L;
 
@@ -626,6 +629,7 @@ public class SyncEngine {
                 appDatabase.runInTransaction(() -> {
                     for (WatchHistoryEntry cloudEntry : cloudHistory) {
                         stats.downloaded++;
+                        com.example.anime.tracking.WatchTrackingRepository.get(context).mergeCloud(cloudEntry.getAnimeId(), cloudEntry.getTitulo(), cloudEntry.getImagenUrl(), cloudEntry.getDetailUrl(), cloudEntry.getFuente(), cloudEntry.getTrackingStateJson());
                         WatchHistoryEntity localEntry = appDatabase.watchHistoryDao().getById(cloudEntry.getAnimeId());
                         ConflictResolver.MergeResult<WatchHistoryEntity> result =
                                 ConflictResolver.resolveWatchHistory(localEntry, cloudEntry.toEntity());
@@ -656,7 +660,7 @@ public class SyncEngine {
         try {
             String uid = firestoreService.getCurrentUid();
             android.content.SharedPreferences prefs = getDeltaPrefs();
-            String syncKey = "last_cw_sync_" + (uid != null ? uid : "");
+            String syncKey = "last_cw_tracking_v2_" + (uid != null ? uid : "");
             boolean hasLocalCW = !appDatabase.continueWatchingDao().getAll().isEmpty();
             long lastSync = (uid != null && hasLocalCW) ? prefs.getLong(syncKey, 0L) : 0L;
 
@@ -685,6 +689,7 @@ public class SyncEngine {
             for (ContinueWatchingEntry cloudEntry : cloudCW) {
                 if (cloudEntry == null || cloudEntry.getAnimeId() == null) continue;
                 stats.downloaded++;
+                com.example.anime.tracking.WatchTrackingRepository.get(context).mergeCloud(cloudEntry.getAnimeId(), cloudEntry.getTitulo(), cloudEntry.getImagenUrl(), cloudEntry.getDetailUrl(), cloudEntry.getFuente(), cloudEntry.getTrackingStateJson());
                 ContinueWatchingEntity localEntry = appDatabase.continueWatchingDao().getById(cloudEntry.getAnimeId());
                 WatchHistoryEntity localHistory = appDatabase.watchHistoryDao().getById(cloudEntry.getAnimeId());
                 String cloudEpisodeUrl = WatchedManager.cleanUrl(cloudEntry.getEpisodeUrl());
@@ -706,6 +711,7 @@ public class SyncEngine {
                 }
                 ConflictResolver.MergeResult<ContinueWatchingEntity> result =
                         ConflictResolver.resolveContinueWatching(localEntry, cloudEntry.toEntity());
+                result.resolved.setHasNewEpisode(com.example.anime.tracking.WatchTrackingRepository.get(context).isNew(result.resolved.getTitulo(), result.resolved.getEpisodeUrl(), result.resolved.getProgressMs()));
                 if (result.cloudWins) {
                     if (localEntry != null) {
                         appDatabase.continueWatchingDao().update(result.resolved);
@@ -866,7 +872,7 @@ public class SyncEngine {
 
     /**
      * Fuerza el procesamiento de la cola de sync y espera hasta que se complete
-     * o se alcance el timeout. Retorna true si la cola se vació completamente.
+     * o se alcance el timeout. Retorna true si la cola se vaciÃƒÂ³ completamente.
      */
     public boolean flushAndSync(long timeoutMs) {
         if (!networkObserver.isConnected()) {

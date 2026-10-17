@@ -100,6 +100,12 @@ public class WatchedManager {
             Log.d(TAG, "Marked watched: " + norm);
         }
 
+        try {
+            com.example.anime.tracking.WatchTrackingRepository.get(ctx).playback(animeTitle, "", clean, null, 0L, true, System.currentTimeMillis());
+        } catch (Exception e) {
+            Log.e(TAG, "Error updating tracking playback on markWatched", e);
+        }
+
         // BRIDGE: Guardar también en Room como WatchedEpisodeEntity
         bridgeWatchedToRoom(ctx, clean, animeTitle);
     }
