@@ -30,6 +30,8 @@ public class LocalJsonCacheManager {
 
     public static final String KEY_HOME_RECENTS = "home_recents";
     public static final String KEY_HOME_CAROUSEL = "home_carousel";
+    private static final Type ANIME_ITEM_LIST_TYPE =
+            TypeToken.getParameterized(List.class, AnimeItem.class).getType();
 
     private LocalJsonCacheManager(Context context) {
         prefs = context.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
@@ -126,20 +128,23 @@ public class LocalJsonCacheManager {
                 .apply();
     }
 
+    /** Clears only regenerable JSON screen cache, never user Room data. */
+    public void clearAll() {
+        prefs.edit().clear().apply();
+    }
+
     public void putAnimeItemList(String key, List<AnimeItem> items, long ttlMs) {
         put(key, items == null ? new ArrayList<>() : items, ttlMs);
     }
 
     @Nullable
     public List<AnimeItem> getAnimeItemList(String key) {
-        Type type = new TypeToken<List<AnimeItem>>() {}.getType();
-        return get(key, type);
+        return get(key, ANIME_ITEM_LIST_TYPE);
     }
 
     @Nullable
     public List<AnimeItem> parseAnimeItemList(CacheEntry entry) {
-        Type type = new TypeToken<List<AnimeItem>>() {}.getType();
-        List<AnimeItem> list = parse(entry, type);
+        List<AnimeItem> list = parse(entry, ANIME_ITEM_LIST_TYPE);
         return list != null ? list : new ArrayList<>();
     }
 
@@ -163,7 +168,13 @@ public class LocalJsonCacheManager {
     }
 
     private static String sanitizeKey(String key) {
-        return key == null ? "" : key.trim().replaceAll("[^a-zA-Z0-9_\\-]", "_");
+        if (key == null || key.trim().isEmpty()) return "";
+        String cleaned = key.trim().replaceAll("[^a-zA-Z0-9_\\-]", "_");
+        if (!cleaned.equals(key.trim())) {
+            String hash = Integer.toHexString(key.trim().hashCode());
+            cleaned = cleaned + "_" + hash;
+        }
+        return cleaned;
     }
 
     public static final class CacheEntry {

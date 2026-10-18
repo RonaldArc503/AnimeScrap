@@ -7,29 +7,28 @@ import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.LoadControl;
 
 /**
- * ExoPlayer buffer optimization for smooth playback
- * Reduces GC pauses and prevents stuttering
+ * ExoPlayer buffer optimization for smooth and fast playback start
+ * Reduces startup latency, avoids GC pauses, and prevents stuttering
  */
 public class BufferOptimizer {
     
     private static final String TAG = "BufferOptimizer";
 
-    // HLS segments are commonly ~6s. Balanced for fast startup + server resilience.
-    // Increased backBuffer from 5000 to 30000 to survive transient server delays
-    // on unstable origins like nika.playmudos.com.
-    private static final int MIN_BUFFER_MS = 10000;
-    private static final int MAX_BUFFER_MS = 60000;
-    private static final int BUFFER_FOR_PLAYBACK_MS = 3000;
-    private static final int BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 5000;
-    private static final int BACK_BUFFER_MS = 30000;
+    // Optimized for ultra-fast startup:
+    // Only 1000ms needed before playback starts (was 2500ms).
+    // Min buffer 2500ms prevents long pre-roll stalls on slow CDNs.
+    private static final int MIN_BUFFER_MS = 2500;
+    private static final int MAX_BUFFER_MS = 25000;
+    private static final int BUFFER_FOR_PLAYBACK_MS = 1000;
+    private static final int BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 2000;
+    private static final int BACK_BUFFER_MS = 10000;
     
     /**
      * Create optimized LoadControl for video playback
-     * Balances low latency with stability
+     * Balances fast startup latency with playback stability
      */
     public static LoadControl createOptimalLoadControl() {
         return new DefaultLoadControl.Builder()
-                // Stable VOD/HLS buffering tuned for mobile networks.
                 .setBufferDurationsMs(
                         MIN_BUFFER_MS,
                         MAX_BUFFER_MS,
@@ -37,29 +36,9 @@ public class BufferOptimizer {
                         BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS
                 )
                 .setBackBuffer(BACK_BUFFER_MS, false)
-                // Auto target size lets ExoPlayer scale by selected tracks/bitrates.
-                .setTargetBufferBytes(
-                        -1
-                )
+                .setTargetBufferBytes(-1)
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build();
-    }
-    
-    /**
-     * Apply memory-optimized buffer settings
-     * Critical for preventing GC stutters on devices with limited memory
-     */
-    public static void optimizeBuffersForDevice(ExoPlayer player) {
-        try {
-            // Set renderer timeouts
-            // These prevent ANR when rendering is paused
-            Log.d(TAG, "Buffer optimization applied: " +
-                    "Min=" + MIN_BUFFER_MS + "ms, " +
-                    "Max=" + MAX_BUFFER_MS + "ms, " +
-                    "Rebuffer=" + BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS + "ms");
-        } catch (Exception e) {
-            Log.e(TAG, "Error optimizing buffers: " + e.getMessage());
-        }
     }
     
     /** Logs the active buffer strategy for quick diagnostics in Logcat. */

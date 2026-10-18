@@ -14,8 +14,9 @@ import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentTransaction;
 import androidx.lifecycle.Observer;
 
-import com.example.anime.auth.FirebaseAuthService;
 import com.example.anime.data.sync.SyncManager;
+import com.example.anime.activities.LoginActivity;
+import com.example.anime.auth.FirebaseAuthService;
 import com.example.anime.ui.notifications.SyncNotificationHelper;
 import com.example.anime.ui.settings.SettingsActivity;
 import com.google.android.material.bottomnavigation.BottomNavigationView;
@@ -32,11 +33,13 @@ public class MainActivity extends AppCompatActivity {
     private static final String TAG_HOME = "tab_home";
     private static final String TAG_SEARCH = "tab_search";
     private static final String TAG_CALENDAR = "tab_calendar";
+    private static final String TAG_MANGA = "tab_manga";
     private static final String TAG_PROFILE = "tab_profile";
 
     private Fragment homeFragment;
     private Fragment searchFragment;
     private Fragment calendarFragment;
+    private Fragment mangaFragment;
     private Fragment profileFragment;
     private Fragment activeFragment;
     private BottomNavigationView bottomNav;
@@ -44,11 +47,19 @@ public class MainActivity extends AppCompatActivity {
     // Managers unificados
     private SyncManager syncManager;
     private SyncNotificationHelper notificationHelper;
+    private FirebaseAuthService authService;
     private boolean isSyncing = false;
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        authService = FirebaseAuthService.getInstance(this);
+        if (!authService.isLoggedIn()) {
+            redirectToLoginAndClearStack();
+            return;
+        }
+
         setContentView(R.layout.activity_main);
 
         // Inicializar managers
@@ -84,19 +95,7 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
-        FirebaseAuthService authService = FirebaseAuthService.getInstance(this);
-        if (authService.isLoggedIn()) {
-            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
-                authService.retryPendingAppDataSync();
-                // Sincronización bidireccional post-login
-                syncManager.syncOnLogin(() -> {
-                    Log.d(TAG, "Sync post-login completado");
-                    runOnUiThread(() -> {
-                        Toast.makeText(this, "Datos sincronizados desde la nube", Toast.LENGTH_SHORT).show();
-                    });
-                });
-            }, 500);
-        }
+        // syncOnLogin is handled by SplashActivity
 
         bottomNav = findViewById(R.id.bottom_navigation);
         restoreFragments();
@@ -128,19 +127,22 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        // Forzar sync al reanudar la actividad
-        if (syncManager != null && !isSyncing) {
-            syncManager.forceSyncAll();
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        if (authService == null) {
+            authService = FirebaseAuthService.getInstance(this);
+        }
+        if (!authService.isLoggedIn()) {
+            redirectToLoginAndClearStack();
         }
     }
 
     @Override
     protected void onPause() {
         super.onPause();
-        // Si hay sync pendiente, intentar flush antes de pausar
-        if (syncManager != null && syncManager.hasPendingSync()) {
-            syncManager.forceSyncAll();
-        }
     }
 
     @Override
@@ -156,12 +158,14 @@ public class MainActivity extends AppCompatActivity {
         homeFragment = getSupportFragmentManager().findFragmentByTag(TAG_HOME);
         searchFragment = getSupportFragmentManager().findFragmentByTag(TAG_SEARCH);
         calendarFragment = getSupportFragmentManager().findFragmentByTag(TAG_CALENDAR);
+        mangaFragment = getSupportFragmentManager().findFragmentByTag(TAG_MANGA);
         profileFragment = getSupportFragmentManager().findFragmentByTag(TAG_PROFILE);
 
         if (activeFragment == null) {
             if (homeFragment != null && homeFragment.isVisible()) activeFragment = homeFragment;
             else if (searchFragment != null && searchFragment.isVisible()) activeFragment = searchFragment;
             else if (calendarFragment != null && calendarFragment.isVisible()) activeFragment = calendarFragment;
+            else if (mangaFragment != null && mangaFragment.isVisible()) activeFragment = mangaFragment;
             else if (profileFragment != null && profileFragment.isVisible()) activeFragment = profileFragment;
         }
     }
@@ -170,6 +174,10 @@ public class MainActivity extends AppCompatActivity {
         if (itemId == R.id.nav_home) {
             if (homeFragment == null) homeFragment = new HomeFragment();
             return homeFragment;
+        }
+        if (itemId == R.id.nav_manga) {
+            if (mangaFragment == null) mangaFragment = new com.example.anime.manga.ui.MangaFragment();
+            return mangaFragment;
         }
         if (itemId == R.id.nav_search) {
             if (searchFragment == null) searchFragment = new SearchFragment();
@@ -188,6 +196,7 @@ public class MainActivity extends AppCompatActivity {
 
     private String getFragmentTag(Fragment fragment) {
         if (fragment == homeFragment) return TAG_HOME;
+        if (fragment == mangaFragment) return TAG_MANGA;
         if (fragment == searchFragment) return TAG_SEARCH;
         if (fragment == calendarFragment) return TAG_CALENDAR;
         if (fragment == profileFragment) return TAG_PROFILE;
@@ -213,6 +222,15 @@ public class MainActivity extends AppCompatActivity {
 
         tx.commit();
         activeFragment = target;
+    }
+
+    private void redirectToLoginAndClearStack() {
+        if (isFinishing() || isDestroyed()) return;
+
+        Intent intent = new Intent(this, LoginActivity.class);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        startActivity(intent);
+        finish();
     }
 
     @Override

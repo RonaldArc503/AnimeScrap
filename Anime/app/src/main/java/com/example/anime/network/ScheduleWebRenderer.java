@@ -12,6 +12,7 @@ import android.webkit.WebViewClient;
 
 import androidx.annotation.NonNull;
 
+import com.example.anime.AnimeApp;
 import com.example.anime.models.AnimeSchedule;
 
 import java.util.List;
@@ -45,26 +46,24 @@ public class ScheduleWebRenderer {
         Log.d(TAG, "Starting render for: " + url);
         Handler handler = new Handler(Looper.getMainLooper());
 
-        // Crear WebView en UI thread
         activity.runOnUiThread(() -> {
             final WebView webView = new WebView(activity);
             try {
-                webView.getSettings().setJavaScriptEnabled(true);
-                webView.getSettings().setDomStorageEnabled(true);
-                webView.getSettings().setLoadsImagesAutomatically(true);
-                webView.getSettings().setCacheMode(WebSettings.LOAD_DEFAULT);
-                webView.getSettings().setUserAgentString("Mozilla/5.0 (Android) Chrome/120.0.0 Mobile");
+                WebSettings s = webView.getSettings();
+                s.setJavaScriptEnabled(true);
+                s.setDomStorageEnabled(true);
+                s.setLoadsImagesAutomatically(false);
+                s.setBlockNetworkImage(true);
+                s.setCacheMode(WebSettings.LOAD_DEFAULT);
+                s.setUserAgentString("Mozilla/5.0 (Android) Chrome/120.0.0 Mobile");
 
                 webView.setVisibility(WebView.GONE);
 
                 ViewGroup decor = (ViewGroup) activity.getWindow().getDecorView();
-                // añadir como 1x1 para asegurar que WebView pueda ejecutar JS
                 decor.addView(webView, new ViewGroup.LayoutParams(1, 1));
 
                 Runnable timeoutRunnable = () -> {
-                    try {
-                        decor.removeView(webView);
-                    } catch (Exception ignored) {}
+                    removeWebView(decor, webView);
                     callback.onError(new Exception("Render timeout after " + timeoutMs + "ms"));
                 };
 
@@ -73,7 +72,6 @@ public class ScheduleWebRenderer {
                 webView.setWebViewClient(new WebViewClient() {
                     @Override
                     public void onPageFinished(WebView view, String finishedUrl) {
-                        // Ejecutar JS para obtener HTML
                         try {
                             view.evaluateJavascript(
                                     "(function(){return document.documentElement.outerHTML;})();",
@@ -81,32 +79,31 @@ public class ScheduleWebRenderer {
                                         @Override
                                         public void onReceiveValue(String value) {
                                             handler.removeCallbacks(timeoutRunnable);
-                                            // value viene como string JSON-escaped entre comillas
-                                            String html = unescapeJsString(value);
-                                            Log.d(TAG, "Rendered HTML length: " + (html != null ? html.length() : 0));
+                                            removeWebView(decor, webView);
 
-                                            // Parsear con ScheduleParser
-                                            try {
-                                                                Map<String, List<AnimeSchedule>> grouped = ScheduleParser.parseHtml(html);
+                                            AnimeApp.APP_IO.execute(() -> {
+                                                try {
+                                                    String html = unescapeJsString(value);
+                                                    Log.d(TAG, "Rendered HTML length: " + (html != null ? html.length() : 0));
+                                                    Map<String, List<AnimeSchedule>> grouped = ScheduleParser.parseHtml(html);
 
-                                                                // Validación: mostrar sólo si detecta al menos 5 días
-                                                                if (grouped.size() >= 5) {
-                                                                    callback.onResult(grouped, html);
-                                                                } else {
-                                                                    callback.onError(new Exception("Insufficient days detected: " + grouped.size()));
-                                                                }
-
-                                            } catch (Exception e) {
-                                                callback.onError(e);
-                                            } finally {
-                                                try { decor.removeView(webView); } catch (Exception ignored) {}
-                                            }
+                                                    handler.post(() -> {
+                                                        if (grouped.size() >= 5) {
+                                                            callback.onResult(grouped, html);
+                                                        } else {
+                                                            callback.onError(new Exception("Insufficient days detected: " + grouped.size()));
+                                                        }
+                                                    });
+                                                } catch (Exception e) {
+                                                    handler.post(() -> callback.onError(e));
+                                                }
+                                            });
                                         }
                                     }
                             );
                         } catch (Exception e) {
                             handler.removeCallbacks(timeoutRunnable);
-                            try { decor.removeView(webView); } catch (Exception ignored) {}
+                            removeWebView(decor, webView);
                             callback.onError(e);
                         }
                     }
@@ -114,7 +111,7 @@ public class ScheduleWebRenderer {
                     @Override
                     public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
                         handler.removeCallbacksAndMessages(null);
-                        try { decor.removeView(webView); } catch (Exception ignored) {}
+                        removeWebView(decor, webView);
                         callback.onError(new Exception("WebView error " + errorCode + ": " + description));
                     }
                 });
@@ -122,29 +119,34 @@ public class ScheduleWebRenderer {
                 webView.loadUrl(url);
 
             } catch (Exception e) {
-                try { ((ViewGroup) activity.getWindow().getDecorView()).removeView(webView); } catch (Exception ignored) {}
+                removeWebView(decorFrom(activity), webView);
                 callback.onError(e);
             }
         });
     }
 
-    // Pequeña función para limpiar el string JSON-escaped que devuelve evaluateJavascript
+    private static ViewGroup decorFrom(Activity activity) {
+        try { return (ViewGroup) activity.getWindow().getDecorView(); } catch (Exception e) { return null; }
+    }
+
+    private static void removeWebView(ViewGroup decor, WebView webView) {
+        try { if (decor != null) decor.removeView(webView); } catch (Exception ignored) {}
+        try { webView.destroy(); } catch (Exception ignored) {}
+    }
+
     private static String unescapeJsString(String value) {
         if (value == null) return null;
-        // remove starting and ending quotes if present
         if (value.length() >= 2 && value.charAt(0) == '"' && value.charAt(value.length()-1) == '"') {
             value = value.substring(1, value.length()-1);
         }
-        // Unescape common sequences
-        value = value.replaceAll("\\\\n", "\n");
-        value = value.replaceAll("\\\\r", "");
-        value = value.replaceAll("\\\\\"", "\"");
-        value = value.replaceAll("\\\\u003C", "<");
-        value = value.replaceAll("\\\\u003E", ">");
-        value = value.replaceAll("\\\\u0026", "&");
-        value = value.replace("\\/", "/");  // FIX: use replace() instead of replaceAll() to avoid regex issues
-        value = value.replace("\\\\", "\\");  // FIX: use replace() instead of replaceAll() for backslash
-        return value;
+        return value.replace("\\n", "\n")
+                .replace("\\r", "")
+                .replace("\\\"", "\"")
+                .replace("\\u003C", "<")
+                .replace("\\u003E", ">")
+                .replace("\\u0026", "&")
+                .replace("\\/", "/")
+                .replace("\\\\", "\\");
     }
 
     /**
@@ -157,18 +159,20 @@ public class ScheduleWebRenderer {
         activity.runOnUiThread(() -> {
             final WebView webView = new WebView(activity);
             try {
-                webView.getSettings().setJavaScriptEnabled(true);
-                webView.getSettings().setDomStorageEnabled(true);
-                webView.getSettings().setLoadsImagesAutomatically(true);
-                webView.getSettings().setCacheMode(WebSettings.LOAD_DEFAULT);
-                webView.getSettings().setUserAgentString("Mozilla/5.0 (Android) Chrome/120.0.0 Mobile");
+                WebSettings s = webView.getSettings();
+                s.setJavaScriptEnabled(true);
+                s.setDomStorageEnabled(true);
+                s.setLoadsImagesAutomatically(false);
+                s.setBlockNetworkImage(true);
+                s.setCacheMode(WebSettings.LOAD_DEFAULT);
+                s.setUserAgentString("Mozilla/5.0 (Android) Chrome/120.0.0 Mobile");
 
                 webView.setVisibility(WebView.GONE);
                 ViewGroup decor = (ViewGroup) activity.getWindow().getDecorView();
                 decor.addView(webView, new ViewGroup.LayoutParams(1, 1));
 
                 Runnable timeoutRunnable = () -> {
-                    try { decor.removeView(webView); } catch (Exception ignored) {}
+                    removeWebView(decor, webView);
                     callback.onError(new Exception("Render timeout after " + timeoutMs + "ms"));
                 };
 
@@ -182,15 +186,21 @@ public class ScheduleWebRenderer {
                                 @Override
                                 public void onReceiveValue(String value) {
                                     handler.removeCallbacks(timeoutRunnable);
-                                    String html = unescapeJsString(value);
-                                    Log.d(TAG, "Rendered raw HTML length: " + (html != null ? html.length() : 0));
-                                    try { decor.removeView(webView); } catch (Exception ignored) {}
-                                    callback.onHtml(html);
+                                    removeWebView(decor, webView);
+                                    AnimeApp.APP_IO.execute(() -> {
+                                        try {
+                                            String html = unescapeJsString(value);
+                                            Log.d(TAG, "Rendered raw HTML length: " + (html != null ? html.length() : 0));
+                                            callback.onHtml(html);
+                                        } catch (Exception e) {
+                                            handler.post(() -> callback.onError(e));
+                                        }
+                                    });
                                 }
                             });
                         } catch (Exception e) {
                             handler.removeCallbacks(timeoutRunnable);
-                            try { decor.removeView(webView); } catch (Exception ignored) {}
+                            removeWebView(decor, webView);
                             callback.onError(e);
                         }
                     }
@@ -198,7 +208,7 @@ public class ScheduleWebRenderer {
                     @Override
                     public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
                         handler.removeCallbacksAndMessages(null);
-                        try { decor.removeView(webView); } catch (Exception ignored) {}
+                        removeWebView(decor, webView);
                         callback.onError(new Exception("WebView error " + errorCode + ": " + description));
                     }
                 });
@@ -206,7 +216,7 @@ public class ScheduleWebRenderer {
                 webView.loadUrl(url);
 
             } catch (Exception e) {
-                try { ((ViewGroup) activity.getWindow().getDecorView()).removeView(webView); } catch (Exception ignored) {}
+                removeWebView(decorFrom(activity), webView);
                 callback.onError(e);
             }
         });

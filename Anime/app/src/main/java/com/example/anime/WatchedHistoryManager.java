@@ -4,7 +4,6 @@ import android.content.Context;
 
 import com.example.anime.data.local.LocalPersistenceManager;
 import com.example.anime.data.local.entity.WatchHistoryEntity;
-import com.example.anime.data.sync.SyncManager;
 import com.example.anime.models.AnimeItem;
 
 import org.json.JSONArray;
@@ -19,13 +18,14 @@ import java.util.Set;
 
 /**
  * Historial de episodios vistos con metadata y progreso.
- * Bridge: también guarda en Room para que SyncManager pueda sincronizar a Firestore.
+ * Bridge: tambiÃ©n guarda en Room para que SyncManager pueda sincronizar a Firestore.
  */
 public class WatchedHistoryManager {
 
     private static final String PREFS_NAME = "watched_history";
     private static final String KEY_HISTORY = "watched_history_json";
     private static final int MAX_HISTORY = 200;
+    private static final int CACHE_VERSION = 1;
 
     private WatchedHistoryManager() {}
 
@@ -82,9 +82,10 @@ public class WatchedHistoryManager {
 
         for (WatchedEntry e : list) {
             if (e == null || e.detailUrl == null) continue;
-            if (seen.contains(e.detailUrl)) continue;
+            String eUrl = WatchedManager.cleanUrl(e.detailUrl);
+            if (eUrl.isEmpty() || seen.contains(eUrl)) continue;
             merged.add(e);
-            seen.add(e.detailUrl);
+            seen.add(eUrl);
         }
 
         if (merged.size() > MAX_HISTORY) {
@@ -93,7 +94,7 @@ public class WatchedHistoryManager {
 
         save(ctx, merged);
 
-        // BRIDGE: Guardar también en Room para que SyncManager sincronice a Firestore
+        // BRIDGE: Guardar tambiÃ©n en Room para que SyncManager sincronice a Firestore
         bridgeToRoom(ctx, item, safeProgress, cleanUrl);
     }
 
@@ -102,11 +103,15 @@ public class WatchedHistoryManager {
      */
     private static void bridgeToRoom(Context ctx, AnimeItem item, long progressMs, String cleanUrl) {
         try {
+            String animeBaseUrl = getAnimeBaseUrl(cleanUrl);
+            String canonicalAnimeId = com.example.anime.tracking.WatchTrackingRepository.get(ctx).identity(item.getTitulo(), cleanUrl);
+            String animeId = !canonicalAnimeId.isEmpty() ? canonicalAnimeId
+                    : LocalPersistenceManager.normalizeUrlToId(animeBaseUrl);
             WatchHistoryEntity historyEntity = new WatchHistoryEntity(
-                    LocalPersistenceManager.normalizeUrlToId(item.getDetailUrl()),
+                    animeId,
                     item.getTitulo(),
                     item.getImagenUrl(),
-                    item.getDetailUrl(),
+                    animeBaseUrl,
                     item.getFuente()
             );
             historyEntity.setProgressMs(progressMs);
@@ -115,8 +120,12 @@ public class WatchedHistoryManager {
             int epNumber = WatchedManager.extractEpisodeNumber(cleanUrl);
             if (epNumber > 0) {
                 historyEntity.setEpisodeNumber(epNumber);
+                historyEntity.setLastEpisodeNumber(epNumber);
             }
-            LocalPersistenceManager.getInstance(ctx).saveProgress(historyEntity);
+            historyEntity.setLastEpisodeUrl(cleanUrl);
+
+            LocalPersistenceManager persistence = LocalPersistenceManager.getInstance(ctx);
+            persistence.executeAsync(() -> persistence.saveProgress(historyEntity));
             android.util.Log.d("WatchedHistoryManager", "Bridge to Room: " + cleanUrl);
         } catch (Exception e) {
             android.util.Log.w("WatchedHistoryManager", "Bridge to Room failed: " + e.getMessage());
@@ -129,14 +138,42 @@ public class WatchedHistoryManager {
                 .edit()
                 .remove(KEY_HISTORY)
                 .apply();
+    }
+
+    public static void removeWatchedEpisode(Context ctx, String detailUrl, String title) {
+        if (ctx == null || detailUrl == null) return;
+        String cleanUrl = WatchedManager.cleanUrl(detailUrl);
+        List<WatchedEntry> list = getWatchedHistory(ctx);
+        List<WatchedEntry> updated = new ArrayList<>();
+        for (WatchedEntry entry : list) {
+            if (entry == null || entry.detailUrl == null) continue;
+            String entryUrl = WatchedManager.cleanUrl(entry.detailUrl);
+            if (entryUrl.equals(cleanUrl)) continue;
+            updated.add(entry);
+        }
+        save(ctx, updated);
+
+        // Remover también de WatchedManager y Room
+        WatchedManager.unmarkWatched(ctx, cleanUrl);
         try {
-            SyncManager.getInstance(ctx).forceSyncAll();
-        } catch (Exception ignored) {}
+            LocalPersistenceManager persistence = LocalPersistenceManager.getInstance(ctx);
+            persistence.unmarkEpisodeWatched(cleanUrl);
+        } catch (Exception e) {
+            android.util.Log.w("WatchedHistoryManager", "Room unmark failed: " + e.getMessage());
+        }
     }
 
     public static List<WatchedEntry> getWatchedHistory(Context ctx) {
         String json = getWatchedHistoryJson(ctx);
         List<WatchedEntry> list = new ArrayList<>();
+        try {
+            JSONObject wrapper = new JSONObject(json);
+            if (wrapper.has("_cacheVersion")) {
+                int version = wrapper.optInt("_cacheVersion", 0);
+                if (version != CACHE_VERSION) return list;
+                json = wrapper.getJSONArray("data").toString();
+            }
+        } catch (Exception ignored) {}
         try {
             JSONArray arr = new JSONArray(json);
             for (int i = 0; i < arr.length(); i++) {
@@ -157,14 +194,31 @@ public class WatchedHistoryManager {
             }
         } catch (Exception ignored) {}
 
+        List<WatchedEntry> deduplicated = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
         Collections.sort(list, (a, b) -> Long.compare(b.watchedAt, a.watchedAt));
-        return list;
+        for (WatchedEntry entry : list) {
+            if (entry == null || entry.detailUrl == null) continue;
+            String cleanUrl = WatchedManager.cleanUrl(entry.detailUrl);
+            if (cleanUrl.isEmpty() || seen.contains(cleanUrl)) continue;
+            seen.add(cleanUrl);
+            deduplicated.add(entry);
+        }
+
+        return deduplicated;
     }
 
     public static String getWatchedHistoryJson(Context ctx) {
         if (ctx == null) return "[]";
-        return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        String raw = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .getString(KEY_HISTORY, "[]");
+        try {
+            JSONObject wrapper = new JSONObject(raw);
+            if (wrapper.has("_cacheVersion")) {
+                return wrapper.getJSONArray("data").toString();
+            }
+        } catch (Exception ignored) {}
+        return raw;
     }
 
     public static void replaceWatchedHistoryFromJson(Context ctx, String json) {
@@ -173,7 +227,10 @@ public class WatchedHistoryManager {
         if (json != null && !json.trim().isEmpty()) {
             try {
                 JSONArray arr = new JSONArray(json);
-                safeJson = arr.toString();
+                JSONObject wrapper = new JSONObject();
+                wrapper.put("_cacheVersion", CACHE_VERSION);
+                wrapper.put("data", arr);
+                safeJson = wrapper.toString();
             } catch (Exception ignored) {
                 safeJson = "[]";
             }
@@ -199,15 +256,23 @@ public class WatchedHistoryManager {
                 arr.put(obj);
             } catch (Exception ignored) {}
         }
-        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit().putString(KEY_HISTORY, arr.toString()).apply();
-
         try {
-            SyncManager.getInstance(ctx).forceSyncAll();
-        } catch (Exception ignored) {}
+            JSONObject wrapper = new JSONObject();
+            wrapper.put("_cacheVersion", CACHE_VERSION);
+            wrapper.put("data", arr);
+            ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit().putString(KEY_HISTORY, wrapper.toString()).apply();
+        } catch (Exception ignored) {
+            ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit().putString(KEY_HISTORY, arr.toString()).apply();
+        }
     }
 
     private static String safeText(String value) {
         return value == null ? "" : value;
+    }
+
+    private static String getAnimeBaseUrl(String url) {
+        return WatchedManager.getAnimeBaseUrl(url);
     }
 }

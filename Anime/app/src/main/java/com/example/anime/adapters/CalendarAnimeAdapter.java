@@ -1,0 +1,204 @@
+package com.example.anime.adapters;
+
+import android.content.Context;
+import android.graphics.Color;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.ImageButton;
+import android.widget.ImageView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import androidx.annotation.NonNull;
+import androidx.recyclerview.widget.RecyclerView;
+
+import com.bumptech.glide.Glide;
+import com.bumptech.glide.load.engine.DiskCacheStrategy;
+import com.bumptech.glide.load.resource.bitmap.CenterCrop;
+import com.bumptech.glide.load.resource.bitmap.RoundedCorners;
+import com.bumptech.glide.load.resource.drawable.DrawableTransitionOptions;
+import com.bumptech.glide.request.RequestOptions;
+import com.example.anime.FavoritesManager;
+import com.example.anime.R;
+import com.example.anime.models.AnimeItem;
+import com.example.anime.models.AnimeSchedule;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Adaptador especializado para las tarjetas del Calendario de Emisiones.
+ * Proporciona renderizado instantáneo, caching agresivo de Glide (DiskCacheStrategy.ALL)
+ * y preloading proactivo de imágenes para eliminar pantallas de carga y parpadeos.
+ */
+public class CalendarAnimeAdapter extends RecyclerView.Adapter<CalendarAnimeAdapter.CalendarViewHolder> {
+
+    private static final RequestOptions GLIDE_OPTIONS = new RequestOptions()
+            .placeholder(R.drawable.bg_poster_placeholder)
+            .error(R.drawable.bg_poster_placeholder)
+            .diskCacheStrategy(DiskCacheStrategy.ALL)
+            .transform(new CenterCrop(), new RoundedCorners(14));
+
+    public interface OnCalendarAnimeClickListener {
+        void onAnimeClick(AnimeItem anime);
+    }
+
+    private final Context context;
+    private final List<AnimeItem> items;
+    private final OnCalendarAnimeClickListener listener;
+
+    public CalendarAnimeAdapter(Context context, List<AnimeItem> items, OnCalendarAnimeClickListener listener) {
+        this.context = context;
+        this.items = items != null ? items : new ArrayList<>();
+        this.listener = listener;
+    }
+
+    @NonNull
+    @Override
+    public CalendarViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+        View view = LayoutInflater.from(parent.getContext())
+                .inflate(R.layout.item_calendar_anime_card, parent, false);
+        return new CalendarViewHolder(view);
+    }
+
+    @Override
+    public void onBindViewHolder(@NonNull CalendarViewHolder holder, int position) {
+        AnimeItem item = items.get(position);
+
+        // Título del anime
+        String title = item.getTitulo() != null ? item.getTitulo() : "Sin título";
+        holder.tvTitle.setText(title);
+
+        // Subtítulo / día o estado
+        if (item.getEpisodio() != null && !item.getEpisodio().isEmpty()) {
+            holder.tvSubtitle.setText(item.getEpisodio());
+        } else {
+            holder.tvSubtitle.setText("📅 Emisión Semanal");
+        }
+
+        // Estado (badge)
+        if (title.toLowerCase().contains("concluido") || (item.getEpisodio() != null && item.getEpisodio().toLowerCase().contains("concluido"))) {
+            holder.tvStatusBadge.setText("FINALIZADO");
+            holder.tvStatusBadge.setTextColor(Color.parseColor("#FFAB91"));
+        } else {
+            holder.tvStatusBadge.setText("EN EMISIÓN");
+            holder.tvStatusBadge.setTextColor(Color.parseColor("#A5D6A7"));
+        }
+
+        // Estado del botón de favoritos
+        holder.btnFavorite.animate().cancel();
+        holder.btnFavorite.setScaleX(1.0f);
+        holder.btnFavorite.setScaleY(1.0f);
+        boolean isFav = FavoritesManager.isFavorite(context, item);
+        updateFavoriteButton(holder.btnFavorite, isFav);
+
+        holder.btnFavorite.setOnClickListener(v -> {
+            boolean wasFav = FavoritesManager.isFavorite(context, item);
+            boolean newFavState = !wasFav;
+            if (wasFav) {
+                FavoritesManager.removeFavorite(context, item);
+                Toast.makeText(context, "Quitado de favoritos", Toast.LENGTH_SHORT).show();
+            } else {
+                FavoritesManager.addFavorite(context, item);
+                Toast.makeText(context, "❤️ Agregado a favoritos", Toast.LENGTH_SHORT).show();
+            }
+
+            // Animación pop elástica
+            holder.btnFavorite.animate()
+                    .scaleX(0.7f).scaleY(0.7f)
+                    .setDuration(90)
+                    .withEndAction(() -> {
+                        updateFavoriteButton(holder.btnFavorite, newFavState);
+                        holder.btnFavorite.animate()
+                                .scaleX(1.3f).scaleY(1.3f)
+                                .setDuration(160)
+                                .setInterpolator(new android.view.animation.OvershootInterpolator(2.8f))
+                                .withEndAction(() -> holder.btnFavorite.animate()
+                                        .scaleX(1.0f).scaleY(1.0f)
+                                        .setDuration(100)
+                                        .start())
+                                .start();
+                    })
+                    .start();
+        });
+
+        // Carga de poster con Glide + transición suave de crossfade
+        if (item.getImagenUrl() != null && !item.getImagenUrl().isEmpty()) {
+            Glide.with(holder.ivThumbnail)
+                    .load(item.getImagenUrl())
+                    .apply(GLIDE_OPTIONS)
+                    .transition(DrawableTransitionOptions.withCrossFade(150))
+                    .into(holder.ivThumbnail);
+        } else {
+            Glide.with(holder.ivThumbnail).clear(holder.ivThumbnail);
+            holder.ivThumbnail.setImageResource(R.drawable.bg_poster_placeholder);
+        }
+
+        // Clic en la tarjeta
+        holder.itemView.setOnClickListener(v -> {
+            if (listener != null) {
+                listener.onAnimeClick(item);
+            }
+        });
+    }
+
+    @Override
+    public int getItemCount() {
+        return items.size();
+    }
+
+    public void updateList(List<AnimeItem> newItems) {
+        this.items.clear();
+        if (newItems != null) {
+            this.items.addAll(newItems);
+        }
+        notifyDataSetChanged();
+    }
+
+    /**
+     * Pre-carga de posters en la caché de Glide (disco y memoria)
+     * para que al cambiar de día las imágenes aparezcan de inmediato.
+     */
+    public static void preloadAllWeekPosters(Context appContext, Map<String, List<AnimeSchedule>> fullSchedule) {
+        if (appContext == null || fullSchedule == null) return;
+        try {
+            for (List<AnimeSchedule> dayList : fullSchedule.values()) {
+                if (dayList == null) continue;
+                for (AnimeSchedule schedule : dayList) {
+                    if (schedule != null && schedule.imageUrl != null && !schedule.imageUrl.isEmpty()) {
+                        Glide.with(appContext)
+                                .load(schedule.imageUrl)
+                                .diskCacheStrategy(DiskCacheStrategy.ALL)
+                                .preload();
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void updateFavoriteButton(ImageButton btn, boolean isFav) {
+        if (btn == null) return;
+        btn.setImageResource(isFav ? R.drawable.ic_favorite : R.drawable.ic_favorite_border);
+        int tint = isFav ? Color.parseColor("#FF6584") : Color.parseColor("#D0D0E2");
+        btn.setImageTintList(android.content.res.ColorStateList.valueOf(tint));
+    }
+
+    static class CalendarViewHolder extends RecyclerView.ViewHolder {
+        final ImageView ivThumbnail;
+        final TextView tvTitle;
+        final TextView tvSubtitle;
+        final TextView tvStatusBadge;
+        final ImageButton btnFavorite;
+
+        CalendarViewHolder(@NonNull View itemView) {
+            super(itemView);
+            ivThumbnail = itemView.findViewById(R.id.ivThumbnail);
+            tvTitle = itemView.findViewById(R.id.tvTitle);
+            tvSubtitle = itemView.findViewById(R.id.tvSubtitle);
+            tvStatusBadge = itemView.findViewById(R.id.tvStatusBadge);
+            btnFavorite = itemView.findViewById(R.id.btnFavorite);
+        }
+    }
+}

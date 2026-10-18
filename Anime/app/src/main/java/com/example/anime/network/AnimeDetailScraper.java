@@ -32,6 +32,16 @@ public class AnimeDetailScraper {
     private static final int DEFAULT_TIMEOUT = 15000;
     private static final ExecutorService executor = Executors.newSingleThreadExecutor();
 
+    private static final Pattern PATTERN_EP_RANGE = Pattern.compile("Ep\\s*(\\d+)\\s*[-\\u2013\\u2014]\\s*(\\d+)");
+    private static final Pattern PATTERN_EPISODIOS_COUNT = Pattern.compile("Episodios[^\\d]{0,80}(\\d+)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PATTERN_TRAILING_EP = Pattern.compile("/(\\d+)/?$");
+    private static final Pattern PATTERN_CAPITULO_NUM = Pattern.compile("/capitulo-(\\d+)/", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PATTERN_EP_KEYWORDS = Pattern.compile("(?:capitulo|chapter|episode|ep[\\s\\.]?)\\s*[:#\\-]?\\s*(\\d{1,4})", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PATTERN_DIGITS_4 = Pattern.compile("(\\d{1,4})");
+    private static final Pattern PATTERN_BASE_DOMAIN = Pattern.compile("https?://([^/]+)");
+    private static final Pattern PATTERN_CSS_URL = Pattern.compile("url\\((['\"]?)([^'\")]+)\\1\\)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PATTERN_LATINOYT_EP = Pattern.compile("(https?://[^/]+/anime/)([^/]+)/?", Pattern.CASE_INSENSITIVE);
+
     public interface DetailCallback {
         void onResult(AnimeDetail detail);
         void onError(Exception e);
@@ -45,34 +55,66 @@ public class AnimeDetailScraper {
     }
 
     public static void fetch(Activity activity, String detailUrl, int timeoutMs, DetailCallback callback) {
-        // Si la URL es de animev1.com, usar AnimeV1Scraper directamente
+        if (detailUrl != null && detailUrl.toLowerCase().contains("animeav1.com")) {
+            executor.execute(() -> {
+                try {
+                    AnimeDetail detail = AnimeAV1Scraper.getAnimeDetail(detailUrl);
+                    if (callback != null) {
+                        activity.runOnUiThread(() -> {
+                            if (activity.isFinishing() || activity.isDestroyed()) return;
+                            callback.onResult(detail);
+                        });
+                    }
+                } catch (Exception e) {
+                    if (callback != null) {
+                        activity.runOnUiThread(() -> {
+                            if (activity.isFinishing() || activity.isDestroyed()) return;
+                            callback.onError(e);
+                        });
+                    }
+                }
+            });
+            return;
+        }
+
         if (detailUrl != null && detailUrl.toLowerCase().contains("animev1.com")) {
             executor.execute(() -> {
                 try {
                     AnimeDetail detail = AnimeV1Scraper.getAnimeDetail(detailUrl);
                     if (callback != null) {
-                        activity.runOnUiThread(() -> callback.onResult(detail));
+                        activity.runOnUiThread(() -> {
+                            if (activity.isFinishing() || activity.isDestroyed()) return;
+                            callback.onResult(detail);
+                        });
                     }
                 } catch (Exception e) {
                     if (callback != null) {
-                        activity.runOnUiThread(() -> callback.onError(e));
+                        activity.runOnUiThread(() -> {
+                            if (activity.isFinishing() || activity.isDestroyed()) return;
+                            callback.onError(e);
+                        });
                     }
                 }
             });
             return;
         }
         
-        // Si la URL es de jkanime.net, usar JKAnimeScraper directamente (AJAX + Gson)
         if (detailUrl != null && detailUrl.toLowerCase().contains("jkanime.net")) {
             executor.execute(() -> {
                 try {
                     AnimeDetail detail = JKAnimeScraper.getAnimeDetail(detailUrl);
                     if (callback != null) {
-                        activity.runOnUiThread(() -> callback.onResult(detail));
+                        activity.runOnUiThread(() -> {
+                            if (activity.isFinishing() || activity.isDestroyed()) return;
+                            callback.onResult(detail);
+                        });
                     }
                 } catch (Exception e) {
                     if (callback != null) {
-                        activity.runOnUiThread(() -> callback.onError(e));
+                        activity.runOnUiThread(() -> {
+                            if (activity.isFinishing() || activity.isDestroyed()) return;
+                            callback.onError(e);
+                        });
                     }
                 }
             });
@@ -84,19 +126,18 @@ public class AnimeDetailScraper {
                 String normalizedUrl = normalizeDetailUrl(detailUrl);
                 Log.d(TAG, "Fetching detail URL: " + normalizedUrl + " (from: " + detailUrl + ")");
 
-                Connection.Response resp = Jsoup.connect(normalizedUrl)
-                        .userAgent(USER_AGENT)
+                Connection.Response resp = HumanRequestExecutor.executeJsoup(normalizedUrl, () ->
+                    HumanRequestExecutor.buildConnection(normalizedUrl, USER_AGENT, timeoutMs, "https://jkanime.net/")
                         .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
                         .header("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
-                        .header("Referer", "https://jkanime.net/")
-                        .timeout(timeoutMs)
-                        .followRedirects(true)
-                        .ignoreHttpErrors(true)
-                        .execute();
+                        .ignoreHttpErrors(true));
 
                 if (resp.statusCode() == 403) {
                     if (callback != null) {
-                        activity.runOnUiThread(() -> callback.onError(new Exception("HTTP 403")));
+                        activity.runOnUiThread(() -> {
+                            if (activity.isFinishing() || activity.isDestroyed()) return;
+                            callback.onError(new Exception("HTTP 403"));
+                        });
                     }
                     return;
                 }
@@ -120,19 +161,28 @@ public class AnimeDetailScraper {
                                 if (dd.getSeasons() == null || dd.getSeasons().isEmpty() ||
                                         dd.getSeasons().get(0).getEpisodes().isEmpty()) {
                                     if (callback != null) {
-                                        activity.runOnUiThread(() -> callback.onError(new Exception("No episodes found after render")));
+                                        activity.runOnUiThread(() -> {
+                                            if (activity.isFinishing() || activity.isDestroyed()) return;
+                                            callback.onError(new Exception("No episodes found after render"));
+                                        });
                                     }
                                 } else {
                                     if (normalizedUrl.contains("latinoyt.com")) {
                                         detectLatinoYTSeasons(dd, normalizedUrl);
                                     }
                                     if (callback != null) {
-                                        activity.runOnUiThread(() -> callback.onResult(dd));
+                                        activity.runOnUiThread(() -> {
+                                            if (activity.isFinishing() || activity.isDestroyed()) return;
+                                            callback.onResult(dd);
+                                        });
                                     }
                                 }
                             } catch (Exception e) {
                                 if (callback != null) {
-                                    activity.runOnUiThread(() -> callback.onError(e));
+                                    activity.runOnUiThread(() -> {
+                                        if (activity.isFinishing() || activity.isDestroyed()) return;
+                                        callback.onError(e);
+                                    });
                                 }
                             }
                         }
@@ -140,7 +190,10 @@ public class AnimeDetailScraper {
                         @Override
                         public void onError(Exception e) {
                             if (callback != null) {
-                                activity.runOnUiThread(() -> callback.onError(e));
+                                activity.runOnUiThread(() -> {
+                                    if (activity.isFinishing() || activity.isDestroyed()) return;
+                                    callback.onError(e);
+                                });
                             }
                         }
                     });
@@ -149,14 +202,20 @@ public class AnimeDetailScraper {
                         detectLatinoYTSeasons(detail, normalizedUrl);
                     }
                     if (callback != null) {
-                        activity.runOnUiThread(() -> callback.onResult(detail));
+                        activity.runOnUiThread(() -> {
+                            if (activity.isFinishing() || activity.isDestroyed()) return;
+                            callback.onResult(detail);
+                        });
                     }
                 }
 
             } catch (Exception e) {
                 Log.e(TAG, "Error fetching detail", e);
                 if (callback != null) {
-                    activity.runOnUiThread(() -> callback.onError(e));
+                    activity.runOnUiThread(() -> {
+                        if (activity.isFinishing() || activity.isDestroyed()) return;
+                        callback.onError(e);
+                    });
                 }
             }
         });
@@ -166,6 +225,11 @@ public class AnimeDetailScraper {
      * Método síncrono para obtener detalle de anime (para usar con ExecutorService)
      */
     public static AnimeDetail fetchSync(String detailUrl) throws Exception {
+        // Si la URL es de animeav1.com, usar AnimeAV1Scraper directamente
+        if (detailUrl != null && detailUrl.toLowerCase().contains("animeav1.com")) {
+            return AnimeAV1Scraper.getAnimeDetail(detailUrl);
+        }
+
         // Si la URL es de animev1.com, usar AnimeV1Scraper directamente
         if (detailUrl != null && detailUrl.toLowerCase().contains("animev1.com")) {
             return AnimeV1Scraper.getAnimeDetail(detailUrl);
@@ -179,15 +243,11 @@ public class AnimeDetailScraper {
         String normalizedUrl = normalizeDetailUrl(detailUrl);
         Log.d(TAG, "Fetching detail URL sync: " + normalizedUrl);
 
-        Connection.Response resp = Jsoup.connect(normalizedUrl)
-                .userAgent(USER_AGENT)
+        Connection.Response resp = HumanRequestExecutor.executeJsoup(normalizedUrl, () ->
+            HumanRequestExecutor.buildConnection(normalizedUrl, USER_AGENT, DEFAULT_TIMEOUT, "https://jkanime.net/")
                 .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
                 .header("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
-                .header("Referer", "https://jkanime.net/")
-                .timeout(DEFAULT_TIMEOUT)
-                .followRedirects(true)
-                .ignoreHttpErrors(true)
-                .execute();
+                .ignoreHttpErrors(true));
 
         if (resp.statusCode() == 403) {
             throw new Exception("HTTP 403");
@@ -362,9 +422,7 @@ public class AnimeDetailScraper {
         if (url == null) return "";
         if (url.contains("jkanime.net")) return "jkanime.net";
         if (url.contains("latinoyt.com")) return "latinoyt.com";
-        java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("https?://([^/]+)")
-                .matcher(url);
+        Matcher m = PATTERN_BASE_DOMAIN.matcher(url);
         if (m.find()) return m.group(1);
         return "";
     }
@@ -375,10 +433,10 @@ public class AnimeDetailScraper {
 
         // Estrategia 0 (LatinoYT): URLs tipo /anime/slug-capitulo-123/
         if (slug != null && !slug.isEmpty()) {
-            java.util.regex.Pattern p0 = java.util.regex.Pattern.compile(
-                    "/anime/" + java.util.regex.Pattern.quote(slug) + "-capitulo-(\\d+)/",
-                    java.util.regex.Pattern.CASE_INSENSITIVE);
-            java.util.regex.Matcher m0 = p0.matcher(rawHtml);
+            Pattern p0 = Pattern.compile(
+                    "/anime/" + Pattern.quote(slug) + "-capitulo-(\\d+)/",
+                    Pattern.CASE_INSENSITIVE);
+            Matcher m0 = p0.matcher(rawHtml);
             while (m0.find()) {
                 try {
                     int n = Integer.parseInt(m0.group(1));
@@ -389,9 +447,8 @@ public class AnimeDetailScraper {
 
         // Estrategia 1: buscar URLs /{slug}/{número}/
         if (slug != null && !slug.isEmpty()) {
-            java.util.regex.Pattern p1 = java.util.regex.Pattern
-                    .compile("/" + java.util.regex.Pattern.quote(slug) + "/(\\d+)");
-            java.util.regex.Matcher m1 = p1.matcher(rawHtml);
+            Pattern p1 = Pattern.compile("/" + Pattern.quote(slug) + "/(\\d+)");
+            Matcher m1 = p1.matcher(rawHtml);
             while (m1.find()) {
                 try {
                     int n = Integer.parseInt(m1.group(1));
@@ -401,9 +458,7 @@ public class AnimeDetailScraper {
         }
 
         // Estrategia 2: tabs "Ep X - Y"
-        java.util.regex.Matcher m2 = java.util.regex.Pattern
-                .compile("Ep\\s*(\\d+)\\s*[-\\u2013\\u2014]\\s*(\\d+)")
-                .matcher(rawHtml);
+        Matcher m2 = PATTERN_EP_RANGE.matcher(rawHtml);
         while (m2.find()) {
             try {
                 int n = Integer.parseInt(m2.group(2));
@@ -412,9 +467,7 @@ public class AnimeDetailScraper {
         }
 
         // Estrategia 3: metadato "Episodios" seguido de número
-        java.util.regex.Matcher m3 = java.util.regex.Pattern
-                .compile("Episodios[^\\d]{0,80}(\\d+)", java.util.regex.Pattern.CASE_INSENSITIVE)
-                .matcher(rawHtml);
+        Matcher m3 = PATTERN_EPISODIOS_COUNT.matcher(rawHtml);
         while (m3.find()) {
             try {
                 int n = Integer.parseInt(m3.group(1));
@@ -426,8 +479,7 @@ public class AnimeDetailScraper {
         Elements allLinks = doc.select("a[href]");
         for (Element a : allLinks) {
             String href = a.attr("href");
-            java.util.regex.Matcher m4 = java.util.regex.Pattern
-                    .compile("/(\\d+)/?$").matcher(href);
+            Matcher m4 = PATTERN_TRAILING_EP.matcher(href);
             if (m4.find()) {
                 String aText = a.text().toLowerCase() + " " + a.attr("title").toLowerCase();
                 if (aText.contains("ltimo") || aText.contains("último") || aText.contains("ultimo")
@@ -443,9 +495,7 @@ public class AnimeDetailScraper {
         // Estrategia 5: body text
         if (max == 0) {
             String bodyText = doc.body() != null ? doc.body().text() : "";
-            java.util.regex.Matcher m5 = java.util.regex.Pattern
-                    .compile("Ep\\s*(\\d+)\\s*[-\\u2013\\u2014]\\s*(\\d+)")
-                    .matcher(bodyText);
+            Matcher m5 = PATTERN_EP_RANGE.matcher(bodyText);
             while (m5.find()) {
                 try {
                     int n = Integer.parseInt(m5.group(2));
@@ -456,9 +506,7 @@ public class AnimeDetailScraper {
 
         // Estrategia 6: /capitulo-N/
         if (max == 0) {
-            java.util.regex.Matcher m6 = java.util.regex.Pattern
-                    .compile("/capitulo-(\\d+)/", java.util.regex.Pattern.CASE_INSENSITIVE)
-                    .matcher(rawHtml);
+            Matcher m6 = PATTERN_CAPITULO_NUM.matcher(rawHtml);
             while (m6.find()) {
                 try {
                     int n = Integer.parseInt(m6.group(1));
@@ -469,10 +517,7 @@ public class AnimeDetailScraper {
 
         // Estrategia 7: palabras clave
         if (max == 0) {
-            java.util.regex.Matcher m7 = java.util.regex.Pattern
-                    .compile("(?:capitulo|chapter|episode|ep[\\s\\.]?)\\s*[:#\\-]?\\s*(\\d{1,4})",
-                            java.util.regex.Pattern.CASE_INSENSITIVE)
-                    .matcher(rawHtml);
+            Matcher m7 = PATTERN_EP_KEYWORDS.matcher(rawHtml);
             while (m7.find()) {
                 try {
                     int n = Integer.parseInt(m7.group(1));
@@ -486,9 +531,7 @@ public class AnimeDetailScraper {
             Elements options = doc.select("option, li[data-ep], div[data-episode]");
             for (Element opt : options) {
                 String text = opt.text() + " " + opt.attr("value") + " " + opt.attr("data-ep") + " " + opt.attr("data-episode");
-                java.util.regex.Matcher m8 = java.util.regex.Pattern
-                        .compile("(\\d{1,4})")
-                        .matcher(text);
+                Matcher m8 = PATTERN_DIGITS_4.matcher(text);
                 while (m8.find()) {
                     try {
                         int n = Integer.parseInt(m8.group(1));
@@ -622,8 +665,7 @@ public class AnimeDetailScraper {
 
         String style = element.attr("style");
         if (style != null && !style.isEmpty()) {
-            Matcher matcher = Pattern.compile("url\\((['\"]?)([^'\")]+)\\1\\)", Pattern.CASE_INSENSITIVE)
-                    .matcher(style);
+            Matcher matcher = PATTERN_CSS_URL.matcher(style);
             if (matcher.find()) {
                 String value = matcher.group(2);
                 if (value != null && value.startsWith("//")) value = "https:" + value;
@@ -663,9 +705,7 @@ public class AnimeDetailScraper {
 
         // LatinoYT episodio -> detalle anime
         if (normalized.contains("latinoyt.com/anime/")) {
-            java.util.regex.Matcher m = java.util.regex.Pattern
-                    .compile("(https?://[^/]+/anime/)([^/]+)/?", java.util.regex.Pattern.CASE_INSENSITIVE)
-                    .matcher(normalized);
+            Matcher m = PATTERN_LATINOYT_EP.matcher(normalized);
             if (m.find()) {
                 String slug = m.group(2)
                         .replaceAll("-capitulo-[0-9]+$", "")

@@ -46,6 +46,6 @@ public class OkHttpClientInstance {
      * - TrustAllOkHttpClient: desactiva SSL verification para scrapers
      */
     private static OkHttpClient createOkHttpClient(Context context) {
-        return TrustAllOkHttpClient.build();
+        return TrustAllOkHttpClient.build(context);
     }
 }

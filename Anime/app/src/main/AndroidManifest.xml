@@ -37,10 +37,23 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".activities.NoInternetActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.SplashActivity" />
+
         <!-- Login Activity: autenticación con Firebase -->
         <activity
             android:name=".activities.LoginActivity"
-            android:exported="true" />
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- Pantalla de preparación y pre-caching animado -->
+        <activity
+            android:name=".activities.BootstrapLoadingActivity"
+            android:exported="false"
+            android:theme="@style/Theme.SplashActivity" />
 
         <!-- Pantalla principal: últimos episodios + buscador -->
         <activity
@@ -53,16 +66,6 @@
             android:parentActivityName=".AnimeDetailActivity"
             android:configChanges="orientation|screenSize|keyboardHidden" />
 
-        <!-- Reproductor de video: ExoPlayer + WebView fallback -->
-        <activity
-            android:name=".PlayerActivity"
-            android:configChanges="orientation|screenSize|keyboardHidden"
-            android:parentActivityName="com.example.anime.activities.EpisodeDetailActivity" />
-
-        <activity
-            android:name=".SearchActivity"
-            android:parentActivityName=".MainActivity" />
-
         <activity
             android:name=".AnimeDetailActivity"
             android:parentActivityName=".MainActivity" />
@@ -74,6 +77,21 @@
         <activity
             android:name=".ui.settings.SettingsActivity"
             android:parentActivityName=".MainActivity"
+            android:theme="@style/Theme.Anime" />
+
+        <!-- Módulo de Mangas (MangaDex) -->
+        <activity
+            android:name=".manga.ui.MangaSearchActivity"
+            android:parentActivityName=".MainActivity"
+            android:windowSoftInputMode="stateVisible|adjustResize" />
+
+        <activity
+            android:name=".manga.ui.MangaDetailActivity"
+            android:parentActivityName=".MainActivity" />
+
+        <activity
+            android:name=".manga.ui.MangaReaderActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
             android:theme="@style/Theme.Anime" />
 
     </application>

@@ -16,6 +16,9 @@ public interface WatchedEpisodeDao {
     @Query("SELECT * FROM watched_episodes ORDER BY watchedAt DESC")
     List<WatchedEpisodeEntity> getAll();
 
+    @Query("SELECT * FROM watched_episodes ORDER BY watchedAt DESC")
+    androidx.lifecycle.LiveData<List<WatchedEpisodeEntity>> getAllLive();
+
     @Query("SELECT * FROM watched_episodes WHERE episodeUrl = :episodeUrl LIMIT 1")
     WatchedEpisodeEntity getByUrl(String episodeUrl);
 

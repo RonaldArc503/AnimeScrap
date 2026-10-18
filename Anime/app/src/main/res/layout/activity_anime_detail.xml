@@ -126,7 +126,7 @@
             android:orientation="vertical"
             android:clipChildren="false"
             android:clipToPadding="false"
-            android:paddingBottom="40dp">
+            android:paddingBottom="96dp">
 
             <!-- ══════════════════════════════════════
                  BLOQUE HERO INFO (poster + datos)
@@ -197,66 +197,53 @@
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
                     android:layout_marginStart="16dp"
+                    android:layout_marginTop="14dp"
                     app:layout_constraintStart_toEndOf="@id/cardPoster"
                     app:layout_constraintEnd_toEndOf="parent"
-                    app:layout_constraintTop_toTopOf="parent"
-                    app:layout_constraintBottom_toBottomOf="parent">
+                    app:layout_constraintTop_toTopOf="@id/cardPoster"
+                    app:layout_constraintBottom_toBottomOf="@id/cardPoster"
+                    app:layout_constraintVertical_bias="0.55">
 
-                    <!-- Título principal -->
+                    <!-- Título principal con soporte para títulos largos y elipsis -->
                     <TextView
                         android:id="@+id/tvAnimeTitle"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:textColor="#F0EEFF"
-                        android:textSize="20sp"
+                        android:textSize="21sp"
                         android:textStyle="bold"
                         android:letterSpacing="-0.01"
-                        android:lineSpacingMultiplier="1.15"
+                        android:lineSpacingMultiplier="1.12"
+                        android:maxLines="3"
+                        android:ellipsize="end"
                         tools:text="Shingeki no Kyojin: The Final Season" />
 
-                    <!-- Tags / Géneros (scroll horizontal) -->
-                    <HorizontalScrollView
+                    <!-- Badge de audio real (Dob | Sub, Dob, Sub) -->
+                    <TextView
+                        android:id="@+id/tvAudioBadgeDetail"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:paddingHorizontal="9dp"
+                        android:paddingVertical="3dp"
+                        android:textSize="11sp"
+                        android:textStyle="bold"
+                        android:letterSpacing="0.04"
+                        android:textColor="#FFFFFF"
+                        android:background="@drawable/badge_audio_dual_bg"
+                        android:visibility="gone"
+                        tools:visibility="visible"
+                        tools:text="Dob | Sub" />
+
+                    <!-- Tags / Géneros (multilínea continua) -->
+                    <com.google.android.material.chip.ChipGroup
+                        android:id="@+id/llGenreTags"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:scrollbars="none"
-                        android:overScrollMode="never">
-
-                        <LinearLayout
-                            android:id="@+id/llGenreTags"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:orientation="horizontal"
-                            android:gravity="center_vertical">
-
-                            <!-- Los chips se agregan dinámicamente desde código -->
-                            <!-- Ejemplo estático para preview -->
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="Acción"
-                                android:textColor="#A78BFA"
-                                android:textSize="11sp"
-                                android:background="@drawable/chip_genre_bg"
-                                android:paddingHorizontal="10dp"
-                                android:paddingVertical="4dp"
-                                android:layout_marginEnd="6dp"
-                                tools:ignore="HardcodedText" />
-
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="Drama"
-                                android:textColor="#A78BFA"
-                                android:textSize="11sp"
-                                android:background="@drawable/chip_genre_bg"
-                                android:paddingHorizontal="10dp"
-                                android:paddingVertical="4dp"
-                                android:layout_marginEnd="6dp"
-                                tools:ignore="HardcodedText" />
-
-                        </LinearLayout>
-                    </HorizontalScrollView>
+                        android:layout_marginTop="8dp"
+                        app:singleLine="false"
+                        app:chipSpacingHorizontal="6dp"
+                        app:chipSpacingVertical="6dp" />
 
                 </LinearLayout>
 
@@ -313,7 +300,45 @@
                 android:padding="16dp"
                 android:gravity="center">
 
-                <!-- Episodios -->
+                <!-- 1. Calificación / Puntaje -->
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical"
+                    android:gravity="center">
+
+                    <TextView
+                        android:id="@+id/tvDetailScore"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:textColor="#F0EEFF"
+                        android:textSize="17sp"
+                        android:textStyle="bold"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="⭐ --"
+                        tools:text="⭐ 8.2" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
+                        android:text="Puntaje"
+                        android:textColor="#7B7A9B"
+                        android:textSize="11sp"
+                        android:letterSpacing="0.06"
+                        tools:ignore="HardcodedText" />
+
+                </LinearLayout>
+
+                <!-- Divider -->
+                <View
+                    android:layout_width="1dp"
+                    android:layout_height="32dp"
+                    android:background="#2E2D44" />
+
+                <!-- 2. Episodios -->
                 <LinearLayout
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
@@ -326,13 +351,17 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:textColor="#F0EEFF"
-                        android:textSize="20sp"
+                        android:textSize="17sp"
                         android:textStyle="bold"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="--"
                         tools:text="24" />
 
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
                         android:text="Episodios"
                         android:textColor="#7B7A9B"
                         android:textSize="11sp"
@@ -344,10 +373,10 @@
                 <!-- Divider -->
                 <View
                     android:layout_width="1dp"
-                    android:layout_height="36dp"
+                    android:layout_height="32dp"
                     android:background="#2E2D44" />
 
-                <!-- Estado -->
+                <!-- 3. Estado -->
                 <LinearLayout
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
@@ -355,7 +384,7 @@
                     android:orientation="vertical"
                     android:gravity="center">
 
-                    <!-- Dot de estado -->
+                    <!-- Dot de estado + Texto -->
                     <LinearLayout
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
@@ -376,13 +405,17 @@
                             android:textColor="#F0EEFF"
                             android:textSize="13sp"
                             android:textStyle="bold"
-                            tools:text="Fin." />
+                            android:maxLines="1"
+                            android:ellipsize="end"
+                            android:text="--"
+                            tools:text="En emisión" />
 
                     </LinearLayout>
 
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
                         android:text="Estado"
                         android:textColor="#7B7A9B"
                         android:textSize="11sp"
@@ -589,5 +622,65 @@
 
         </LinearLayout>
     </androidx.core.widget.NestedScrollView>
+
+    <!-- ══════════════════════════════════════════
+         BARRA FLOTANTE INFERIOR (Sticky Action Bar)
+         ══════════════════════════════════════════ -->
+    <com.google.android.material.card.MaterialCardView
+        android:id="@+id/cardFloatingBottomBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:layout_marginHorizontal="16dp"
+        android:layout_marginBottom="10dp"
+        android:visibility="gone"
+        app:cardCornerRadius="26dp"
+        app:cardElevation="14dp"
+        app:cardBackgroundColor="#161526"
+        app:strokeColor="#3D7C3AED"
+        app:strokeWidth="1.2dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="5dp">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnFloatingPrimaryAction"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:layout_marginEnd="10dp"
+                android:text="@string/detail_watch_now"
+                android:textAllCaps="false"
+                android:textColor="@android:color/white"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                android:singleLine="true"
+                android:ellipsize="end"
+                app:backgroundTint="@color/purple_primary"
+                app:cornerRadius="22dp"
+                app:icon="@drawable/ic_play_arrow"
+                app:iconGravity="textStart"
+                app:iconPadding="8dp"
+                app:iconSize="18dp"
+                app:iconTint="@android:color/white"
+                app:rippleColor="#40FFFFFF" />
+
+            <ImageButton
+                android:id="@+id/btnFloatingFavorite"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="@drawable/bg_floating_fav_btn"
+                android:contentDescription="Favorito"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_favorite_border"
+                app:tint="@android:color/white" />
+
+        </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
 
 </androidx.coordinatorlayout.widget.CoordinatorLayout>

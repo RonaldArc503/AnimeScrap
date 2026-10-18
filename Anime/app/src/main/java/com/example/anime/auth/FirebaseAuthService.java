@@ -13,6 +13,8 @@ import com.example.anime.WatchedManager;
 import com.example.anime.data.models.FavoriteAnime;
 import com.example.anime.data.models.UserProfile;
 import com.example.anime.data.remote.FirestoreService;
+import com.example.anime.data.sync.SyncEngine;
+import com.example.anime.data.sync.SyncMigrationHelper;
 import com.example.anime.models.User;
 import com.example.anime.utils.LocalJsonCacheManager;
 import com.google.android.gms.auth.api.signin.GoogleSignInAccount;
@@ -65,7 +67,8 @@ public class FirebaseAuthService {
 
     public void registerWithEmail(String email, String password, String displayName,
                                    OnAuthCompleteListener listener) {
-        firebaseAuth.createUserWithEmailAndPassword(email, password)
+        String securePassword = AuthSecurityUtils.hashPassword(email, password);
+        firebaseAuth.createUserWithEmailAndPassword(email, securePassword)
                 .addOnCompleteListener(task -> {
                     if (task.isSuccessful()) {
                         FirebaseUser firebaseUser = firebaseAuth.getCurrentUser();
@@ -91,7 +94,8 @@ public class FirebaseAuthService {
 
     public void loginWithEmail(String email, String password,
                                 OnAuthCompleteListener listener) {
-        firebaseAuth.signInWithEmailAndPassword(email, password)
+        String securePassword = AuthSecurityUtils.hashPassword(email, password);
+        firebaseAuth.signInWithEmailAndPassword(email, securePassword)
                 .addOnCompleteListener(task -> {
                     if (task.isSuccessful()) {
                         FirebaseUser firebaseUser = firebaseAuth.getCurrentUser();
@@ -99,10 +103,31 @@ public class FirebaseAuthService {
                             loadUserFromFirestore(firebaseUser.getUid(), listener);
                         }
                     } else {
-                        Exception e = task.getException();
-                        String errorMsg = e != null ? e.getMessage() : "Login failed";
-                        Log.e(TAG, "Login error: " + errorMsg);
-                        listener.onError(errorMsg);
+                        Exception firstException = task.getException();
+                        if (firstException instanceof com.google.firebase.FirebaseTooManyRequestsException
+                                || firstException instanceof com.google.firebase.FirebaseNetworkException
+                                || firstException instanceof com.google.firebase.auth.FirebaseAuthInvalidUserException) {
+                            String errorMsg = firstException.getMessage() != null
+                                    ? firstException.getMessage() : "Login failed";
+                            Log.e(TAG, "Login error (no fallback): " + errorMsg);
+                            listener.onError(errorMsg);
+                            return;
+                        }
+                        // Fallback transparente para cuentas preexistentes sin hash
+                        firebaseAuth.signInWithEmailAndPassword(email, password)
+                                .addOnCompleteListener(fallbackTask -> {
+                                    if (fallbackTask.isSuccessful()) {
+                                        FirebaseUser fallbackUser = firebaseAuth.getCurrentUser();
+                                        if (fallbackUser != null) {
+                                            loadUserFromFirestore(fallbackUser.getUid(), listener);
+                                        }
+                                    } else {
+                                        Exception e = task.getException();
+                                        String errorMsg = e != null ? e.getMessage() : "Login failed";
+                                        Log.e(TAG, "Login error: " + errorMsg);
+                                        listener.onError(errorMsg);
+                                    }
+                                });
                     }
                 });
     }
@@ -125,7 +150,13 @@ public class FirebaseAuthService {
             return;
         }
 
-        AuthCredential credential = GoogleAuthProvider.getCredential(account.getIdToken(), null);
+        String idToken = account.getIdToken();
+        if (idToken == null || idToken.trim().isEmpty()) {
+            listener.onError("Google ID token nulo. Verifica SHA-1/SHA-256 y cliente OAuth Web en Firebase.");
+            return;
+        }
+
+        AuthCredential credential = GoogleAuthProvider.getCredential(idToken, null);
         firebaseAuth.signInWithCredential(credential)
                 .addOnCompleteListener(task -> {
                     if (task.isSuccessful()) {
@@ -313,14 +344,12 @@ public class FirebaseAuthService {
 
     @Deprecated
     public long getLastSuccessfulSyncAt() {
-        return com.example.anime.data.sync.SyncManager
-                .getInstance(context).getLastSyncAt();
+        return SyncEngine.getInstance(context).getQueueSize();
     }
 
     @Deprecated
     public void retryPendingAppDataSync() {
-        com.example.anime.data.sync.SyncManager
-                .getInstance(context).forceSyncAll();
+        SyncEngine.getInstance(context).forceSyncAll();
     }
 
     // ============================================================

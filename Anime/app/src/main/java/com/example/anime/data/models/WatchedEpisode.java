@@ -1,27 +1,31 @@
 package com.example.anime.data.models;
 
-/**
- * Modelo para episodio visto almacenado en Firestore (users/{uid}/watchedEpisodes/{episodeUrl}).
- * Representa un episodio específico que el usuario ha visto, con progreso exacto.
- */
+import com.example.anime.data.local.entity.WatchedEpisodeEntity;
+
 public class WatchedEpisode {
 
     public static final String SUBCOLLECTION = "watchedEpisodes";
 
-    private String episodeUrl;        // URL normalizada del episodio (PK)
-    private String animeDetailUrl;    // URL base del anime
+    private String episodeUrl;
+    private String animeDetailUrl;
     private int episodeNumber;
-    private String animeTitle;        // Título del anime para mostrar
-    private String imageUrl;          // URL de la imagen
-    private long watchedAt;           // Timestamp de cuando se vio
-    private long progressMs;          // Milisegundos exactos de progreso
-    private long durationMs;          // Duración total del episodio
-    private boolean completed;        // Si el episodio se vio completo
-    private String userId;            // UID del usuario
+    private String animeTitle;
+    private String imageUrl;
+    private long watchedAt;
+    private long progressMs;
+    private long durationMs;
+    private boolean completed;
+    private String userId;
+    private long updatedAt;
+    private int version;
+    private int progressPercent;
 
     public WatchedEpisode() {
         this.watchedAt = System.currentTimeMillis();
         this.completed = false;
+        this.updatedAt = System.currentTimeMillis();
+        this.version = 1;
+        this.progressPercent = 0;
     }
 
     public WatchedEpisode(String episodeUrl, String animeDetailUrl,
@@ -32,8 +36,6 @@ public class WatchedEpisode {
         this.episodeNumber = episodeNumber;
         this.userId = userId;
     }
-
-    // --- Getters y Setters ---
 
     public String getEpisodeUrl() { return episodeUrl; }
     public void setEpisodeUrl(String episodeUrl) { this.episodeUrl = episodeUrl; }
@@ -64,4 +66,25 @@ public class WatchedEpisode {
 
     public String getUserId() { return userId; }
     public void setUserId(String userId) { this.userId = userId; }
+
+    public long getUpdatedAt() { return updatedAt; }
+    public void setUpdatedAt(long updatedAt) { this.updatedAt = updatedAt; }
+
+    public int getVersion() { return version; }
+    public void setVersion(int version) { this.version = version; }
+
+    public int getProgressPercent() { return progressPercent; }
+    public void setProgressPercent(int progressPercent) { this.progressPercent = progressPercent; }
+
+    public WatchedEpisodeEntity toEntity() {
+        WatchedEpisodeEntity entity = new WatchedEpisodeEntity(
+                episodeUrl, animeDetailUrl, episodeNumber, userId,
+                animeTitle, imageUrl, progressMs, durationMs, completed);
+        entity.setWatchedAt(watchedAt);
+        entity.setUpdatedAt(updatedAt);
+        entity.setVersion(version);
+        entity.setProgressPercent(progressPercent);
+        entity.setSynced(true);
+        return entity;
+    }
 }

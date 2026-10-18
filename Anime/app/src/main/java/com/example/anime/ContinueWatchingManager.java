@@ -35,6 +35,9 @@ public final class ContinueWatchingManager {
     public static final String PREFS_PROGRESS = "video_progress";
     private static final String PREFIX_MS = "progress_ms_";
     private static final String PREFIX_SEC = "progress_sec_";
+    private static final String PREFIX_DURATION = "duration_ms_";
+    public static final long MIN_CONTINUE_PROGRESS_MS = 15_000L;
+    public static final String EXTRA_REPLAY_FROM_START = "replay_from_start";
 
     private ContinueWatchingManager() {}
 
@@ -85,15 +88,37 @@ public final class ContinueWatchingManager {
                 }
 
                 if (url.isEmpty()) continue;
+                boolean isEntryNew = newEpisodeUrls.contains(normalizeEpisodeUrlForFlag(url));
+                if (WatchedManager.isWatched(context, url) && !isEntryNew) continue;
 
                 AnimeItem item = new AnimeItem(titulo, episodio, imagen, url, 0);
+                if (fuente.isEmpty()) {
+                    if (url.contains("animeav1.com")) fuente = "animeav1";
+                    else if (url.contains("animev1.com")) fuente = "animev1";
+                }
                 if (!fuente.isEmpty()) item.setFuente(fuente);
-                item.setNewEpisode(newEpisodeUrls.contains(normalizeEpisodeUrlForFlag(url)));
+                item.setNewEpisode(isEntryNew);
                 items.add(0, item);
             }
         }
 
-        return items;
+        List<AnimeItem> deduplicated = new java.util.ArrayList<>();
+        for (AnimeItem candidate : items) {
+            boolean alreadyPresent = false;
+            for (AnimeItem existing : deduplicated) {
+                if (com.example.anime.utils.CanonicalAnimeUtil.isSameAnime(
+                        existing.getTitulo(), existing.getDetailUrl(),
+                        candidate.getTitulo(), candidate.getDetailUrl())) {
+                    alreadyPresent = true;
+                    break;
+                }
+            }
+            if (!alreadyPresent) {
+                deduplicated.add(candidate);
+            }
+        }
+
+        return deduplicated;
     }
 
     /** Limpia historial de continuar viendo y sus flags de episodios nuevos. */
@@ -176,7 +201,90 @@ public final class ContinueWatchingManager {
         secDirect = prefs.getFloat(detailUrl, 0f);
         if (secDirect > 0) return (long) (secDirect * 1000f);
 
+        // Fallback a LocalPersistenceManager (Room/Memoria sincronizado con la nube)
+        try {
+            long roomMs = LocalPersistenceManager.getInstance(context).getEpisodeProgressMs(cleanUrl.isEmpty() ? detailUrl : cleanUrl);
+            if (roomMs > 0L) {
+                String saveKey = (identity != null && !identity.isEmpty()) ? PREFIX_MS + identity : PREFIX_MS + cleanUrl;
+                prefs.edit().putLong(saveKey, roomMs).apply();
+                return roomMs;
+            }
+        } catch (Exception ignored) {}
+
         return 0L;
+    }
+
+    public static boolean hasMeaningfulProgress(Context context, String detailUrl) {
+        return getSavedProgressMs(context, detailUrl) >= MIN_CONTINUE_PROGRESS_MS;
+    }
+
+    /**
+     * Guarda la duración real del episodio en SharedPreferences (misma clave que el progreso).
+     */
+    public static void saveDurationMs(Context context, String detailUrl, long durationMs) {
+        if (context == null || detailUrl == null || detailUrl.trim().isEmpty() || durationMs <= 0) return;
+        String clean = WatchedManager.cleanUrl(detailUrl);
+        if (clean.isEmpty()) return;
+        context.getSharedPreferences(PREFS_PROGRESS, Context.MODE_PRIVATE)
+                .edit()
+                .putLong(PREFIX_DURATION + clean, durationMs)
+                .apply();
+    }
+
+    public static void saveProgressMs(Context context, String detailUrl, long progressMs) {
+        if (context == null || detailUrl == null || detailUrl.trim().isEmpty() || progressMs <= 0) return;
+        String clean = WatchedManager.cleanUrl(detailUrl);
+        if (clean.isEmpty()) return;
+        String identity = normalizeEpisodeIdentity(clean);
+        SharedPreferences.Editor editor = context.getSharedPreferences(PREFS_PROGRESS, Context.MODE_PRIVATE).edit();
+        if (identity != null && !identity.isEmpty()) {
+            editor.putLong(PREFIX_MS + identity, progressMs);
+        }
+        editor.putLong(PREFIX_MS + clean, progressMs);
+        editor.apply();
+    }
+
+    /**
+     * Lee la duración real guardada del episodio. Retorna 0 si no hay duración guardada.
+     */
+    public static long getSavedDurationMs(Context context, String detailUrl) {
+        if (context == null || detailUrl == null || detailUrl.trim().isEmpty()) return 0L;
+        String clean = WatchedManager.cleanUrl(detailUrl);
+        if (clean.isEmpty()) return 0L;
+        long spDuration = context.getSharedPreferences(PREFS_PROGRESS, Context.MODE_PRIVATE)
+                .getLong(PREFIX_DURATION + clean, 0L);
+        if (spDuration > 0L) return spDuration;
+        try {
+            long roomDuration = LocalPersistenceManager.getInstance(context).getEpisodeDurationMs(clean);
+            if (roomDuration > 0L) {
+                saveDurationMs(context, clean, roomDuration);
+                return roomDuration;
+            }
+        } catch (Exception ignored) {}
+        return 0L;
+    }
+
+    public static void clearSavedProgress(Context context, String detailUrl) {
+        if (context == null || detailUrl == null || detailUrl.trim().isEmpty()) return;
+        String cleanUrl = WatchedManager.cleanUrl(detailUrl);
+        String identity = normalizeEpisodeIdentity(cleanUrl);
+        if (identity == null && cleanUrl.isEmpty()) return;
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_PROGRESS, Context.MODE_PRIVATE);
+        SharedPreferences.Editor editor = prefs.edit();
+        if (identity != null && !identity.isEmpty()) {
+            editor.remove(PREFIX_MS + identity);
+            editor.remove(PREFIX_SEC + identity);
+        }
+        if (!cleanUrl.isEmpty()) {
+            editor.remove(PREFIX_MS + cleanUrl);
+            editor.remove(PREFIX_SEC + cleanUrl);
+            editor.remove(PREFIX_DURATION + cleanUrl);
+            editor.remove(cleanUrl);
+        }
+        editor.remove(PREFIX_MS + detailUrl);
+        editor.remove(detailUrl);
+        editor.apply();
+        android.util.Log.d("ContinueWatchingManager", "Progress cleared for: " + cleanUrl);
     }
 
     @Nullable
@@ -201,23 +309,39 @@ public final class ContinueWatchingManager {
 
     public static void openEpisode(Context context, AnimeItem item) {
         if (context == null || item == null || item.getDetailUrl() == null) return;
-        HomeFragment.clearNewEpisodeFlag(context, item.getDetailUrl());
-        HomeFragment.saveToHistory(context, item);
+        String cleanUrl = WatchedManager.cleanUrl(item.getDetailUrl());
+        if (cleanUrl.isEmpty()) return;
 
-        // BRIDGE: Registrar automáticamente en WatchHistory (historial parcial)
-        // para que cualquier anime que el usuario empezó a ver esté en su historial,
-        // incluso si solo vio parte del episodio y no lo completó.
-        try {
-            String cleanUrl = WatchedManager.cleanUrl(item.getDetailUrl());
-            long progressMs = getSavedProgressMs(context, cleanUrl);
-            WatchedHistoryManager.addWatchedEpisode(context, item, progressMs);
-            android.util.Log.d("ContinueWatchingManager", "Partial watch recorded in History: " + cleanUrl);
-        } catch (Exception e) {
-            android.util.Log.w("ContinueWatchingManager", "Failed to record partial history: " + e.getMessage());
+        item.setDetailUrl(cleanUrl);
+        item.setLastWatchedAt(System.currentTimeMillis());
+        DismissedContinueWatchingManager.undismissAnime(context, item.getTitulo(), cleanUrl);
+        boolean replayFromStart = WatchedManager.isWatched(context, cleanUrl);
+
+        item.setNewEpisode(com.example.anime.tracking.WatchTrackingRepository.get(context).isNew(item.getTitulo(), cleanUrl, getSavedProgressMs(context, cleanUrl)));
+
+        if (replayFromStart) {
+            // Reproducción intencional de episodio ya visto: iniciar en 00:00 y no reinsertar en CW.
+            clearSavedProgress(context, cleanUrl);
+            HomeFragment.removeFromHistory(context, item);
+            android.util.Log.d("ContinueWatchingManager", "Replay from start for watched episode: " + cleanUrl);
+        } else {
+            HomeFragment.saveToHistory(context, item);
+
+            // BRIDGE: Registrar automáticamente en WatchHistory (historial parcial)
+            // para que cualquier anime que el usuario empezó a ver esté en su historial,
+            // incluso si solo vio parte del episodio y no lo completó.
+            try {
+                long progressMs = getSavedProgressMs(context, cleanUrl);
+                WatchedHistoryManager.addWatchedEpisode(context, item, progressMs);
+                android.util.Log.d("ContinueWatchingManager", "Partial watch recorded in History: " + cleanUrl);
+            } catch (Exception e) {
+                android.util.Log.w("ContinueWatchingManager", "Failed to record partial history: " + e.getMessage());
+            }
         }
 
         Intent intent = new Intent(context, EpisodeDetailActivity.class);
         intent.putExtra("anime_item", item);
+        intent.putExtra(EXTRA_REPLAY_FROM_START, replayFromStart);
         if (!(context instanceof Activity)) {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         }
@@ -250,6 +374,7 @@ public final class ContinueWatchingManager {
     private static AnimeItem findHistoryItemForAnime(Context context, String animeDetailUrl) {
         String targetBaseUrl = getAnimeBaseUrl(animeDetailUrl);
         if (targetBaseUrl.isEmpty()) return null;
+        java.util.Set<String> newEpisodeUrls = readNewEpisodeUrls(context);
 
         SharedPreferences prefs = context.getSharedPreferences(PREFS_HISTORY, Context.MODE_PRIVATE);
         String raw = prefs.getString(KEY_HISTORY, "");
@@ -278,9 +403,16 @@ public final class ContinueWatchingManager {
                 episodeUrl = WatchedManager.cleanUrl(urlRaw);
             }
 
-            if (!getAnimeBaseUrl(episodeUrl).equals(targetBaseUrl)) continue;
+            if (!getAnimeBaseUrl(episodeUrl).equals(targetBaseUrl)
+                    && !com.example.anime.utils.CanonicalAnimeUtil.isSameAnime(title, episodeUrl, null, animeDetailUrl)) continue;
+            boolean isEntryNew = newEpisodeUrls.contains(normalizeEpisodeUrlForFlag(episodeUrl));
+            if (WatchedManager.isWatched(context, episodeUrl, title) && !isEntryNew) continue;
 
             AnimeItem item = new AnimeItem(title, episode, image, episodeUrl, 0);
+            if (fuente.isEmpty()) {
+                if (episodeUrl.contains("animeav1.com")) fuente = "animeav1";
+                else if (episodeUrl.contains("animev1.com")) fuente = "animev1";
+            }
             if (!fuente.isEmpty()) item.setFuente(fuente);
             return item;
         }
@@ -392,25 +524,6 @@ public final class ContinueWatchingManager {
     }
 
     private static String getAnimeBaseUrl(String url) {
-        if (url == null) return "";
-        try {
-            String clean = WatchedManager.cleanUrl(url);
-            int queryIndex = clean.indexOf('?');
-            if (queryIndex >= 0) clean = clean.substring(0, queryIndex);
-            int hashIndex = clean.indexOf('#');
-            if (hashIndex >= 0) clean = clean.substring(0, hashIndex);
-
-            String trimmed = clean.endsWith("/") ? clean.substring(0, clean.length() - 1) : clean;
-            String withoutEpisode = trimmed.replaceFirst("(?i)-(?:cap(?:i|í)?tulo|episodio|ep)-\\d+$", "");
-            if (!withoutEpisode.equals(trimmed)) {
-                return withoutEpisode.endsWith("/") ? withoutEpisode : withoutEpisode + "/";
-            }
-
-            int lastSlash = trimmed.lastIndexOf('/');
-            if (lastSlash > 0 && trimmed.substring(lastSlash + 1).matches("\\d+")) {
-                return trimmed.substring(0, lastSlash + 1);
-            }
-        } catch (Exception ignored) {}
-        return url.endsWith("/") ? url : (url + "/");
+        return WatchedManager.getAnimeBaseUrl(url);
     }
 }

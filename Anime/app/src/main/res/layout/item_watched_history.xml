@@ -1,79 +1,156 @@
 <?xml version="1.0" encoding="utf-8"?>
-<com.google.android.material.card.MaterialCardView
+<!-- Card estilo Crunchyroll para historial de vistos en Perfil (2 columnas) -->
+<LinearLayout
     xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginTop="6dp"
-    android:layout_marginBottom="6dp"
-    app:cardBackgroundColor="@color/surface_dark"
-    app:cardCornerRadius="14dp"
-    app:cardElevation="6dp"
-    app:strokeWidth="1dp"
-    app:strokeColor="@color/divider"
+    android:orientation="vertical"
+    android:layout_margin="4dp"
+    android:padding="2dp"
     android:clickable="true"
-    android:focusable="true">
+    android:focusable="true"
+    android:background="?attr/selectableItemBackground">
 
+    <!-- Card para la miniatura panorámica 16:9 con esquinas redondeadas -->
+    <com.google.android.material.card.MaterialCardView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        app:cardCornerRadius="8dp"
+        app:cardElevation="2dp"
+        app:cardBackgroundColor="@color/card_dark"
+        app:strokeWidth="0dp">
+
+        <androidx.constraintlayout.widget.ConstraintLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+
+            <!-- Miniatura 16:9 -->
+            <ImageView
+                android:id="@+id/ivWatchedThumb"
+                android:layout_width="0dp"
+                android:layout_height="0dp"
+                android:scaleType="centerCrop"
+                app:layout_constraintDimensionRatio="16:9"
+                app:layout_constraintTop_toTopOf="parent"
+                app:layout_constraintBottom_toBottomOf="parent"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintEnd_toEndOf="parent"
+                android:contentDescription="Miniatura del episodio"
+                tools:src="@drawable/bg_poster_placeholder" />
+
+            <!-- Badge LAT superior izquierdo (opcional si es doblaje) -->
+            <TextView
+                android:id="@+id/tvWatchedLatBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_margin="6dp"
+                android:text="LAT"
+                android:textColor="#FFFFFF"
+                android:textSize="9sp"
+                android:textStyle="bold"
+                android:background="@drawable/badge_latino_bg"
+                android:paddingHorizontal="5dp"
+                android:paddingVertical="2dp"
+                android:visibility="gone"
+                app:layout_constraintTop_toTopOf="parent"
+                app:layout_constraintStart_toStartOf="parent"
+                tools:visibility="visible" />
+
+            <!-- Badge inferior derecho: "Visto" o "23m restantes" -->
+            <TextView
+                android:id="@+id/tvWatchedBadgeStatus"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_margin="6dp"
+                android:text="Visto"
+                android:textColor="#FFFFFF"
+                android:textSize="10sp"
+                android:textStyle="bold"
+                android:background="@drawable/badge_visto_pill"
+                android:paddingHorizontal="7dp"
+                android:paddingVertical="3dp"
+                app:layout_constraintBottom_toTopOf="@id/layoutWatchedProgress"
+                app:layout_constraintEnd_toEndOf="parent"
+                tools:text="Visto" />
+
+            <!-- Barra de progreso en el borde inferior de la miniatura -->
+            <FrameLayout
+                android:id="@+id/layoutWatchedProgress"
+                android:layout_width="0dp"
+                android:layout_height="3dp"
+                android:background="#55000000"
+                app:layout_constraintBottom_toBottomOf="parent"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintEnd_toEndOf="parent">
+
+                <View
+                    android:id="@+id/viewWatchedProgressFill"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:background="@color/pink_accent" />
+            </FrameLayout>
+
+        </androidx.constraintlayout.widget.ConstraintLayout>
+    </com.google.android.material.card.MaterialCardView>
+
+    <!-- Información del anime y episodio debajo de la miniatura -->
+    <!-- Título de la serie (ej. "Horimiya", "BLUE LOCK") -->
+    <TextView
+        android:id="@+id/tvWatchedAnimeTitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:textColor="@color/text_secondary"
+        android:textSize="11sp"
+        android:maxLines="1"
+        android:ellipsize="end"
+        tools:text="Horimiya" />
+
+    <!-- Título del episodio (ej. "Este verano será muy caliente" o "Episodio 12") -->
+    <TextView
+        android:id="@+id/tvWatchedEpisodeTitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:textColor="@color/text_primary"
+        android:textSize="13sp"
+        android:textStyle="bold"
+        android:maxLines="2"
+        android:ellipsize="end"
+        android:lineSpacingMultiplier="1.1"
+        tools:text="Este verano será muy caliente" />
+
+    <!-- Fila inferior: info de formato/episodio ("E6 • Dob | Sub") + menú 3 puntos (⋮) -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
-        android:padding="10dp"
-        android:gravity="center_vertical">
+        android:gravity="center_vertical"
+        android:layout_marginTop="2dp">
 
-        <ImageView
-            android:id="@+id/ivWatchedThumb"
-            android:layout_width="86dp"
-            android:layout_height="86dp"
-            android:scaleType="centerCrop"
-            android:background="@color/background_dark"
-            android:contentDescription="Portada episodio"
-            tools:src="@drawable/ic_launcher_foreground" />
-
-        <LinearLayout
+        <TextView
+            android:id="@+id/tvWatchedSubInfo"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:layout_marginStart="12dp"
-            android:orientation="vertical">
+            android:textColor="@color/text_secondary"
+            android:textSize="11sp"
+            android:maxLines="1"
+            android:ellipsize="end"
+            tools:text="E6 • Dob | Sub" />
 
-            <TextView
-                android:id="@+id/tvWatchedTitle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:textColor="@color/text_primary"
-                android:textSize="14sp"
-                android:textStyle="bold"
-                android:maxLines="2"
-                android:ellipsize="end"
-                tools:text="Shingeki no Kyojin" />
-
-            <TextView
-                android:id="@+id/tvWatchedEpisode"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:textColor="@color/text_secondary"
-                android:textSize="12sp"
-                android:maxLines="1"
-                android:ellipsize="end"
-                tools:text="Episodio 12" />
-
-            <TextView
-                android:id="@+id/tvWatchedProgress"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:textColor="@color/pink_accent"
-                android:textSize="11sp"
-                android:textStyle="bold"
-                android:background="@drawable/badge_time_bg"
-                android:paddingHorizontal="6dp"
-                android:paddingVertical="2dp"
-                android:visibility="gone"
-                tools:visibility="visible"
-                tools:text="Min 12:34" />
-        </LinearLayout>
+        <ImageButton
+            android:id="@+id/btnWatchedMore"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:src="@drawable/ic_more_vert"
+            android:scaleType="fitCenter"
+            android:padding="4dp"
+            app:tint="@color/text_secondary"
+            android:contentDescription="Más opciones" />
     </LinearLayout>
-</com.google.android.material.card.MaterialCardView>
+
+</LinearLayout>

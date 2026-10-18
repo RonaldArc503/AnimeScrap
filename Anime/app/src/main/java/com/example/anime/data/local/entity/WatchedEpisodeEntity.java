@@ -37,13 +37,18 @@ public class WatchedEpisodeEntity {
     private boolean completed;       // Si el episodio se vio completo
     
     // --- CAMPOS de estado de sincronización ---
-    private boolean isSynced;        // true si ya se sincronizó con Firestore
+    private boolean isSynced;        // true if ya se sincronizó con Firestore
     private long lastSyncTimestamp;  // Última vez que se sincronizó
     
     // --- CAMPOS para cola de reintentos ---
     private int retryCount;          // Número de reintentos intentados
     private long lastRetryTimestamp; // Último reintento
     private String lastError;        // Último mensaje de error
+
+    // --- CAMPOS para resolución de conflictos ---
+    private long updatedAt;
+    private int version;
+    private int progressPercent;
 
     public WatchedEpisodeEntity() {
         this.watchedAt = System.currentTimeMillis();
@@ -52,6 +57,9 @@ public class WatchedEpisodeEntity {
         this.retryCount = 0;
         this.progressMs = 0L;
         this.durationMs = 0L;
+        this.updatedAt = System.currentTimeMillis();
+        this.version = 1;
+        this.progressPercent = 0;
     }
 
     @Ignore
@@ -127,6 +135,15 @@ public class WatchedEpisodeEntity {
 
     public String getLastError() { return lastError; }
     public void setLastError(String lastError) { this.lastError = lastError; }
+
+    public long getUpdatedAt() { return updatedAt; }
+    public void setUpdatedAt(long updatedAt) { this.updatedAt = updatedAt; }
+
+    public int getVersion() { return version; }
+    public void setVersion(int version) { this.version = version; }
+
+    public int getProgressPercent() { return progressPercent; }
+    public void setProgressPercent(int progressPercent) { this.progressPercent = progressPercent; }
 
     // ============================================================
     // Métodos útiles

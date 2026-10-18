@@ -32,6 +32,8 @@ public class WatchHistoryEntity {
     private long watchedAt;
     private long completedAt;
     private boolean completed;
+    private long updatedAt;
+    private int version;
 
     public WatchHistoryEntity() {}
 
@@ -45,6 +47,8 @@ public class WatchHistoryEntity {
         this.fuente = fuente;
         this.watchedAt = System.currentTimeMillis();
         this.completed = false;
+        this.updatedAt = System.currentTimeMillis();
+        this.version = 1;
     }
 
     public String getAnimeId() { return animeId; }
@@ -103,5 +107,12 @@ public class WatchHistoryEntity {
         this.completed = true;
         this.completedAt = System.currentTimeMillis();
         this.progressPercent = 100;
+        this.updatedAt = System.currentTimeMillis();
     }
+
+    public long getUpdatedAt() { return updatedAt; }
+    public void setUpdatedAt(long updatedAt) { this.updatedAt = updatedAt; }
+
+    public int getVersion() { return version; }
+    public void setVersion(int version) { this.version = version; }
 }

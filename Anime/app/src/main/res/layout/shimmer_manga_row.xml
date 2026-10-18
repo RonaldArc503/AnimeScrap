@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Shimmer horizontal row for MangaFragment carousels -->
+<com.facebook.shimmer.ShimmerFrameLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginBottom="16dp"
+    app:shimmer_auto_start="true"
+    app:shimmer_base_alpha="0.55"
+    app:shimmer_highlight_alpha="0.95"
+    app:shimmer_duration="1100">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:paddingStart="8dp"
+        android:paddingEnd="12dp"
+        android:clipToPadding="false">
+
+        <include layout="@layout/item_shimmer_manga" />
+        <include layout="@layout/item_shimmer_manga" />
+        <include layout="@layout/item_shimmer_manga" />
+        <include layout="@layout/item_shimmer_manga" />
+
+    </LinearLayout>
+
+</com.facebook.shimmer.ShimmerFrameLayout>

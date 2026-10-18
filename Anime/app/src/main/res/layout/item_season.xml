@@ -7,6 +7,7 @@
 
     <!-- Season header row -->
     <LinearLayout
+        android:id="@+id/layoutSeasonHeader"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
@@ -39,6 +40,7 @@
 
     <!-- Divider -->
     <View
+        android:id="@+id/viewSeasonDivider"
         android:layout_width="match_parent"
         android:layout_height="1dp"
         android:background="@color/divider"

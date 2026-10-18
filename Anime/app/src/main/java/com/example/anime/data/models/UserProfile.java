@@ -68,10 +68,15 @@ public class UserProfile {
     public Map<String, Object> getPreferences() { return preferences; }
     public void setPreferences(Map<String, Object> preferences) { this.preferences = preferences; }
 
-    /** @return audio language from preferences map */
     public String getAudioLanguage() {
         Object val = preferences != null ? preferences.get("audioLanguage") : null;
-        return val instanceof String ? (String) val : "dub";
+        if (val instanceof String) {
+            String s = (String) val;
+            if ("dub".equals(s) || "es".equals(s) || "spa".equals(s)) return "es";
+            if ("sub".equals(s) || "ja".equals(s) || "jpn".equals(s)) return "ja";
+            return s;
+        }
+        return "es";
     }
 
     /** @return ultraStableWebView from preferences map */

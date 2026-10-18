@@ -14,6 +14,10 @@ import android.widget.Toast;
 import com.example.anime.AnimeDetailActivity;
 import com.example.anime.ContinueWatchingManager;
 
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.view.animation.OvershootInterpolator;
+
 import androidx.annotation.NonNull;
 import androidx.appcompat.widget.PopupMenu;
 import androidx.recyclerview.widget.RecyclerView;
@@ -26,6 +30,7 @@ import com.bumptech.glide.request.RequestOptions;
 import com.example.anime.FavoritesManager;
 import com.example.anime.R;
 import com.example.anime.WatchedHistoryManager;
+import com.example.anime.WatchedManager;
 import com.example.anime.models.AnimeItem;
 
 import java.util.ArrayList;
@@ -39,8 +44,8 @@ public class AnimeAdapter extends RecyclerView.Adapter<AnimeAdapter.AnimeViewHol
 
     // Cached Glide options — avoid allocating per-bind
     private static final RequestOptions GLIDE_OPTIONS = new RequestOptions()
-            .placeholder(R.drawable.ic_launcher_foreground)
-            .error(R.drawable.ic_launcher_foreground)
+            .placeholder(R.drawable.bg_poster_placeholder)
+            .error(R.drawable.bg_poster_placeholder)
             .diskCacheStrategy(DiskCacheStrategy.ALL)
             .transform(new CenterCrop(), new RoundedCorners(12));
 
@@ -91,16 +96,19 @@ public class AnimeAdapter extends RecyclerView.Adapter<AnimeAdapter.AnimeViewHol
         // Número de episodio
         holder.tvEpisode.setText(item.getEpisodio() != null ? item.getEpisodio() : "");
 
-        // Badge LAT - mostrar solo si es doblado (LatinoYT)
+        // Badge LAT removido de los bloques de inicio (la detección real Dob/Sub se gestiona en Detalle)
         if (holder.tvLatBadge != null) {
-            holder.tvLatBadge.setVisibility(item.isDublado() ? View.VISIBLE : View.GONE);
+            holder.tvLatBadge.setVisibility(View.GONE);
         }
 
         // Ícono del botón menú según estado de favorito
         if (holder.btnMore != null) {
-            boolean isFav = FavoritesManager.isFavorite(context, item);
-            holder.btnMore.setImageResource(isFav ? R.drawable.ic_favorite : R.drawable.ic_more_vert);
-            holder.btnMore.setAlpha(isFav ? 1.0f : 0.7f);
+            holder.btnMore.animate().cancel();
+            holder.btnMore.setScaleX(1.0f);
+            holder.btnMore.setScaleY(1.0f);
+            AnimeItem baseItem = getBaseAnimeItem(item);
+            boolean isFav = FavoritesManager.isFavorite(context, baseItem);
+            updateMoreButton(holder.btnMore, isFav);
             holder.btnMore.setOnClickListener(v -> showPopupMenu(v, item, holder));
         }
 
@@ -112,7 +120,7 @@ public class AnimeAdapter extends RecyclerView.Adapter<AnimeAdapter.AnimeViewHol
                     .into(holder.ivThumbnail);
         } else {
             Glide.with(holder.ivThumbnail).clear(holder.ivThumbnail);
-            holder.ivThumbnail.setImageResource(R.drawable.ic_launcher_foreground);
+            holder.ivThumbnail.setImageResource(R.drawable.bg_poster_placeholder);
         }
 
         // Click en el item → abrir detalle
@@ -126,7 +134,8 @@ public class AnimeAdapter extends RecyclerView.Adapter<AnimeAdapter.AnimeViewHol
     /** Muestra el PopupMenu de opciones del anime. */
     private void showPopupMenu(View anchor, AnimeItem item, AnimeViewHolder holder) {
         PopupMenu popup = new PopupMenu(context, anchor);
-        boolean isFav = FavoritesManager.isFavorite(context, item);
+        AnimeItem baseItem = getBaseAnimeItem(item);
+        boolean isFav = FavoritesManager.isFavorite(context, baseItem);
         popup.getMenu().add(0, 0, 0, isFav ? "💔 Quitar de favoritos" : "❤️ Agregar a favoritos");
         // Solo mostrar "Ir al Anime" si el item es un episodio (no un anime completo)
         if (!item.isAnime()) {
@@ -139,11 +148,14 @@ public class AnimeAdapter extends RecyclerView.Adapter<AnimeAdapter.AnimeViewHol
                 String animeUrl = getAnimeBaseUrl(item.getDetailUrl());
                 Intent intent = new Intent(context, AnimeDetailActivity.class);
                 intent.putExtra("detailUrl", animeUrl);
+                intent.putExtra("animeItem", item);
+                if (item.getFuente() != null) intent.putExtra("fuente", item.getFuente());
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 context.startActivity(intent);
             } else if (menuItem.getItemId() == 2) {
                 // Marcar como visto - quitar de "Continuar viendo"
                 try {
+                    WatchedManager.markWatched(context, item.getDetailUrl(), item.getTitulo());
                     Class<?> homeFragmentClass = Class.forName("com.example.anime.HomeFragment");
                     java.lang.reflect.Method removeMethod = homeFragmentClass.getMethod("removeFromHistory", 
                             Context.class, com.example.anime.models.AnimeItem.class);
@@ -162,35 +174,78 @@ public class AnimeAdapter extends RecyclerView.Adapter<AnimeAdapter.AnimeViewHol
                     Toast.makeText(context, "Error al marcar como visto", Toast.LENGTH_SHORT).show();
                 }
             } else {
-                if (FavoritesManager.isFavorite(context, item)) {
-                    FavoritesManager.removeFavorite(context, item);
+                AnimeItem targetFav = getBaseAnimeItem(item);
+                boolean wasFav = FavoritesManager.isFavorite(context, targetFav);
+                boolean newFavState = !wasFav;
+                if (wasFav) {
+                    FavoritesManager.removeFavorite(context, targetFav);
                     Toast.makeText(context, "Quitado de favoritos", Toast.LENGTH_SHORT).show();
                 } else {
-                    FavoritesManager.addFavorite(context, item);
+                    FavoritesManager.addFavorite(context, targetFav);
                     Toast.makeText(context, "❤️ Agregado a favoritos", Toast.LENGTH_SHORT).show();
                 }
-                // Refrescar solo este item para actualizar el ícono
                 int pos = holder.getAbsoluteAdapterPosition();
-                if (pos != RecyclerView.NO_ID) notifyItemChanged(pos);
+                if (pos != RecyclerView.NO_POSITION) {
+                    if (holder.btnMore != null) {
+                        holder.btnMore.animate()
+                                .scaleX(0.7f).scaleY(0.7f)
+                                .setDuration(90)
+                                .withEndAction(() -> {
+                                    updateMoreButton(holder.btnMore, newFavState);
+                                    holder.btnMore.animate()
+                                            .scaleX(1.3f).scaleY(1.3f)
+                                            .setDuration(160)
+                                            .setInterpolator(new OvershootInterpolator(2.8f))
+                                            .withEndAction(() -> holder.btnMore.animate()
+                                                    .scaleX(1.0f).scaleY(1.0f)
+                                                    .setDuration(100)
+                                                    .start())
+                                            .start();
+                                })
+                                .start();
+                    } else {
+                        notifyItemChanged(pos);
+                    }
+                }
             }
             return true;
         });
         popup.show();
     }
 
+    private AnimeItem getBaseAnimeItem(AnimeItem item) {
+        if (item == null) return null;
+        String rawUrl = item.getDetailUrl();
+        String baseUrl = getAnimeBaseUrl(rawUrl);
+        boolean isEpisodeUrl = rawUrl != null && !rawUrl.equals(baseUrl);
+        boolean hasEpisodeLabel = item.getEpisodio() != null && !item.getEpisodio().trim().isEmpty();
+
+        if (item.isAnime() && !isEpisodeUrl && !hasEpisodeLabel) {
+            return item;
+        }
+
+        AnimeItem base = new AnimeItem();
+        base.setTitulo(item.getTitulo());
+        base.setImagenUrl(item.getImagenUrl());
+        base.setDetailUrl(baseUrl != null && !baseUrl.isEmpty() ? baseUrl : rawUrl);
+        base.setEpisodio("");
+        base.setSinopsis(item.getSinopsis());
+        base.setAnime(true);
+        base.setFuente(item.getFuente());
+        return base;
+    }
+
+    private void updateMoreButton(ImageButton btn, boolean isFav) {
+        if (btn == null) return;
+        btn.setImageResource(isFav ? R.drawable.ic_favorite : R.drawable.ic_more_vert);
+        int tint = isFav ? Color.parseColor("#FF6584") : Color.WHITE;
+        btn.setImageTintList(ColorStateList.valueOf(tint));
+        btn.setAlpha(isFav ? 1.0f : 0.8f);
+    }
+
     /** Extrae la URL base del anime (sin el número de episodio al final). */
     private String getAnimeBaseUrl(String detailUrl) {
-        if (detailUrl == null) return "";
-        try {
-            String trimmed = detailUrl.endsWith("/") ? detailUrl.substring(0, detailUrl.length() - 1) : detailUrl;
-            int lastSlash = trimmed.lastIndexOf('/');
-            String lastSegment = trimmed.substring(lastSlash + 1);
-            // Si el último segmento es numérico, es un episodio → quitar
-            if (lastSegment.matches("\\d+")) {
-                return trimmed.substring(0, lastSlash + 1);
-            }
-        } catch (Exception ignored) {}
-        return detailUrl;
+        return WatchedManager.getAnimeBaseUrl(detailUrl);
     }
 
     @Override

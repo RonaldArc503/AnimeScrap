@@ -1,0 +1,304 @@
+package com.example.anime;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
+import androidx.annotation.Nullable;
+import com.example.anime.data.local.LocalPersistenceManager;
+import com.example.anime.data.local.entity.ContinueWatchingEntity;
+import com.example.anime.data.local.entity.FavoriteAnimeEntity;
+import com.example.anime.data.local.entity.WatchHistoryEntity;
+import com.example.anime.data.local.entity.WatchTrackingEntity;
+import com.example.anime.models.AnimeDetail;
+import com.example.anime.models.AnimeItem;
+import com.example.anime.models.Episode;
+import com.example.anime.models.Season;
+import com.example.anime.network.AnimeAV1Scraper;
+import com.example.anime.network.AnimeV1Scraper;
+import com.example.anime.network.JKAnimeScraper;
+import com.example.anime.tracking.WatchTrackingRepository;
+import com.example.anime.tracking.WatchTrackingState;
+import com.example.anime.utils.BroadcastScheduleResolver;
+import com.example.anime.utils.CanonicalAnimeUtil;
+import com.example.anime.utils.GsonInstance;
+import com.example.anime.utils.NextEpisodeValidator;
+import com.example.anime.repository.CacheRepository;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/** Single serialized tracker for details, recent releases and verified pending episodes. */
+public final class ContinueWatchingTracker {
+    private static final String TAG = "ContinueWatchingTracker";
+    public static final long GLOBAL_SYNC_TTL_MS = 15 * 60 * 1000L;
+    public static final long PER_ANIME_TTL_MS = GLOBAL_SYNC_TTL_MS;
+    public static final int MAX_FOLLOWED_ANIMES_TO_SCAN = 20;
+    public static final long MAX_HISTORY_SCAN_AGE_MS = 45L * 24 * 60 * 60 * 1000L;
+    private static final long RECOVERY_TTL_MS = 6L * 60 * 60 * 1000L;
+    private static volatile long lastGlobalSyncMs;
+    private static final AtomicBoolean isSyncRunning = new AtomicBoolean(false);
+    private static volatile boolean playbackSessionActive;
+    private static volatile String lastSummary = "";
+    private static final Object RUN_LOCK = new Object();
+    private static final List<Runnable> callbacks = new ArrayList<>();
+    private static boolean forcePending;
+    private static Context pendingContext;
+    private static final ExecutorService TRACKER_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
+        Thread thread = new Thread(r, "CW-Tracker"); thread.setDaemon(true); return thread;
+    });
+    private ContinueWatchingTracker() { }
+    public static void setPlaybackSessionActive(boolean active) {
+        playbackSessionActive = active;
+        if (!active) {
+            Context next;
+            synchronized (RUN_LOCK) { next = pendingContext; pendingContext = null; }
+            if (next != null) runTracking(next, true, null);
+        }
+    }
+    public static boolean isPlaybackSessionActive() { return playbackSessionActive; }
+    public static boolean isSyncExpired() { return lastGlobalSyncMs == 0 || System.currentTimeMillis() - lastGlobalSyncMs >= GLOBAL_SYNC_TTL_MS; }
+    public static long getLastGlobalSyncMs() { return lastGlobalSyncMs; }
+    public static String getLastSummary() { return lastSummary; }
+    static void resetTrackingStateForTesting() {
+        lastGlobalSyncMs = 0; playbackSessionActive = false; isSyncRunning.set(false);
+        synchronized (RUN_LOCK) { callbacks.clear(); forcePending = false; pendingContext = null; }
+    }
+    public static void runTracking(Context context, boolean force, Runnable onComplete) {
+        if (context == null) { postCallback(onComplete); return; }
+        Context app = context.getApplicationContext();
+        synchronized (RUN_LOCK) {
+            if (playbackSessionActive) {
+                lastSummary = "Actualización pendiente al salir del reproductor";
+                if (force) pendingContext = app;
+                postCallback(onComplete);
+                return;
+            }
+            if (isSyncRunning.get()) {
+                if (onComplete != null) callbacks.add(onComplete);
+                forcePending |= force;
+                return;
+            }
+            if (!force && !isSyncExpired()) { postCallback(onComplete); return; }
+            isSyncRunning.set(true);
+            if (onComplete != null) callbacks.add(onComplete);
+        }
+        TRACKER_EXECUTOR.execute(() -> {
+            boolean forced = force;
+            try {
+                do {
+                    List<FollowedAnime> followed = getFollowedAnimes(app);
+                    int checked = checkFollowedAnimes(app, followed, forced);
+                    if (!playbackSessionActive) checkPendingEpisodes(app);
+                    if (checked > 0 || followed.isEmpty()) lastGlobalSyncMs = System.currentTimeMillis();
+                    synchronized (RUN_LOCK) {
+                        if (!forcePending || playbackSessionActive) break;
+                        forcePending = false; forced = true;
+                    }
+                } while (true);
+            } catch (Exception error) {
+                lastSummary = "No se pudo completar la actualización";
+                Log.w(TAG, "Tracking failed", error);
+            } finally {
+                List<Runnable> done;
+                synchronized (RUN_LOCK) {
+                    done = new ArrayList<>(callbacks); callbacks.clear(); isSyncRunning.set(false);
+                    if (playbackSessionActive && (forced || forcePending)) pendingContext = app;
+                    forcePending = false;
+                }
+                new Handler(Looper.getMainLooper()).post(() -> {
+                    com.example.anime.data.sync.SyncManager.getInstance(app).notifySyncComplete();
+                    for (Runnable callback : done) callback.run();
+                });
+            }
+        });
+    }
+    public static void runTracking(Context context, Runnable done) { runTracking(context, false, done); }
+    public static void runTracking(Context context) { runTracking(context, false, null); }
+    public static void runTrackingForce(Context context, Runnable done) { runTracking(context, true, done); }
+    private static void postCallback(Runnable done) {
+        if (done != null) new Handler(Looper.getMainLooper()).post(done);
+    }
+
+    public static class FollowedAnime {
+        public final String animeId, titulo, detailUrl, fuente;
+        public String posterUrl, broadcastDay;
+        public int maxWatchedEpisode;
+        public long lastUserWatchedAt, lastWeeklyEpisodeDetectedAt;
+        public FollowedAnime(String id, String title, String poster, String url, String source, int max, long at) {
+            animeId = id; titulo = title; posterUrl = poster; detailUrl = url; fuente = source;
+            maxWatchedEpisode = max; lastUserWatchedAt = at;
+        }
+        public FollowedAnime(String id, String title, String poster, String url, String source, int max) {
+            this(id, title, poster, url, source, max, 0L);
+        }
+    }
+    public static List<FollowedAnime> getFollowedAnimes(Context ctx) {
+        Map<String, FollowedAnime> result = new LinkedHashMap<>();
+        if (ctx == null) return new ArrayList<>();
+        LocalPersistenceManager local = LocalPersistenceManager.getInstance(ctx);
+        WatchTrackingRepository tracking = WatchTrackingRepository.get(ctx);
+        tracking.all(); // Refresh aliases from Room before resolving identity.
+        for (ContinueWatchingEntity cw : local.getContinueWatching())
+            addCandidate(ctx, result, cw.getTitulo(), cw.getImagenUrl(), cw.getDetailUrl(), cw.getFuente(), cw.getLastWatchedAt());
+        for (WatchHistoryEntity history : local.getWatchHistory()) {
+            if (!history.isCompleted()) addCandidate(ctx, result, history.getTitulo(), history.getImagenUrl(),
+                    history.getDetailUrl(), history.getFuente(), history.getWatchedAt());
+        }
+        for (FavoriteAnimeEntity favorite : local.getFavorites())
+            addCandidate(ctx, result, favorite.getTitulo(), favorite.getImagenUrl(), favorite.getDetailUrl(), null, 0);
+        for (WatchTrackingEntity row : tracking.all())
+            addCandidate(ctx, result, row.title, row.poster, row.detailUrl, row.source, tracking.state(row.animeId).lastPlayedAt);
+        for (AnimeItem legacy : ContinueWatchingManager.getContinueWatchingItems(ctx))
+            addCandidate(ctx, result, legacy.getTitulo(), legacy.getImagenUrl(), legacy.getDetailUrl(), legacy.getFuente(), legacy.getLastWatchedAt());
+        List<FollowedAnime> list = new ArrayList<>(result.values());
+        list.removeIf(anime -> anime.maxWatchedEpisode <= 0);
+        list.sort((a, b) -> Long.compare(b.lastUserWatchedAt, a.lastUserWatchedAt));
+        return list;
+    }
+    private static void addCandidate(Context ctx, Map<String, FollowedAnime> candidates, String title,
+                                     String poster, String url, String source, long playedAt) {
+        if (url == null || url.isEmpty() || title == null || title.isEmpty()) return;
+        String base = WatchedManager.getAnimeBaseUrl(url);
+        if (CompletedManager.isCompleted(ctx, base) || DismissedContinueWatchingManager.isDismissed(ctx, title, base)) return;
+        WatchTrackingRepository repo = WatchTrackingRepository.get(ctx);
+        String actualSource = WatchTrackingRepository.source(base);
+        repo.link(title, poster, base, actualSource);
+        String id = repo.identity(title, base);
+        WatchTrackingState state = repo.state(id);
+        int max = 0;
+        Set<Integer> seen = repo.watched(title, base, state);
+        for (int ep : seen) max = Math.max(max, ep);
+        if (state.finished && (seen.containsAll(state.available)
+                || (playedAt > 0 && System.currentTimeMillis() - playedAt > MAX_HISTORY_SCAN_AGE_MS))) return;
+        FollowedAnime previous = candidates.get(id);
+        if (previous != null) {
+            previous.maxWatchedEpisode = Math.max(previous.maxWatchedEpisode, max);
+            previous.lastUserWatchedAt = Math.max(previous.lastUserWatchedAt, playedAt);
+            return;
+        }
+        FollowedAnime anime = new FollowedAnime(id, title, poster, base, actualSource, max, Math.max(playedAt, state.lastPlayedAt));
+        anime.broadcastDay = BroadcastScheduleResolver.resolveBroadcastDayFast(ctx, id, title, base);
+        candidates.put(id, anime);
+    }
+
+    private static int checkFollowedAnimes(Context ctx, List<FollowedAnime> animes, boolean force) {
+        WatchTrackingRepository repo = WatchTrackingRepository.get(ctx);
+        SharedPreferences prefs = ctx.getSharedPreferences("watch_tracking_scheduler", Context.MODE_PRIVATE);
+        int start = animes.isEmpty() ? 0 : Math.floorMod(prefs.getInt("cursor", 0), animes.size());
+        int scanned = 0, failed = 0, succeeded = 0, visited = 0;
+        for (; visited < animes.size() && (force || scanned < MAX_FOLLOWED_ANIMES_TO_SCAN); visited++) {
+            if (playbackSessionActive) break;
+            FollowedAnime anime = animes.get((start + visited) % animes.size());
+            WatchTrackingState state = repo.state(anime.animeId);
+            long latest = 0;
+            for (long at : state.checkedAt.values()) latest = Math.max(latest, at);
+            long ttl = BroadcastScheduleResolver.isInAiringWindow(anime.broadcastDay) ? PER_ANIME_TTL_MS : RECOVERY_TTL_MS;
+            if (!force && System.currentTimeMillis() - latest < ttl) continue;
+            scanned++;
+            resolveAlternative(ctx, anime, force);
+            state = repo.state(anime.animeId);
+            boolean success = false;
+            for (Map.Entry<String, String> entry : new ArrayList<>(state.sources.entrySet())) {
+                if (playbackSessionActive) break;
+                long observedAt = System.currentTimeMillis();
+                AnimeDetail detail = fetchAnimeDetail(ctx, entry.getValue(), entry.getKey());
+                if (detail == null || detail.getSeasons() == null || detail.getSeasons().isEmpty()) { failed++; continue; }
+                AnimeItem candidate = repo.reconcile(anime.titulo, anime.posterUrl, entry.getValue(), entry.getKey(), detail, observedAt, false);
+                if (candidate != null) saveCandidate(ctx, candidate);
+                success = true;
+            }
+            if (!success) Log.d(TAG, "No successful observation for " + anime.animeId);
+            else succeeded++;
+        }
+        if (!animes.isEmpty()) prefs.edit().putInt("cursor", (start + visited) % animes.size()).apply();
+        lastSummary = playbackSessionActive ? "Actualización pendiente al salir del reproductor"
+                : failed > 0 ? "Revisados " + scanned + " animes · " + failed + " fuentes sin respuesta"
+                : "Actualizado · " + scanned + " animes revisados";
+        return succeeded;
+    }
+    private static void resolveAlternative(Context ctx, FollowedAnime anime, boolean force) {
+        WatchTrackingRepository repo = WatchTrackingRepository.get(ctx);
+        WatchTrackingState state = repo.state(anime.animeId);
+        if (!"animeav1".equals(anime.fuente) && !"jkanime".equals(anime.fuente)) return;
+        String target = "animeav1".equals(anime.fuente) ? "jkanime" : "animeav1";
+        if (state.sources.containsKey(target)) return;
+        SharedPreferences prefs = ctx.getSharedPreferences("watch_tracking_scheduler", Context.MODE_PRIVATE);
+        String key = "resolve_" + anime.animeId + "_" + target;
+        if (!force && System.currentTimeMillis() - prefs.getLong(key, 0) < RECOVERY_TTL_MS) return;
+        prefs.edit().putLong(key, System.currentTimeMillis()).apply();
+        try {
+            List<AnimeItem> matches = "animeav1".equals(target) ? new AnimeAV1Scraper().search(anime.titulo) : new JKAnimeScraper().search(anime.titulo);
+            for (AnimeItem match : matches) if (CanonicalAnimeUtil.isSameTrackedAnime(
+                    anime.titulo, anime.detailUrl, match.getTitulo(), match.getDetailUrl())) {
+                repo.link(anime.titulo, anime.posterUrl, match.getDetailUrl(), target);
+                break;
+            }
+        } catch (Exception error) { Log.w(TAG, "Source resolution failed for " + anime.animeId); }
+    }
+    @Nullable private static AnimeDetail fetchAnimeDetail(Context ctx, String url, String source) {
+        try {
+            JKAnimeScraper.invalidateDetailCache(url);
+            AnimeDetail detail = "animeav1".equals(source) ? AnimeAV1Scraper.getAnimeDetail(url)
+                    : "animev1".equals(source) ? AnimeV1Scraper.getAnimeDetail(url) : JKAnimeScraper.getAnimeDetail(url);
+            if (detail != null) {
+                AnimeDetailActivity.invalidateMemoryDetailCache(url);
+                CacheRepository.getInstance(ctx).cacheAnimeDetail(url, detail.getTitle(), detail.getPoster(),
+                        detail.getDescription(), GsonInstance.getInstance().toJson(detail), source);
+            }
+            return detail;
+        } catch (Exception error) { Log.w(TAG, "Detail observation failed for source " + source); return null; }
+    }
+    private static void saveCandidate(Context ctx, AnimeItem candidate) {
+        HomeFragment.saveToHistory(ctx, candidate);
+        NextEpisodeValidator.removePendingForEpisodeUrl(ctx, candidate.getDetailUrl());
+        if (candidate.isNewEpisode()) {
+            String id = WatchTrackingRepository.get(ctx).identity(candidate.getTitulo(), candidate.getDetailUrl());
+            String key = id + "#ep_" + WatchedManager.extractEpisodeNumber(candidate.getDetailUrl());
+            SharedPreferences prefs = ctx.getSharedPreferences("watch_tracking_scheduler", Context.MODE_PRIVATE);
+            if (!prefs.getBoolean("notified_" + key, false)) {
+                prefs.edit().putBoolean("notified_" + key, true).apply();
+                com.example.anime.ui.notifications.SyncNotificationHelper.getInstance(ctx)
+                        .notifyNewEpisode(candidate.getTitulo(), candidate.getEpisodio(), candidate.getDetailUrl(), candidate.getImagenUrl());
+            }
+        }
+    }
+    public static void syncRecentEpisodes(Context ctx, List<AnimeItem> recentItems) {
+        if (ctx == null || recentItems == null || recentItems.isEmpty() || playbackSessionActive) return;
+        TRACKER_EXECUTOR.execute(() -> {
+            List<FollowedAnime> followed = getFollowedAnimes(ctx);
+            for (AnimeItem recent : recentItems) {
+                if (playbackSessionActive) break;
+                for (FollowedAnime anime : followed) {
+                    if (!CanonicalAnimeUtil.isSameTrackedAnime(anime.titulo, anime.detailUrl, recent.getTitulo(), recent.getDetailUrl())) continue;
+                    reconcileVerifiedEpisode(ctx, recent, false);
+                    break;
+                }
+            }
+            new Handler(Looper.getMainLooper()).post(() -> com.example.anime.data.sync.SyncManager.getInstance(ctx).notifySyncComplete());
+        });
+    }
+    public static void reconcileVerifiedEpisode(Context ctx, AnimeItem item, boolean wasPending) {
+        WatchTrackingRepository repo = WatchTrackingRepository.get(ctx);
+        int ep = WatchedManager.extractEpisodeNumber(item.getDetailUrl());
+        if (ep <= 0) return;
+        Episode episode = new Episode(); episode.setDetailUrl(item.getDetailUrl()); episode.setEpisodeNumberInt(ep);
+        Season season = new Season("Temporada"); season.setEpisodes(java.util.Collections.singletonList(episode));
+        AnimeDetail detail = new AnimeDetail(); detail.setSeasons(java.util.Collections.singletonList(season));
+        AnimeItem candidate = repo.reconcile(item.getTitulo(), item.getImagenUrl(), item.getDetailUrl(),
+                WatchTrackingRepository.source(item.getDetailUrl()), detail, System.currentTimeMillis(), wasPending);
+        if (candidate != null) saveCandidate(ctx, candidate);
+    }
+    private static void checkPendingEpisodes(Context ctx) {
+        NextEpisodeValidator.checkPendingNextEpisodes(ctx, TRACKER_EXECUTOR, item ->
+                TRACKER_EXECUTOR.execute(() -> {
+                    if (!playbackSessionActive) reconcileVerifiedEpisode(ctx, item, true);
+                }));
+    }
+}

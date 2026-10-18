@@ -7,6 +7,8 @@ import android.os.Looper;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.util.Log;
+import android.widget.LinearLayout;
 import android.widget.ImageView;
 import android.widget.ProgressBar;
 import android.widget.TextView;
@@ -24,7 +26,9 @@ import com.example.anime.managers.AnimeSourceResolver;
 import com.example.anime.managers.RecommendationManager;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.network.AnimeAV1Scraper;
-import com.example.anime.network.JikanApiClient;
+import com.example.anime.home.HomeDiscoveryRepository;
+import com.example.anime.utils.LocalJsonCacheManager;
+import com.facebook.shimmer.ShimmerFrameLayout;
 import com.google.android.material.appbar.MaterialToolbar;
 
 import java.util.ArrayList;
@@ -43,12 +47,12 @@ public class GeneroAnimeActivity extends AppCompatActivity {
     public static final String MODULE_POPULAR = "home_popular";
     public static final String MODULE_RECOMMENDATIONS = "home_recommendations";
 
-    private static final int POPULAR_PAGE_SIZE = 25;
-    private static final int POPULAR_MAX_PAGES = 20;
+    private static final int POPULAR_MAX_PAGES = HomeDiscoveryRepository.MAX_POPULAR_PAGES;
 
     private RecyclerView rvAnimes;
     private ProgressBar progressBar;
     private ProgressBar progressPaging;
+    private ShimmerFrameLayout shimmerGeneroGrid;
     private GeneroAdapter adapter;
     private final List<AnimeItem> animeList = new ArrayList<>();
 
@@ -60,6 +64,12 @@ public class GeneroAnimeActivity extends AppCompatActivity {
 
     private RecommendationManager recommendationManager;
     private AnimeSourceResolver animeSourceResolver;
+
+    private HomeDiscoveryRepository discoveryRepository;
+    private HomeDiscoveryRepository.Provider popularProvider = HomeDiscoveryRepository.Provider.AUTO;
+    private TextView popularStatus;
+    private int failedPopularPage = 1;
+    private boolean popularRetryRequired;
 
     private final Set<String> seenUrls = new HashSet<>();
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -83,6 +93,10 @@ public class GeneroAnimeActivity extends AppCompatActivity {
             animeSourceResolver = new AnimeSourceResolver();
         }
 
+        if (isModulePopular()) {
+            discoveryRepository = new HomeDiscoveryRepository(LocalJsonCacheManager.getInstance(this), animeSourceResolver);
+        }
+
         MaterialToolbar toolbar = findViewById(R.id.toolbar);
         setSupportActionBar(toolbar);
         if (getSupportActionBar() != null) {
@@ -93,6 +107,7 @@ public class GeneroAnimeActivity extends AppCompatActivity {
 
         progressBar = findViewById(R.id.progressBar);
         progressPaging = findViewById(R.id.progressPaging);
+        shimmerGeneroGrid = findViewById(R.id.shimmerGeneroGrid);
         rvAnimes = findViewById(R.id.rvAnimes);
 
         GridLayoutManager glm = new GridLayoutManager(this, 3);
@@ -101,9 +116,11 @@ public class GeneroAnimeActivity extends AppCompatActivity {
             Intent intent = new Intent(this, AnimeDetailActivity.class);
             intent.putExtra("detailUrl", item.getDetailUrl());
             intent.putExtra("animeItem", item);
+            if (item.getFuente() != null) intent.putExtra("fuente", item.getFuente());
             startActivity(intent);
         });
         rvAnimes.setAdapter(adapter);
+        if (isModulePopular()) setupPopularStatus();
 
         rvAnimes.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
@@ -136,37 +153,43 @@ public class GeneroAnimeActivity extends AppCompatActivity {
     }
 
     private boolean canLoadNextPage() {
+        if (isModulePopular() && popularRetryRequired) return false;
         if (isModuleRecommendations()) {
             return false;
         }
         return currentPage < totalPages;
     }
 
+    private void setInitialLoading(boolean loading) {
+        if (progressBar != null) progressBar.setVisibility(View.GONE);
+        if (shimmerGeneroGrid != null) {
+            if (loading) {
+                shimmerGeneroGrid.setVisibility(View.VISIBLE);
+                shimmerGeneroGrid.startShimmer();
+                if (rvAnimes != null) rvAnimes.setVisibility(View.GONE);
+            } else {
+                shimmerGeneroGrid.stopShimmer();
+                shimmerGeneroGrid.setVisibility(View.GONE);
+                if (rvAnimes != null) rvAnimes.setVisibility(View.VISIBLE);
+            }
+        }
+    }
+
     private void loadInitial() {
-        progressBar.setVisibility(View.VISIBLE);
+        if (isModulePopular()) {
+            loadPopularInitial(false);
+            return;
+        }
+        setInitialLoading(true);
         executor.execute(() -> {
             try {
-                if (isModulePopular()) {
-                    totalPages = POPULAR_MAX_PAGES;
-                    List<AnimeItem> pageItems = loadPopularItems(1);
-                    mainHandler.post(() -> {
-                        progressBar.setVisibility(View.GONE);
-                        int inserted = appendUnique(pageItems);
-                        if (inserted == 0) {
-                            totalPages = 1;
-                            Toast.makeText(this, "No se encontraron animes populares", Toast.LENGTH_SHORT).show();
-                        }
-                    });
-                    return;
-                }
-
                 if (isModuleRecommendations()) {
                     List<AnimeItem> items = recommendationManager != null
                             ? recommendationManager.getPersonalizedRecommendations(90)
                             : new ArrayList<>();
                     totalPages = 1;
-                    mainHandler.post(() -> {
-                        progressBar.setVisibility(View.GONE);
+                    postIfAlive(() -> {
+                        setInitialLoading(false);
                         int inserted = appendUnique(items);
                         if (inserted == 0) {
                             Toast.makeText(this, "Aun no hay recomendaciones suficientes", Toast.LENGTH_SHORT).show();
@@ -179,8 +202,8 @@ public class GeneroAnimeActivity extends AppCompatActivity {
                 List<AnimeItem> items = AnimeAV1Scraper.fetchByGenre(generoSlug, 1, 30);
                 for (AnimeItem item : items) item.setFuente("animeav1");
 
-                mainHandler.post(() -> {
-                    progressBar.setVisibility(View.GONE);
+                postIfAlive(() -> {
+                    setInitialLoading(false);
                     totalPages = pages;
                     int inserted = appendUnique(items);
                     if (inserted == 0) {
@@ -188,8 +211,8 @@ public class GeneroAnimeActivity extends AppCompatActivity {
                     }
                 });
             } catch (Exception e) {
-                mainHandler.post(() -> {
-                    progressBar.setVisibility(View.GONE);
+                postIfAlive(() -> {
+                    setInitialLoading(false);
                     Toast.makeText(this, "Error: " + e.getMessage(), Toast.LENGTH_LONG).show();
                 });
             }
@@ -197,35 +220,26 @@ public class GeneroAnimeActivity extends AppCompatActivity {
     }
 
     private void loadPage(int page) {
+        if (isModulePopular()) {
+            loadPopularNextPage(page, false);
+            return;
+        }
         if (isLoading) return;
         isLoading = true;
         progressPaging.setVisibility(View.VISIBLE);
 
         executor.execute(() -> {
             try {
-                if (isModulePopular()) {
-                    List<AnimeItem> pageItems = loadPopularItems(page);
-                    mainHandler.post(() -> {
-                        progressPaging.setVisibility(View.GONE);
-                        isLoading = false;
-                        int inserted = appendUnique(pageItems);
-                        if (inserted == 0) {
-                            totalPages = Math.min(totalPages, page);
-                        }
-                    });
-                    return;
-                }
-
                 List<AnimeItem> items = AnimeAV1Scraper.fetchByGenre(generoSlug, page, 30);
                 for (AnimeItem item : items) item.setFuente("animeav1");
 
-                mainHandler.post(() -> {
+                postIfAlive(() -> {
                     progressPaging.setVisibility(View.GONE);
                     isLoading = false;
                     appendUnique(items);
                 });
             } catch (Exception e) {
-                mainHandler.post(() -> {
+                postIfAlive(() -> {
                     progressPaging.setVisibility(View.GONE);
                     isLoading = false;
                     currentPage = Math.max(1, currentPage - 1);
@@ -234,22 +248,115 @@ public class GeneroAnimeActivity extends AppCompatActivity {
         });
     }
 
-    private List<AnimeItem> loadPopularItems(int page) throws Exception {
-        List<String> titles = JikanApiClient.fetchTopAnimeTitles(POPULAR_PAGE_SIZE, page);
-        List<AnimeItem> resolved = animeSourceResolver != null
-                ? animeSourceResolver.resolvePreferAnimeAV1(titles, POPULAR_PAGE_SIZE)
-                : new ArrayList<>();
+    private void setupPopularStatus() {
+        popularStatus = new TextView(this);
+        popularStatus.setTextColor(0xFFFFB74D);
+        popularStatus.setTextSize(13);
+        int padding = (int) (16 * getResources().getDisplayMetrics().density + 0.5f);
+        popularStatus.setPadding(padding, padding / 2, padding, padding / 2);
+        popularStatus.setVisibility(View.GONE);
+        LinearLayout parent = (LinearLayout) rvAnimes.getParent();
+        parent.addView(popularStatus, parent.indexOfChild(rvAnimes),
+                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
 
-        for (AnimeItem item : resolved) {
-            if (item == null) continue;
-            if (item.getFuente() == null || item.getFuente().trim().isEmpty()) {
-                item.setFuente("animeav1");
-                item.setDublado(true);
+    private void showPopularStatus(String message, boolean retry) {
+        if (popularStatus == null) return;
+        String text = retry ? message + "\nToca aqui para reintentar." : "";
+        popularStatus.setText(text);
+        popularStatus.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
+        popularStatus.setOnClickListener(retry ? v -> {
+            if (isLoading) return;
+            if (failedPopularPage > 1) loadPopularNextPage(failedPopularPage, true);
+            else loadPopularInitial(true);
+        } : null);
+    }
+
+    private void loadPopularInitial(boolean forceRefresh) {
+        if (isLoading || isFinishing() || isDestroyed()) return;
+        isLoading = true;
+        failedPopularPage = 1;
+        popularRetryRequired = false;
+        HomeDiscoveryRepository.CachedPage cached =
+                discoveryRepository.cachedPopularPage(1, HomeDiscoveryRepository.Provider.AUTO);
+        if (cached != null && !cached.page.items.isEmpty()) applyPopularPage(cached.page, 1, true);
+        setInitialLoading(animeList.isEmpty());
+        showPopularStatus("", false);
+        executor.execute(() -> {
+            try {
+                HomeDiscoveryRepository.Page page = discoveryRepository.loadPopularPage(
+                        1, HomeDiscoveryRepository.Provider.AUTO, forceRefresh);
+                postIfAlive(() -> {
+                    isLoading = false;
+                    setInitialLoading(false);
+                    applyPopularPage(page, 1, true);
+                    showPopularStatus("", false);
+                });
+            } catch (Exception error) {
+                Log.e("GeneroAnime", "Error loading popular first page", error);
+                postIfAlive(() -> {
+                    isLoading = false;
+                    setInitialLoading(false);
+                    popularRetryRequired = true;
+                    showPopularStatus(animeList.isEmpty() ? "No se pudo cargar el ranking."
+                            : "No se pudo actualizar. Se conserva el contenido guardado.", true);
+                });
             }
-            item.setAnime(true);
-        }
+        });
+    }
 
-        return resolved;
+    private void loadPopularNextPage(int pageNumber, boolean forceRefresh) {
+        if (isLoading || isFinishing() || isDestroyed()) return;
+        if (popularProvider == HomeDiscoveryRepository.Provider.AUTO) {
+            loadPopularInitial(true);
+            return;
+        }
+        isLoading = true;
+        progressPaging.setVisibility(View.VISIBLE);
+        popularRetryRequired = false;
+        HomeDiscoveryRepository.Provider provider = popularProvider;
+        showPopularStatus("", false);
+        executor.execute(() -> {
+            try {
+                HomeDiscoveryRepository.Page page = discoveryRepository.loadPopularPage(pageNumber, provider, forceRefresh);
+                postIfAlive(() -> {
+                    progressPaging.setVisibility(View.GONE);
+                    isLoading = false;
+                    applyPopularPage(page, pageNumber, false);
+                    showPopularStatus("", false);
+                });
+            } catch (Exception error) {
+                Log.e("GeneroAnime", "Error loading popular page " + pageNumber, error);
+                postIfAlive(() -> {
+                    progressPaging.setVisibility(View.GONE);
+                    isLoading = false;
+                    currentPage = Math.max(1, pageNumber - 1);
+                    failedPopularPage = pageNumber;
+                    popularRetryRequired = true;
+                    showPopularStatus("No se pudo cargar la siguiente pagina. Se conserva la lista.", true);
+                });
+            }
+        });
+    }
+
+    private void applyPopularPage(HomeDiscoveryRepository.Page page, int pageNumber, boolean replace) {
+        if (replace) {
+            int previousSize = animeList.size();
+            animeList.clear();
+            seenUrls.clear();
+            if (previousSize > 0) adapter.notifyItemRangeRemoved(0, previousSize);
+        }
+        appendUnique(page.items);
+        popularRetryRequired = false;
+        popularProvider = page.provider;
+        currentPage = pageNumber;
+        totalPages = page.hasMore ? POPULAR_MAX_PAGES : pageNumber;
+    }
+
+    private void postIfAlive(Runnable action) {
+        mainHandler.post(() -> {
+            if (!isFinishing() && !isDestroyed()) action.run();
+        });
     }
 
     private int appendUnique(List<AnimeItem> items) {
@@ -283,6 +390,7 @@ public class GeneroAnimeActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        mainHandler.removeCallbacksAndMessages(null);
         executor.shutdown();
     }
 

@@ -1,53 +1,183 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
     android:background="@color/background_dark">
 
-    <!-- Título simple -->
-    <TextView
-        android:id="@+id/tvCalendarTitle"
+    <!-- Barra de encabezado moderna -->
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="📅 Calendario de Emisión"
-        android:textColor="@color/white"
-        android:textSize="20sp"
-        android:textStyle="bold"
-        android:padding="16dp"
-        android:paddingBottom="8dp" />
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp"
+        android:paddingTop="14dp"
+        android:paddingBottom="10dp"
+        android:background="@color/surface_dark">
 
-    <!-- Tabs de días (scroll horizontal) -->
+        <!-- Títulos dinámicos -->
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tvCalendarTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="📅 Calendario Semanal"
+                android:textColor="@color/white"
+                android:textSize="20sp"
+                android:textStyle="bold"
+                android:letterSpacing="0.01" />
+
+            <TextView
+                android:id="@+id/tvCalendarSubtitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp"
+                android:layout_marginTop="2dp"
+                tools:text="Lunes • 10 animes programados" />
+
+        </LinearLayout>
+
+        <!-- Botón de salto rápido a HOY -->
+        <TextView
+            android:id="@+id/btnJumpToday"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="HOY"
+            android:textColor="@color/white"
+            android:textSize="11sp"
+            android:textStyle="bold"
+            android:letterSpacing="0.06"
+            android:background="@drawable/bg_chip_today"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp"
+            android:layout_marginEnd="10dp"
+            android:clickable="true"
+            android:focusable="true" />
+
+        <!-- Botón de refresco manual -->
+        <ImageButton
+            android:id="@+id/btnRefresh"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:background="@drawable/bg_btn_circle_translucent"
+            android:src="@drawable/ic_refresh"
+            android:scaleType="centerInside"
+            android:padding="8dp"
+            app:tint="@color/white"
+            android:contentDescription="Actualizar calendario" />
+
+    </LinearLayout>
+
+    <!-- Selector de días de la semana (tabs desplazables) -->
     <com.google.android.material.tabs.TabLayout
         android:id="@+id/tabLayoutDays"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="48dp"
         android:background="@color/surface_dark"
         app:tabIndicatorColor="@color/purple_primary"
+        app:tabIndicatorHeight="3dp"
         app:tabIndicatorFullWidth="false"
-        app:tabPaddingStart="14dp"
-        app:tabPaddingEnd="14dp"
+        app:tabPaddingStart="16dp"
+        app:tabPaddingEnd="16dp"
         app:tabSelectedTextColor="@color/purple_primary"
         app:tabTextColor="@color/text_secondary"
         app:tabMode="scrollable"
         app:tabGravity="start" />
 
-    <!-- ProgressBar de carga -->
-    <ProgressBar
-        android:id="@+id/progressCalendar"
-        android:layout_width="48dp"
-        android:layout_height="48dp"
-        android:layout_gravity="center"
-        android:visibility="gone"
-        android:indeterminateTint="@color/purple_primary" />
+    <!-- Separador fino -->
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#1F1F35" />
 
-    <!-- RecyclerView horizontal para días -->
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/rvCalendarDays"
+    <!-- SwipeRefreshLayout para pull-to-refresh nativo -->
+    <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+        android:id="@+id/swipeRefreshCalendar"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1"
-        android:clipToPadding="false" />
+        android:layout_weight="1">
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="match_parent">
+
+            <!-- Lista en grid de animes del día -->
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/rvCalendarDays"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clipToPadding="false"
+                android:padding="6dp"
+                android:scrollbarThumbVertical="@null" />
+
+            <!-- Skeleton Loading Grid (cuando no hay caché previa) -->
+            <include
+                android:id="@+id/shimmerCalendarGrid"
+                layout="@layout/shimmer_calendar_grid"
+                android:visibility="gone" />
+
+            <!-- Indicador de carga inicial (solo si no hay caché en absoluto) -->
+            <ProgressBar
+                android:id="@+id/progressCalendar"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_gravity="center"
+                android:visibility="gone"
+                android:indeterminateTint="@color/purple_primary" />
+
+            <!-- Estado vacío amigable si un día no tiene emisiones -->
+            <LinearLayout
+                android:id="@+id/layoutEmptyState"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:gravity="center"
+                android:orientation="vertical"
+                android:padding="24dp"
+                android:visibility="gone">
+
+                <ImageView
+                    android:layout_width="64dp"
+                    android:layout_height="64dp"
+                    android:src="@drawable/ic_calendar"
+                    app:tint="@color/text_secondary"
+                    android:alpha="0.5"
+                    android:contentDescription="Sin emisiones" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Sin emisiones programadas"
+                    android:textColor="@color/white"
+                    android:textSize="16sp"
+                    android:textStyle="bold"
+                    android:layout_marginTop="12dp" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Selecciona otro día de la semana o desliza para actualizar."
+                    android:textColor="@color/text_secondary"
+                    android:textSize="13sp"
+                    android:gravity="center"
+                    android:layout_marginTop="4dp" />
+
+            </LinearLayout>
+
+        </FrameLayout>
+
+    </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
 
 </LinearLayout>

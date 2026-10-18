@@ -1,0 +1,151 @@
+package com.example.anime.player;
+
+import com.example.anime.models.Server;
+import org.junit.Test;
+import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import static org.junit.Assert.*;
+import static com.example.anime.player.EpisodeControlsTestSupport.*;
+
+/** Ejecuta el ciclo de vida real, sin WebView ni tracker Android. */
+public class EpisodePlaybackLifecycleCoordinatorTest {
+    private final Playback motor = new Playback();
+    private final EpisodePlaybackState state = motor.state;
+    private final List<String> events = new ArrayList<>();
+    private final List<EpisodePlaybackState.RecoverySnapshot> saves = new ArrayList<>();
+    private List<Server> servers;
+    private final EpisodePlaybackOrchestrator.Selection selection = new EpisodePlaybackOrchestrator.Selection();
+    private String directUrl;
+    private final EpisodePlaybackLifecycleCoordinator.Host host =
+            (EpisodePlaybackLifecycleCoordinator.Host) Proxy.newProxyInstance(
+                    EpisodePlaybackLifecycleCoordinator.Host.class.getClassLoader(),
+                    new Class<?>[] { EpisodePlaybackLifecycleCoordinator.Host.class }, (proxy, method, args) -> {
+                        switch (method.getName()) {
+                            case "getExoPlayer": return motor.player;
+                            case "getServerList": return servers;
+                            case "getCurrentServerDirectUrl": return directUrl;
+                            case "saveCurrentProgressSnapshot": saves.add(state.recoverySnapshot()); break;
+                        }
+                        if (method.getReturnType() != void.class) {
+                            throw new AssertionError("Unexpected Host read: " + method.getName());
+                        }
+                        events.add(method.getName());
+                        return null;
+                    });
+    private final EpisodePlaybackLifecycleCoordinator lifecycle = new EpisodePlaybackLifecycleCoordinator(
+            host, new WebJsExecutionGate(), new EpisodeUiInitializer.Views(), state,
+            active -> events.add("session:" + active), selection,
+            EpisodeControlsTestSupport.progress(
+                    () -> { saves.add(state.recoverySnapshot()); events.add("saveCurrentProgressSnapshot"); },
+                    force -> events.add("syncCloudPlaybackProgress"), () -> events.add("stopProgressAutoSave")));
+
+    @Test public void pauseCapturesRealPositionBeforePlayerPauseAndSaving() {
+        motor.position = 123_000;
+        state.setRecoveryPositionMs(1);
+        lifecycle.onPause();
+        assertTrue(state.isActivityPaused());
+        assertEquals(123_000, state.getRecoveryPositionMs());
+        assertTrue(state.wasPlayingBeforePause());
+        assertFalse(motor.playing);
+        assertEquals(1, saves.size());
+        assertEquals(123_000, saves.get(0).positionMs);
+        assertTrue(saves.get(0).wasPlaying);
+        assertTrue(events.indexOf("stopTimeUpdater") < events.indexOf("saveCurrentProgressSnapshot"));
+        assertTrue(events.indexOf("saveCurrentProgressSnapshot") < events.indexOf("syncCloudPlaybackProgress"));
+    }
+
+    @Test public void resumeRestoresPositionAndPlayingIntent() {
+        state.restoreRecovery(new EpisodePlaybackState.RecoverySnapshot(123_000, true));
+        state.setActivityPaused(true);
+        state.setUserPaused(true);
+        motor.position = 0;
+        motor.playing = false;
+        lifecycle.onResume();
+        assertFalse(state.isActivityPaused());
+        assertFalse(state.isUserPaused());
+        assertEquals(123_000, motor.position);
+        assertTrue(motor.playing);
+        assertTrue(events.contains("startExoStallMonitor"));
+        assertTrue(events.contains("startTimeUpdater"));
+    }
+
+    @Test public void manualPauseIsPreservedAcrossPauseAndResume() {
+        motor.playing = false;
+        state.setPlaying(false);
+        state.setUserPaused(true);
+        lifecycle.onPause();
+        lifecycle.onResume();
+        assertFalse(state.wasPlayingBeforePause());
+        assertFalse(motor.playing);
+        assertTrue(state.isUserPaused());
+        assertFalse(events.contains("startExoStallMonitor"));
+    }
+
+    @Test public void smallPositionDifferenceDoesNotSeek() {
+        state.restoreRecovery(new EpisodePlaybackState.RecoverySnapshot(51_500, true));
+        lifecycle.onResume();
+        assertEquals(50_000, motor.position);
+        assertFalse(motor.events.stream().anyMatch(event -> event.startsWith("seek:")));
+    }
+
+    @Test public void zeroRecoveryDoesNotResetCurrentMotorPosition() {
+        state.restoreRecovery(new EpisodePlaybackState.RecoverySnapshot(0, false));
+        lifecycle.onResume();
+        assertEquals(50_000, motor.position);
+        assertFalse(motor.playing);
+        assertTrue(state.isUserPaused());
+    }
+
+    @Test public void stopCapturesCurrentMotorStateAndSavesWithoutChangingOrder() {
+        motor.position = 140_000;
+        motor.playing = false;
+        lifecycle.onStop();
+        assertEquals("session:false", events.get(0));
+        assertEquals(140_000, state.getRecoveryPositionMs());
+        assertFalse(state.wasPlayingBeforePause());
+        assertEquals(140_000, saves.get(0).positionMs);
+    }
+
+    @Test public void startUsesRecoveryIntentWithoutRecreatingExistingPlayer() {
+        state.setPlayingBeforePause(true);
+        motor.playing = false;
+        lifecycle.onStart();
+        assertTrue(motor.playing);
+        assertEquals("session:true", events.get(0));
+        assertTrue(events.contains("requestAudioFocus"));
+        assertFalse(events.contains("playWithExoPlayer"));
+    }
+
+    @Test public void startCanRecoverMissingMotorFromCurrentServer() {
+        motor.player = null;
+        servers = Arrays.asList((Server) null);
+        selection.setCurrentServerIndex(0);
+        directUrl = "https://example.test/video.mp4";
+        state.setPlayingBeforePause(true);
+        lifecycle.onStart();
+        assertTrue(events.contains("playWithExoPlayer"));
+        assertFalse(events.contains("requestAudioFocus"));
+    }
+
+    @Test public void missingMotorOrServerDoesNotInventRecovery() {
+        motor.player = null;
+        state.setPlayingBeforePause(true);
+        lifecycle.onStart();
+        assertFalse(events.contains("playWithExoPlayer"));
+        lifecycle.onPause();
+        assertTrue(state.wasPlayingBeforePause());
+    }
+
+    @Test public void stopStillRecapturesMotorPausedByOnPauseAsInPreviousImplementation() {
+        motor.playing = true;
+        lifecycle.onPause();
+        assertTrue(state.wasPlayingBeforePause());
+        lifecycle.onStop();
+        assertFalse(state.wasPlayingBeforePause());
+        assertEquals(2, saves.size());
+        assertTrue(saves.get(0).wasPlaying);
+        assertFalse(saves.get(1).wasPlaying);
+    }
+}

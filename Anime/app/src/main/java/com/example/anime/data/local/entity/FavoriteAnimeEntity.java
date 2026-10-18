@@ -20,6 +20,8 @@ public class FavoriteAnimeEntity {
     private String episodio;
     private String sinopsis;
     private long addedAt;
+    private long updatedAt;
+    private int version;
 
     public FavoriteAnimeEntity() {}
 
@@ -33,6 +35,8 @@ public class FavoriteAnimeEntity {
         this.episodio = episodio;
         this.sinopsis = sinopsis;
         this.addedAt = System.currentTimeMillis();
+        this.updatedAt = System.currentTimeMillis();
+        this.version = 1;
     }
 
     public String getAnimeId() { return animeId; }
@@ -55,4 +59,10 @@ public class FavoriteAnimeEntity {
 
     public long getAddedAt() { return addedAt; }
     public void setAddedAt(long addedAt) { this.addedAt = addedAt; }
+
+    public long getUpdatedAt() { return updatedAt; }
+    public void setUpdatedAt(long updatedAt) { this.updatedAt = updatedAt; }
+
+    public int getVersion() { return version; }
+    public void setVersion(int version) { this.version = version; }
 }

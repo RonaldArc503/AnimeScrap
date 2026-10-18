@@ -35,16 +35,17 @@ public class SeasonAdapter extends RecyclerView.Adapter<SeasonAdapter.VH> {
     private final List<Boolean> expandedStates;
     @Nullable private final String animeTitle;
     @Nullable private final String animePoster;
+    @Nullable private EpisodeAdapter.OnEpisodeWatchedToggleListener watchedToggleListener;
 
     public SeasonAdapter(Context ctx, List<Season> seasons, EpisodeAdapter.OnEpisodeClick listener) {
-        this(ctx, seasons, listener, null, null, null);
+        this(ctx, seasons, listener, null, null, null, null);
     }
 
     public SeasonAdapter(Context ctx,
                          List<Season> seasons,
                          EpisodeAdapter.OnEpisodeClick listener,
                          EpisodeAdapter.EpisodeWatchedChecker watchedChecker) {
-        this(ctx, seasons, listener, watchedChecker, null, null);
+        this(ctx, seasons, listener, watchedChecker, null, null, null);
     }
 
     public SeasonAdapter(Context ctx,
@@ -53,6 +54,16 @@ public class SeasonAdapter extends RecyclerView.Adapter<SeasonAdapter.VH> {
                          EpisodeAdapter.EpisodeWatchedChecker watchedChecker,
                          @Nullable String animeTitle,
                          @Nullable String animePoster) {
+        this(ctx, seasons, listener, watchedChecker, animeTitle, animePoster, null);
+    }
+
+    public SeasonAdapter(Context ctx,
+                         List<Season> seasons,
+                         EpisodeAdapter.OnEpisodeClick listener,
+                         EpisodeAdapter.EpisodeWatchedChecker watchedChecker,
+                         @Nullable String animeTitle,
+                         @Nullable String animePoster,
+                         @Nullable EpisodeAdapter.OnEpisodeWatchedToggleListener watchedToggleListener) {
         this.ctx = ctx;
         this.seasons = seasons;
         this.episodeClick = listener;
@@ -61,7 +72,12 @@ public class SeasonAdapter extends RecyclerView.Adapter<SeasonAdapter.VH> {
         this.expandedStates = new ArrayList<>();
         this.animeTitle = animeTitle;
         this.animePoster = animePoster;
+        this.watchedToggleListener = watchedToggleListener;
         ensureExpandedCapacity(seasons != null ? seasons.size() - 1 : -1);
+    }
+
+    public void setWatchedToggleListener(@Nullable EpisodeAdapter.OnEpisodeWatchedToggleListener listener) {
+        this.watchedToggleListener = listener;
     }
 
     public void refreshEpisodeStatuses() {
@@ -107,7 +123,25 @@ public class SeasonAdapter extends RecyclerView.Adapter<SeasonAdapter.VH> {
         ensureExpandedCapacity(position);
 
         Season season = seasons.get(position);
-        holder.tvSeasonTitle.setText(season.getName() == null ? "" : season.getName());
+        boolean isSingleSeason = (seasons.size() <= 1);
+        String rawName = season.getName() != null ? season.getName().trim() : "";
+        boolean isDefaultName = rawName.isEmpty() ||
+                "Episodios".equalsIgnoreCase(rawName) ||
+                "Temporada 1".equalsIgnoreCase(rawName);
+
+        if (isSingleSeason && isDefaultName) {
+            // Si solo hay una temporada y su nombre es genérico ("Episodios"), ocultar para no duplicar con el título de sección
+            if (holder.layoutSeasonHeader != null) holder.layoutSeasonHeader.setVisibility(View.GONE);
+            if (holder.viewSeasonDivider != null) holder.viewSeasonDivider.setVisibility(View.GONE);
+        } else {
+            if (holder.layoutSeasonHeader != null) holder.layoutSeasonHeader.setVisibility(View.VISIBLE);
+            if (holder.viewSeasonDivider != null) holder.viewSeasonDivider.setVisibility(View.VISIBLE);
+            String displayName = !rawName.isEmpty() ? rawName : ("Temporada " + (position + 1));
+            if ("Episodios".equalsIgnoreCase(displayName) && seasons.size() > 1) {
+                displayName = "Temporada " + (position + 1);
+            }
+            holder.tvSeasonTitle.setText(displayName);
+        }
 
         List<Episode> allEpisodes = season.getEpisodes() != null
                 ? season.getEpisodes()
@@ -125,6 +159,9 @@ public class SeasonAdapter extends RecyclerView.Adapter<SeasonAdapter.VH> {
 
         EpisodeAdapter existingAdapter = (EpisodeAdapter) holder.rvEpisodes.getAdapter();
         if (existingAdapter != null) {
+            existingAdapter.setOnEpisodeWatchedToggleListener(watchedToggleListener);
+            existingAdapter.setAnimeTitle(animeTitle);
+            existingAdapter.setFallbackPosterUrl(animePoster);
             existingAdapter.updateEpisodes(visibleEpisodes);
         } else {
             holder.rvEpisodes.setAdapter(new EpisodeAdapter(
@@ -133,7 +170,8 @@ public class SeasonAdapter extends RecyclerView.Adapter<SeasonAdapter.VH> {
                     episodeClick,
                     watchedChecker,
                     animeTitle,
-                    animePoster
+                    animePoster,
+                    watchedToggleListener
             ));
         }
 
@@ -182,6 +220,8 @@ public class SeasonAdapter extends RecyclerView.Adapter<SeasonAdapter.VH> {
     }
 
     static class VH extends RecyclerView.ViewHolder {
+        final View layoutSeasonHeader;
+        final View viewSeasonDivider;
         final TextView tvSeasonTitle;
         final TextView tvSeasonEpisodeCount;
         final TextView tvShowAll;
@@ -189,6 +229,8 @@ public class SeasonAdapter extends RecyclerView.Adapter<SeasonAdapter.VH> {
 
         VH(@NonNull View itemView) {
             super(itemView);
+            layoutSeasonHeader = itemView.findViewById(R.id.layoutSeasonHeader);
+            viewSeasonDivider = itemView.findViewById(R.id.viewSeasonDivider);
             tvSeasonTitle = itemView.findViewById(R.id.tvSeasonTitle);
             tvSeasonEpisodeCount = itemView.findViewById(R.id.tvSeasonEpisodeCount);
             rvEpisodes = itemView.findViewById(R.id.rvEpisodes);

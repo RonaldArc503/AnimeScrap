@@ -3,7 +3,7 @@ package com.example.anime;
 import android.content.Context;
 
 import com.example.anime.data.local.LocalPersistenceManager;
-import com.example.anime.data.sync.SyncManager;
+import com.example.anime.data.local.entity.WatchHistoryEntity;
 import com.example.anime.models.AnimeItem;
 
 import org.json.JSONArray;
@@ -20,6 +20,7 @@ public class CompletedManager {
 
     private static final String PREFS_NAME = "anime_completed";
     private static final String KEY_COMPLETED = "completed_list";
+    private static final int CACHE_VERSION = 1;
 
     private CompletedManager() {}
 
@@ -31,7 +32,9 @@ public class CompletedManager {
 
         List<AnimeItem> list = getCompleted(ctx);
         for (AnimeItem it : list) {
-            if (baseUrl.equals(getAnimeBaseUrl(it.getDetailUrl()))) return;
+            if (it == null) continue;
+            if (baseUrl.equals(getAnimeBaseUrl(it.getDetailUrl()))
+                    || com.example.anime.utils.CanonicalAnimeUtil.isSameAnime(it.getTitulo(), it.getDetailUrl(), item.getTitulo(), baseUrl)) return;
         }
 
         AnimeItem completed = new AnimeItem();
@@ -44,16 +47,32 @@ public class CompletedManager {
         save(ctx, list);
 
         // BRIDGE: Marcar como completado en Room para que SyncManager lo suba a Firestore
-        bridgeToRoom(ctx, baseUrl);
+        bridgeToRoom(ctx, item, baseUrl);
     }
 
     /**
      * Marca el anime como completado en Room (WatchHistoryEntity.completed = true).
      */
-    private static void bridgeToRoom(Context ctx, String baseUrl) {
+    private static void bridgeToRoom(Context ctx, AnimeItem item, String baseUrl) {
         try {
-            String animeId = LocalPersistenceManager.normalizeUrlToId(baseUrl);
-            LocalPersistenceManager.getInstance(ctx).markAnimeCompleted(animeId);
+            String canonicalId = com.example.anime.utils.CanonicalAnimeUtil.getCanonicalAnimeId(item.getTitulo(), baseUrl);
+            String animeId = !canonicalId.isEmpty() ? canonicalId : LocalPersistenceManager.normalizeUrlToId(baseUrl);
+            WatchHistoryEntity entity = new WatchHistoryEntity(
+                    animeId,
+                    item.getTitulo(),
+                    item.getImagenUrl(),
+                    baseUrl,
+                    item.getFuente()
+            );
+            int episodeNumber = WatchedManager.extractEpisodeNumber(item.getDetailUrl());
+            if (episodeNumber > 0) {
+                entity.setEpisodeNumber(episodeNumber);
+                entity.setLastEpisodeNumber(episodeNumber);
+            }
+            entity.setLastEpisodeUrl(WatchedManager.cleanUrl(item.getDetailUrl()));
+            entity.setWatchedAt(System.currentTimeMillis());
+            LocalPersistenceManager persistence = LocalPersistenceManager.getInstance(ctx);
+            persistence.executeAsync(() -> persistence.markAnimeCompleted(entity));
             android.util.Log.d("CompletedManager", "Bridge completed to Room: " + baseUrl);
         } catch (Exception e) {
             android.util.Log.w("CompletedManager", "Bridge to Room failed: " + e.getMessage());
@@ -71,10 +90,29 @@ public class CompletedManager {
         save(ctx, list);
     }
 
+    public static boolean isCompleted(Context ctx, String detailUrl) {
+        if (ctx == null || detailUrl == null || detailUrl.isEmpty()) return false;
+        String baseUrl = getAnimeBaseUrl(detailUrl);
+        if (baseUrl.isEmpty()) return false;
+        for (AnimeItem it : getCompleted(ctx)) {
+            if (it != null && (baseUrl.equals(getAnimeBaseUrl(it.getDetailUrl()))
+                    || com.example.anime.utils.CanonicalAnimeUtil.isSameAnime(it.getTitulo(), it.getDetailUrl(), null, baseUrl))) return true;
+        }
+        return false;
+    }
+
     /** Devuelve la lista completa de terminados. */
     public static List<AnimeItem> getCompleted(Context ctx) {
         String json = getCompletedJson(ctx);
         List<AnimeItem> list = new ArrayList<>();
+        try {
+            JSONObject wrapper = new JSONObject(json);
+            if (wrapper.has("_cacheVersion")) {
+                int version = wrapper.optInt("_cacheVersion", 0);
+                if (version != CACHE_VERSION) return list;
+                json = wrapper.getJSONArray("data").toString();
+            }
+        } catch (Exception ignored) {}
         try {
             JSONArray arr = new JSONArray(json);
             for (int i = 0; i < arr.length(); i++) {
@@ -93,8 +131,15 @@ public class CompletedManager {
 
     /** Obtiene el JSON crudo de terminados para sincronizacion cloud. */
     public static String getCompletedJson(Context ctx) {
-        return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        String raw = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .getString(KEY_COMPLETED, "[]");
+        try {
+            JSONObject wrapper = new JSONObject(raw);
+            if (wrapper.has("_cacheVersion")) {
+                return wrapper.getJSONArray("data").toString();
+            }
+        } catch (Exception ignored) {}
+        return raw;
     }
 
     /** Reemplaza terminados con un JSON externo (ej. Firebase). */
@@ -103,7 +148,10 @@ public class CompletedManager {
         if (completedJson != null && !completedJson.trim().isEmpty()) {
             try {
                 JSONArray arr = new JSONArray(completedJson);
-                safeJson = arr.toString();
+                JSONObject wrapper = new JSONObject();
+                wrapper.put("_cacheVersion", CACHE_VERSION);
+                wrapper.put("data", arr);
+                safeJson = wrapper.toString();
             } catch (Exception ignored) {
                 safeJson = "[]";
             }
@@ -127,32 +175,19 @@ public class CompletedManager {
                 arr.put(obj);
             } catch (Exception ignored) {}
         }
-        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit().putString(KEY_COMPLETED, arr.toString()).apply();
-
         try {
-            SyncManager.getInstance(ctx).forceSyncAll();
-        } catch (Exception ignored) {}
+            JSONObject wrapper = new JSONObject();
+            wrapper.put("_cacheVersion", CACHE_VERSION);
+            wrapper.put("data", arr);
+            ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit().putString(KEY_COMPLETED, wrapper.toString()).apply();
+        } catch (Exception ignored) {
+            ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit().putString(KEY_COMPLETED, arr.toString()).apply();
+        }
     }
 
     private static String getAnimeBaseUrl(String url) {
-        if (url == null) return "";
-        try {
-            String clean = WatchedManager.cleanUrl(url);
-            int qIndex = clean.indexOf('?'); if (qIndex >= 0) clean = clean.substring(0, qIndex);
-            int hIndex = clean.indexOf('#'); if (hIndex >= 0) clean = clean.substring(0, hIndex);
-            String trimmed = clean.endsWith("/") ? clean.substring(0, clean.length() - 1) : clean;
-            String withoutEpisode = trimmed.replaceFirst("(?i)-(?:cap(?:i|í)?tulo|episodio|ep)-\\d+$", "");
-            if (!withoutEpisode.equals(trimmed)) {
-                return withoutEpisode.endsWith("/") ? withoutEpisode : withoutEpisode + "/";
-            }
-            int lastSlash = trimmed.lastIndexOf('/');
-            if (lastSlash > 0 && trimmed.substring(lastSlash + 1).matches("\\d+")) {
-                return trimmed.substring(0, lastSlash + 1);
-            }
-            return clean.endsWith("/") ? clean : clean + "/";
-        } catch (Exception ignored) {
-            return url;
-        }
+        return WatchedManager.getAnimeBaseUrl(url);
     }
 }

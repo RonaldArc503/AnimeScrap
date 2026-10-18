@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:id="@+id/nav_home"
+        android:icon="@drawable/ic_nav_home"
+        android:title="@string/nav_home" />
+    <item
+        android:id="@+id/nav_search"
+        android:icon="@drawable/ic_nav_search"
+        android:title="@string/nav_search" />
+    <item
+        android:id="@+id/nav_movies"
+        android:icon="@drawable/ic_nav_movies"
+        android:title="@string/nav_movies" />
+    <item
+        android:id="@+id/nav_series"
+        android:icon="@drawable/ic_nav_series"
+        android:title="@string/nav_series" />
+    <item
+        android:id="@+id/nav_doramas"
+        android:icon="@drawable/ic_nav_doramas"
+        android:title="@string/nav_doramas" />
+    <item
+        android:id="@+id/nav_canales"
+        android:icon="@drawable/ic_nav_canales"
+        android:title="@string/nav_canales" />
+    <item
+        android:id="@+id/nav_football"
+        android:icon="@drawable/ic_nav_football"
+        android:title="@string/nav_football" />
+</menu>

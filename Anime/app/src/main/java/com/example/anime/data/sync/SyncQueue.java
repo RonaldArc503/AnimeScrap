@@ -1,0 +1,68 @@
+package com.example.anime.data.sync;
+
+import androidx.room.Dao;
+import androidx.room.Delete;
+import androidx.room.Insert;
+import androidx.room.OnConflictStrategy;
+import androidx.room.Query;
+
+import java.util.List;
+
+@Dao
+public interface SyncQueue {
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    void enqueue(SyncOperation operation);
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    void enqueueAll(List<SyncOperation> operations);
+
+    @Delete
+    void dequeue(SyncOperation operation);
+
+    @Query("DELETE FROM sync_queue WHERE id = :id")
+    void dequeueById(String id);
+
+    @Query("SELECT * FROM sync_queue ORDER BY priority DESC, createdAt ASC LIMIT 1")
+    SyncOperation peekNext();
+
+    @Query("SELECT * FROM sync_queue WHERE dataType = :dataType ORDER BY createdAt ASC LIMIT 1")
+    SyncOperation peekNextByType(String dataType);
+
+    @Query("SELECT * FROM sync_queue WHERE nextRetryAt <= :now AND retryCount < 10 ORDER BY priority DESC, createdAt ASC LIMIT 50")
+    List<SyncOperation> getReady(long now);
+
+    @Query("SELECT * FROM sync_queue ORDER BY priority DESC, createdAt ASC")
+    List<SyncOperation> getAll();
+
+    @Query("SELECT COUNT(*) FROM sync_queue")
+    int count();
+
+    @Query("DELETE FROM sync_queue WHERE dataType = :dataType AND action = :action AND entityId = :entityId")
+    void deleteByEntity(String dataType, String action, String entityId);
+
+    /**
+     * Only the newest desired state for an entity is useful. Keeping a previous SET
+     * together with a later DELETE (or the inverse) causes avoidable cloud writes.
+     */
+    @Query("DELETE FROM sync_queue WHERE dataType = :dataType AND entityId = :entityId")
+    void deleteByDataTypeAndEntity(String dataType, String entityId);
+
+    @Query("SELECT COUNT(*) FROM sync_queue WHERE dataType = :dataType")
+    int countByType(String dataType);
+
+    @Query("SELECT COUNT(*) FROM sync_queue WHERE dataType = :dataType AND action = :action AND entityId = :entityId")
+    int countByEntity(String dataType, String action, String entityId);
+
+    @Query("SELECT COUNT(*) FROM sync_queue WHERE retryCount > 0")
+    int countFailed();
+
+    @Query("SELECT lastError FROM sync_queue WHERE lastError IS NOT NULL AND lastError != '' ORDER BY createdAt DESC LIMIT 1")
+    String getLastError();
+
+    @Query("DELETE FROM sync_queue")
+    void clear();
+
+    @Query("UPDATE sync_queue SET retryCount = retryCount + 1, lastError = :error, nextRetryAt = :nextRetryAt WHERE id = :id")
+    void markFailed(String id, String error, long nextRetryAt);
+}

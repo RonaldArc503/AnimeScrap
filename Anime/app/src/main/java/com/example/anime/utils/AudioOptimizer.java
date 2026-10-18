@@ -33,11 +33,16 @@ public class AudioOptimizer {
      * Reduces buffer underruns and audio stuttering
      */
     public void optimizeExoPlayerAudio(ExoPlayer player) {
+        if (player == null) return;
         try {
-            // Audio optimization is primarily handled by BufferOptimizer
-            // This method ensures system audio focus is properly configured
-            Log.d(TAG, "ExoPlayer audio optimized: " +
-                    "Buffer configuration with audio focus management");
+            androidx.media3.common.AudioAttributes audioAttributes =
+                    new androidx.media3.common.AudioAttributes.Builder()
+                            .setUsage(androidx.media3.common.C.USAGE_MEDIA)
+                            .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE)
+                            .build();
+            player.setAudioAttributes(audioAttributes, true);
+            requestAudioFocus();
+            Log.d(TAG, "ExoPlayer audio attributes configured with handleAudioFocus=true");
         } catch (Exception e) {
             Log.e(TAG, "Error optimizing ExoPlayer audio: " + e.getMessage());
         }

@@ -12,7 +12,9 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.appcompat.widget.PopupMenu;
+import androidx.recyclerview.widget.DiffUtil;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.bumptech.glide.Glide;
@@ -44,18 +46,20 @@ public class ContinueWatchingAdapter extends RecyclerView.Adapter<ContinueWatchi
     private static final long ESTIMATED_DURATION_MS = 24L * 60L * 1000L;
 
     private static final RequestOptions GLIDE_OPTIONS = new RequestOptions()
-            .placeholder(R.drawable.ic_launcher_foreground)
-            .error(R.drawable.ic_launcher_foreground)
+            .placeholder(R.drawable.bg_poster_placeholder)
+            .error(R.drawable.bg_poster_placeholder)
             .diskCacheStrategy(DiskCacheStrategy.ALL)
             .transform(new CenterCrop());
 
     public interface OnItemClickListener { void onItemClick(AnimeItem item); }
     public interface OnWatchedListener   { void onWatched(AnimeItem item); }
+    public interface OnRemoveListener    { void onRemove(AnimeItem item); }
 
     private final Context             context;
     private final List<AnimeItem>     items;
     private final OnItemClickListener clickListener;
     private OnWatchedListener         watchedListener;
+    private OnRemoveListener          removeListener;
 
     public ContinueWatchingAdapter(Context context, List<AnimeItem> items,
                                    OnItemClickListener clickListener) {
@@ -68,6 +72,10 @@ public class ContinueWatchingAdapter extends RecyclerView.Adapter<ContinueWatchi
         this.watchedListener = listener;
     }
 
+    public void setOnRemoveListener(OnRemoveListener listener) {
+        this.removeListener = listener;
+    }
+
     @NonNull
     @Override
     public ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
@@ -76,12 +84,92 @@ public class ContinueWatchingAdapter extends RecyclerView.Adapter<ContinueWatchi
         return new ViewHolder(v);
     }
 
+    public static final String PAYLOAD_PROGRESS = "payload_progress";
+
+    public void updateItems(List<AnimeItem> newItems) {
+        final List<AnimeItem> incoming = newItems != null ? new java.util.ArrayList<>(newItems) : new java.util.ArrayList<>();
+        DiffUtil.DiffResult diffResult = DiffUtil.calculateDiff(new DiffUtil.Callback() {
+            @Override
+            public int getOldListSize() {
+                return items.size();
+            }
+
+            @Override
+            public int getNewListSize() {
+                return incoming.size();
+            }
+
+            @Override
+            public boolean areItemsTheSame(int oldItemPosition, int newItemPosition) {
+                AnimeItem oldItem = items.get(oldItemPosition);
+                AnimeItem newItem = incoming.get(newItemPosition);
+                if (oldItem == null || newItem == null) return false;
+                String oldUrl = WatchedManager.cleanUrl(oldItem.getDetailUrl());
+                String newUrl = WatchedManager.cleanUrl(newItem.getDetailUrl());
+                return oldUrl.equals(newUrl);
+            }
+
+            @Override
+            public boolean areContentsTheSame(int oldItemPosition, int newItemPosition) {
+                AnimeItem oldItem = items.get(oldItemPosition);
+                AnimeItem newItem = incoming.get(newItemPosition);
+                if (oldItem == null || newItem == null) return false;
+                if (oldItem.isNewEpisode() != newItem.isNewEpisode()) return false;
+                if (Math.abs(oldItem.getProgressMs() - newItem.getProgressMs()) > 2000L) return false;
+                if (oldItem.getDurationMs() != newItem.getDurationMs()) return false;
+                String oldTitle = oldItem.getTitulo() != null ? oldItem.getTitulo() : "";
+                String newTitle = newItem.getTitulo() != null ? newItem.getTitulo() : "";
+                if (!oldTitle.equals(newTitle)) return false;
+                String oldEp = oldItem.getEpisodio() != null ? oldItem.getEpisodio() : "";
+                String newEp = newItem.getEpisodio() != null ? newItem.getEpisodio() : "";
+                if (!oldEp.equals(newEp)) return false;
+                String oldImg = oldItem.getImagenUrl() != null ? oldItem.getImagenUrl() : "";
+                String newImg = newItem.getImagenUrl() != null ? newItem.getImagenUrl() : "";
+                return oldImg.equals(newImg);
+            }
+
+            @Nullable
+            @Override
+            public Object getChangePayload(int oldItemPosition, int newItemPosition) {
+                AnimeItem oldItem = items.get(oldItemPosition);
+                AnimeItem newItem = incoming.get(newItemPosition);
+                if (oldItem != null && newItem != null) {
+                    if (oldItem.getProgressMs() != newItem.getProgressMs() || oldItem.getDurationMs() != newItem.getDurationMs()) {
+                        return PAYLOAD_PROGRESS;
+                    }
+                }
+                return null;
+            }
+        });
+
+        items.clear();
+        items.addAll(incoming);
+        diffResult.dispatchUpdatesTo(this);
+    }
+
+    @Override
+    public void onBindViewHolder(@NonNull ViewHolder holder, int position, @NonNull List<Object> payloads) {
+        if (!payloads.isEmpty()) {
+            for (Object p : payloads) {
+                if (PAYLOAD_PROGRESS.equals(p)) {
+                    bindProgress(holder, items.get(position));
+                    return;
+                }
+            }
+        }
+        super.onBindViewHolder(holder, position, payloads);
+    }
+
     @Override
     public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
         AnimeItem item = items.get(position);
 
         holder.tvTitle.setText(item.getTitulo() != null ? item.getTitulo() : "");
         holder.tvEpisode.setText(item.getEpisodio() != null ? item.getEpisodio() : "");
+
+        if (holder.tvContinueBadge != null) {
+            holder.tvContinueBadge.setVisibility(item.isNewEpisode() ? View.GONE : View.VISIBLE);
+        }
 
         if (holder.tvNewBadge != null) {
             holder.tvNewBadge.setVisibility(item.isNewEpisode() ? View.VISIBLE : View.GONE);
@@ -95,32 +183,37 @@ public class ContinueWatchingAdapter extends RecyclerView.Adapter<ContinueWatchi
         }
 
         if (holder.tvLatBadge != null) {
-            holder.tvLatBadge.setVisibility(item.isDublado() ? View.VISIBLE : View.GONE);
+            holder.tvLatBadge.setVisibility(View.GONE);
         }
 
         // Thumbnail
-        if (item.getImagenUrl() != null && !item.getImagenUrl().isEmpty()) {
+        String imageUrl = item.getImagenUrl();
+        if (imageUrl != null) {
+            imageUrl = imageUrl.trim();
+            if (imageUrl.isEmpty() || imageUrl.equalsIgnoreCase("null") || imageUrl.equalsIgnoreCase("undefined")) {
+                imageUrl = null;
+            } else if (imageUrl.startsWith("//")) {
+                imageUrl = "https:" + imageUrl;
+            } else if (imageUrl.startsWith("/")) {
+                if ("animeav1".equalsIgnoreCase(item.getFuente()) || (item.getDetailUrl() != null && item.getDetailUrl().contains("animeav1.com"))) {
+                    imageUrl = "https://animeav1.com" + imageUrl;
+                } else {
+                    imageUrl = "https://jkanime.net" + imageUrl;
+                }
+            }
+        }
+
+        if (imageUrl != null && !imageUrl.isEmpty()) {
             Glide.with(holder.ivThumbnail)
-                    .load(item.getImagenUrl())
+                    .load(imageUrl)
                     .apply(GLIDE_OPTIONS)
                     .into(holder.ivThumbnail);
         } else {
-            holder.ivThumbnail.setImageResource(R.drawable.ic_launcher_foreground);
+            holder.ivThumbnail.setImageResource(R.drawable.bg_poster_placeholder);
         }
 
-        // Progreso — leer con la misma lógica que EpisodeDetailActivity
-        // IMPORTANTE: limpiar la URL antes de buscar la clave
-        long progressMs = ContinueWatchingManager.getSavedProgressMs(context, item.getDetailUrl());
-
-        if (progressMs > 5000) {
-            holder.tvTime.setVisibility(View.VISIBLE);
-            holder.tvTime.setText(ContinueWatchingManager.formatTime(progressMs));
-            float ratio = Math.min(1f, (float) progressMs / ESTIMATED_DURATION_MS);
-            setProgressBarWidth(holder.viewProgressFill, ratio);
-        } else {
-            holder.tvTime.setVisibility(View.GONE);
-            setProgressBarWidth(holder.viewProgressFill, 0f);
-        }
+        // Progreso en memoria sin I/O en UI thread
+        bindProgress(holder, item);
 
         holder.itemView.setOnClickListener(v -> {
             if (clickListener != null) clickListener.onItemClick(item);
@@ -128,6 +221,29 @@ public class ContinueWatchingAdapter extends RecyclerView.Adapter<ContinueWatchi
 
         if (holder.btnMore != null) {
             holder.btnMore.setOnClickListener(v -> showPopupMenu(v, item));
+        }
+    }
+
+    private void bindProgress(ViewHolder holder, AnimeItem item) {
+        long progressMs = item.getProgressMs();
+        long actualDurationMs = item.getDurationMs();
+        long effectiveDuration = actualDurationMs > 0L ? actualDurationMs : ESTIMATED_DURATION_MS;
+
+        if (progressMs > 1000L) {
+            holder.tvTime.setVisibility(View.VISIBLE);
+            String currentStr = ContinueWatchingManager.formatTime(progressMs);
+            String totalStr = ContinueWatchingManager.formatTime(effectiveDuration);
+            int percent = (int) Math.min(100L, (progressMs * 100L) / effectiveDuration);
+            if (percent > 0) {
+                holder.tvTime.setText(currentStr + " / " + totalStr + " (" + percent + "%)");
+            } else {
+                holder.tvTime.setText(currentStr + " / " + totalStr);
+            }
+            float ratio = Math.min(1f, (float) progressMs / effectiveDuration);
+            setProgressBarWidth(holder.viewProgressFill, ratio);
+        } else {
+            holder.tvTime.setVisibility(View.GONE);
+            setProgressBarWidth(holder.viewProgressFill, 0f);
         }
     }
 
@@ -147,7 +263,7 @@ public class ContinueWatchingAdapter extends RecyclerView.Adapter<ContinueWatchi
         popup.setOnMenuItemClickListener(menuItem -> {
             int id = menuItem.getItemId();
             if (id == 0) {
-                WatchedManager.markWatched(context, item.getDetailUrl());
+                WatchedManager.markWatched(context, item.getDetailUrl(), item.getTitulo());
                 WatchedHistoryManager.addWatchedEpisode(
                         context,
                         item,
@@ -157,14 +273,15 @@ public class ContinueWatchingAdapter extends RecyclerView.Adapter<ContinueWatchi
                 Toast.makeText(context, "✓ Marcado como visto", Toast.LENGTH_SHORT).show();
                 if (watchedListener != null) watchedListener.onWatched(item);
             } else if (id == 1) {
-                HomeFragment.removeFromHistory(context, item);
+                HomeFragment.dismissFromHistory(context, item);
                 Toast.makeText(context, "Quitado de la lista", Toast.LENGTH_SHORT).show();
-                if (watchedListener != null) watchedListener.onWatched(item);
+                if (removeListener != null) removeListener.onRemove(item);
             } else {
                 String animeUrl = getAnimeBaseUrl(item.getDetailUrl());
                 Intent intent = new Intent(context, AnimeDetailActivity.class);
                 intent.putExtra("detailUrl", animeUrl);
                 intent.putExtra("animeItem", item);
+                if (item.getFuente() != null) intent.putExtra("fuente", item.getFuente());
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 context.startActivity(intent);
             }
@@ -255,15 +372,29 @@ public class ContinueWatchingAdapter extends RecyclerView.Adapter<ContinueWatchi
 
     private void setProgressBarWidth(View fillView, float ratio) {
         if (fillView == null) return;
-        fillView.post(() -> {
-            ViewGroup parent = (ViewGroup) fillView.getParent();
-            if (parent == null) return;
+        ViewGroup parent = (ViewGroup) fillView.getParent();
+        if (parent != null && parent.getWidth() > 0) {
             int total = parent.getWidth();
-            if (total <= 0) return;
             ViewGroup.LayoutParams lp = fillView.getLayoutParams();
-            lp.width = (int)(total * ratio);
-            fillView.setLayoutParams(lp);
-        });
+            int newWidth = ratio > 0f ? Math.max(4, (int)(total * ratio)) : 0;
+            if (lp.width != newWidth) {
+                lp.width = newWidth;
+                fillView.setLayoutParams(lp);
+            }
+        } else {
+            fillView.post(() -> {
+                ViewGroup p = (ViewGroup) fillView.getParent();
+                if (p == null) return;
+                int total = p.getWidth();
+                if (total <= 0) return;
+                ViewGroup.LayoutParams lp = fillView.getLayoutParams();
+                int newWidth = ratio > 0f ? Math.max(4, (int)(total * ratio)) : 0;
+                if (lp.width != newWidth) {
+                    lp.width = newWidth;
+                    fillView.setLayoutParams(lp);
+                }
+            });
+        }
     }
 
     private String formatTime(long ms) {
@@ -275,15 +406,7 @@ public class ContinueWatchingAdapter extends RecyclerView.Adapter<ContinueWatchi
     }
 
     private String getAnimeBaseUrl(String detailUrl) {
-        if (detailUrl == null) return "";
-        try {
-            String clean = WatchedManager.cleanUrl(detailUrl);
-            String trimmed = clean.endsWith("/") ? clean.substring(0, clean.length() - 1) : clean;
-            int lastSlash = trimmed.lastIndexOf('/');
-            if (lastSlash >= 0 && trimmed.substring(lastSlash + 1).matches("\\d+"))
-                return trimmed.substring(0, lastSlash + 1);
-        } catch (Exception ignored) {}
-        return detailUrl;
+        return WatchedManager.getAnimeBaseUrl(detailUrl);
     }
 
     // ─────────────────────────────────────────────────────────────
@@ -297,6 +420,7 @@ public class ContinueWatchingAdapter extends RecyclerView.Adapter<ContinueWatchi
         TextView    tvTime;
         TextView    tvNewBadge;
         TextView    tvLatBadge;
+        TextView    tvContinueBadge;
         View        viewProgressFill;
         ImageButton btnMore;
 
@@ -308,6 +432,7 @@ public class ContinueWatchingAdapter extends RecyclerView.Adapter<ContinueWatchi
             tvTime           = v.findViewById(R.id.tvContinueTime);
             tvNewBadge       = v.findViewById(R.id.tvNewBadge);
             tvLatBadge       = v.findViewById(R.id.tvContinueLatBadge);
+            tvContinueBadge  = v.findViewById(R.id.tvContinueBadge);
             viewProgressFill = v.findViewById(R.id.viewProgressFill);
             btnMore          = v.findViewById(R.id.btnContinueMore);
         }

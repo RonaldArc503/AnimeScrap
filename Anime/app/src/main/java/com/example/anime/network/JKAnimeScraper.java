@@ -5,6 +5,7 @@ import android.util.Log;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.models.AnimeSchedule;
 import com.example.anime.models.AnimeDetail;
+import com.example.anime.models.AudioLanguage;
 import com.example.anime.models.Episode;
 import com.example.anime.models.Season;
 import com.example.anime.models.Server;
@@ -29,6 +30,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -49,14 +52,65 @@ public class JKAnimeScraper implements AnimeSource {
     private static final int TIMEOUT_MS = 20000;
 
     // In-memory cache for AnimeDetail (TTL: 10 minutes)
-    private static final Map<String, AnimeDetail> detailCache = new HashMap<>();
-    private static final Map<String, Long> detailCacheTime = new HashMap<>();
+    private static final Map<String, AnimeDetail> detailCache = new ConcurrentHashMap<>();
+    private static final Map<String, Long> detailCacheTime = new ConcurrentHashMap<>();
     private static final long DETAIL_CACHE_TTL_MS = 10 * 60 * 1000L;
 
     // In-memory cache for EpisodeData (TTL: 5 minutes)
-    private static final Map<String, EpisodeData> episodeCache = new HashMap<>();
-    private static final Map<String, Long> episodeCacheTime = new HashMap<>();
+    private static final Map<String, EpisodeData> episodeCache = new ConcurrentHashMap<>();
+    private static final Map<String, Long> episodeCacheTime = new ConcurrentHashMap<>();
     private static final long EPISODE_CACHE_TTL_MS = 5 * 60 * 1000L;
+
+    // ReadWriteLock for thread-safe check+put on caches above
+    private static final ReentrantReadWriteLock cacheLock = new ReentrantReadWriteLock();
+
+    private static final Pattern PATTERN_VIDEO_ARRAY_ENTRY = Pattern.compile(
+            "video\\s*\\[\\s*(\\d+)\\s*]\\s*=\\s*'((?:[^'\\\\]|\\\\.)*)'|" +
+                    "video\\s*\\[\\s*(\\d+)\\s*]\\s*=\\s*\"((?:[^\"\\\\]|\\\\.)*)\"|" +
+                    "video\\s*\\[\\s*(\\d+)\\s*]\\s*=\\s*`((?:[^`\\\\]|\\\\.)*)`",
+            Pattern.DOTALL);
+    private static final Pattern PATTERN_SRC_CONTENT = Pattern.compile(
+            "src\\s*=\\s*\"([^\"]+)\"|src\\s*=\\s*'([^']+)'",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern PATTERN_SCRIPT_FILE = Pattern.compile(
+            "(?:\"file\"|'file'|\\bfile\\b)\\s*:\\s*[\"']?(https?://[^\"'\\s,}\\\\]+)[\"']?",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern PATTERN_KNOWN_SERVER_URLS = Pattern.compile(
+            "https?://(?:" +
+                    "jkdesu\\.com|jkdesa\\.com|jkmagi\\.com|jkplayers?\\.com|jklatino\\.com|" +
+                    "sfastwish\\.com|streamwish\\.com|wishembed\\.com|strwish\\.com|" +
+                    "awish\\.pro|dwish\\.pro|flaswish\\.com|hlswish\\.com|fvs\\.io|fvs1\\.cc|" +
+                    "voe\\.sx|voe\\.to|voe\\.la|voe\\.pm|voe\\.de|" +
+                    "filemoon\\.sx|filemoon\\.to|filemoon\\.in|filemoon\\.link|" +
+                    "moonplayer\\.com|f75s\\.com|" +
+                    "mixdrop\\.co|mixdrop\\.to|mixdrop\\.sx|mixdroop\\.co|" +
+                    "mp4upload\\.com|" +
+                    "streamtape\\.com|strtape\\.cloud|stape\\.fun|strtpe\\.link|" +
+                    "vidhide\\.com|vidhidepro\\.com|" +
+                    "doodstream\\.com|dood\\.[a-z]+|doods\\.pro|ds2play\\.com|" +
+                    "mega\\.nz|ok\\.ru|" +
+                    "earnvids\\.com|savefiles\\.com|hexupload\\.net|" +
+                    "zoplayer\\.com|burstcloud\\.co|burstcloud\\.net|" +
+                    "playmudos\\.com|playmudos\\.net" +
+                    ")[^\"'\\s\\\\>]+",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern PATTERN_AJAX_VIDEO_ID = Pattern.compile(
+            "(?:video_id|episode_id|episodeid|var\\s+id|\"id\"|'id')\\s*[=:]\\s*\"?(\\d+)\"?",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern PATTERN_AJAX_SERVERS_URL = Pattern.compile("/ajax/servers/(\\d+)/");
+    private static final Pattern PATTERN_JK_SLUG_EP = Pattern.compile("jkanime\\.net/([^/]+)/(\\d+)");
+    private static final Pattern PATTERN_CSS_URL = Pattern.compile("url\\((['\"]?)([^'\")]+)\\1\\)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PATTERN_HTML_IMAGE_URL = Pattern.compile("https?://[^\\s\"']+\\.(?:jpg|jpeg|png|webp)(?:\\?[^\"'\\s]*)?", Pattern.CASE_INSENSITIVE);
+    private static final Pattern[] ANIME_ID_PATTERNS = new Pattern[] {
+            Pattern.compile("/ajax/episodes/(\\d+)/", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("/ajax/search_episode/(\\d+)/", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("data-anime\\s*=\\s*['\"](\\d{2,})['\"]", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("(?:anime_id|animeid|id_anime)\\s*[:=]\\s*['\"]?(\\d{2,})", Pattern.CASE_INSENSITIVE)
+    };
+    private static final Pattern PATTERN_TRAILING_NUM = Pattern.compile("/(\\d+)/?$");
+    private static final Pattern PATTERN_DIGITS = Pattern.compile("\\d+");
+    private static final Pattern PATTERN_EP_COUNT_4 = Pattern.compile("(\\d{1,4})");
+    private static final Pattern PATTERN_EP_RANGE_4 = Pattern.compile("(?i)ep\\s*\\d+\\s*-\\s*(\\d{1,4})");
 
     @Override
     public List<AnimeItem> fetchByGenre(String genre, int page) throws IOException {
@@ -76,7 +130,7 @@ public class JKAnimeScraper implements AnimeSource {
         if (data != null) {
             mapped.titulo = data.titulo;
             mapped.servers = data.servers != null ? data.servers : mapped.servers;
-            mapped.isLatino = data.isLatino;
+            mapped.availableLanguages = data.availableLanguages != null ? data.availableLanguages : new ArrayList<>();
         }
         return mapped;
     }
@@ -89,206 +143,7 @@ public class JKAnimeScraper implements AnimeSource {
     // ================== CALENDARIO ==================
 
     public static Map<String, List<AnimeSchedule>> fetchFullSchedule() {
-        Map<String, List<AnimeSchedule>> scheduleMap = new LinkedHashMap<>();
-        String[] days = {"Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"};
-        for (String day : days) scheduleMap.put(day, new ArrayList<>());
-
-        try {
-            Document doc = Jsoup.connect(CALENDARIO_URL).userAgent(USER_AGENT).timeout(TIMEOUT_MS).get();
-            Log.d(TAG, "Calendar HTML length: " + doc.html().length());
-
-            boolean found = tryHorarioStrategy(doc, scheduleMap);
-            if (!found) found = tryTabStrategy(doc, scheduleMap);
-            if (!found) found = tryContainerStrategy(doc, scheduleMap);
-            if (!found) tryHeadingPlusSiblingsStrategy(doc, scheduleMap);
-
-            int total = countScheduleItems(scheduleMap);
-            Log.d(TAG, "Calendar items found: " + total);
-        } catch (Exception e) {
-            Log.e(TAG, "Error fetching schedule: " + e.getMessage());
-        }
-
-        return scheduleMap;
-    }
-
-    private static boolean tryHorarioStrategy(Document doc, Map<String, List<AnimeSchedule>> scheduleMap) {
-        Elements dayBoxes = doc.select("div.box.semana");
-        if (dayBoxes.isEmpty()) {
-            dayBoxes = doc.select("div.horarybox div.box");
-            if (dayBoxes.isEmpty()) return false;
-        }
-
-        for (Element dayBox : dayBoxes) {
-            Element h2 = dayBox.selectFirst("h2");
-            if (h2 == null) continue;
-            String day = detectDayFromText(h2.text());
-            if (day == null) continue;
-
-            List<AnimeSchedule> list = scheduleMap.get(day);
-            if (list == null) continue;
-
-            Elements animeItems = dayBox.select("div.box.img, div.cajas > div");
-            if (animeItems.isEmpty()) animeItems = dayBox.select("div.cajas a[href]");
-
-            Set<String> seenUrls = new HashSet<>();
-            for (Element item : animeItems) {
-                try {
-                    String title = "";
-                    Element h3 = item.selectFirst("h3");
-                    if (h3 != null) title = h3.text().trim();
-                    if (title.isEmpty()) title = item.attr("title").trim();
-                    if (title.isEmpty()) {
-                        Element img = item.selectFirst("img");
-                        if (img != null) title = img.attr("title").trim();
-                    }
-                    if (title.isEmpty()) {
-                        Element a = item.selectFirst("a[href]");
-                        if (a != null) title = a.attr("title").trim();
-                    }
-                    if (title.isEmpty()) continue;
-
-                    String url = "";
-                    Element linkEl = item.selectFirst("a[href]");
-                    if (linkEl != null) url = linkEl.absUrl("href");
-                    if (url.isEmpty() || seenUrls.contains(url)) continue;
-                    seenUrls.add(url);
-
-                    String imageUrl = "";
-                    Element imgEl = item.selectFirst("img");
-                    if (imgEl != null) {
-                        imageUrl = imgEl.absUrl("src");
-                        if (imageUrl.isEmpty()) imageUrl = imgEl.absUrl("data-src");
-                        if (imageUrl.isEmpty()) imageUrl = imgEl.attr("src");
-                    }
-
-                    list.add(new AnimeSchedule(day, title, imageUrl, url));
-                } catch (Exception ignored) {}
-            }
-        }
-        return countScheduleItems(scheduleMap) > 0;
-    }
-
-    private static boolean tryTabStrategy(Document doc, Map<String, List<AnimeSchedule>> scheduleMap) {
-        Elements tabs = doc.select(".tab-pane, [role=tabpanel], .schedule-tab, .day-tab");
-        if (tabs.isEmpty()) return false;
-
-        for (Element tab : tabs) {
-            String day = detectDayFromText(tab.id() + " " + tab.className() + " " +
-                    tab.attr("data-day") + " " + tab.attr("aria-label"));
-            if (day == null) {
-                Element h = tab.selectFirst("h2, h3, h4, strong");
-                if (h != null) day = detectDayFromText(h.text());
-            }
-            if (day == null) continue;
-
-            List<AnimeSchedule> list = scheduleMap.get(day);
-            if (list != null) parseAnimeItemsIntoList(tab, list, day);
-        }
-        return countScheduleItems(scheduleMap) > 0;
-    }
-
-    private static boolean tryContainerStrategy(Document doc, Map<String, List<AnimeSchedule>> scheduleMap) {
-        Elements containers = doc.select(".schedule-list, .schedule-day, .calendar-section, " +
-                ".anime-schedule, .day-schedule, .day-section, .horario");
-        if (containers.isEmpty()) {
-            containers = doc.select("div:has(> h2), div:has(> h3), section:has(> h2), section:has(> h3)");
-        }
-
-        for (Element container : containers) {
-            Element heading = container.selectFirst("h2, h3, h4, .day-title, .schedule-title");
-            if (heading == null) continue;
-            String day = detectDayFromText(heading.text());
-            if (day == null) continue;
-
-            List<AnimeSchedule> list = scheduleMap.get(day);
-            if (list != null) parseAnimeItemsIntoList(container, list, day);
-        }
-        return countScheduleItems(scheduleMap) > 0;
-    }
-
-    private static void tryHeadingPlusSiblingsStrategy(Document doc,
-                                                       Map<String, List<AnimeSchedule>> scheduleMap) {
-        Elements headings = doc.select("h2, h3, h4, strong, b, .day-name, .schedule-day-title");
-
-        for (Element heading : headings) {
-            String day = detectDayFromText(heading.text().trim());
-            if (day == null) continue;
-
-            List<AnimeSchedule> list = scheduleMap.get(day);
-            if (list == null) continue;
-
-            Element parent = heading.parent();
-            if (parent == null) continue;
-            boolean afterHeading = false;
-            for (Element sibling : parent.children()) {
-                if (sibling == heading) { afterHeading = true; continue; }
-                if (!afterHeading) continue;
-                if (sibling.tagName().matches("h[2-4]") || sibling.hasClass("day-name")) {
-                    if (detectDayFromText(sibling.text()) != null) break;
-                }
-                parseAnimeItemsIntoList(sibling, list, day);
-            }
-        }
-    }
-
-    private static void parseAnimeItemsIntoList(Element container,
-                                                List<AnimeSchedule> list, String day) {
-        Elements items = container.select("div.anime__item, .anime-card, .schedule-item, " +
-                ".anime-box, article.anime, .card:has(img)");
-        if (items.isEmpty()) items = container.select("a:has(img)");
-
-        Set<String> seenUrls = new HashSet<>();
-        for (Element item : items) {
-            try {
-                String title = "";
-                Element titleEl = item.selectFirst(
-                        "h5, h5 a, h4, h4 a, .anime__item__text h5, .title, .name");
-                if (titleEl != null) title = titleEl.text().trim();
-                if (title.isEmpty()) {
-                    Element linkEl = item.selectFirst("a[href]");
-                    if (linkEl != null) title = linkEl.attr("title").trim();
-                }
-                if (title.isEmpty()) continue;
-
-                String url = "";
-                Element linkEl = item.selectFirst("a[href]");
-                if (linkEl != null) url = linkEl.absUrl("href");
-                if (url.isEmpty() || seenUrls.contains(url)) continue;
-                seenUrls.add(url);
-
-                String imageUrl = "";
-                Element bgDiv = item.selectFirst("[data-setbg]");
-                if (bgDiv != null) imageUrl = bgDiv.attr("data-setbg");
-                if (imageUrl.isEmpty()) {
-                    Element imgEl = item.selectFirst("img");
-                    if (imgEl != null) {
-                        imageUrl = imgEl.absUrl("src");
-                        if (imageUrl.isEmpty()) imageUrl = imgEl.absUrl("data-src");
-                    }
-                }
-
-                list.add(new AnimeSchedule(day, title, imageUrl, url));
-            } catch (Exception ignored) {}
-        }
-    }
-
-    private static String detectDayFromText(String text) {
-        if (text == null || text.isEmpty()) return null;
-        String lh = text.toLowerCase();
-        if (lh.contains("lunes") || lh.contains("monday")) return "Lunes";
-        if (lh.contains("martes") || lh.contains("tuesday")) return "Martes";
-        if (lh.contains("miércoles") || lh.contains("miercoles") || lh.contains("wednesday")) return "Miércoles";
-        if (lh.contains("jueves") || lh.contains("thursday")) return "Jueves";
-        if (lh.contains("viernes") || lh.contains("friday")) return "Viernes";
-        if (lh.contains("sábado") || lh.contains("sabado") || lh.contains("saturday")) return "Sábado";
-        if (lh.contains("domingo") || lh.contains("sunday")) return "Domingo";
-        return null;
-    }
-
-    private static int countScheduleItems(Map<String, List<AnimeSchedule>> map) {
-        int total = 0;
-        for (List<AnimeSchedule> l : map.values()) total += l.size();
-        return total;
+        return JKAnimeScheduleScraper.fetchFullSchedule();
     }
 
     // ================== ANIMES POR GÉNERO ==================
@@ -460,14 +315,19 @@ public class JKAnimeScraper implements AnimeSource {
     // ================== DATOS DE EPISODIO ==================
 
     public static EpisodeData getEpisodeData(String episodeUrl) throws IOException {
-        // Check in-memory cache
-        Long cachedTime = episodeCacheTime.get(episodeUrl);
-        if (cachedTime != null && (System.currentTimeMillis() - cachedTime) < EPISODE_CACHE_TTL_MS) {
-            EpisodeData cached = episodeCache.get(episodeUrl);
-            if (cached != null) {
-                Log.d(TAG, "EpisodeData cache hit: " + episodeUrl);
-                return cached;
+        // Check in-memory cache (read lock)
+        cacheLock.readLock().lock();
+        try {
+            Long cachedTime = episodeCacheTime.get(episodeUrl);
+            if (cachedTime != null && (System.currentTimeMillis() - cachedTime) < EPISODE_CACHE_TTL_MS) {
+                EpisodeData cached = episodeCache.get(episodeUrl);
+                if (cached != null) {
+                    Log.d(TAG, "EpisodeData cache hit: " + episodeUrl);
+                    return cached;
+                }
             }
+        } finally {
+            cacheLock.readLock().unlock();
         }
 
         // Detectar si es latinoyt.com
@@ -480,13 +340,9 @@ public class JKAnimeScraper implements AnimeSource {
             }
         }
 
-        Document doc = Jsoup.connect(episodeUrl)
-                .userAgent(USER_AGENT)
+        Document doc = configureConnection(episodeUrl)
                 .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-                .header("Accept-Language", "es-419,es;q=0.9,en;q=0.8")
                 .header("Referer", BASE_URL)
-                .timeout(TIMEOUT_MS)
-                .followRedirects(true)
                 .get();
 
         EpisodeData data = new EpisodeData();
@@ -498,7 +354,11 @@ public class JKAnimeScraper implements AnimeSource {
         if (sinopsisEl != null) data.sinopsis = sinopsisEl.text().trim();
 
         // JKAnime siempre es subtitulado (solo latinoyt.com tiene doblaje)
-        data.isLatino = false;
+        data.availableLanguages.add(new AudioLanguage(
+                "ja", "\u65E5\u672C\u8A9E", "Japon\u00E9s (Subtitulado)",
+                com.example.anime.R.drawable.ic_flag_jp,
+                AudioLanguage.Type.SUBBED
+        ));
 
         List<Server> servers = new ArrayList<>();
 
@@ -569,10 +429,31 @@ public class JKAnimeScraper implements AnimeSource {
             }
         }
 
+        // Procesar URLs mp4upload embed para extraer video directo
+        for (int i = 0; i < servers.size(); i++) {
+            Server s = servers.get(i);
+            if (s.getEmbedUrl() != null && s.getEmbedUrl().contains("mp4upload")) {
+                try {
+                    String directUrl = Mp4UploadVideoExtractor.extractVideoUrl(s.getEmbedUrl());
+                    if (directUrl != null && !directUrl.isEmpty()) {
+                        s.setEmbedUrl(directUrl);
+                        Log.d(TAG, "Mp4Upload → Direct URL: " + directUrl);
+                    }
+                } catch (Exception e) {
+                    Log.w(TAG, "Error extracting Mp4Upload direct URL: " + e.getMessage());
+                }
+            }
+        }
+
         data.servers = servers;
 
-        episodeCache.put(episodeUrl, data);
-        episodeCacheTime.put(episodeUrl, System.currentTimeMillis());
+        cacheLock.writeLock().lock();
+        try {
+            episodeCache.put(episodeUrl, data);
+            episodeCacheTime.put(episodeUrl, System.currentTimeMillis());
+        } finally {
+            cacheLock.writeLock().unlock();
+        }
 
         return data;
     }
@@ -634,13 +515,7 @@ public class JKAnimeScraper implements AnimeSource {
         // Paso 1: Extraer cada asignación video[N] = '...' o video[N] = "..."
         // Captura el índice N y el contenido completo del string asignado.
         // Soporta tanto comillas simples como dobles como delimitadores externos.
-        Pattern pEntry = Pattern.compile(
-                "video\\s*\\[\\s*(\\d+)\\s*]\\s*=\\s*'((?:[^'\\\\]|\\\\.)*)'|" +
-                        "video\\s*\\[\\s*(\\d+)\\s*]\\s*=\\s*\"((?:[^\"\\\\]|\\\\.)*)\"|" +
-                        "video\\s*\\[\\s*(\\d+)\\s*]\\s*=\\s*`((?:[^`\\\\]|\\\\.)*)`",
-                Pattern.DOTALL);
-
-        Matcher mEntry = pEntry.matcher(html);
+        Matcher mEntry = PATTERN_VIDEO_ARRAY_ENTRY.matcher(html);
         while (mEntry.find()) {
             // Determinar qué grupo capturó (según qué alternativa del OR)
             String idxStr = null;
@@ -699,10 +574,7 @@ public class JKAnimeScraper implements AnimeSource {
         // Caso 1: Es un iframe — buscar src="..." o src='...'
         // Usamos [^<>"'] como clase de caracteres válidos en la URL
         // para no confundir el cierre de comilla con el de la URL.
-        Pattern pSrc = Pattern.compile(
-                "src\\s*=\\s*\"([^\"]+)\"|src\\s*=\\s*'([^']+)'",
-                Pattern.CASE_INSENSITIVE);
-        Matcher mSrc = pSrc.matcher(content);
+        Matcher mSrc = PATTERN_SRC_CONTENT.matcher(content);
         if (mSrc.find()) {
             String url = mSrc.group(1) != null ? mSrc.group(1) : mSrc.group(2);
             return cleanUrl(url.trim());
@@ -810,10 +682,7 @@ public class JKAnimeScraper implements AnimeSource {
      * Estrategia de respaldo: JSON en scripts — {"file":"URL"}, sources:[{file:"URL"}]
      */
     private static void extractScriptJsonServers(String html, List<Server> servers) {
-        Pattern pFile = Pattern.compile(
-                "(?:\"file\"|'file'|\\bfile\\b)\\s*:\\s*[\"']?(https?://[^\"'\\s,}\\\\]+)[\"']?",
-                Pattern.CASE_INSENSITIVE);
-        Matcher mFile = pFile.matcher(html);
+        Matcher mFile = PATTERN_SCRIPT_FILE.matcher(html);
         while (mFile.find()) {
             String url = cleanUrl(mFile.group(1).trim());
             if (!url.isEmpty() && (url.contains(".m3u8") || url.contains(".mp4") || isVideoServer(url))
@@ -828,27 +697,7 @@ public class JKAnimeScraper implements AnimeSource {
      * Estrategia de respaldo: regex amplio buscando dominios de servidores conocidos.
      */
     private static void extractKnownServerUrls(String html, List<Server> servers) {
-        Pattern pG = Pattern.compile(
-                "https?://(?:" +
-                        "jkdesu\\.com|jkdesa\\.com|jkmagi\\.com|jkplayers?\\.com|jklatino\\.com|" +
-                        "sfastwish\\.com|streamwish\\.com|wishembed\\.com|strwish\\.com|" +
-                        "awish\\.pro|dwish\\.pro|flaswish\\.com|hlswish\\.com|fvs\\.io|fvs1\\.cc|" +
-                        "voe\\.sx|voe\\.to|voe\\.la|voe\\.pm|voe\\.de|" +
-                        "filemoon\\.sx|filemoon\\.to|filemoon\\.in|filemoon\\.link|" +
-                        "moonplayer\\.com|f75s\\.com|" +
-                        "mixdrop\\.co|mixdrop\\.to|mixdrop\\.sx|mixdroop\\.co|" +
-                        "mp4upload\\.com|" +
-                        "streamtape\\.com|strtape\\.cloud|stape\\.fun|strtpe\\.link|" +
-                        "vidhide\\.com|vidhidepro\\.com|" +
-                        "doodstream\\.com|dood\\.[a-z]+|doods\\.pro|ds2play\\.com|" +
-                        "mega\\.nz|ok\\.ru|" +
-                        "earnvids\\.com|savefiles\\.com|hexupload\\.net|" +
-                        "zoplayer\\.com|burstcloud\\.co|burstcloud\\.net|" +
-                        "playmudos\\.com|playmudos\\.net" +
-                        ")[^\"'\\s\\\\>]+",
-                Pattern.CASE_INSENSITIVE);
-
-        Matcher mG = pG.matcher(html);
+        Matcher mG = PATTERN_KNOWN_SERVER_URLS.matcher(html);
         while (mG.find()) {
             String url = cleanUrl(mG.group(0));
             if (!url.isEmpty() && !isDuplicateServer(servers, url)) {
@@ -884,17 +733,13 @@ public class JKAnimeScraper implements AnimeSource {
             // 2. Buscar en scripts JS: var video_id = 12345
             if (episodeId == null || episodeId.isEmpty()) {
                 String html = doc.html();
-                Pattern pId = Pattern.compile(
-                        "(?:video_id|episode_id|episodeid|var\\s+id|\"id\"|'id')\\s*[=:]\\s*\"?(\\d+)\"?",
-                        Pattern.CASE_INSENSITIVE);
-                Matcher mId = pId.matcher(html);
+                Matcher mId = PATTERN_AJAX_VIDEO_ID.matcher(html);
                 if (mId.find()) episodeId = mId.group(1);
             }
 
             // 3. Buscar endpoint AJAX ya embebido en el HTML
             if (episodeId == null || episodeId.isEmpty()) {
-                Pattern pUrlId = Pattern.compile("/ajax/servers/(\\d+)/");
-                Matcher mUrlId = pUrlId.matcher(doc.html());
+                Matcher mUrlId = PATTERN_AJAX_SERVERS_URL.matcher(doc.html());
                 if (mUrlId.find()) episodeId = mUrlId.group(1);
             }
 
@@ -906,14 +751,13 @@ public class JKAnimeScraper implements AnimeSource {
             Log.d(TAG, "Strategy AJAX: found episode ID = " + episodeId);
 
             String ajaxUrl = BASE_URL + "ajax/servers/" + episodeId + "/";
-            String ajaxResponse = Jsoup.connect(ajaxUrl)
-                    .userAgent(USER_AGENT)
-                    .header("X-Requested-With", "XMLHttpRequest")
-                    .header("Referer", episodeUrl)
-                    .header("Accept", "application/json, text/javascript, */*; q=0.01")
-                    .timeout(10000)
-                    .ignoreContentType(true)
-                    .execute()
+            String ajaxResponse = HumanRequestExecutor.executeJsoup(ajaxUrl, () ->
+                    configureConnection(ajaxUrl)
+                        .header("X-Requested-With", "XMLHttpRequest")
+                        .header("Referer", episodeUrl)
+                        .header("Accept", "application/json, text/javascript, */*; q=0.01")
+                        .timeout(10000)
+                        .ignoreContentType(true))
                     .body();
 
             if (ajaxResponse == null || ajaxResponse.isEmpty()) return;
@@ -939,8 +783,7 @@ public class JKAnimeScraper implements AnimeSource {
      */
     private static void tryAjaxDirectFetch(String episodeUrl, List<Server> servers) {
         try {
-            Pattern pSlugEp = Pattern.compile("jkanime\\.net/([^/]+)/(\\d+)");
-            Matcher m = pSlugEp.matcher(episodeUrl);
+            Matcher m = PATTERN_JK_SLUG_EP.matcher(episodeUrl);
             if (!m.find()) return;
 
             String slug = m.group(1);
@@ -954,14 +797,13 @@ public class JKAnimeScraper implements AnimeSource {
 
             for (String endpoint : ajaxEndpoints) {
                 try {
-                    String response = Jsoup.connect(endpoint)
-                            .userAgent(USER_AGENT)
-                            .header("X-Requested-With", "XMLHttpRequest")
-                            .header("Referer", episodeUrl)
-                            .timeout(8000)
-                            .ignoreContentType(true)
-                            .ignoreHttpErrors(true)
-                            .execute()
+                    String response = HumanRequestExecutor.executeJsoup(endpoint, () ->
+                            configureConnection(endpoint)
+                                .header("X-Requested-With", "XMLHttpRequest")
+                                .header("Referer", episodeUrl)
+                                .timeout(8000)
+                                .ignoreContentType(true)
+                                .ignoreHttpErrors(true))
                             .body();
 
                     if (response == null || response.isEmpty() || response.startsWith("<")) continue;
@@ -979,210 +821,7 @@ public class JKAnimeScraper implements AnimeSource {
     // ================== EXTRACTOR DE VIDEO DIRECTO ==================
 
     public static String extractDirectVideoUrl(String embedUrl) {
-        try {
-            if (embedUrl != null) {
-                String lower = embedUrl.toLowerCase();
-                if ((lower.contains("filemoon") || lower.contains("moonplayer")) &&
-                        (lower.contains("/d/") || lower.contains("/e/"))) {
-                    try {
-                        String directFromFileMoon = FileMoonVideoExtractor.extractVideoUrl(embedUrl);
-                        if (directFromFileMoon != null && !directFromFileMoon.isEmpty()) {
-                            String normalized = toPlayableVideoUrl(directFromFileMoon);
-                            if (normalized != null) {
-                                Log.d(TAG, "✓ Direct URL from FileMoonVideoExtractor: " + normalized);
-                                return normalized;
-                            }
-                        }
-                    } catch (Exception fmEx) {
-                        Log.w(TAG, "FileMoon dedicated extraction failed: " + fmEx.getMessage());
-                    }
-                }
-            }
-
-            Log.d(TAG, "Extrayendo video directo de: " + embedUrl);
-
-            Document doc = Jsoup.connect(embedUrl)
-                    .userAgent(USER_AGENT)
-                    .referrer(BASE_URL)
-                    .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-                    .header("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
-                    .header("Origin", "https://jkanime.net")
-                    .timeout(15000)
-                    .ignoreContentType(true)
-                    .followRedirects(true)
-                    .get();
-
-            String html = doc.html();
-
-            // PATRÓN 1: .m3u8
-            Pattern m3u8Pattern = Pattern.compile(
-                    "(https?://[^\"'\\s\\\\]+\\.m3u8[^\"'\\s\\\\]*)",
-                    Pattern.CASE_INSENSITIVE);
-            Matcher matcher = m3u8Pattern.matcher(html);
-            if (matcher.find()) {
-                String playable = toPlayableVideoUrl(matcher.group(1));
-                if (playable != null) return playable;
-            }
-
-            // PATRÓN 2: .mp4
-            Pattern mp4Pattern = Pattern.compile(
-                    "(https?://[^\"'\\s\\\\]+\\.mp4[^\"'\\s\\\\]*)",
-                    Pattern.CASE_INSENSITIVE);
-            matcher = mp4Pattern.matcher(html);
-            if (matcher.find()) {
-                String playable = toPlayableVideoUrl(matcher.group(1));
-                if (playable != null) return playable;
-            }
-
-            // PATRÓN 3: objetos JS
-            Pattern jsPattern = Pattern.compile(
-                    "(?:file|src|source|video_url)\\s*[=:]\\s*['\"]([^'\"]+\\.(?:m3u8|mp4|webm)[^'\"]*)['\"]",
-                    Pattern.CASE_INSENSITIVE);
-            matcher = jsPattern.matcher(html);
-            if (matcher.find()) {
-                String playable = toPlayableVideoUrl(matcher.group(1));
-                if (playable != null) return playable;
-            }
-
-            // PATRÓN 4: FileMoon específico
-            if (embedUrl != null && (embedUrl.contains("filemoon") || embedUrl.contains("moonplayer"))) {
-                Elements iframes = doc.select("iframe[src]");
-                for (Element iframe : iframes) {
-                    String src = iframe.attr("src");
-                    if (src.contains("filemoon") || src.contains("moonplayer") || src.contains("embed")) {
-                        String result = extractDirectVideoUrl(src);
-                        if (result != null) return result;
-                    }
-                }
-
-                Pattern fmPattern1 = Pattern.compile(
-                        "sources:\\s*\\[\\{\\s*file:\\s*['\"]([^'\"]+)['\"]",
-                        Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
-                matcher = fmPattern1.matcher(html);
-                if (matcher.find()) {
-                    String playable = toPlayableVideoUrl(matcher.group(1));
-                    if (playable != null) return playable;
-                }
-
-                Pattern fmPattern2 = Pattern.compile(
-                        "\"src\"\\s*:\\s*['\"]([^'\"]+(?:\\.m3u8|\\.mp4)[^'\"]*)['\"]",
-                        Pattern.CASE_INSENSITIVE);
-                matcher = fmPattern2.matcher(html);
-                if (matcher.find()) {
-                    String url = matcher.group(1);
-                    String playable = toPlayableVideoUrl(url);
-                    if (playable != null) return playable;
-                }
-
-                Pattern fmPattern3 = Pattern.compile(
-                        "file\\s*:\\s*['\"]([^'\"]+(?:\\.m3u8|\\.mp4)[^'\"]*)['\"]",
-                        Pattern.CASE_INSENSITIVE);
-                matcher = fmPattern3.matcher(html);
-                if (matcher.find()) {
-                    String playable = toPlayableVideoUrl(matcher.group(1));
-                    if (playable != null) return playable;
-                }
-            }
-
-            // PATRÓN 5: StreamWish/StreamTape
-            if (embedUrl != null && (embedUrl.contains("streamwish") || embedUrl.contains("streamtape") ||
-                    embedUrl.contains("strtape") || embedUrl.contains("sfastwish"))) {
-                Pattern swPattern = Pattern.compile(
-                        "video_url\\s*=\\s*['\"]([^'\"]+)['\"]", Pattern.CASE_INSENSITIVE);
-                matcher = swPattern.matcher(html);
-                if (matcher.find()) {
-                    String playable = toPlayableVideoUrl(matcher.group(1));
-                    if (playable != null) return playable;
-                }
-            }
-
-            // PATRÓN 6: VOE
-            if (embedUrl != null && embedUrl.contains("voe")) {
-                Pattern voePattern = Pattern.compile(
-                        "sources?:\\s*\\[\\{src:\\s*['\"]([^'\"]+)['\"]", Pattern.CASE_INSENSITIVE);
-                matcher = voePattern.matcher(html);
-                if (matcher.find()) {
-                    String playable = toPlayableVideoUrl(matcher.group(1));
-                    if (playable != null) return playable;
-                }
-            }
-
-            // PATRÓN 7: atributos data-*
-            Elements dataEls = doc.select("[data-src], [data-url], [data-video], [data-file]");
-            for (Element el : dataEls) {
-                String src = el.attr("data-src");
-                if (src.isEmpty()) src = el.attr("data-url");
-                if (src.isEmpty()) src = el.attr("data-video");
-                if (src.isEmpty()) src = el.attr("data-file");
-                if (!src.isEmpty()) {
-                    String playable = toPlayableVideoUrl(src);
-                    if (playable != null) return playable;
-                }
-            }
-
-            // PATRÓN 8: meta tags
-            Elements metas = doc.select("meta[property='og:video'], meta[name='twitter:player']");
-            for (Element meta : metas) {
-                String content = meta.attr("content");
-                if (!content.isEmpty()) {
-                    String playable = toPlayableVideoUrl(content);
-                    if (playable != null) return playable;
-                }
-            }
-
-        } catch (Exception e) {
-            Log.e(TAG, "Error extrayendo URL directa de " + embedUrl, e);
-        }
-        return null;
-    }
-
-    private static String toPlayableVideoUrl(String rawUrl) {
-        if (rawUrl == null || rawUrl.trim().isEmpty()) return null;
-        String normalized = normalizeUrl(cleanUrl(rawUrl));
-        String lower = normalized.toLowerCase();
-
-        // Convert Pixeldrain share/embed URL to direct API endpoint.
-        if (lower.contains("pixeldrain.com/u/")) {
-            String fileId = extractPixeldrainFileId(normalized);
-            if (fileId != null && !fileId.isEmpty()) {
-                return "https://pixeldrain.com/api/file/" + fileId;
-            }
-        }
-
-        // Pixeldrain direct endpoint (no file extension but serves media bytes)
-        if (lower.contains("pixeldrain.com/api/file/")) {
-            return normalized;
-        }
-
-        String base = lower;
-        int q = base.indexOf('?');
-        if (q >= 0) base = base.substring(0, q);
-        int h = base.indexOf('#');
-        if (h >= 0) base = base.substring(0, h);
-
-        if (base.endsWith(".css") || base.endsWith(".js") || base.endsWith(".json") ||
-                base.endsWith(".png") || base.endsWith(".jpg") || base.endsWith(".jpeg") ||
-                base.endsWith(".gif") || base.endsWith(".svg") || base.endsWith(".ico") ||
-                base.endsWith(".woff") || base.endsWith(".woff2") || base.endsWith(".ttf") ||
-                base.endsWith(".otf") || base.endsWith(".vtt") || base.endsWith(".srt")) {
-            return null;
-        }
-
-        if (base.matches(".*\\.(m3u8|mp4|webm|mkv|mpd)$") ||
-                lower.contains("master.m3u8") || lower.contains("index.m3u8") || lower.contains("/hls/")) {
-            return normalized;
-        }
-
-        return null;
-    }
-
-    private static String extractPixeldrainFileId(String url) {
-        if (url == null || url.trim().isEmpty()) return null;
-        Matcher matcher = Pattern.compile("pixeldrain\\.com/u/([A-Za-z0-9]+)", Pattern.CASE_INSENSITIVE).matcher(url);
-        if (matcher.find()) {
-            return matcher.group(1);
-        }
-        return null;
+        return DirectVideoStreamExtractor.extractDirectVideoUrl(embedUrl);
     }
 
     // ================== LATINOYT ==================
@@ -1190,12 +829,7 @@ public class JKAnimeScraper implements AnimeSource {
     private static EpisodeData getLatinoYTEpisodeData(String episodeUrl) throws Exception {
         EpisodeData data = new EpisodeData();
 
-        Document doc = Jsoup.connect(episodeUrl)
-                .userAgent(USER_AGENT)
-                .header("Accept-Language", "es-419,es;q=0.9,en;q=0.8")
-                .timeout(TIMEOUT_MS)
-                .followRedirects(true)
-                .get();
+        Document doc = HumanRequestExecutor.getDocument(episodeUrl, USER_AGENT, TIMEOUT_MS, BASE_URL);
 
         Element titleEl = doc.selectFirst("h1.mb-2, h1, h2");
         if (titleEl != null) data.titulo = titleEl.text().trim();
@@ -1203,13 +837,17 @@ public class JKAnimeScraper implements AnimeSource {
         Element sinopsisEl = doc.selectFirst("div.video_i p, div.video-info p, div.description");
         if (sinopsisEl != null) data.sinopsis = sinopsisEl.text().trim();
 
-        data.isLatino = true;
+        data.availableLanguages.add(new AudioLanguage(
+                "es", "Espa\u00F1ol", "Espa\u00F1ol Latino (Doblado)",
+                com.example.anime.R.drawable.ic_flag_mx,
+                AudioLanguage.Type.LATINO
+        ));
 
         List<Server> servers = new ArrayList<>();
 
         try {
             java.util.List<com.example.anime.models.VideoServer> videoServers =
-                    LatinoYTVideoExtractor.extractAvailableServers(episodeUrl);
+                    LatinoYTVideoExtractor.extractAvailableServers(doc, episodeUrl);
 
             for (com.example.anime.models.VideoServer vs : videoServers) {
                 if (vs != null && vs.getUrl() != null && !vs.getUrl().isEmpty()) {
@@ -1219,7 +857,7 @@ public class JKAnimeScraper implements AnimeSource {
             }
 
             if (servers.isEmpty()) {
-                java.util.List<String> urls = LatinoYTVideoExtractor.extractAllVideoUrls(episodeUrl);
+                java.util.List<String> urls = LatinoYTVideoExtractor.extractAllVideoUrls(doc, episodeUrl);
                 int index = 1;
                 for (String url : urls) {
                     if (url == null || url.isEmpty()) continue;
@@ -1238,7 +876,7 @@ public class JKAnimeScraper implements AnimeSource {
         } catch (Exception e) {
             Log.w(TAG, "Error extracting with LatinoYTVideoExtractor: " + e.getMessage());
             try {
-                String directUrl = LatinoYTVideoExtractor.extractVideoUrl(episodeUrl);
+                String directUrl = LatinoYTVideoExtractor.extractVideoUrl(doc, episodeUrl);
                 if (directUrl != null && !directUrl.isEmpty()) {
                     servers.add(new Server("Servidor Latino", directUrl));
                 }
@@ -1247,8 +885,13 @@ public class JKAnimeScraper implements AnimeSource {
 
         data.servers = servers;
         if (!servers.isEmpty()) {
-            episodeCache.put(episodeUrl, data);
-            episodeCacheTime.put(episodeUrl, System.currentTimeMillis());
+            cacheLock.writeLock().lock();
+            try {
+                episodeCache.put(episodeUrl, data);
+                episodeCacheTime.put(episodeUrl, System.currentTimeMillis());
+            } finally {
+                cacheLock.writeLock().unlock();
+            }
         }
         return data;
     }
@@ -1258,21 +901,27 @@ public class JKAnimeScraper implements AnimeSource {
     public static AnimeDetail getAnimeDetail(String detailUrl) throws IOException {
         String normalizedDetailUrl = ensureTrailingSlash(detailUrl);
 
-        Long cachedTime = detailCacheTime.get(normalizedDetailUrl);
-        if (cachedTime != null && (System.currentTimeMillis() - cachedTime) < DETAIL_CACHE_TTL_MS) {
-            AnimeDetail cached = detailCache.get(normalizedDetailUrl);
-            if (cached != null) {
-                String cachedTitle = cached.getTitle() != null ? cached.getTitle().trim() : "";
-                if (!cachedTitle.isEmpty()) {
-                    Log.d(TAG, "AnimeDetail cache hit: " + normalizedDetailUrl);
-                    return cached;
-                }
+        // Check in-memory cache (read lock)
+        cacheLock.readLock().lock();
+        try {
+            Long cachedTime = detailCacheTime.get(normalizedDetailUrl);
+            if (cachedTime != null && (System.currentTimeMillis() - cachedTime) < DETAIL_CACHE_TTL_MS) {
+                AnimeDetail cached = detailCache.get(normalizedDetailUrl);
+                if (cached != null) {
+                    String cachedTitle = cached.getTitle() != null ? cached.getTitle().trim() : "";
+                    if (!cachedTitle.isEmpty()) {
+                        Log.d(TAG, "AnimeDetail cache hit: " + normalizedDetailUrl);
+                        return cached;
+                    }
 
-                // Evitar mantener cache inválida donde faltó el título.
-                Log.d(TAG, "AnimeDetail cache stale (empty title), refreshing: " + normalizedDetailUrl);
-                detailCache.remove(normalizedDetailUrl);
-                detailCacheTime.remove(normalizedDetailUrl);
+                    // Evitar mantener cache inválida donde faltó el título.
+                    Log.d(TAG, "AnimeDetail cache stale (empty title), refreshing: " + normalizedDetailUrl);
+                    detailCache.remove(normalizedDetailUrl);
+                    detailCacheTime.remove(normalizedDetailUrl);
+                }
             }
+        } finally {
+            cacheLock.readLock().unlock();
         }
         
         org.jsoup.Connection.Response detailResponse = configureConnection(normalizedDetailUrl).execute();
@@ -1299,6 +948,28 @@ public class JKAnimeScraper implements AnimeSource {
         if (detail.getDescription() == null || detail.getDescription().isEmpty()) {
             Element metaDesc = doc.selectFirst("meta[property=og:description], meta[name=description]");
             if (metaDesc != null) detail.setDescription(metaDesc.attr("content").trim());
+        }
+
+        // ── Estado (En emisión / Finalizado) ────────────────────────
+        try {
+            Element mainInfo = doc.selectFirst(".anime__details__content, .anime_info, .anime__details__widget, .anime__details__text");
+            Element statusEl = null;
+            if (mainInfo != null) {
+                statusEl = mainInfo.selectFirst("li:has(span:matchesOwn((?i)Estado)) div, li:has(span:matchesOwn((?i)Estado)), div.enemision, div.finalizado");
+            }
+            if (statusEl == null) {
+                statusEl = doc.selectFirst("li:has(span:matchesOwn((?i)Estado)) div, li:has(span:matchesOwn((?i)Estado)), div.enemision, div.finalizado");
+            }
+            if (statusEl != null) {
+                String rawStatus = statusEl.text().toLowerCase();
+                if (rawStatus.contains("emision") || rawStatus.contains("emisión")) {
+                    detail.setStatusText("En emisión");
+                } else if (rawStatus.contains("finalizado") || rawStatus.contains("concluido") || rawStatus.contains("terminado")) {
+                    detail.setStatusText("Finalizado");
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Error extrayendo estado de anime: " + e.getMessage());
         }
 
         // ── Anime ID para AJAX ────────────────────────────────────
@@ -1342,11 +1013,16 @@ public class JKAnimeScraper implements AnimeSource {
         
         detail.setSeasons(seasons);
 
-        if (!seasons.isEmpty()) {
-            detailCache.put(normalizedDetailUrl, detail);
-            detailCacheTime.put(normalizedDetailUrl, System.currentTimeMillis());
-        } else {
-            Log.w(TAG, "Skipping detail cache due empty parse result: " + normalizedDetailUrl);
+        cacheLock.writeLock().lock();
+        try {
+            if (!seasons.isEmpty()) {
+                detailCache.put(normalizedDetailUrl, detail);
+                detailCacheTime.put(normalizedDetailUrl, System.currentTimeMillis());
+            } else {
+                Log.w(TAG, "Skipping detail cache due empty parse result: " + normalizedDetailUrl);
+            }
+        } finally {
+            cacheLock.writeLock().unlock();
         }
         return detail;
     }
@@ -1488,8 +1164,7 @@ public class JKAnimeScraper implements AnimeSource {
 
             String style = box.attr("style");
             if (style != null && !style.isEmpty()) {
-                Matcher matcher = Pattern.compile("url\\((['\"]?)([^'\")]+)\\1\\)", Pattern.CASE_INSENSITIVE)
-                        .matcher(style);
+                Matcher matcher = PATTERN_CSS_URL.matcher(style);
                 if (matcher.find()) {
                     String fromStyle = normalizeImageUrl(matcher.group(2), matcher.group(2));
                     if (!fromStyle.isEmpty()) return fromStyle;
@@ -1498,10 +1173,7 @@ public class JKAnimeScraper implements AnimeSource {
         }
 
         String html = doc.html();
-        Matcher matcher = Pattern.compile(
-                "https?://[^\\s\"']+\\.(?:jpg|jpeg|png|webp)(?:\\?[^\"'\\s]*)?",
-                Pattern.CASE_INSENSITIVE
-        ).matcher(html);
+        Matcher matcher = PATTERN_HTML_IMAGE_URL.matcher(html);
         while (matcher.find()) {
             String candidate = normalizeImageUrl(matcher.group(), matcher.group());
             if (candidate.isEmpty()) continue;
@@ -1564,14 +1236,7 @@ public class JKAnimeScraper implements AnimeSource {
         }
 
         String html = doc.html();
-        Pattern[] patterns = new Pattern[] {
-                Pattern.compile("/ajax/episodes/(\\d+)/", Pattern.CASE_INSENSITIVE),
-                Pattern.compile("/ajax/search_episode/(\\d+)/", Pattern.CASE_INSENSITIVE),
-                Pattern.compile("data-anime\\s*=\\s*['\"](\\d{2,})['\"]", Pattern.CASE_INSENSITIVE),
-                Pattern.compile("(?:anime_id|animeid|id_anime)\\s*[:=]\\s*['\"]?(\\d{2,})", Pattern.CASE_INSENSITIVE)
-        };
-
-        for (Pattern pattern : patterns) {
+        for (Pattern pattern : ANIME_ID_PATTERNS) {
             Matcher matcher = pattern.matcher(html);
             while (matcher.find()) {
                 addAnimeIdCandidate(candidates, matcher.group(1));
@@ -1579,8 +1244,7 @@ public class JKAnimeScraper implements AnimeSource {
         }
 
         // Fallback final si la URL termina en número
-        Pattern p = Pattern.compile("/(\\d+)/?$");
-        Matcher m = p.matcher(detailUrl);
+        Matcher m = PATTERN_TRAILING_NUM.matcher(detailUrl);
         if (m.find()) addAnimeIdCandidate(candidates, m.group(1));
 
         return new ArrayList<>(candidates);
@@ -1611,9 +1275,8 @@ public class JKAnimeScraper implements AnimeSource {
                 }
             } catch (Exception ignored) {}
 
-            String csrfToken = "";
             Element csrfMeta = doc.selectFirst("meta[name=csrf-token]");
-            if (csrfMeta != null) csrfToken = csrfMeta.attr("content").trim();
+            final String csrfToken = csrfMeta != null ? csrfMeta.attr("content").trim() : "";
 
             Set<String> seenNumbers = new HashSet<>();
             for (Episode ep : episodes) {
@@ -1624,36 +1287,9 @@ public class JKAnimeScraper implements AnimeSource {
             for (int page = 1; page <= 80; page++) {
                 String ajaxUrl = BASE_URL + "ajax/episodes/" + animeId + "/" + page;
 
-                org.jsoup.Connection baseRequest = Jsoup.connect(ajaxUrl)
-                        .userAgent(USER_AGENT)
-                        .header("Accept", "application/json, text/javascript, */*; q=0.01")
-                        .header("X-Requested-With", "XMLHttpRequest")
-                        .header("Referer", detailUrl)
-                        .header("Origin", "https://jkanime.net")
-                        .timeout(TIMEOUT_MS)
-                        .ignoreHttpErrors(true)
-                        .ignoreContentType(true)
-                        .followRedirects(true)
-                        .cookies(cookies);
-
-                if (!csrfToken.isEmpty()) {
-                    baseRequest.header("X-CSRF-TOKEN", csrfToken);
-                }
-
-                org.jsoup.Connection.Response response = baseRequest.method(org.jsoup.Connection.Method.GET).execute();
-                String responseBody = response.body() != null ? response.body() : "";
-
-                String responseLower = responseBody.toLowerCase();
-                boolean needsPost = response.statusCode() == 419
-                    || response.statusCode() == 403
-                    || response.statusCode() == 405
-                    || responseLower.contains("page expired")
-                    || responseLower.contains("supported methods: post")
-                    || responseLower.contains("get method is not supported");
-
-                if (needsPost) {
-                    org.jsoup.Connection postRequest = Jsoup.connect(ajaxUrl)
-                            .userAgent(USER_AGENT)
+                final boolean preferPost = !csrfToken.isEmpty();
+                org.jsoup.Connection.Response response = HumanRequestExecutor.executeJsoup(ajaxUrl, () -> {
+                    org.jsoup.Connection baseRequest = configureConnection(ajaxUrl)
                             .header("Accept", "application/json, text/javascript, */*; q=0.01")
                             .header("X-Requested-With", "XMLHttpRequest")
                             .header("Referer", detailUrl)
@@ -1663,13 +1299,55 @@ public class JKAnimeScraper implements AnimeSource {
                             .ignoreContentType(true)
                             .followRedirects(true)
                             .cookies(cookies)
-                            .method(org.jsoup.Connection.Method.POST);
-
+                            .method(preferPost ? org.jsoup.Connection.Method.POST : org.jsoup.Connection.Method.GET);
                     if (!csrfToken.isEmpty()) {
-                        postRequest.header("X-CSRF-TOKEN", csrfToken)
-                                .data("_token", csrfToken);
+                        baseRequest.header("X-CSRF-TOKEN", csrfToken);
+                        if (preferPost) {
+                            baseRequest.data("_token", csrfToken);
+                        }
                     }
-                    response = postRequest.execute();
+                    return baseRequest;
+                });
+                if (response.cookies() != null && !response.cookies().isEmpty()) {
+                    cookies.putAll(response.cookies());
+                }
+                String responseBody = response.body() != null ? response.body() : "";
+
+                String responseLower = responseBody.toLowerCase();
+                boolean needsFallback = response.statusCode() == 419
+                    || response.statusCode() == 403
+                    || response.statusCode() == 405
+                    || responseLower.contains("page expired")
+                    || responseLower.contains("supported methods:")
+                    || responseLower.contains("method is not supported");
+
+                if (needsFallback) {
+                    final org.jsoup.Connection.Method fallbackMethod = preferPost
+                            ? org.jsoup.Connection.Method.GET
+                            : org.jsoup.Connection.Method.POST;
+                    response = HumanRequestExecutor.executeJsoup(ajaxUrl, () -> {
+                        org.jsoup.Connection fallbackRequest = configureConnection(ajaxUrl)
+                            .header("Accept", "application/json, text/javascript, */*; q=0.01")
+                            .header("X-Requested-With", "XMLHttpRequest")
+                            .header("Referer", detailUrl)
+                            .header("Origin", "https://jkanime.net")
+                            .timeout(TIMEOUT_MS)
+                            .ignoreHttpErrors(true)
+                            .ignoreContentType(true)
+                            .followRedirects(true)
+                            .cookies(cookies)
+                            .method(fallbackMethod);
+                        if (!csrfToken.isEmpty()) {
+                            fallbackRequest.header("X-CSRF-TOKEN", csrfToken);
+                            if (fallbackMethod == org.jsoup.Connection.Method.POST) {
+                                fallbackRequest.data("_token", csrfToken);
+                            }
+                        }
+                        return fallbackRequest;
+                    });
+                    if (response.cookies() != null && !response.cookies().isEmpty()) {
+                        cookies.putAll(response.cookies());
+                    }
                     responseBody = response.body() != null ? response.body() : "";
                 }
 
@@ -1898,8 +1576,7 @@ public class JKAnimeScraper implements AnimeSource {
 
         String style = element.attr("style");
         if (style != null && !style.isEmpty()) {
-            Matcher matcher = Pattern.compile("url\\((['\"]?)([^'\")]+)\\1\\)", Pattern.CASE_INSENSITIVE)
-                    .matcher(style);
+            Matcher matcher = PATTERN_CSS_URL.matcher(style);
             if (matcher.find()) {
                 String value = matcher.group(2);
                 if (value != null && value.startsWith("//")) value = "https:" + value;
@@ -1914,13 +1591,29 @@ public class JKAnimeScraper implements AnimeSource {
     private static String normalizeThumbnailCandidate(String candidate) {
         if (candidate == null) return null;
         String normalized = candidate.trim();
-        if (normalized.isEmpty()) return null;
-        if (normalized.startsWith("//")) normalized = "https:" + normalized;
+        if (normalized.isEmpty() || normalized.equalsIgnoreCase("null") || normalized.equalsIgnoreCase("undefined")) {
+            return null;
+        }
+
+        if (normalized.contains("jkvideo_")) {
+            int idx = normalized.lastIndexOf("jkvideo_");
+            String filename = normalized.substring(idx);
+            return "https://cdn.jkdesa.com/assets/images/animes/video/image_thumb/" + filename;
+        }
+
+        if (normalized.startsWith("//")) {
+            normalized = "https:" + normalized;
+        } else if (normalized.startsWith("/")) {
+            normalized = "https://jkanime.net" + normalized;
+        } else if (!normalized.startsWith("http://") && !normalized.startsWith("https://")) {
+            normalized = "https://jkanime.net/" + normalized.replaceFirst("^\\./", "");
+        }
 
         String lower = normalized.toLowerCase();
         if (lower.contains("placeholder")
                 || lower.contains("blank.gif")
                 || lower.contains("spinner")
+                || lower.contains("no-image")
                 || lower.endsWith("logo.svg")) {
             return null;
         }
@@ -1932,7 +1625,7 @@ public class JKAnimeScraper implements AnimeSource {
 
         Element episodesMeta = doc.selectFirst("li > span:matchesOwn((?i)\\s*Episodios\\s*:?)");
         if (episodesMeta != null) {
-            Matcher m = Pattern.compile("(\\d{1,4})").matcher(episodesMeta.parent().text());
+            Matcher m = PATTERN_EP_COUNT_4.matcher(episodesMeta.parent().text());
             if (m.find()) {
                 try { totalEpisodes = Integer.parseInt(m.group(1)); } catch (Exception ignored) {}
             }
@@ -1941,7 +1634,7 @@ public class JKAnimeScraper implements AnimeSource {
         if (totalEpisodes <= 0) {
             Element episodesLi = doc.selectFirst("li:matches((?i)Episodios\\s*:)");
             if (episodesLi != null) {
-                Matcher m = Pattern.compile("(\\d{1,4})").matcher(episodesLi.text());
+                Matcher m = PATTERN_EP_COUNT_4.matcher(episodesLi.text());
                 if (m.find()) {
                     try { totalEpisodes = Integer.parseInt(m.group(1)); } catch (Exception ignored) {}
                 }
@@ -1949,7 +1642,7 @@ public class JKAnimeScraper implements AnimeSource {
         }
 
         if (totalEpisodes <= 0) {
-            Matcher m = Pattern.compile("(?i)ep\\s*\\d+\\s*-\\s*(\\d{1,4})").matcher(doc.text());
+            Matcher m = PATTERN_EP_RANGE_4.matcher(doc.text());
             if (m.find()) {
                 try { totalEpisodes = Integer.parseInt(m.group(1)); } catch (Exception ignored) {}
             }
@@ -2004,22 +1697,43 @@ public class JKAnimeScraper implements AnimeSource {
 
     private static void applyEpisodeThumbnailFallback(List<Episode> episodes, String fallbackPoster) {
         if (episodes == null || episodes.isEmpty()) return;
-        if (fallbackPoster == null || fallbackPoster.trim().isEmpty()) return;
+        String safeFallback = (fallbackPoster != null && !fallbackPoster.trim().isEmpty()) ? fallbackPoster.trim() : null;
 
-        String safeFallback = fallbackPoster.trim();
         for (Episode episode : episodes) {
             if (episode == null) continue;
-            if (episode.getThumbnail() == null || episode.getThumbnail().trim().isEmpty()) {
+            String thumb = episode.getThumbnail();
+            if (thumb != null && thumb.contains("jkvideo_") && !thumb.contains("cdn.jkdesa.com")) {
+                int idx = thumb.lastIndexOf("jkvideo_");
+                episode.setThumbnail("https://cdn.jkdesa.com/assets/images/animes/video/image_thumb/" + thumb.substring(idx));
+            } else if ((thumb == null || thumb.trim().isEmpty()) && safeFallback != null) {
                 episode.setThumbnail(safeFallback);
             }
         }
     }
 
     public static void clearDetailCache() {
-        detailCache.clear();
-        detailCacheTime.clear();
-        episodeCache.clear();
-        episodeCacheTime.clear();
+        cacheLock.writeLock().lock();
+        try {
+            detailCache.clear();
+            detailCacheTime.clear();
+            episodeCache.clear();
+            episodeCacheTime.clear();
+        } finally {
+            cacheLock.writeLock().unlock();
+        }
+    }
+
+    public static void invalidateDetailCache(String detailUrl) {
+        if (detailUrl == null || detailUrl.isEmpty()) return;
+        String normalized = ensureTrailingSlash(detailUrl);
+        cacheLock.writeLock().lock();
+        try {
+            detailCache.remove(normalized);
+            detailCacheTime.remove(normalized);
+            Log.d(TAG, "Invalidated detail cache for: " + normalized);
+        } finally {
+            cacheLock.writeLock().unlock();
+        }
     }
 
     // ================== HELPERS ==================
@@ -2034,15 +1748,13 @@ public class JKAnimeScraper implements AnimeSource {
         }
         
         // Intentar extraer del href: .../123/ o .../ep-123
-        java.util.regex.Pattern p = java.util.regex.Pattern.compile("/(\\d+)/?$");
-        java.util.regex.Matcher m = p.matcher(href);
+        Matcher m = PATTERN_TRAILING_NUM.matcher(href);
         if (m.find()) {
             return m.group(1);
         }
         
         // Fallback: cualquier número posterior en el href
-        p = java.util.regex.Pattern.compile("\\d+");
-        m = p.matcher(href);
+        m = PATTERN_DIGITS.matcher(href);
         if (m.find()) {
             return m.group();
         }
@@ -2094,8 +1806,8 @@ public class JKAnimeScraper implements AnimeSource {
             if (imageUrl.isEmpty()) {
                 String style = bgDiv.attr("style");
                 if (style.contains("background-image")) {
-                    Matcher m = Pattern.compile("url\\(['\"]?([^'\"\\)]+)['\"]?\\)").matcher(style);
-                    if (m.find()) imageUrl = m.group(1).trim();
+                    Matcher m = PATTERN_CSS_URL.matcher(style);
+                    if (m.find()) imageUrl = m.group(2).trim();
                 }
             }
         }
@@ -2121,11 +1833,7 @@ public class JKAnimeScraper implements AnimeSource {
     }
 
     private static org.jsoup.Connection configureConnection(String url) {
-        return Jsoup.connect(url)
-                .userAgent(USER_AGENT)
-                .header("Accept-Language", "es-419,es;q=0.9,en;q=0.8")
-                .timeout(TIMEOUT_MS)
-                .followRedirects(true);
+        return HumanRequestExecutor.buildConnection(url, USER_AGENT, TIMEOUT_MS, BASE_URL);
     }
 
     private static String identifyServer(String url) {
@@ -2397,7 +2105,7 @@ public class JKAnimeScraper implements AnimeSource {
     public static class EpisodeData {
         public String titulo = "";
         public String sinopsis = "";
-        public boolean isLatino = false;
+        public List<AudioLanguage> availableLanguages = new ArrayList<>();
         public List<Server> servers = new ArrayList<>();
     }
 }

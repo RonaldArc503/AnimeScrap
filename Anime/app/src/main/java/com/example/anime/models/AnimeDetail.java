@@ -7,8 +7,15 @@ import java.util.List;
 public class AnimeDetail implements Serializable {
     private String title;
     private String poster;
+    private String cover;
     private String description;
     private boolean hasLatino = false;
+    private boolean hasSub = true;
+    private String audioBadgeText = null; // "Dob | Sub", "Dob", "Sub"
+    private String score = "";
+    private String studio = "";
+    private String statusText = "";
+    private List<com.example.anime.network.AniListApiClient.GenreTag> genres = new ArrayList<>();
     private List<Season> seasons = new ArrayList<>();
     private List<String> seasonUrls = new ArrayList<>();  // URLs de temporadas adicionales detectadas
     private List<RelatedAnime> related = new ArrayList<>();
@@ -21,14 +28,63 @@ public class AnimeDetail implements Serializable {
     public String getPoster() { return poster; }
     public void setPoster(String poster) { this.poster = poster; }
 
+    public String getCover() { return cover; }
+    public void setCover(String cover) { this.cover = cover; }
+
     public String getDescription() { return description; }
     public void setDescription(String description) { this.description = description; }
 
     public boolean isHasLatino() { return hasLatino; }
     public void setHasLatino(boolean hasLatino) { this.hasLatino = hasLatino; }
 
+    public boolean isHasSub() { return hasSub; }
+    public void setHasSub(boolean hasSub) { this.hasSub = hasSub; }
+
+    public String getAudioBadgeText() { return audioBadgeText; }
+    public void setAudioBadgeText(String audioBadgeText) { this.audioBadgeText = audioBadgeText; }
+
+    public String getScore() { return score != null ? score : ""; }
+    public void setScore(String score) { this.score = score; }
+
+    public String getStudio() { return studio != null ? studio : ""; }
+    public void setStudio(String studio) { this.studio = studio; }
+
+    public String getStatusText() { return statusText != null ? statusText : ""; }
+    public void setStatusText(String statusText) { this.statusText = statusText; }
+
+    public List<com.example.anime.network.AniListApiClient.GenreTag> getGenres() {
+        return genres != null ? genres : new ArrayList<>();
+    }
+    public void setGenres(List<com.example.anime.network.AniListApiClient.GenreTag> genres) {
+        this.genres = genres != null ? genres : new ArrayList<>();
+    }
+
     public List<Season> getSeasons() { return seasons; }
     public void setSeasons(List<Season> seasons) { this.seasons = seasons; }
+
+    public int getTotalEpisodes() {
+        int count = 0;
+        if (seasons != null) {
+            for (Season s : seasons) {
+                if (s != null && s.getEpisodes() != null) {
+                    count += s.getEpisodes().size();
+                }
+            }
+        }
+        return count;
+    }
+
+    public boolean isEnEmision() {
+        if (statusText == null) return false;
+        String s = statusText.toLowerCase();
+        return s.contains("emision") || s.contains("emisión");
+    }
+
+    public boolean isFinalizado() {
+        if (statusText == null) return false;
+        String s = statusText.toLowerCase();
+        return s.contains("finalizado") || s.contains("terminado") || s.contains("concluido");
+    }
 
     public List<String> getSeasonUrls() { return seasonUrls; }
     public void setSeasonUrls(List<String> seasonUrls) { this.seasonUrls = seasonUrls != null ? seasonUrls : new ArrayList<>(); }

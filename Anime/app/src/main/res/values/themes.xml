@@ -27,4 +27,24 @@
         <item name="android:textStyle">normal</item>
         <item name="textAllCaps">false</item>
     </style>
+
+    <style name="BottomSheetDialogTransparent" parent="Theme.Material3.Dark.BottomSheetDialog">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="bottomSheetStyle">@style/BottomSheetStyleTransparent</item>
+    </style>
+
+    <style name="BottomSheetStyleTransparent" parent="Widget.Material3.BottomSheet">
+        <item name="android:background">@android:color/transparent</item>
+    </style>
+
+    <style name="LanguageDialogTransparent" parent="Theme.Material3.Dark.Dialog">
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowIsFloating">false</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
 </resources>

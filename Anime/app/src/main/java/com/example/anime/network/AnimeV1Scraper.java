@@ -4,6 +4,7 @@ import android.util.Log;
 
 import com.example.anime.models.AnimeItem;
 import com.example.anime.models.AnimeDetail;
+import com.example.anime.models.AudioLanguage;
 import com.example.anime.models.Episode;
 import com.example.anime.models.Season;
 import com.example.anime.models.Server;
@@ -47,6 +48,27 @@ public class AnimeV1Scraper {
             "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
                     "(KHTML, like Gecko) Chrome/120.0.6099.230 Mobile Safari/537.36";
     private static final int TIMEOUT_MS = 20_000;
+
+    private static final Pattern PATTERN_EP_NUM_URL = Pattern.compile("-(\\d+)/?$");
+    private static final Pattern PATTERN_DIGITS = Pattern.compile("(\\d+)");
+    private static final Pattern PATTERN_PAGE_PARAM_STRICT = Pattern.compile("[?&]p=(\\d+)");
+    private static final Pattern PATTERN_PAGE_PARAM_LOOSE = Pattern.compile("p=(\\d+)");
+    private static final Pattern PATTERN_SMART_URL_PARAM = Pattern.compile("[?&]url=([^&]+)");
+    private static final Pattern PATTERN_KNOWN_EMBED = Pattern.compile(
+            "https?://(?:" +
+                    "streamtape\\.com|strtape\\.cloud|stape\\.fun|" +
+                    "www\\.mp4upload\\.com|mp4upload\\.com|" +
+                    "voe\\.sx|voe\\.to|voe\\.la|voe\\.pm|voex\\.net|" +
+                    "[a-z0-9-]+\\.voe\\.sx|[a-z0-9-]+\\.voe\\.to|" +
+                    "uqload\\.com|uqload\\.co|" +
+                    "sfastwish\\.com|streamwish\\.com|wishembed\\.com|" +
+                    "filemoon\\.sx|filemoon\\.to|moonplayer\\.com|" +
+                    "mixdrop\\.co|mixdrop\\.to|" +
+                    "doodstream\\.com|dood\\.[a-z]+|" +
+                    "ok\\.ru|mega\\.nz|" +
+                    "premiunvip\\.com|animepelix\\.net" +
+                    ")/(?:e|embed|v|player|d)/[^\"'\\s\\\\<>]+",
+            Pattern.CASE_INSENSITIVE);
 
     // ────────────────────────────────────────────────────
     // 1.  ÚLTIMOS EPISODIOS (home)
@@ -273,7 +295,6 @@ public class AnimeV1Scraper {
         Document doc = null;
         for (String url : urlsToTry) {
             try {
-                try { Thread.sleep(800); } catch (InterruptedException ignored) {}
                 Log.d(TAG, "fetchLatinoAnimes trying: " + url);
                 doc = connect(url).get();
                 Log.d(TAG, "fetchLatinoAnimes OK: " + url);
@@ -361,7 +382,6 @@ public class AnimeV1Scraper {
         Document doc = null;
         for (String u : urlsToTry) {
             try {
-                try { Thread.sleep(600); } catch (InterruptedException ignored) {}
                 Log.d(TAG, "fetchByGenreSlug: " + u);
                 doc = connect(u).get();
                 break;
@@ -415,8 +435,7 @@ public class AnimeV1Scraper {
             int max = 1;
             for (Element link : pageLinks) {
                 String href = link.attr("href");
-                java.util.regex.Matcher m = java.util.regex.Pattern
-                        .compile("[?&]p=(\\d+)").matcher(href);
+                java.util.regex.Matcher m = PATTERN_PAGE_PARAM_STRICT.matcher(href);
                 if (m.find()) {
                     try {
                         int n = Integer.parseInt(m.group(1));
@@ -426,8 +445,7 @@ public class AnimeV1Scraper {
             }
             // También buscar en el texto de paginación
             String html = doc.html();
-            java.util.regex.Matcher m2 = java.util.regex.Pattern
-                    .compile("p=(\\d+)").matcher(html);
+            java.util.regex.Matcher m2 = PATTERN_PAGE_PARAM_LOOSE.matcher(html);
             while (m2.find()) {
                 try {
                     int n = Integer.parseInt(m2.group(1));
@@ -467,7 +485,6 @@ public class AnimeV1Scraper {
 
         for (String searchUrl : endpoints) {
             try {
-                try { Thread.sleep(800); } catch (InterruptedException ignored) {}
                 Document doc = connect(searchUrl).get();
                 parseDirectorioCards(doc, results, seen, 30);
                 if (!results.isEmpty()) {
@@ -517,6 +534,19 @@ public class AnimeV1Scraper {
                         ".synopsis, .resumen, p.description");
         if (descEl != null) detail.setDescription(descEl.text().trim());
 
+        // ── Estado (En emisión / Finalizado) ──
+        try {
+            Element statusEl = doc.selectFirst(".badge, .status, .anime-status, span:matchesOwn((?i)En emisi[oó]n|Finalizado)");
+            if (statusEl != null) {
+                String raw = statusEl.text().toLowerCase();
+                if (raw.contains("emision") || raw.contains("emisión")) {
+                    detail.setStatusText("En emisión");
+                } else if (raw.contains("finalizado") || raw.contains("concluido") || raw.contains("terminado")) {
+                    detail.setStatusText("Finalizado");
+                }
+            }
+        } catch (Exception ignored) {}
+
         // ── Episodios ──
         // animev1 lista los episodios como links /ver/{slug}-{num}
         List<Episode> episodes = new ArrayList<>();
@@ -538,12 +568,8 @@ public class AnimeV1Scraper {
             episodes.add(ep);
         }
 
-        // Ordenar por número de episodio
-        episodes.sort((a, b) -> {
-            int na = parseEpNumber(a.getEpisodeNumber());
-            int nb = parseEpNumber(b.getEpisodeNumber());
-            return Integer.compare(na, nb);
-        });
+        // Ordenar por número de episodio usando el entero ya precalculado
+        episodes.sort((a, b) -> Integer.compare(a.getEpisodeNumberInt(), b.getEpisodeNumberInt()));
 
         Season season = new Season("Episodios");
         season.setEpisodes(episodes);
@@ -574,14 +600,17 @@ public class AnimeV1Scraper {
      * @param episodeUrl URL completa del episodio (/ver/...)
      */
     public static JKAnimeScraper.EpisodeData getEpisodeData(String episodeUrl) throws IOException {
-        try { Thread.sleep(800); } catch (InterruptedException ignored) {}
         Document doc = connect(episodeUrl).header("Referer", BASE_URL).get();
 
         JKAnimeScraper.EpisodeData data = new JKAnimeScraper.EpisodeData();
 
         Element titleEl = doc.selectFirst("h1, h2");
         if (titleEl != null) data.titulo = titleEl.text().trim();
-        data.isLatino = false;
+        data.availableLanguages.add(new AudioLanguage(
+                "ja", "\u65E5\u672C\u8A9E", "Japon\u00E9s (Subtitulado)",
+                com.example.anime.R.drawable.ic_flag_jp,
+                AudioLanguage.Type.SUBBED
+        ));
 
         List<Server> servers = new ArrayList<>();
         String html = doc.html();
@@ -620,23 +649,7 @@ public class AnimeV1Scraper {
         // IMPORTANTE: preferimos /e/ (embed) sobre /v/ (descarga) para cada servidor.
         // El regex captura ambas pero deduplicamos por slug del servidor.
         {
-            Pattern pKnown = Pattern.compile(
-                    "https?://(?:" +
-                            "streamtape\\.com|strtape\\.cloud|stape\\.fun|" +
-                            "www\\.mp4upload\\.com|mp4upload\\.com|" +
-                            "voe\\.sx|voe\\.to|voe\\.la|voe\\.pm|voex\\.net|" +
-                            // VOE puede redirigir a dominios alias — los incluimos
-                            "[a-z0-9-]+\\.voe\\.sx|[a-z0-9-]+\\.voe\\.to|" +
-                            "uqload\\.com|uqload\\.co|" +
-                            "sfastwish\\.com|streamwish\\.com|wishembed\\.com|" +
-                            "filemoon\\.sx|filemoon\\.to|moonplayer\\.com|" +
-                            "mixdrop\\.co|mixdrop\\.to|" +
-                            "doodstream\\.com|dood\\.[a-z]+|" +
-                            "ok\\.ru|mega\\.nz|" +
-                            "premiunvip\\.com|animepelix\\.net" +
-                            ")/(?:e|embed|v|player|d)/[^\"'\\s\\\\<>]+",
-                    Pattern.CASE_INSENSITIVE);
-            Matcher m = pKnown.matcher(html);
+            Matcher m = PATTERN_KNOWN_EMBED.matcher(html);
             while (m.find()) {
                 String url = cleanUrl(m.group(0));
                 if (url.isEmpty()) continue;
@@ -654,8 +667,7 @@ public class AnimeV1Scraper {
             Elements downloadLinks = doc.select("a[href*='re.animepelix.net/smart.php']");
             for (Element link : downloadLinks) {
                 String href = link.absUrl("href");
-                Pattern pUrl = Pattern.compile("[?&]url=([^&]+)");
-                Matcher mUrl = pUrl.matcher(href);
+                Matcher mUrl = PATTERN_SMART_URL_PARAM.matcher(href);
                 if (mUrl.find()) {
                     try {
                         String realUrl = cleanUrl(java.net.URLDecoder.decode(mUrl.group(1), "UTF-8").trim());
@@ -760,7 +772,6 @@ public class AnimeV1Scraper {
     private static List<AnimeItem> fetchFromDirectorio(String url, int maxItems) throws IOException {
         List<AnimeItem> items = new ArrayList<>();
         Set<String>    seen  = new HashSet<>();
-        try { Thread.sleep(800); } catch (InterruptedException ignored) {}
         Document doc = connect(url).get();
         parseDirectorioCards(doc, items, seen, maxItems);
         Log.d(TAG, "fetchFromDirectorio [" + url + "]: " + items.size() + " items");
@@ -874,7 +885,7 @@ public class AnimeV1Scraper {
     /** Extrae el número de episodio desde una URL tipo /ver/{slug}-{num}. */
     private static String extractEpNumberFromUrl(String url) {
         if (url == null) return "";
-        Matcher m = Pattern.compile("-(\\d+)/?$").matcher(url);
+        Matcher m = PATTERN_EP_NUM_URL.matcher(url);
         if (m.find()) return "Episodio " + m.group(1);
         return "";
     }
@@ -882,7 +893,7 @@ public class AnimeV1Scraper {
     /** Convierte el texto de episodio ("Episodio 5") a int para ordenar. */
     private static int parseEpNumber(String text) {
         if (text == null) return 0;
-        Matcher m = Pattern.compile("(\\d+)").matcher(text);
+        Matcher m = PATTERN_DIGITS.matcher(text);
         if (m.find()) { try { return Integer.parseInt(m.group(1)); } catch (Exception ignored) {} }
         return 0;
     }
@@ -934,11 +945,7 @@ public class AnimeV1Scraper {
 
     /** Configura la conexión Jsoup con headers comunes. */
     private static org.jsoup.Connection connect(String url) {
-        return Jsoup.connect(url)
-            .userAgent(USER_AGENT)
-            .header("Accept-Language", "es-419,es;q=0.9,en;q=0.8")
-            .timeout(TIMEOUT_MS)
-            .followRedirects(true)
+        return HumanRequestExecutor.buildConnection(url, USER_AGENT, TIMEOUT_MS, BASE_URL)
             // Simular comportamiento humano
             .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8")
             .header("Cache-Control", "no-cache")

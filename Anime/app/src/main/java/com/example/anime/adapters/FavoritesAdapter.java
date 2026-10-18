@@ -77,7 +77,7 @@ public class FavoritesAdapter extends RecyclerView.Adapter<FavoritesAdapter.VH> 
 
         holder.btnRemove.setOnClickListener(v -> {
             int pos = holder.getAbsoluteAdapterPosition();
-            if (pos == RecyclerView.NO_ID) return;
+            if (pos == RecyclerView.NO_POSITION) return;
             FavoritesManager.removeFavorite(ctx, item);
             list.remove(pos);
             notifyItemRemoved(pos);

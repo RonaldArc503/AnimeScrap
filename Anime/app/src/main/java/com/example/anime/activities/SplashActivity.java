@@ -19,20 +19,28 @@ import com.example.anime.MainActivity;
 import com.example.anime.R;
 import com.example.anime.auth.FirebaseAuthService;
 import com.example.anime.data.sync.SyncManager;
+import com.example.anime.utils.NetworkUtils;
 
 public class SplashActivity extends AppCompatActivity {
 
-    private static final long PHASE1_DURATION = 900L;
-    private static final long PHASE2_DURATION = 700L;
-    private static final long PHASE3_DURATION = 500L;
-    private static final long HOLD_DURATION   = 600L;
-    private static final long EXIT_DURATION   = 400L;
+    private static final long PHASE1_DURATION = 600L;
+    private static final long PHASE2_DURATION = 450L;
+    private static final long PHASE3_DURATION = 350L;
+    private static final long HOLD_DURATION   = 300L;
+    private static final long EXIT_DURATION   = 300L;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private ObjectAnimator pulseAnimator;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        if (!NetworkUtils.isInternetAvailable(this)) {
+            navigateToNoInternet();
+            return;
+        }
+
         getWindow().getDecorView().setSystemUiVisibility(
             View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
             | View.SYSTEM_UI_FLAG_FULLSCREEN
@@ -214,14 +222,22 @@ public class SplashActivity extends AppCompatActivity {
     }
 
     private void startPulsingDots(View container) {
-        ObjectAnimator pulse = ObjectAnimator.ofFloat(container, "alpha", 1f, 0.4f, 1f);
-        pulse.setDuration(900);
-        pulse.setRepeatCount(ValueAnimator.INFINITE);
-        pulse.setInterpolator(new AccelerateDecelerateInterpolator());
-        pulse.start();
+        if (pulseAnimator != null) {
+            pulseAnimator.cancel();
+        }
+        pulseAnimator = ObjectAnimator.ofFloat(container, "alpha", 1f, 0.4f, 1f);
+        pulseAnimator.setDuration(900);
+        pulseAnimator.setRepeatCount(ValueAnimator.INFINITE);
+        pulseAnimator.setInterpolator(new AccelerateDecelerateInterpolator());
+        pulseAnimator.start();
     }
 
     private void checkAuthAndExit(View... views) {
+        if (!NetworkUtils.isInternetAvailable(this)) {
+            navigateToNoInternet();
+            return;
+        }
+
         FirebaseAuthService authService = FirebaseAuthService.getInstance(this);
         boolean loggedIn = authService.isLoggedIn();
 
@@ -238,15 +254,18 @@ public class SplashActivity extends AppCompatActivity {
         }
 
         if (loggedIn) {
-            // Si el usuario ya está logueado, sincronizar datos y luego navegar a Home
-            // syncOnLogin descargará datos de Firestore → Room → restaurará SharedPreferences
-            // y ejecutará el callback cuando todo esté completo
-            SyncManager.getInstance(this).syncOnLogin(() -> {
-                handler.post(() -> {
-                    if (isFinishing() || isDestroyed()) return;
-                    navigateToHome();
-                });
-            });
+            // Sincronizar datos en background con timeout corto para no retener al usuario en Splash
+            final java.util.concurrent.atomic.AtomicBoolean navigated = new java.util.concurrent.atomic.AtomicBoolean(false);
+            Runnable goToHome = () -> {
+                if (navigated.compareAndSet(false, true)) {
+                    handler.post(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        navigateToHome();
+                    });
+                }
+            };
+            handler.postDelayed(goToHome, 1200L);
+            SyncManager.getInstance(getApplicationContext()).syncOnLogin(goToHome);
         } else {
             handler.postDelayed(() -> {
                 if (isFinishing() || isDestroyed()) return;
@@ -267,8 +286,20 @@ public class SplashActivity extends AppCompatActivity {
         finish();
     }
 
+    private void navigateToNoInternet() {
+        Intent intent = new Intent(this, NoInternetActivity.class);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        startActivity(intent);
+        overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
+        finish();
+    }
+
     @Override
     protected void onDestroy() {
+        if (pulseAnimator != null) {
+            pulseAnimator.cancel();
+            pulseAnimator = null;
+        }
         handler.removeCallbacksAndMessages(null);
         super.onDestroy();
     }

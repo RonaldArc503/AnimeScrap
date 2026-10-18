@@ -41,6 +41,10 @@ public class AnimeItem implements Serializable {
     /** URLs de temporadas adicionales del mismo anime (para evitar duplicados en búsqueda) */
     private List<String> seasonUrls = new ArrayList<>();
 
+    private long progressMs = 0L;
+    private long durationMs = 0L;
+    private long lastWatchedAt = 0L;
+
     public AnimeItem() {
     }
 
@@ -170,6 +174,30 @@ public class AnimeItem implements Serializable {
 
     public String getDescripcion() {
         return sinopsis;
+    }
+
+    public long getProgressMs() {
+        return progressMs;
+    }
+
+    public void setProgressMs(long progressMs) {
+        this.progressMs = progressMs;
+    }
+
+    public long getDurationMs() {
+        return durationMs;
+    }
+
+    public void setDurationMs(long durationMs) {
+        this.durationMs = durationMs;
+    }
+
+    public long getLastWatchedAt() {
+        return lastWatchedAt;
+    }
+
+    public void setLastWatchedAt(long lastWatchedAt) {
+        this.lastWatchedAt = lastWatchedAt;
     }
 
     @Override

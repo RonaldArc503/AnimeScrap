@@ -34,6 +34,12 @@
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
 
+    <!-- Language selector -->
+    <color name="accent_purple">#7C5CFC</color>
+    <color name="bg_bottom_sheet">#1A1A2E</color>
+    <color name="bg_language_selected">#1E1E3A</color>
+    <color name="bg_language_unselected">#12122A</color>
+
     <!-- Server chip states -->
     <color name="chip_selected_bg">#6C63FF</color>
     <color name="chip_selected_stroke">#8B83FF</color>

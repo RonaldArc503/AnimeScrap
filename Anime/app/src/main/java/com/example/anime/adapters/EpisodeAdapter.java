@@ -4,12 +4,14 @@ import android.content.Context;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.appcompat.widget.PopupMenu;
 import androidx.recyclerview.widget.DiffUtil;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -49,24 +51,29 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.VH> {
         boolean isWatched(String episodeUrl);
     }
 
+    public interface OnEpisodeWatchedToggleListener {
+        void onToggleWatched(Episode episode, boolean markAsWatched);
+    }
+
     private final Context ctx;
     private final LayoutInflater inflater;
     private List<Episode> episodes;
     private final OnEpisodeClick listener;
     private final EpisodeWatchedChecker watchedChecker;
-    @Nullable private final String animeTitle;
-    @Nullable private final String fallbackPosterUrl;
+    @Nullable private String animeTitle;
+    @Nullable private String fallbackPosterUrl;
+    @Nullable private OnEpisodeWatchedToggleListener watchedToggleListener;
     private Set<String> watchedUrls = new HashSet<>();
 
     public EpisodeAdapter(Context ctx, List<Episode> episodes, OnEpisodeClick listener) {
-        this(ctx, episodes, listener, null, null, null);
+        this(ctx, episodes, listener, null, null, null, null);
     }
 
     public EpisodeAdapter(Context ctx,
                           List<Episode> episodes,
                           OnEpisodeClick listener,
                           EpisodeWatchedChecker watchedChecker) {
-        this(ctx, episodes, listener, watchedChecker, null, null);
+        this(ctx, episodes, listener, watchedChecker, null, null, null);
     }
 
     public EpisodeAdapter(Context ctx,
@@ -75,6 +82,16 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.VH> {
                           EpisodeWatchedChecker watchedChecker,
                           @Nullable String animeTitle,
                           @Nullable String fallbackPosterUrl) {
+        this(ctx, episodes, listener, watchedChecker, animeTitle, fallbackPosterUrl, null);
+    }
+
+    public EpisodeAdapter(Context ctx,
+                          List<Episode> episodes,
+                          OnEpisodeClick listener,
+                          EpisodeWatchedChecker watchedChecker,
+                          @Nullable String animeTitle,
+                          @Nullable String fallbackPosterUrl,
+                          @Nullable OnEpisodeWatchedToggleListener watchedToggleListener) {
         this.ctx = ctx;
         this.inflater = LayoutInflater.from(ctx);
         this.episodes = episodes != null ? new ArrayList<>(episodes) : new ArrayList<>();
@@ -82,8 +99,21 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.VH> {
         this.watchedChecker = watchedChecker;
         this.animeTitle = animeTitle;
         this.fallbackPosterUrl = fallbackPosterUrl;
+        this.watchedToggleListener = watchedToggleListener;
         refreshWatchedSnapshot();
         setHasStableIds(true);
+    }
+
+    public void setOnEpisodeWatchedToggleListener(@Nullable OnEpisodeWatchedToggleListener listener) {
+        this.watchedToggleListener = listener;
+    }
+
+    public void setFallbackPosterUrl(@Nullable String fallbackPosterUrl) {
+        this.fallbackPosterUrl = fallbackPosterUrl;
+    }
+
+    public void setAnimeTitle(@Nullable String animeTitle) {
+        this.animeTitle = animeTitle;
     }
 
     public void updateEpisodes(List<Episode> newEpisodes) {
@@ -147,20 +177,58 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.VH> {
         holder.itemView.setOnClickListener(v -> {
             if (listener != null) listener.onEpisodeClick(episode);
         });
+
+        if (holder.btnEpisodeMore != null) {
+            holder.btnEpisodeMore.setOnClickListener(v -> showEpisodePopupMenu(v, episode));
+        }
+    }
+
+    private void showEpisodePopupMenu(View anchor, Episode episode) {
+        if (episode == null || anchor == null) return;
+        boolean watched = isWatched(episode.getDetailUrl());
+        PopupMenu popup = new PopupMenu(ctx, anchor);
+        if (watched) {
+            popup.getMenu().add(0, 1, 0, "✕ Desmarcar como visto");
+        } else {
+            popup.getMenu().add(0, 2, 0, "✓ Marcar como visto");
+        }
+        popup.setOnMenuItemClickListener(menuItem -> {
+            if (watchedToggleListener != null) {
+                watchedToggleListener.onToggleWatched(episode, !watched);
+            }
+            return true;
+        });
+        popup.show();
     }
 
     private void bindThumbnail(@NonNull VH holder, @NonNull Episode episode) {
-        String imageUrl = firstNonEmpty(episode.getThumbnail(), fallbackPosterUrl);
+        String rawThumb = episode.getThumbnail();
+        if (rawThumb != null && rawThumb.contains("jkvideo_") && !rawThumb.contains("cdn.jkdesa.com")) {
+            int idx = rawThumb.lastIndexOf("jkvideo_");
+            rawThumb = "https://cdn.jkdesa.com/assets/images/animes/video/image_thumb/" + rawThumb.substring(idx);
+        }
+
+        String imageUrl = firstNonEmpty(rawThumb, fallbackPosterUrl);
         if (imageUrl == null || imageUrl.isEmpty()) {
             holder.ivEpisodeThumb.setImageResource(R.drawable.ic_launcher_foreground);
             return;
         }
 
-        Glide.with(holder.ivEpisodeThumb)
+        com.bumptech.glide.RequestBuilder<android.graphics.drawable.Drawable> errorReq = null;
+        if (fallbackPosterUrl != null && !fallbackPosterUrl.trim().isEmpty() && !fallbackPosterUrl.equals(imageUrl)) {
+            errorReq = Glide.with(holder.ivEpisodeThumb)
+                    .load(fallbackPosterUrl)
+                    .apply(THUMBNAIL_OPTIONS);
+        }
+
+        com.bumptech.glide.RequestBuilder<android.graphics.drawable.Drawable> builder = Glide.with(holder.ivEpisodeThumb)
                 .load(imageUrl)
                 .thumbnail(0.25f)
-                .apply(THUMBNAIL_OPTIONS)
-                .into(holder.ivEpisodeThumb);
+                .apply(THUMBNAIL_OPTIONS);
+        if (errorReq != null) {
+            builder = builder.error(errorReq);
+        }
+        builder.into(holder.ivEpisodeThumb);
     }
 
     private void bindPlaybackState(@NonNull VH holder, @NonNull Episode episode) {
@@ -291,6 +359,7 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.VH> {
         final TextView tvStateBadge;
         final TextView tvTimeLeft;
         final TextView tvProgressBadge;
+        final ImageButton btnEpisodeMore;
 
         VH(@NonNull View itemView) {
             super(itemView);
@@ -305,6 +374,7 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.VH> {
             tvStateBadge = itemView.findViewById(R.id.tvEpisodeStateBadge);
             tvTimeLeft = itemView.findViewById(R.id.tvEpisodeTimeLeft);
             tvProgressBadge = itemView.findViewById(R.id.tvProgressBadge);
+            btnEpisodeMore = itemView.findViewById(R.id.btnEpisodeMore);
         }
     }
 

@@ -1,47 +1,204 @@
 package com.example.anime;
 
+import android.app.Activity;
 import android.app.Application;
+import android.content.Context;
+import android.content.Intent;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkRequest;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.work.Constraints;
 import androidx.work.ExistingPeriodicWorkPolicy;
 import androidx.work.NetworkType;
 import androidx.work.PeriodicWorkRequest;
 import androidx.work.WorkManager;
 
+import androidx.lifecycle.Lifecycle;
+import androidx.lifecycle.LifecycleObserver;
+import androidx.lifecycle.OnLifecycleEvent;
+import androidx.lifecycle.ProcessLifecycleOwner;
+
+import com.example.anime.activities.BootstrapLoadingActivity;
+import com.example.anime.activities.NoInternetActivity;
+import com.example.anime.activities.SplashActivity;
+import com.example.anime.data.sync.SyncEngine;
 import com.example.anime.data.sync.SyncWorker;
 import com.example.anime.repository.CacheRepository;
-import com.google.firebase.database.DatabaseException;
-import com.google.firebase.database.FirebaseDatabase;
+import com.example.anime.data.local.LocalPersistenceManager;
+import com.example.anime.utils.NetworkUtils;
 import com.google.firebase.firestore.FirebaseFirestore;
 
 import java.io.File;
+import java.lang.ref.WeakReference;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 /**
  * App-level bootstrap:
  * - installs HTTP response cache
- * - enables Firebase Realtime offline persistence
+ * - configures Cloud Firestore
  * - trims expired Room cache entries in background
  */
 public class AnimeApp extends Application {
 
     private static final String TAG = "AnimeApp";
     private static final long HTTP_CACHE_SIZE = 20L * 1024 * 1024; // 20 MB
+    private static final long OFFLINE_DEBOUNCE_MS = 600L;
 
-    private static final ExecutorService APP_IO = Executors.newSingleThreadExecutor();
-    private static volatile boolean firebasePersistenceConfigured = false;
+    public static final ExecutorService APP_IO = Executors.newFixedThreadPool(4);
+    private static final ScheduledExecutorService APP_SCHEDULER = Executors.newSingleThreadScheduledExecutor();
+
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private WeakReference<Activity> currentActivityRef = new WeakReference<>(null);
+    private final Runnable checkOfflineRunnable = this::showNoInternetIfOffline;
 
     @Override
     public void onCreate() {
         super.onCreate();
         installHttpCache();
-        configureFirebasePersistence();
         configureFirestore();
+        SyncEngine.getInstance(this).init();
         schedulePeriodicSync();
+        observeAppLifecycle();
+        registerGlobalOfflineMonitor();
+        // One-time, idempotent import. Legacy preferences are deliberately retained
+        // as a read-only compatibility fallback until a later removal phase.
+        LocalPersistenceManager.getInstance(this).migrateLegacyUserDataAsync();
         clearExpiredPersistentCache();
+    }
+
+    private void registerGlobalOfflineMonitor() {
+        registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {
+            @Override
+            public void onActivityCreated(@NonNull Activity activity, @Nullable Bundle savedInstanceState) {}
+
+            @Override
+            public void onActivityStarted(@NonNull Activity activity) {}
+
+            @Override
+            public void onActivityResumed(@NonNull Activity activity) {
+                currentActivityRef = new WeakReference<>(activity);
+                if (!(activity instanceof NoInternetActivity) && !NetworkUtils.isInternetAvailable(activity)) {
+                    showNoInternetIfOffline();
+                }
+            }
+
+            @Override
+            public void onActivityPaused(@NonNull Activity activity) {
+                if (currentActivityRef.get() == activity) {
+                    currentActivityRef.clear();
+                }
+            }
+
+            @Override
+            public void onActivityStopped(@NonNull Activity activity) {}
+
+            @Override
+            public void onActivitySaveInstanceState(@NonNull Activity activity, @NonNull Bundle outState) {}
+
+            @Override
+            public void onActivityDestroyed(@NonNull Activity activity) {}
+        });
+
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return;
+
+            ConnectivityManager.NetworkCallback callback = new ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(@NonNull Network network) {
+                    if (NetworkUtils.isInternetAvailable(AnimeApp.this)) {
+                        mainHandler.removeCallbacks(checkOfflineRunnable);
+                    }
+                }
+
+                @Override
+                public void onCapabilitiesChanged(@NonNull Network network, @NonNull NetworkCapabilities caps) {
+                    boolean validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                            && (Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+                                || caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED));
+                    if (validated) {
+                        mainHandler.removeCallbacks(checkOfflineRunnable);
+                    } else {
+                        scheduleOfflineCheck();
+                    }
+                }
+
+                @Override
+                public void onLost(@NonNull Network network) {
+                    scheduleOfflineCheck();
+                }
+            };
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                cm.registerDefaultNetworkCallback(callback);
+            } else {
+                NetworkRequest request = new NetworkRequest.Builder()
+                        .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                        .build();
+                cm.registerNetworkCallback(request, callback);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Failed to register global network callback: " + e.getMessage());
+        }
+    }
+
+    private void scheduleOfflineCheck() {
+        mainHandler.removeCallbacks(checkOfflineRunnable);
+        mainHandler.postDelayed(checkOfflineRunnable, OFFLINE_DEBOUNCE_MS);
+    }
+
+    private void showNoInternetIfOffline() {
+        if (NetworkUtils.isInternetAvailable(this)) return;
+
+        Activity activity = currentActivityRef.get();
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        if (activity instanceof NoInternetActivity) return;
+
+        Intent intent = new Intent(activity, NoInternetActivity.class);
+        if (activity instanceof SplashActivity || activity instanceof BootstrapLoadingActivity) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+            activity.startActivity(intent);
+            activity.overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
+            activity.finish();
+        } else {
+            intent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            activity.startActivity(intent);
+            activity.overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
+        }
+    }
+
+    private void observeAppLifecycle() {
+        try {
+            ProcessLifecycleOwner.get().getLifecycle().addObserver(new LifecycleObserver() {
+                @OnLifecycleEvent(Lifecycle.Event.ON_START)
+                void onAppForeground() {
+                    Log.d(TAG, "App returned to foreground, checking if followed anime tracking is expired...");
+                    if (ContinueWatchingTracker.isSyncExpired()) {
+                        ContinueWatchingTracker.runTracking(AnimeApp.this, false, null);
+                    }
+                }
+
+                @OnLifecycleEvent(Lifecycle.Event.ON_STOP)
+                void onAppBackground() {
+                    Log.d(TAG, "App went to background, flushing sync queue...");
+                    SyncEngine.getInstance(AnimeApp.this).processQueue();
+                }
+            });
+        } catch (Exception e) {
+            Log.w(TAG, "Failed to observe app lifecycle: " + e.getMessage());
+        }
     }
 
     /**
@@ -50,7 +207,6 @@ public class AnimeApp extends Application {
     private void configureFirestore() {
         try {
             FirebaseFirestore firestore = FirebaseFirestore.getInstance();
-            // Firestore ya tiene persistencia offline habilitada por defecto en Android
             Log.i(TAG, "Firestore configured successfully");
         } catch (Exception e) {
             Log.w(TAG, "Firestore configuration error: " + e.getMessage());
@@ -103,23 +259,6 @@ public class AnimeApp extends Application {
         }
     }
 
-    private void configureFirebasePersistence() {
-        if (firebasePersistenceConfigured) return;
-        synchronized (AnimeApp.class) {
-            if (firebasePersistenceConfigured) return;
-            try {
-                FirebaseDatabase.getInstance().setPersistenceEnabled(true);
-                firebasePersistenceConfigured = true;
-                Log.i(TAG, "Firebase Realtime persistence enabled");
-            } catch (DatabaseException e) {
-                // Happens if Firebase was initialized before this point.
-                Log.w(TAG, "Firebase persistence not configured: " + e.getMessage());
-            } catch (Exception e) {
-                Log.w(TAG, "Unexpected Firebase persistence error: " + e.getMessage());
-            }
-        }
-    }
-
     private void clearExpiredPersistentCache() {
         APP_IO.execute(() -> {
             try {
@@ -128,5 +267,15 @@ public class AnimeApp extends Application {
                 Log.w(TAG, "Failed to clear expired cache on startup: " + e.getMessage());
             }
         });
+
+        // Schedule periodic cleanup every 6 hours
+        APP_SCHEDULER.scheduleAtFixedRate(() -> {
+            try {
+                CacheRepository.getInstance(getApplicationContext()).clearExpiredCache();
+                Log.d(TAG, "Periodic cache cleanup finished");
+            } catch (Exception e) {
+                Log.w(TAG, "Periodic cache cleanup failed: " + e.getMessage());
+            }
+        }, 6, 6, TimeUnit.HOURS);
     }
 }

@@ -10,6 +10,8 @@ import com.example.anime.data.models.FavoriteAnime;
 import com.example.anime.data.models.UserProfile;
 import com.example.anime.data.models.WatchedEpisode;
 import com.example.anime.data.models.WatchHistoryEntry;
+import com.example.anime.models.CatalogAnimeMetadata;
+import com.example.anime.models.CatalogAudioInfo;
 import com.google.android.gms.tasks.Task;
 import com.google.android.gms.tasks.Tasks;
 import com.google.firebase.auth.FirebaseAuth;
@@ -25,6 +27,7 @@ import com.google.firebase.firestore.SetOptions;
 import com.google.firebase.firestore.WriteBatch;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -73,7 +76,7 @@ public class FirestoreService {
     // ============================================================
 
     @Nullable
-    private String getCurrentUid() {
+    public String getCurrentUid() {
         FirebaseUser user = firebaseAuth.getCurrentUser();
         return user != null ? user.getUid() : null;
     }
@@ -165,14 +168,21 @@ public class FirestoreService {
     }
 
     public Task<List<FavoriteAnime>> loadFavorites() {
+        return loadFavoritesSince(0L);
+    }
+
+    public Task<List<FavoriteAnime>> loadFavoritesSince(long sinceTimestampMs) {
         String uid = getCurrentUid();
         if (uid == null) return Tasks.forException(new Exception("No authenticated user"));
 
-        return userRef(uid)
+        Query query = userRef(uid)
                 .document(FavoriteAnime.SUBCOLLECTION)
-                .collection("items")
-                .orderBy("addedAt", Query.Direction.DESCENDING)
-                .get()
+                .collection("items");
+        if (sinceTimestampMs > 0L) {
+            query = query.whereGreaterThan("addedAt", sinceTimestampMs);
+        }
+
+        return query.get()
                 .continueWith(task -> {
                     List<FavoriteAnime> result = new ArrayList<>();
                     if (task.isSuccessful()) {
@@ -182,6 +192,7 @@ public class FirestoreService {
                                 FavoriteAnime fav = doc.toObject(FavoriteAnime.class);
                                 if (fav != null) result.add(fav);
                             }
+                            result.sort((a, b) -> Long.compare(b.getAddedAt(), a.getAddedAt()));
                         }
                     }
                     return result;
@@ -209,27 +220,37 @@ public class FirestoreService {
         String uid = getCurrentUid();
         if (uid == null) return Tasks.forException(new Exception("No authenticated user"));
 
-        return userRef(uid)
+        DocumentReference reference = userRef(uid)
                 .document(WatchHistoryEntry.SUBCOLLECTION)
                 .collection("items")
-                .document(entry.getAnimeId())
-                .set(entry, SetOptions.merge())
-                .addOnSuccessListener(unused ->
-                        Log.d(TAG, "Watch history saved for: " + entry.getAnimeId()))
+                .document(entry.getAnimeId());
+        return firestore.<Void>runTransaction(transaction -> {
+                    DocumentSnapshot remote = transaction.get(reference);
+                    entry.setTrackingStateJson(mergeTrackingJson(remote.getString("trackingStateJson"), entry.getTrackingStateJson()));
+                    transaction.set(reference, entry, SetOptions.merge());
+                    return null;
+                })
                 .addOnFailureListener(e ->
                         Log.e(TAG, "Failed to save watch history: " + e.getMessage()));
     }
 
     public Task<List<WatchHistoryEntry>> loadWatchHistory() {
+        return loadWatchHistorySince(0L);
+    }
+
+    public Task<List<WatchHistoryEntry>> loadWatchHistorySince(long sinceTimestampMs) {
         String uid = getCurrentUid();
         if (uid == null) return Tasks.forException(new Exception("No authenticated user"));
 
-        return userRef(uid)
+        Query query = userRef(uid)
                 .document(WatchHistoryEntry.SUBCOLLECTION)
-                .collection("items")
-                .orderBy("watchedAt", Query.Direction.DESCENDING)
-                .limit(200)
-                .get()
+                .collection("items");
+        if (sinceTimestampMs > 0L) {
+            query = query.whereGreaterThan("watchedAt", sinceTimestampMs);
+        }
+        query = query.orderBy("watchedAt", Query.Direction.DESCENDING).limit(200);
+
+        return query.get()
                 .continueWith(task -> {
                     List<WatchHistoryEntry> result = new ArrayList<>();
                     if (task.isSuccessful()) {
@@ -269,15 +290,34 @@ public class FirestoreService {
     // Continue Watching
     // ============================================================
 
+    static String mergeTrackingJson(String remote, String local) {
+        com.example.anime.tracking.WatchTrackingState state =
+                com.example.anime.tracking.WatchTrackingRepository.decode(remote);
+        state.merge(com.example.anime.tracking.WatchTrackingRepository.decode(local));
+        return com.example.anime.utils.GsonInstance.getInstance().toJson(state);
+    }
+
     public Task<Void> saveContinueWatching(ContinueWatchingEntry entry) {
         String uid = getCurrentUid();
         if (uid == null) return Tasks.forException(new Exception("No authenticated user"));
 
-        return userRef(uid)
+        DocumentReference reference = userRef(uid)
                 .document(ContinueWatchingEntry.SUBCOLLECTION)
                 .collection("items")
-                .document(entry.getAnimeId())
-                .set(entry, SetOptions.merge())
+                .document(entry.getAnimeId());
+        DocumentReference history = userRef(uid).document(WatchHistoryEntry.SUBCOLLECTION)
+                .collection("items").document(entry.getAnimeId());
+        return firestore.<Void>runTransaction(transaction -> {
+                    DocumentSnapshot remote = transaction.get(reference);
+                    DocumentSnapshot remoteHistory = transaction.get(history);
+                    String merged = mergeTrackingJson(remote.getString("trackingStateJson"), entry.getTrackingStateJson());
+                    entry.setTrackingStateJson(mergeTrackingJson(remoteHistory.getString("trackingStateJson"), merged));
+                    com.example.anime.tracking.WatchTrackingState state =
+                            com.example.anime.tracking.WatchTrackingRepository.decode(entry.getTrackingStateJson());
+                    entry.setHasNewEpisode(state.isNew(entry.getEpisodeNumber(), entry.getProgressMs(), false, System.currentTimeMillis()));
+                    transaction.set(reference, entry, SetOptions.merge());
+                    return null;
+                })
                 .addOnSuccessListener(unused ->
                         Log.d(TAG, "Continue watching saved for: " + entry.getAnimeId()))
                 .addOnFailureListener(e ->
@@ -296,15 +336,22 @@ public class FirestoreService {
     }
 
     public Task<List<ContinueWatchingEntry>> loadContinueWatching() {
+        return loadContinueWatchingSince(0L);
+    }
+
+    public Task<List<ContinueWatchingEntry>> loadContinueWatchingSince(long sinceTimestampMs) {
         String uid = getCurrentUid();
         if (uid == null) return Tasks.forException(new Exception("No authenticated user"));
 
-        return userRef(uid)
+        Query query = userRef(uid)
                 .document(ContinueWatchingEntry.SUBCOLLECTION)
-                .collection("items")
-                .orderBy("lastWatchedAt", Query.Direction.DESCENDING)
-                .limit(30)
-                .get()
+                .collection("items");
+        if (sinceTimestampMs > 0L) {
+            query = query.whereGreaterThan("lastWatchedAt", sinceTimestampMs);
+        }
+        query = query.orderBy("lastWatchedAt", Query.Direction.DESCENDING).limit(30);
+
+        return query.get()
                 .continueWith(task -> {
                     List<ContinueWatchingEntry> result = new ArrayList<>();
                     if (task.isSuccessful()) {
@@ -396,10 +443,8 @@ public class FirestoreService {
         return userRef(uid)
                 .document(WatchedEpisode.SUBCOLLECTION)
                 .collection("items")
-                .document(episode.getEpisodeUrl())
+                .document(normalizeUrlToId(episode.getEpisodeUrl()))
                 .set(episode, SetOptions.merge())
-                .addOnSuccessListener(unused ->
-                        Log.d(TAG, "Watched episode saved: " + episode.getEpisodeUrl()))
                 .addOnFailureListener(e ->
                         Log.e(TAG, "Failed to save watched episode: " + e.getMessage()));
     }
@@ -411,32 +456,48 @@ public class FirestoreService {
         return userRef(uid)
                 .document(WatchedEpisode.SUBCOLLECTION)
                 .collection("items")
-                .document(episodeUrl)
+                .document(normalizeUrlToId(episodeUrl))
                 .delete()
                 .addOnSuccessListener(unused ->
-                        Log.d(TAG, "Watched episode removed: " + episodeUrl))
+                        Log.d(TAG, "Watched episode removed: " + normalizeUrlToId(episodeUrl)))
                 .addOnFailureListener(e ->
                         Log.e(TAG, "Failed to remove watched episode: " + e.getMessage()));
     }
 
     public Task<List<WatchedEpisode>> loadWatchedEpisodes() {
+        return loadWatchedEpisodesSince(0L);
+    }
+
+    public Task<List<WatchedEpisode>> loadWatchedEpisodesSince(long sinceTimestampMs) {
         String uid = getCurrentUid();
         if (uid == null) return Tasks.forException(new Exception("No authenticated user"));
 
-        return userRef(uid)
+        Query query = userRef(uid)
                 .document(WatchedEpisode.SUBCOLLECTION)
-                .collection("items")
-                .orderBy("watchedAt", Query.Direction.DESCENDING)
-                .limit(500)
-                .get()
+                .collection("items");
+        if (sinceTimestampMs > 0L) {
+            query = query.whereGreaterThan("watchedAt", sinceTimestampMs);
+        }
+        query = query.orderBy("watchedAt", Query.Direction.DESCENDING).limit(500);
+
+        return query.get()
                 .continueWith(task -> {
                     List<WatchedEpisode> result = new ArrayList<>();
                     if (task.isSuccessful()) {
                         QuerySnapshot snap = task.getResult();
                         if (snap != null) {
+                            int skippedLegacy = 0;
                             for (DocumentSnapshot doc : snap.getDocuments()) {
-                                WatchedEpisode ep = doc.toObject(WatchedEpisode.class);
-                                if (ep != null) result.add(ep);
+                                WatchedEpisode ep = toValidWatchedEpisode(doc);
+                                if (ep != null) {
+                                    result.add(ep);
+                                } else {
+                                    skippedLegacy++;
+                                }
+                            }
+                            if (skippedLegacy > 0) {
+                                Log.w(TAG, "Skipped " + skippedLegacy
+                                        + " legacy/invalid watched episode documents; they were not modified");
                             }
                         }
                     }
@@ -459,9 +520,18 @@ public class FirestoreService {
                     if (task.isSuccessful()) {
                         QuerySnapshot snap = task.getResult();
                         if (snap != null) {
+                            int skippedLegacy = 0;
                             for (DocumentSnapshot doc : snap.getDocuments()) {
-                                WatchedEpisode ep = doc.toObject(WatchedEpisode.class);
-                                if (ep != null) result.add(ep);
+                                WatchedEpisode ep = toValidWatchedEpisode(doc);
+                                if (ep != null) {
+                                    result.add(ep);
+                                } else {
+                                    skippedLegacy++;
+                                }
+                            }
+                            if (skippedLegacy > 0) {
+                                Log.w(TAG, "Skipped " + skippedLegacy
+                                        + " legacy/invalid watched episode documents; they were not modified");
                             }
                         }
                     }
@@ -493,7 +563,8 @@ public class FirestoreService {
                 .document(WatchedEpisode.SUBCOLLECTION)
                 .collection("items");
         for (WatchedEpisode ep : episodes) {
-            String docId = ep.getEpisodeUrl() != null ? ep.getEpisodeUrl() : String.valueOf(System.currentTimeMillis());
+            if (!isValidWatchedEpisode(ep)) continue;
+            String docId = normalizeUrlToId(ep.getEpisodeUrl());
             batch.set(ref.document(docId), ep, SetOptions.merge());
         }
         return batch.commit()
@@ -501,14 +572,30 @@ public class FirestoreService {
                 .addOnFailureListener(e -> Log.e(TAG, "Error al guardar batch de watched episodes", e));
     }
 
+    /**
+     * Firestore's bean mapper creates a default WatchedEpisode even when a legacy
+     * document has unrelated compact fields (a..l). Validate before exposing it to
+     * the merge so it cannot become a new local record or sync operation.
+     */
+    @Nullable
+    private WatchedEpisode toValidWatchedEpisode(DocumentSnapshot doc) {
+        if (doc == null || !doc.exists()) return null;
+        Map<String, Object> data = doc.getData();
+        if (data == null || !data.containsKey("episodeUrl")) return null;
+        WatchedEpisode episode = doc.toObject(WatchedEpisode.class);
+        return isValidWatchedEpisode(episode) ? episode : null;
+    }
+
+    private boolean isValidWatchedEpisode(WatchedEpisode episode) {
+        if (episode == null || episode.getEpisodeUrl() == null) return false;
+        String url = episode.getEpisodeUrl().trim();
+        return !url.isEmpty() && (url.startsWith("http://") || url.startsWith("https://"));
+    }
+
     // ============================================================
     // Escucha en tiempo real (para sincronización multi-dispositivo)
     // ============================================================
 
-    /**
-     * Registra un listener para cambios en una subcolección.
-     * Útil para mantener la UI actualizada cuando otro dispositivo hace cambios.
-     */
     public com.google.firebase.firestore.ListenerRegistration listenToCollection(
             String subcollection,
             com.google.firebase.firestore.EventListener<QuerySnapshot> listener) {
@@ -519,6 +606,37 @@ public class FirestoreService {
                 .document(subcollection)
                 .collection("items")
                 .addSnapshotListener(listener);
+    }
+
+    public com.google.firebase.firestore.ListenerRegistration listenToFavorites(
+            com.google.firebase.firestore.EventListener<QuerySnapshot> listener) {
+        return listenToCollection(FavoriteAnime.SUBCOLLECTION, listener);
+    }
+
+    public com.google.firebase.firestore.ListenerRegistration listenToWatchHistory(
+            com.google.firebase.firestore.EventListener<QuerySnapshot> listener) {
+        return listenToCollection(WatchHistoryEntry.SUBCOLLECTION, listener);
+    }
+
+    public com.google.firebase.firestore.ListenerRegistration listenToContinueWatching(
+            com.google.firebase.firestore.EventListener<QuerySnapshot> listener) {
+        return listenToCollection(ContinueWatchingEntry.SUBCOLLECTION, listener);
+    }
+
+    public com.google.firebase.firestore.ListenerRegistration listenToWatchedEpisodes(
+            com.google.firebase.firestore.EventListener<QuerySnapshot> listener) {
+        return listenToCollection(WatchedEpisode.SUBCOLLECTION, listener);
+    }
+
+    public Task<Void> verifyWrite(String subcollection, String docId) {
+        String uid = getCurrentUid();
+        if (uid == null) return Tasks.forException(new Exception("No authenticated user"));
+        return userRef(uid)
+                .document(subcollection)
+                .collection("items")
+                .document(docId)
+                .get()
+                .continueWith(task -> null);
     }
 
     // ============================================================
@@ -536,5 +654,503 @@ public class FirestoreService {
                 .replaceAll("[^a-zA-Z0-9]", "_")
                 .toLowerCase();
         return clean.length() > 150 ? clean.substring(0, 150) : clean;
+    }
+
+    // ============================================================
+    // Catálogo Colaborativo de Audio (catalogo_audio)
+    // ============================================================
+
+    public static final String COLLECTION_CATALOGO_AUDIO = "catalogo_audio";
+    private static final long CATALOG_MEMORY_CACHE_TTL_MS = 30 * 60 * 1000L; // 30 minutos
+    private static final long SUB_RECENT_VERIFIED_TTL_MS = 6 * 60 * 60 * 1000L; // 6 horas
+    private final Map<String, CatalogAudioInfo> catalogAudioCache = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, Long> catalogAudioCacheAtMs = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, CatalogAnimeMetadata> catalogMetadataCache = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, Long> catalogMetadataCacheAtMs = new java.util.concurrent.ConcurrentHashMap<>();
+
+    public interface CatalogAudioCallback {
+        void onResult(@Nullable CatalogAudioInfo info);
+    }
+
+    private void cacheCatalogAudio(String docId, CatalogAudioInfo info) {
+        if (docId == null || docId.isEmpty() || info == null) return;
+        catalogAudioCache.put(docId, info);
+        catalogAudioCacheAtMs.put(docId, System.currentTimeMillis());
+    }
+
+    @Nullable
+    private CatalogAudioInfo getCachedCatalogAudio(String docId) {
+        if (docId == null || docId.isEmpty()) return null;
+        Long cachedAt = catalogAudioCacheAtMs.get(docId);
+        if (cachedAt == null || (System.currentTimeMillis() - cachedAt) > CATALOG_MEMORY_CACHE_TTL_MS) {
+            return null;
+        }
+        return catalogAudioCache.get(docId);
+    }
+
+    private void cacheCatalogMetadata(String docId, CatalogAnimeMetadata info) {
+        if (docId == null || docId.isEmpty() || info == null) return;
+        catalogMetadataCache.put(docId, info);
+        catalogMetadataCacheAtMs.put(docId, System.currentTimeMillis());
+    }
+
+    @Nullable
+    private CatalogAnimeMetadata getCachedCatalogMetadata(String docId) {
+        if (docId == null || docId.isEmpty()) return null;
+        Long cachedAt = catalogMetadataCacheAtMs.get(docId);
+        if (cachedAt == null || (System.currentTimeMillis() - cachedAt) > CATALOG_MEMORY_CACHE_TTL_MS) {
+            return null;
+        }
+        return catalogMetadataCache.get(docId);
+    }
+
+    /**
+     * Obtiene los metadatos de audio de un anime desde la colección compartida 'catalogo_audio'.
+     */
+    public void getCatalogAudio(String slugOrId, CatalogAudioCallback callback) {
+        if (slugOrId == null || slugOrId.trim().isEmpty()) {
+            if (callback != null) callback.onResult(null);
+            return;
+        }
+        getCatalogAudio(Collections.singletonList(slugOrId), callback);
+    }
+
+    /**
+     * Obtiene los metadatos de audio consultando múltiples claves candidatas (ID canónico, slug de URL, título normalizado, etc.).
+     * Si encuentra una clave con "Dob | Sub", la retorna de inmediato.
+     */
+    public void getCatalogAudio(List<String> candidateKeys, CatalogAudioCallback callback) {
+        if (candidateKeys == null || candidateKeys.isEmpty()) {
+            if (callback != null) callback.onResult(null);
+            return;
+        }
+
+        List<String> cleanKeys = new ArrayList<>();
+        for (String k : candidateKeys) {
+            if (k != null && !k.trim().isEmpty()) {
+                String id = normalizeUrlToId(k);
+                if (!id.isEmpty() && !cleanKeys.contains(id)) {
+                    cleanKeys.add(id);
+                }
+            }
+        }
+
+        if (cleanKeys.isEmpty()) {
+            if (callback != null) callback.onResult(null);
+            return;
+        }
+
+        // Revisar caché L1 en memoria antes de golpear Firestore
+        for (String key : cleanKeys) {
+            CatalogAudioInfo cached = getCachedCatalogAudio(key);
+            if (cached != null) {
+                if (callback != null) callback.onResult(cached);
+                return;
+            }
+        }
+
+        queryCandidateKeysRecursively(cleanKeys, 0, callback);
+    }
+
+    private void queryCandidateKeysRecursively(List<String> keys, int index, CatalogAudioCallback callback) {
+        if (index >= keys.size()) {
+            if (callback != null) callback.onResult(null);
+            return;
+        }
+
+        String docId = keys.get(index);
+        CatalogAudioInfo memCached = getCachedCatalogAudio(docId);
+        if (memCached != null) {
+            if (callback != null) callback.onResult(memCached);
+            return;
+        }
+
+        firestore.collection(COLLECTION_CATALOGO_AUDIO).document(docId).get()
+                .addOnSuccessListener(snapshot -> {
+                    if (snapshot != null && snapshot.exists()) {
+                        try {
+                            CatalogAudioInfo info = new CatalogAudioInfo();
+                            info.setSlug(snapshot.getString("slug"));
+                            info.setTitle(snapshot.getString("title"));
+                            info.setAudioBadgeText(snapshot.getString("audioBadgeText"));
+                            Boolean hasDub = snapshot.getBoolean("hasDub");
+                            Boolean hasSub = snapshot.getBoolean("hasSub");
+                            info.setHasDub(hasDub != null && hasDub);
+                            info.setHasSub(hasSub == null || hasSub);
+                            info.setSource(snapshot.getString("source"));
+                            Long updated = snapshot.getLong("updatedAt");
+                            if (updated != null) info.setUpdatedAt(updated);
+
+                            for (String k : keys) {
+                                cacheCatalogAudio(k, info);
+                            }
+
+                            // Si tiene doblaje confirmado ("Dob | Sub" o "Dob"), es resultado final definitivo
+                            if (info.isHasDub() || "Dob | Sub".equals(info.getAudioBadgeText()) || "Dob".equals(info.getAudioBadgeText())) {
+                                if (callback != null) callback.onResult(info);
+                                return;
+                            }
+
+                            // Si es "Sub" y fue verificado recientemente (< 6h), evitar gastar lecturas extra en claves alias
+                            if (info.getUpdatedAt() > 0L && (System.currentTimeMillis() - info.getUpdatedAt()) < SUB_RECENT_VERIFIED_TTL_MS) {
+                                if (callback != null) callback.onResult(info);
+                                return;
+                            }
+
+                            // Si es solo "Sub" antiguo y quedan otras claves candidatas, revisar solo la siguiente clave principal
+                            if (index == 0 && index + 1 < keys.size()) {
+                                queryCandidateKeysRecursively(keys.subList(0, Math.min(2, keys.size())), index + 1, nextInfo -> {
+                                    if (nextInfo != null && (nextInfo.isHasDub() || "Dob | Sub".equals(nextInfo.getAudioBadgeText()))) {
+                                        if (callback != null) callback.onResult(nextInfo);
+                                    } else {
+                                        if (callback != null) callback.onResult(info);
+                                    }
+                                });
+                                return;
+                            }
+
+                            if (callback != null) callback.onResult(info);
+                            return;
+                        } catch (Exception e) {
+                            Log.w(TAG, "Error deserializing CatalogAudioInfo for " + docId + ": " + e.getMessage());
+                        }
+                    }
+                    // Limitar búsqueda recursiva a máximo 2 claves candidatas para evitar ráfagas de lecturas en animes nuevos
+                    if (index + 1 < Math.min(2, keys.size())) {
+                        queryCandidateKeysRecursively(keys, index + 1, callback);
+                    } else {
+                        if (callback != null) callback.onResult(null);
+                    }
+                })
+                .addOnFailureListener(e -> {
+                    if (index + 1 < Math.min(2, keys.size())) {
+                        queryCandidateKeysRecursively(keys, index + 1, callback);
+                    } else {
+                        if (callback != null) callback.onResult(null);
+                    }
+                });
+    }
+
+    /**
+     * Guarda o actualiza los metadatos de audio en 'catalogo_audio' con validaciones anti-sobrescritura.
+     * Solo escribe en la clave primaria y un máximo de 1 alias si realmente hubo cambio respecto a caché.
+     */
+    public void saveCatalogAudioIfAbsent(CatalogAudioInfo info, @Nullable List<String> additionalKeys) {
+        if (info == null) return;
+        saveCatalogAudioIfAbsent(info);
+        if (additionalKeys != null && !additionalKeys.isEmpty()) {
+            String primaryId = normalizeUrlToId(info.getSlug());
+            for (String key : additionalKeys) {
+                if (key != null && !key.trim().isEmpty()) {
+                    String aliasId = normalizeUrlToId(key);
+                    if (!aliasId.isEmpty() && !aliasId.equals(primaryId)) {
+                        CatalogAudioInfo aliasInfo = new CatalogAudioInfo(
+                                key,
+                                info.getTitle(),
+                                info.getAudioBadgeText(),
+                                info.isHasDub(),
+                                info.isHasSub(),
+                                info.getSource()
+                        );
+                        aliasInfo.setDiscoveredBy(info.getDiscoveredBy());
+                        saveCatalogAudioIfAbsent(aliasInfo);
+                        break; // Máximo 1 clave alias adicional para no multiplicar escrituras x4
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Guarda o actualiza los metadatos de audio en 'catalogo_audio' con validaciones anti-sobrescritura:
+     * 1. Si ya está en caché L1 con el mismo estado (o ya tiene doblaje), omite el .get() y .set() en Firestore.
+     * 2. Si no existe -> crea el documento.
+     * 3. Si existe como "Sub" y el nuevo resultado tiene "hasDub == true" -> actualiza a "Dob | Sub".
+     */
+    public void saveCatalogAudioIfAbsent(CatalogAudioInfo info) {
+        if (info == null || info.getSlug() == null || info.getSlug().trim().isEmpty()) return;
+        String docId = normalizeUrlToId(info.getSlug());
+
+        CatalogAudioInfo cached = getCachedCatalogAudio(docId);
+        if (cached != null) {
+            boolean cachedHasDub = cached.isHasDub()
+                    || "Dob | Sub".equals(cached.getAudioBadgeText())
+                    || "Dob".equals(cached.getAudioBadgeText());
+            if (cachedHasDub || !info.isHasDub()) {
+                return;
+            }
+        }
+
+        String currentUid = getCurrentUid();
+        if (currentUid != null) info.setDiscoveredBy(currentUid);
+
+        DocumentReference docRef = firestore.collection(COLLECTION_CATALOGO_AUDIO).document(docId);
+        docRef.get().addOnSuccessListener(snapshot -> {
+            if (snapshot == null || !snapshot.exists()) {
+                // Nuevo anime descubierto en la comunidad
+                cacheCatalogAudio(docId, info);
+                docRef.set(info.toMap(), SetOptions.merge())
+                        .addOnSuccessListener(aVoid -> Log.d(TAG, "Catalog audio registrado: " + docId + " -> " + info.getAudioBadgeText()))
+                        .addOnFailureListener(e -> Log.w(TAG, "Error saving catalog audio: " + e.getMessage()));
+            } else {
+                // Ya existe: verificar si amerita actualización (ej. apareció doblaje nuevo)
+                String existingAudio = snapshot.getString("audioBadgeText");
+                Boolean existingHasDub = snapshot.getBoolean("hasDub");
+                boolean alreadyHasDub = (existingHasDub != null && existingHasDub) || "Dob | Sub".equals(existingAudio) || "Dob".equals(existingAudio);
+
+                if (!alreadyHasDub && info.isHasDub()) {
+                    // Evolución de Sub a Dob | Sub
+                    cacheCatalogAudio(docId, info);
+                    docRef.set(info.toMap(), SetOptions.merge())
+                            .addOnSuccessListener(aVoid -> Log.d(TAG, "Catalog audio actualizado con doblaje: " + docId))
+                            .addOnFailureListener(e -> Log.w(TAG, "Error updating catalog audio: " + e.getMessage()));
+                } else {
+                    cacheCatalogAudio(docId, info);
+                    Log.d(TAG, "Catalog audio ya existe y está completo (" + docId + "), omitiendo escritura redundante.");
+                }
+            }
+        }).addOnFailureListener(e -> {
+            Log.w(TAG, "Error checking catalog audio before saving: " + e.getMessage());
+        });
+    }
+
+    // ============================================================
+    // Catálogo Colaborativo de Metadata (catalogo_metadata)
+    // ============================================================
+
+    public static final String COLLECTION_CATALOGO_METADATA = "catalogo_metadata";
+
+    public interface CatalogMetadataCallback {
+        void onResult(@Nullable CatalogAnimeMetadata info);
+    }
+
+    public void getCatalogMetadata(@Nullable String slugOrId, @Nullable CatalogMetadataCallback callback) {
+        if (slugOrId == null || slugOrId.trim().isEmpty()) {
+            if (callback != null) callback.onResult(null);
+            return;
+        }
+        getCatalogMetadata(Collections.singletonList(slugOrId), callback);
+    }
+
+    public void getCatalogMetadata(@Nullable List<String> candidateKeys, @Nullable CatalogMetadataCallback callback) {
+        if (candidateKeys == null || candidateKeys.isEmpty()) {
+            if (callback != null) callback.onResult(null);
+            return;
+        }
+
+        List<String> cleanKeys = new ArrayList<>();
+        for (String k : candidateKeys) {
+            if (k != null && !k.trim().isEmpty()) {
+                String id = normalizeUrlToId(k);
+                if (!id.isEmpty() && !cleanKeys.contains(id)) {
+                    cleanKeys.add(id);
+                }
+            }
+        }
+
+        if (cleanKeys.isEmpty()) {
+            if (callback != null) callback.onResult(null);
+            return;
+        }
+
+        for (String key : cleanKeys) {
+            CatalogAnimeMetadata cached = getCachedCatalogMetadata(key);
+            if (cached != null) {
+                if (callback != null) callback.onResult(cached);
+                return;
+            }
+        }
+
+        queryCatalogMetadataRecursively(cleanKeys, 0, callback);
+    }
+
+    private void queryCatalogMetadataRecursively(List<String> keys, int index, CatalogMetadataCallback callback) {
+        if (index >= keys.size()) {
+            if (callback != null) callback.onResult(null);
+            return;
+        }
+
+        String docId = keys.get(index);
+        CatalogAnimeMetadata memCached = getCachedCatalogMetadata(docId);
+        if (memCached != null) {
+            if (callback != null) callback.onResult(memCached);
+            return;
+        }
+
+        firestore.collection(COLLECTION_CATALOGO_METADATA).document(docId).get()
+                .addOnSuccessListener(snapshot -> {
+                    if (snapshot != null && snapshot.exists()) {
+                        try {
+                            CatalogAnimeMetadata info = new CatalogAnimeMetadata();
+                            info.setSlug(snapshot.getString("slug"));
+                            info.setTitle(snapshot.getString("title"));
+                            info.setStatus(snapshot.getString("status"));
+                            Long total = snapshot.getLong("totalEpisodes");
+                            if (total != null) info.setTotalEpisodes(total.intValue());
+                            Long lastEp = snapshot.getLong("lastEpisodeNumber");
+                            if (lastEp != null) info.setLastEpisodeNumber(lastEp.intValue());
+                            info.setPoster(snapshot.getString("poster"));
+                            info.setCover(snapshot.getString("cover"));
+                            info.setEpisodeThumbTemplate(snapshot.getString("episodeThumbTemplate"));
+                            Object previewsObj = snapshot.get("episodePreviews");
+                            if (previewsObj instanceof Map) {
+                                Map<?, ?> rawMap = (Map<?, ?>) previewsObj;
+                                Map<String, String> previews = new HashMap<>();
+                                for (Map.Entry<?, ?> entry : rawMap.entrySet()) {
+                                    if (entry.getKey() != null && entry.getValue() != null) {
+                                        previews.put(entry.getKey().toString(), entry.getValue().toString());
+                                    }
+                                }
+                                info.setEpisodePreviews(previews);
+                            }
+                            info.setSource(snapshot.getString("source"));
+                            info.setBroadcastDay(snapshot.getString("broadcastDay"));
+                            Long updated = snapshot.getLong("updatedAt");
+                            if (updated != null) info.setUpdatedAt(updated);
+
+                            for (String k : keys) {
+                                cacheCatalogMetadata(k, info);
+                            }
+
+                            if (callback != null) callback.onResult(info);
+                            return;
+                        } catch (Exception e) {
+                            Log.w(TAG, "Error deserializing CatalogAnimeMetadata for " + docId + ": " + e.getMessage());
+                        }
+                    }
+                    if (index + 1 < Math.min(2, keys.size())) {
+                        queryCatalogMetadataRecursively(keys, index + 1, callback);
+                    } else {
+                        if (callback != null) callback.onResult(null);
+                    }
+                })
+                .addOnFailureListener(e -> {
+                    if (index + 1 < Math.min(2, keys.size())) {
+                        queryCatalogMetadataRecursively(keys, index + 1, callback);
+                    } else {
+                        if (callback != null) callback.onResult(null);
+                    }
+                });
+    }
+
+    private boolean isMetadataAlreadyUpToDate(CatalogAnimeMetadata existing, CatalogAnimeMetadata incoming) {
+        if (existing == null || incoming == null) return false;
+        boolean existingIsFinalizado = existing.isFinalizado();
+        boolean becomingFinalizado = incoming.isFinalizado() && !existingIsFinalizado;
+        boolean becomingEnEmision = incoming.isEnEmision() && existingIsFinalizado;
+        boolean hasMoreEpisodes = incoming.getTotalEpisodes() > existing.getTotalEpisodes()
+                || incoming.getLastEpisodeNumber() > existing.getLastEpisodeNumber();
+        boolean needsPoster = (existing.getPoster() == null || existing.getPoster().isEmpty())
+                && (incoming.getPoster() != null && !incoming.getPoster().isEmpty());
+        boolean needsCover = (existing.getCover() == null || existing.getCover().isEmpty())
+                && (incoming.getCover() != null && !incoming.getCover().isEmpty());
+        boolean needsPreviews = (existing.getEpisodePreviews() == null || existing.getEpisodePreviews().isEmpty())
+                && (incoming.getEpisodePreviews() != null && !incoming.getEpisodePreviews().isEmpty());
+        boolean needsBroadcastDay = (existing.getBroadcastDay() == null || existing.getBroadcastDay().isEmpty())
+                && (incoming.getBroadcastDay() != null && !incoming.getBroadcastDay().isEmpty());
+
+        return !becomingFinalizado && !becomingEnEmision && !hasMoreEpisodes
+                && !needsPoster && !needsCover && !needsPreviews && !needsBroadcastDay;
+    }
+
+    public void saveCatalogMetadataIfEligible(@Nullable CatalogAnimeMetadata info, @Nullable List<String> additionalKeys) {
+        if (info == null) return;
+        String primaryDocId = normalizeUrlToId(info.getSlug());
+        CatalogAnimeMetadata cached = getCachedCatalogMetadata(primaryDocId);
+        if (cached != null && isMetadataAlreadyUpToDate(cached, info)) {
+            Log.d(TAG, "Catalog metadata en memoria ya está actualizado (" + primaryDocId + "), omitiendo lecturas/escrituras.");
+            return;
+        }
+        saveCatalogMetadataIfEligible(info);
+        if (additionalKeys != null && !additionalKeys.isEmpty()) {
+            for (String key : additionalKeys) {
+                if (key != null && !key.trim().isEmpty()) {
+                    String aliasId = normalizeUrlToId(key);
+                    if (!aliasId.isEmpty() && !aliasId.equals(primaryDocId)) {
+                        CatalogAnimeMetadata alias = new CatalogAnimeMetadata(
+                                key,
+                                info.getTitle(),
+                                info.getStatus(),
+                                info.getTotalEpisodes(),
+                                info.getLastEpisodeNumber(),
+                                info.getPoster(),
+                                info.getSource()
+                        );
+                        alias.setBroadcastDay(info.getBroadcastDay());
+                        alias.setDiscoveredBy(info.getDiscoveredBy());
+                        saveCatalogMetadataIfEligible(alias);
+                        break; // Guardar como máximo 1 alias para evitar multiplicar escrituras
+                    }
+                }
+            }
+        }
+    }
+
+    public void saveCatalogMetadataIfEligible(@Nullable CatalogAnimeMetadata info) {
+        if (info == null || info.getSlug() == null || info.getSlug().trim().isEmpty()) return;
+        String docId = normalizeUrlToId(info.getSlug());
+        CatalogAnimeMetadata cached = getCachedCatalogMetadata(docId);
+        if (cached != null && isMetadataAlreadyUpToDate(cached, info)) {
+            return;
+        }
+
+        String currentUid = getCurrentUid();
+        if (currentUid != null) info.setDiscoveredBy(currentUid);
+
+        DocumentReference docRef = firestore.collection(COLLECTION_CATALOGO_METADATA).document(docId);
+        docRef.get().addOnSuccessListener(snapshot -> {
+            if (snapshot == null || !snapshot.exists()) {
+                cacheCatalogMetadata(docId, info);
+                docRef.set(info.toMap(), SetOptions.merge())
+                        .addOnSuccessListener(aVoid -> Log.d(TAG, "Catalog metadata registrado: " + docId + " -> " + info.getStatus()))
+                        .addOnFailureListener(e -> Log.w(TAG, "Error saving catalog metadata: " + e.getMessage()));
+            } else {
+                String existingStatus = snapshot.getString("status");
+                Long existingEpsLong = snapshot.getLong("totalEpisodes");
+                int existingEps = existingEpsLong != null ? existingEpsLong.intValue() : 0;
+                Long existingLastEpLong = snapshot.getLong("lastEpisodeNumber");
+                int existingLastEp = existingLastEpLong != null ? existingLastEpLong.intValue() : 0;
+
+                boolean existingIsFinalizado = existingStatus != null &&
+                        (existingStatus.toLowerCase().contains("finalizado")
+                                || existingStatus.toLowerCase().contains("terminado")
+                                || existingStatus.toLowerCase().contains("concluido"));
+
+                // Si pasa de emisión a finalizado, o si se corrige a "En emisión" (ej. nueva temporada o corrección), o hay nuevos episodios:
+                boolean becomingFinalizado = info.isFinalizado() && !existingIsFinalizado;
+                boolean becomingEnEmision = info.isEnEmision() && existingIsFinalizado;
+                boolean hasMoreEpisodes = info.getTotalEpisodes() > existingEps || info.getLastEpisodeNumber() > existingLastEp;
+
+                String existingPoster = snapshot.getString("poster");
+                boolean needsPoster = (existingPoster == null || existingPoster.isEmpty())
+                        && (info.getPoster() != null && !info.getPoster().isEmpty());
+                String existingCover = snapshot.getString("cover");
+                boolean needsCover = (existingCover == null || existingCover.isEmpty())
+                        && (info.getCover() != null && !info.getCover().isEmpty());
+                boolean needsPreviews = !snapshot.contains("episodePreviews")
+                        && (info.getEpisodePreviews() != null && !info.getEpisodePreviews().isEmpty());
+                String existingDay = snapshot.getString("broadcastDay");
+                boolean needsBroadcastDay = (existingDay == null || existingDay.isEmpty())
+                        && (info.getBroadcastDay() != null && !info.getBroadcastDay().isEmpty());
+
+                cacheCatalogMetadata(docId, info);
+
+                // Si ya estaba finalizado y no hay corrección, ni más episodios, ni nuevo contenido visual, ni día de emisión: omitir escritura
+                if (existingIsFinalizado && !becomingEnEmision && !hasMoreEpisodes && !needsPoster && !needsCover && !needsPreviews && !needsBroadcastDay) {
+                    Log.d(TAG, "Catalog metadata ya está Finalizado (" + docId + "), omitiendo escritura.");
+                    return;
+                }
+
+                if (becomingFinalizado || becomingEnEmision || hasMoreEpisodes || needsPoster || needsCover || needsPreviews || needsBroadcastDay) {
+                    docRef.set(info.toMap(), SetOptions.merge())
+                            .addOnSuccessListener(aVoid -> Log.d(TAG, "Catalog metadata actualizado (" + docId + "): eps=" + info.getTotalEpisodes() + ", status=" + info.getStatus() + ", day=" + info.getBroadcastDay()))
+                            .addOnFailureListener(e -> Log.w(TAG, "Error updating catalog metadata: " + e.getMessage()));
+                } else {
+                    Log.d(TAG, "Catalog metadata sin cambios necesarios (" + docId + "), omitiendo escritura redundante.");
+                }
+            }
+        }).addOnFailureListener(e -> {
+            Log.w(TAG, "Error checking catalog metadata before saving: " + e.getMessage());
+        });
     }
 }
