@@ -66,14 +66,23 @@ public class LanguageSelectorDialog extends DialogFragment {
         }
 
         MaterialButton btnApply = view.findViewById(R.id.btnApplyLanguage);
-        btnApply.setOnClickListener(v -> dismissAllowingStateLoss());
+        if (btnApply != null) {
+            btnApply.setOnClickListener(v -> dismissAllowingStateLoss());
+        }
+
+        View btnClose = view.findViewById(R.id.btnCloseDialog);
+        if (btnClose != null) {
+            btnClose.setOnClickListener(v -> dismissAllowingStateLoss());
+        }
 
         RecyclerView rvLanguages = view.findViewById(R.id.rvLanguages);
         rvLanguages.setLayoutManager(new LinearLayoutManager(getContext()));
         rvLanguages.setAdapter(new LanguageAdapter(availableLanguages, currentLanguageCode));
 
         View overlay = view.findViewById(R.id.overlayClose);
-        overlay.setOnClickListener(v -> dismissAllowingStateLoss());
+        if (overlay != null) {
+            overlay.setOnClickListener(v -> dismissAllowingStateLoss());
+        }
 
         return view;
     }

@@ -2,7 +2,8 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginBottom="8dp"
+    android:layout_marginBottom="6dp"
+    android:background="@drawable/bg_language_unselected"
     android:focusable="true"
     android:clickable="true"
     android:foreground="?attr/selectableItemBackground">
@@ -12,13 +13,13 @@
         android:layout_height="wrap_content"
         android:orientation="horizontal"
         android:gravity="center_vertical"
-        android:padding="14dp"
-        android:background="@drawable/bg_language_unselected">
+        android:paddingVertical="7dp"
+        android:paddingHorizontal="10dp">
 
         <ImageView
             android:id="@+id/ivFlag"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
+            android:layout_width="26dp"
+            android:layout_height="26dp"
             android:scaleType="fitCenter"
             android:contentDescription="Bandera" />
 
@@ -27,45 +28,48 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:orientation="vertical"
-            android:layout_marginStart="14dp"
+            android:layout_marginStart="10dp"
             android:layout_marginEnd="8dp">
 
             <TextView
                 android:id="@+id/tvLanguageName"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:textSize="15sp"
+                android:textSize="13sp"
                 android:textStyle="bold"
                 android:textColor="#FFFFFF"
-                android:maxLines="1" />
+                android:maxLines="1"
+                android:ellipsize="end" />
 
             <TextView
                 android:id="@+id/tvLanguageDisplay"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:textSize="12sp"
-                android:textColor="#8899AA"
-                android:maxLines="1" />
+                android:textSize="10.5sp"
+                android:textColor="#8E9AA8"
+                android:maxLines="1"
+                android:ellipsize="end" />
 
         </LinearLayout>
 
         <TextView
             android:id="@+id/tvBadge"
             android:layout_width="wrap_content"
-            android:layout_height="24dp"
+            android:layout_height="18dp"
             android:gravity="center"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp"
-            android:textSize="10sp"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:textSize="9sp"
+            android:textStyle="bold"
             android:textColor="#EEAAF0"
             android:background="@drawable/bg_badge_purple"
             android:visibility="gone"
-            android:layout_marginEnd="8dp" />
+            android:layout_marginEnd="6dp" />
 
         <ImageView
             android:id="@+id/ivCheckmark"
-            android:layout_width="24dp"
-            android:layout_height="24dp"
+            android:layout_width="18dp"
+            android:layout_height="18dp"
             android:src="@drawable/ic_check"
             android:tint="#7C5CFC"
             android:visibility="gone"
