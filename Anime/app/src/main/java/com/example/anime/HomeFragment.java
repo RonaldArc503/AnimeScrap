@@ -128,7 +128,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     private HomeCarouselController carouselController;
 
     private TextView tvClearHistory;
-    private TextView tvRefreshContinue, tvContinueSyncStatus;
+
 
     // Adapters y listas existentes
     private ContinueWatchingAdapter adapterContinue;
@@ -198,21 +198,6 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
 
         tvClearHistory = view.findViewById(R.id.tvClearHistory);
         tvClearHistory.setVisibility(View.GONE);
-        tvRefreshContinue = view.findViewById(R.id.tvRefreshContinue);
-        tvContinueSyncStatus = view.findViewById(R.id.tvContinueSyncStatus);
-        tvRefreshContinue.setOnClickListener(v -> {
-            tvRefreshContinue.setEnabled(false);
-            tvRefreshContinue.setText("Actualizando…");
-            tvContinueSyncStatus.setText("Consultando episodios disponibles…");
-            tvContinueSyncStatus.setVisibility(View.VISIBLE);
-            ContinueWatchingTracker.runTrackingForce(requireContext(), () -> {
-                if (!isAdded() || getView() == null) return;
-                tvRefreshContinue.setEnabled(true);
-                tvRefreshContinue.setText("Actualizar");
-                tvContinueSyncStatus.setText(ContinueWatchingTracker.getLastSummary());
-                loadContinueWatching();
-            });
-        });
 
         carouselController = new HomeCarouselController(
                 view.findViewById(R.id.vpCarousel),

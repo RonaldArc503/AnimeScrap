@@ -170,20 +170,6 @@ public class ContinueWatchingAdapter extends RecyclerView.Adapter<ContinueWatchi
         if (holder.tvContinueBadge != null) {
             holder.tvContinueBadge.setVisibility(item.isNewEpisode() ? View.GONE : View.VISIBLE);
         }
-        if (holder.tvContinueSource != null) {
-            String source = item.getFuente() != null && !item.getFuente().isEmpty()
-                    ? item.getFuente()
-                    : com.example.anime.tracking.WatchTrackingRepository.source(item.getDetailUrl());
-            if (source != null && !source.isEmpty()) {
-                holder.tvContinueSource.setVisibility(View.VISIBLE);
-                holder.tvContinueSource.setText("animeav1".equalsIgnoreCase(source) ? "AV1"
-                        : "jkanime".equalsIgnoreCase(source) ? "JKAnime"
-                        : "animev1".equalsIgnoreCase(source) ? "AnimeV1"
-                        : "latinoyt".equalsIgnoreCase(source) ? "LatinoYT" : source);
-            } else {
-                holder.tvContinueSource.setVisibility(View.GONE);
-            }
-        }
 
         if (holder.tvNewBadge != null) {
             holder.tvNewBadge.setVisibility(item.isNewEpisode() ? View.VISIBLE : View.GONE);
@@ -435,7 +421,6 @@ public class ContinueWatchingAdapter extends RecyclerView.Adapter<ContinueWatchi
         TextView    tvNewBadge;
         TextView    tvLatBadge;
         TextView    tvContinueBadge;
-        TextView    tvContinueSource;
         View        viewProgressFill;
         ImageButton btnMore;
 
@@ -448,7 +433,6 @@ public class ContinueWatchingAdapter extends RecyclerView.Adapter<ContinueWatchi
             tvNewBadge       = v.findViewById(R.id.tvNewBadge);
             tvLatBadge       = v.findViewById(R.id.tvContinueLatBadge);
             tvContinueBadge  = v.findViewById(R.id.tvContinueBadge);
-            tvContinueSource = v.findViewById(R.id.tvContinueSource);
             viewProgressFill = v.findViewById(R.id.viewProgressFill);
             btnMore          = v.findViewById(R.id.btnContinueMore);
         }
