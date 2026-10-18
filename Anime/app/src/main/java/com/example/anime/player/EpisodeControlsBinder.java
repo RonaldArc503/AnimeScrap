@@ -24,6 +24,7 @@ public class EpisodeControlsBinder {
         void onForwardClicked();
         void onSkipOpeningClicked();
         void onLanguageSheetRequested();
+        default void onVideoSettingsRequested() {}
         void onSeekToPosition(long positionMs);
         void onSeekTrackingStarted();
         void onSeekTrackingStopped();
@@ -60,7 +61,8 @@ public class EpisodeControlsBinder {
         }
 
         if (btnSettings != null) {
-            btnSettings.setOnClickListener(v -> callbacks.onLanguageSheetRequested());
+            btnSettings.setOnClickListener(v -> callbacks.onVideoSettingsRequested());
+            btnSettings.setContentDescription("Configuración de video");
         }
 
         if (btnLanguage != null) {

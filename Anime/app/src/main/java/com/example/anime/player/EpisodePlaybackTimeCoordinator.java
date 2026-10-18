@@ -25,6 +25,9 @@ public class EpisodePlaybackTimeCoordinator {
         @Nullable Boolean getNextEpisodeAvailable();
         boolean isEpisodeMarkedWatched();
         void markCurrentEpisodeWatched();
+        default boolean isAutoNext90sEnabled() { return false; }
+        default boolean isAutoNextTriggered() { return false; }
+        default void onTriggerAutoNext() {}
     }
 
     private final TimeCoordinatorHost host;
@@ -194,6 +197,13 @@ public class EpisodePlaybackTimeCoordinator {
 
         if (advancing && remainingMs > 0L && remainingMs <= 100_000L && !host.isEpisodeMarkedWatched()) {
             host.markCurrentEpisodeWatched();
+        }
+
+        if (advancing && remainingMs > 0L && remainingMs <= 90_000L
+                && host.isAutoNext90sEnabled()
+                && !host.isAutoNextTriggered()
+                && Boolean.TRUE.equals(host.getNextEpisodeAvailable())) {
+            host.onTriggerAutoNext();
         }
     }
 

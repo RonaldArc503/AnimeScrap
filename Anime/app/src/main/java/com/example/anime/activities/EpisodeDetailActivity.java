@@ -71,6 +71,8 @@ import com.example.anime.player.EpisodeSessionTransitionCoordinator;
 import com.example.anime.player.EpisodeUiInitializer;
 import com.example.anime.player.EpisodeProgressSyncCoordinator;
 import com.example.anime.player.EpisodeProgressPlaybackSource;
+import com.example.anime.player.VideoSettingsDialog;
+import com.example.anime.player.VideoSettingsManager;
 import com.example.anime.data.sync.SyncManager;
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseUser;
@@ -198,6 +200,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     // Gestor de idioma de audio
     private PlayerLanguageManager languageManager;
     private AudioTrackHelper audioTrackHelper;
+    private VideoSettingsManager videoSettingsManager;
     private ImageButton btnPlayPause;
     private ImageButton btnSkipOpening;
     private ImageButton btnRewind;
@@ -375,9 +378,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
             audioOptimizer.optimizeSystemAudio();
             BufferOptimizer.logBufferStrategy();
 
-            // Inicializar gestor de idioma de audio
+            // Inicializar gestor de idioma de audio y ajustes de video
             SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
             languageManager = new PlayerLanguageManager(EpisodeDetailActivity.this);
+            videoSettingsManager = new VideoSettingsManager(EpisodeDetailActivity.this);
             languageManager.setOnLanguageChangeListener((newLangCode, needsServerReload) -> {
                 if (needsServerReload && (isAnimeAV1Source() || isCurrentEpisodeAv1Playback())) {
                     reloadServersByLanguage(newLangCode);
@@ -554,6 +558,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         if (navigationCoordinator != null) {
             navigationCoordinator.syncNextEpisodeUi();
         }
+        checkAutoNextAt90s();
     }
 
     private boolean isAutoNextTriggered() {
@@ -710,6 +715,35 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 audioTrackHelper,
                 exoPlayer != null
         );
+    }
+
+    private void showVideoSettingsDialog() {
+        if (isFinishing() || isDestroyed()) return;
+        VideoSettingsDialog dialog = VideoSettingsDialog.newInstance();
+        dialog.setOnSettingsChangeListener(enabled -> checkAutoNextAt90s());
+        dialog.show(getSupportFragmentManager(), "VideoSettings");
+    }
+
+    private void triggerAutoNext() {
+        setAutoNextTriggered(true);
+        mainHandler.post(() -> {
+            if (nextOverlayController != null) nextOverlayController.hide();
+            checkAndNavigateNext(true);
+        });
+    }
+
+    private void checkAutoNextAt90s() {
+        if (isFinishing() || isDestroyed()) return;
+        if (videoSettingsManager == null || !videoSettingsManager.isAutoNext90sEnabled()) return;
+        if (isAutoNextTriggered()) return;
+        if (!Boolean.TRUE.equals(getNextEpisodeAvailable())) return;
+
+        if (playbackTimeCoordinator != null) {
+            long remainingSec = playbackTimeCoordinator.getEstimatedRemainingSeconds();
+            if (remainingSec > 0 && remainingSec <= 90) {
+                triggerAutoNext();
+            }
+        }
     }
 
     private void updateLanguageBadge() {
@@ -1211,6 +1245,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             }
 
             @Override public void onLanguageSheetRequested() { showLanguageSheet(); }
+            @Override public void onVideoSettingsRequested() { showVideoSettingsDialog(); }
             @Override public void onOpeningSkipped() {
                 if (!skipOpeningToastShown) {
                     skipOpeningToastShown = true;
@@ -1255,6 +1290,21 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override
             public void markCurrentEpisodeWatched() {
                 EpisodeDetailActivity.this.markCurrentEpisodeWatched();
+            }
+
+            @Override
+            public boolean isAutoNext90sEnabled() {
+                return videoSettingsManager != null && videoSettingsManager.isAutoNext90sEnabled();
+            }
+
+            @Override
+            public boolean isAutoNextTriggered() {
+                return EpisodeDetailActivity.this.isAutoNextTriggered();
+            }
+
+            @Override
+            public void onTriggerAutoNext() {
+                EpisodeDetailActivity.this.triggerAutoNext();
             }
         };
     }
@@ -1470,11 +1520,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             }
             @Override public boolean isAutoNextTriggered() { return EpisodeDetailActivity.this.isAutoNextTriggered(); }
             @Override public void onTriggerAutoNext() {
-                EpisodeDetailActivity.this.setAutoNextTriggered(true);
-                mainHandler.post(() -> {
-                    if (nextOverlayController != null) nextOverlayController.hide();
-                    checkAndNavigateNext(true);
-                });
+                EpisodeDetailActivity.this.triggerAutoNext();
             }
             @Override @Nullable public Boolean getNextEpisodeAvailable() {
                 return EpisodeDetailActivity.this.getNextEpisodeAvailable();

@@ -88,9 +88,16 @@ final class EpisodeControlsTestSupport {
         @Override public void runOnUiThread(Runnable task) { task.run(); }
         @Override public int getCurrentEpisodeNumber() { return 3; }
         @Override public String getAnimeBaseUrl() { return "https://example.test/serie"; }
-        @Override public Boolean getNextEpisodeAvailable() { return true; }
         @Override public boolean isEpisodeMarkedWatched() { return watched; }
         @Override public void markCurrentEpisodeWatched() { watched = true; watchedMarks++; }
+        boolean autoNextEnabled;
+        boolean autoNextTriggered;
+        int autoNextTriggerCount;
+        Boolean nextAvailable = true;
+        @Override public Boolean getNextEpisodeAvailable() { return nextAvailable; }
+        @Override public boolean isAutoNext90sEnabled() { return autoNextEnabled; }
+        @Override public boolean isAutoNextTriggered() { return autoNextTriggered; }
+        @Override public void onTriggerAutoNext() { autoNextTriggered = true; autoNextTriggerCount++; events.add("autoNext"); }
     }
 
     static final class Fixture {

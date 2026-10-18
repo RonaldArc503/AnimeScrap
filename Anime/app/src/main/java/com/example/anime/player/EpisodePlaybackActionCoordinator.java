@@ -36,6 +36,7 @@ public final class EpisodePlaybackActionCoordinator implements
         void runOnUiThread(@NonNull Runnable r);
         void onOpeningSkipped();
         void onLanguageSheetRequested();
+        default void onVideoSettingsRequested() {}
     }
 
     private final Callback callback;
@@ -285,6 +286,10 @@ public final class EpisodePlaybackActionCoordinator implements
 
     @Override public void onLanguageSheetRequested() {
         if (canInteract()) callback.onLanguageSheetRequested();
+    }
+
+    @Override public void onVideoSettingsRequested() {
+        if (canInteract()) callback.onVideoSettingsRequested();
     }
 
     @Override public void onSeekToPosition(long positionMs) {

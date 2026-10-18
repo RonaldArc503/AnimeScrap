@@ -77,4 +77,33 @@ public class EpisodePlaybackTimeCoordinatorTest {
         assertEquals(3_661_000, EpisodePlaybackTimeCoordinator.parseTimeToMs("1:01:01"));
         assertEquals(0, EpisodePlaybackTimeCoordinator.parseTimeToMs("--:--"));
     }
+
+    @Test public void autoNextAt90sTriggersOnlyWhenEnabledAdvancingAndNextAvailable() {
+        Fixture f = new Fixture();
+        // Case 1: Deshabilitado -> restantes 85s (200_000 - 115_000 = 85_000) no dispara auto-next
+        f.host.autoNextEnabled = false;
+        f.time.syncOverlayFromRealPosition(200_000, 115_000, true);
+        assertEquals(0, f.host.autoNextTriggerCount);
+
+        // Case 2: Habilitado, pero restan >90s (200_000 - 105_000 = 95_000) -> no dispara
+        f.host.autoNextEnabled = true;
+        f.time.syncOverlayFromRealPosition(200_000, 105_000, true);
+        assertEquals(0, f.host.autoNextTriggerCount);
+
+        // Case 3: Habilitado, reproduciendo, y restan <= 90s (200_000 - 110_000 = 90_000) -> dispara
+        f.time.syncOverlayFromRealPosition(200_000, 110_000, true);
+        assertEquals(1, f.host.autoNextTriggerCount);
+
+        // No vuelve a disparar si ya fue activado (autoNextTriggered es true)
+        f.time.syncOverlayFromRealPosition(200_000, 120_000, true);
+        assertEquals(1, f.host.autoNextTriggerCount);
+    }
+
+    @Test public void autoNextAt90sDoesNotTriggerWhenNextEpisodeUnavailable() {
+        Fixture f = new Fixture();
+        f.host.autoNextEnabled = true;
+        f.host.nextAvailable = false;
+        f.time.syncOverlayFromRealPosition(200_000, 115_000, true);
+        assertEquals(0, f.host.autoNextTriggerCount);
+    }
 }
