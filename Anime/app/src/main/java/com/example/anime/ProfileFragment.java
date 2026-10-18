@@ -148,10 +148,30 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         rvFavorites.setHasFixedSize(false);
         rvFavorites.setItemAnimator(null);
 
-        // ─── Historial de vistos (lista vertical) ───
+        // ─── Historial de vistos (grilla 2 columnas estilo Crunchyroll) ───
         watchedHistoryAdapter = new WatchedHistoryAdapter(requireContext(), watchedHistoryList);
-        rvHistoryProfile.setLayoutManager(
-            new LinearLayoutManager(requireContext(), LinearLayoutManager.VERTICAL, false));
+        watchedHistoryAdapter.setOnHistoryActionListener(new WatchedHistoryAdapter.OnHistoryActionListener() {
+            @Override
+            public void onItemClick(WatchedHistoryManager.WatchedEntry entry) {
+                watchedHistoryAdapter.openEpisode(entry);
+            }
+
+            @Override
+            public void onRemove(WatchedHistoryManager.WatchedEntry entry, int position) {
+                if (position >= 0 && position < watchedHistoryList.size()) {
+                    WatchedHistoryManager.removeWatchedEpisode(requireContext(), entry.detailUrl, entry.title);
+                    watchedHistoryList.remove(position);
+                    watchedHistoryAdapter.notifyItemRemoved(position);
+                    tvStatWatched.setText(String.valueOf(watchedHistoryList.size()));
+                    if (watchedHistoryList.isEmpty()) {
+                        emptyHistory.setVisibility(View.VISIBLE);
+                        rvHistoryProfile.setVisibility(View.GONE);
+                    }
+                    android.widget.Toast.makeText(requireContext(), "Episodio quitado del historial", android.widget.Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
+        rvHistoryProfile.setLayoutManager(new GridLayoutManager(requireContext(), 2));
         rvHistoryProfile.setAdapter(watchedHistoryAdapter);
         rvHistoryProfile.setHasFixedSize(false);
         rvHistoryProfile.setItemAnimator(null);

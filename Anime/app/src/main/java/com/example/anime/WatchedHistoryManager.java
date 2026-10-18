@@ -139,6 +139,32 @@ public class WatchedHistoryManager {
                 .apply();
     }
 
+    public static void removeWatchedEpisode(Context ctx, String detailUrl, String title) {
+        if (ctx == null || detailUrl == null) return;
+        String cleanUrl = WatchedManager.cleanUrl(detailUrl);
+        List<WatchedEntry> list = getWatchedHistory(ctx);
+        List<WatchedEntry> updated = new ArrayList<>();
+        for (WatchedEntry entry : list) {
+            if (entry == null) continue;
+            if (entry.detailUrl != null && WatchedManager.cleanUrl(entry.detailUrl).equals(cleanUrl)) continue;
+            if (title != null && com.example.anime.utils.CanonicalAnimeUtil.isSameTrackedAnime(entry.title, entry.detailUrl, title, cleanUrl)) continue;
+            updated.add(entry);
+        }
+        save(ctx, updated);
+
+        // Remover también de Room
+        try {
+            String animeBaseUrl = getAnimeBaseUrl(cleanUrl);
+            String canonicalAnimeId = com.example.anime.tracking.WatchTrackingRepository.get(ctx).identity(title, cleanUrl);
+            String animeId = !canonicalAnimeId.isEmpty() ? canonicalAnimeId
+                    : LocalPersistenceManager.normalizeUrlToId(animeBaseUrl);
+            LocalPersistenceManager persistence = LocalPersistenceManager.getInstance(ctx);
+            persistence.executeAsync(() -> persistence.getDatabase().watchHistoryDao().deleteById(animeId));
+        } catch (Exception e) {
+            android.util.Log.w("WatchedHistoryManager", "Room delete failed: " + e.getMessage());
+        }
+    }
+
     public static List<WatchedEntry> getWatchedHistory(Context ctx) {
         String json = getWatchedHistoryJson(ctx);
         List<WatchedEntry> list = new ArrayList<>();
