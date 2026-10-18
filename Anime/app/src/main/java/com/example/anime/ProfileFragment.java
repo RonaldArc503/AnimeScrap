@@ -29,6 +29,7 @@ import com.example.anime.auth.FirebaseAuthService;
 import com.example.anime.data.local.LocalPersistenceManager;
 import com.example.anime.data.local.entity.FavoriteAnimeEntity;
 import com.example.anime.data.local.entity.WatchHistoryEntity;
+import com.example.anime.data.local.entity.WatchedEpisodeEntity;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.models.User;
 import com.example.anime.repository.CacheRepository;
@@ -38,7 +39,11 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.firebase.auth.FirebaseUser;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Perfil del usuario: estadísticas, favoritos, historial y autenticación.
@@ -192,6 +197,9 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         // Limpiar historial
         tvClearHistory.setOnClickListener(v -> clearHistory());
         LocalPersistenceManager.getInstance(requireContext()).getWatchHistoryLive().observe(getViewLifecycleOwner(), history -> {
+            if (isAdded() && getView() != null && authService.isLoggedIn()) loadData();
+        });
+        LocalPersistenceManager.getInstance(requireContext()).getWatchedEpisodesLive().observe(getViewLifecycleOwner(), episodes -> {
             if (isAdded() && getView() != null && authService.isLoggedIn()) loadData();
         });
     }
@@ -356,15 +364,19 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
             LocalPersistenceManager persistence = LocalPersistenceManager.getInstance(context);
             List<FavoriteAnimeEntity> roomFavorites = persistence.getFavorites();
             List<WatchHistoryEntity> roomHistory = persistence.getWatchHistory();
+            List<WatchedEpisodeEntity> roomWatchedEpisodes = persistence.getWatchedEpisodes();
+            List<WatchedHistoryManager.WatchedEntry> spHistory = WatchedHistoryManager.getWatchedHistory(context);
             List<AnimeItem> completed = CompletedManager.getCompleted(context);
             if (getActivity() == null) return;
-            getActivity().runOnUiThread(() -> applyRoomUserData(roomFavorites, roomHistory, completed));
+            getActivity().runOnUiThread(() -> applyRoomUserData(roomFavorites, roomHistory, roomWatchedEpisodes, spHistory, completed));
         });
     }
 
     /** Applies Room data after its background query; no database work happens on UI. */
     private void applyRoomUserData(List<FavoriteAnimeEntity> roomFavorites,
                                    List<WatchHistoryEntity> roomHistory,
+                                   List<WatchedEpisodeEntity> roomWatchedEpisodes,
+                                   List<WatchedHistoryManager.WatchedEntry> spHistory,
                                    List<AnimeItem> completed) {
         if (!isAdded() || getView() == null || !authService.isLoggedIn()) return;
         favoritesList.clear();
@@ -394,37 +406,92 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         rvFavorites.setVisibility(favoritesList.isEmpty() ? View.GONE : View.VISIBLE);
 
         watchedHistoryList.clear();
-        if (roomHistory != null) {
-            for (WatchHistoryEntity entry : roomHistory) {
-                if (entry == null) continue;
-                String episodeUrl = entry.getLastEpisodeUrl();
-                if (episodeUrl == null || episodeUrl.trim().isEmpty()) episodeUrl = entry.getDetailUrl();
-                WatchedHistoryManager.WatchedEntry newEntry = new WatchedHistoryManager.WatchedEntry(
-                        entry.getTitulo(),
-                        "Episodio " + entry.getEpisodeNumber(),
-                        entry.getImagenUrl(),
-                        episodeUrl,
-                        entry.getFuente(),
-                        entry.getProgressMs(),
-                        entry.getWatchedAt()
-                );
-                boolean exists = false;
-                for (int i = 0; i < watchedHistoryList.size(); i++) {
-                    WatchedHistoryManager.WatchedEntry e = watchedHistoryList.get(i);
-                    if (com.example.anime.utils.CanonicalAnimeUtil.isSameAnime(
-                            e.title, e.detailUrl, newEntry.title, newEntry.detailUrl)) {
-                        exists = true;
-                        if (newEntry.watchedAt > e.watchedAt) {
-                            watchedHistoryList.set(i, newEntry);
-                        }
-                        break;
-                    }
-                }
-                if (!exists) {
-                    watchedHistoryList.add(newEntry);
+        Map<String, WatchedHistoryManager.WatchedEntry> entryMap = new LinkedHashMap<>();
+
+        // 1. SharedPreferences history (usually has complete UI fields like title, episode, thumbnail)
+        if (spHistory != null) {
+            for (WatchedHistoryManager.WatchedEntry entry : spHistory) {
+                if (entry == null || entry.detailUrl == null) continue;
+                String clean = WatchedManager.cleanUrl(entry.detailUrl);
+                if (!clean.isEmpty()) {
+                    entryMap.put(clean, entry);
                 }
             }
         }
+
+        // 2. Room lookup for anime metadata fallback
+        Map<String, WatchHistoryEntity> animeMeta = new HashMap<>();
+        if (roomHistory != null) {
+            for (WatchHistoryEntity h : roomHistory) {
+                if (h != null) {
+                    if (h.getAnimeId() != null) animeMeta.put(h.getAnimeId(), h);
+                    if (h.getDetailUrl() != null) animeMeta.put(WatchedManager.cleanUrl(h.getDetailUrl()), h);
+                }
+            }
+        }
+
+        // 3. Room watched episodes (synced from Firestore)
+        if (roomWatchedEpisodes != null) {
+            for (WatchedEpisodeEntity ep : roomWatchedEpisodes) {
+                if (ep == null || ep.getEpisodeUrl() == null) continue;
+                String clean = WatchedManager.cleanUrl(ep.getEpisodeUrl());
+                if (clean.isEmpty()) continue;
+
+                WatchedHistoryManager.WatchedEntry existing = entryMap.get(clean);
+                String title = ep.getAnimeTitle() != null && !ep.getAnimeTitle().trim().isEmpty()
+                        ? ep.getAnimeTitle()
+                        : (existing != null && existing.title != null ? existing.title : "");
+                String image = ep.getImageUrl() != null && !ep.getImageUrl().trim().isEmpty()
+                        ? ep.getImageUrl()
+                        : (existing != null && existing.imageUrl != null ? existing.imageUrl : "");
+                String fuente = existing != null && existing.fuente != null ? existing.fuente : "";
+
+                if ((title.isEmpty() || image.isEmpty()) && ep.getAnimeDetailUrl() != null) {
+                    WatchHistoryEntity meta = animeMeta.get(WatchedManager.cleanUrl(ep.getAnimeDetailUrl()));
+                    if (meta != null) {
+                        if (title.isEmpty() && meta.getTitulo() != null) title = meta.getTitulo();
+                        if (image.isEmpty() && meta.getImagenUrl() != null) image = meta.getImagenUrl();
+                        if (fuente.isEmpty() && meta.getFuente() != null) fuente = meta.getFuente();
+                    }
+                }
+                if (fuente.isEmpty()) {
+                    fuente = (clean != null && clean.contains("animeav1.com")) ? "AnimeOnlineNinja" : "JKAnime";
+                }
+
+                int epNum = ep.getEpisodeNumber() > 0 ? ep.getEpisodeNumber() : WatchedManager.extractEpisodeNumber(clean);
+                String epLabel = epNum > 0 ? "Episodio " + epNum : (existing != null ? existing.episode : "Episodio");
+                long watchedAt = ep.getWatchedAt() > 0 ? ep.getWatchedAt()
+                        : (existing != null && existing.watchedAt > 0 ? existing.watchedAt : System.currentTimeMillis());
+                long progressMs = ep.getProgressMs() > 0 ? ep.getProgressMs()
+                        : (existing != null ? existing.progressMs : ContinueWatchingManager.getSavedProgressMs(requireContext(), clean));
+
+                entryMap.put(clean, new WatchedHistoryManager.WatchedEntry(
+                        title, epLabel, image, clean, fuente, progressMs, watchedAt
+                ));
+            }
+        }
+
+        // 4. Any roomHistory anime with lastEpisodeUrl not yet in entryMap
+        if (roomHistory != null) {
+            for (WatchHistoryEntity h : roomHistory) {
+                if (h == null) continue;
+                String epUrl = h.getLastEpisodeUrl() != null && !h.getLastEpisodeUrl().trim().isEmpty()
+                        ? h.getLastEpisodeUrl() : h.getDetailUrl();
+                if (epUrl == null) continue;
+                String clean = WatchedManager.cleanUrl(epUrl);
+                if (!clean.isEmpty() && !entryMap.containsKey(clean)) {
+                    int epNum = h.getEpisodeNumber() > 0 ? h.getEpisodeNumber() : WatchedManager.extractEpisodeNumber(clean);
+                    String epLabel = epNum > 0 ? "Episodio " + epNum : "Episodio";
+                    entryMap.put(clean, new WatchedHistoryManager.WatchedEntry(
+                            h.getTitulo(), epLabel, h.getImagenUrl(), clean, h.getFuente(), h.getProgressMs(), h.getWatchedAt()
+                    ));
+                }
+            }
+        }
+
+        watchedHistoryList.addAll(entryMap.values());
+        Collections.sort(watchedHistoryList, (a, b) -> Long.compare(b.watchedAt, a.watchedAt));
+
         watchedHistoryAdapter.notifyDataSetChanged();
         tvStatWatched.setText(String.valueOf(watchedHistoryList.size()));
         emptyHistory.setVisibility(watchedHistoryList.isEmpty() ? View.VISIBLE : View.GONE);

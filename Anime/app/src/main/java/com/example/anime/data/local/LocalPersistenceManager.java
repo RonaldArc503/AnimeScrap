@@ -1141,6 +1141,10 @@ public class LocalPersistenceManager {
         return database.watchedEpisodeDao().getAll();
     }
 
+    public LiveData<List<WatchedEpisodeEntity>> getWatchedEpisodesLive() {
+        return database.watchedEpisodeDao().getAllLive();
+    }
+
     public List<WatchedEpisodeEntity> getWatchedEpisodesForAnime(String animeDetailUrl) {
         if (isMainThread()) return new ArrayList<>();
         return database.watchedEpisodeDao().getByAnime(animeDetailUrl);

@@ -82,10 +82,10 @@ public class WatchedHistoryManager {
 
         for (WatchedEntry e : list) {
             if (e == null || e.detailUrl == null) continue;
-            if (seen.contains(e.detailUrl)) continue;
-            if (com.example.anime.utils.CanonicalAnimeUtil.isSameTrackedAnime(e.title, e.detailUrl, item.getTitulo(), cleanUrl)) continue;
+            String eUrl = WatchedManager.cleanUrl(e.detailUrl);
+            if (eUrl.isEmpty() || seen.contains(eUrl)) continue;
             merged.add(e);
-            seen.add(e.detailUrl);
+            seen.add(eUrl);
         }
 
         if (merged.size() > MAX_HISTORY) {
@@ -116,13 +116,14 @@ public class WatchedHistoryManager {
             );
             historyEntity.setProgressMs(progressMs);
             historyEntity.setWatchedAt(System.currentTimeMillis());
-            // Extraer nÃºmero de episodio
+            // Extraer número de episodio
             int epNumber = WatchedManager.extractEpisodeNumber(cleanUrl);
             if (epNumber > 0) {
                 historyEntity.setEpisodeNumber(epNumber);
                 historyEntity.setLastEpisodeNumber(epNumber);
             }
             historyEntity.setLastEpisodeUrl(cleanUrl);
+
             LocalPersistenceManager persistence = LocalPersistenceManager.getInstance(ctx);
             persistence.executeAsync(() -> persistence.saveProgress(historyEntity));
             android.util.Log.d("WatchedHistoryManager", "Bridge to Room: " + cleanUrl);
@@ -145,23 +146,20 @@ public class WatchedHistoryManager {
         List<WatchedEntry> list = getWatchedHistory(ctx);
         List<WatchedEntry> updated = new ArrayList<>();
         for (WatchedEntry entry : list) {
-            if (entry == null) continue;
-            if (entry.detailUrl != null && WatchedManager.cleanUrl(entry.detailUrl).equals(cleanUrl)) continue;
-            if (title != null && com.example.anime.utils.CanonicalAnimeUtil.isSameTrackedAnime(entry.title, entry.detailUrl, title, cleanUrl)) continue;
+            if (entry == null || entry.detailUrl == null) continue;
+            String entryUrl = WatchedManager.cleanUrl(entry.detailUrl);
+            if (entryUrl.equals(cleanUrl)) continue;
             updated.add(entry);
         }
         save(ctx, updated);
 
-        // Remover también de Room
+        // Remover también de WatchedManager y Room
+        WatchedManager.unmarkWatched(ctx, cleanUrl);
         try {
-            String animeBaseUrl = getAnimeBaseUrl(cleanUrl);
-            String canonicalAnimeId = com.example.anime.tracking.WatchTrackingRepository.get(ctx).identity(title, cleanUrl);
-            String animeId = !canonicalAnimeId.isEmpty() ? canonicalAnimeId
-                    : LocalPersistenceManager.normalizeUrlToId(animeBaseUrl);
             LocalPersistenceManager persistence = LocalPersistenceManager.getInstance(ctx);
-            persistence.executeAsync(() -> persistence.getDatabase().watchHistoryDao().deleteById(animeId));
+            persistence.unmarkEpisodeWatched(cleanUrl);
         } catch (Exception e) {
-            android.util.Log.w("WatchedHistoryManager", "Room delete failed: " + e.getMessage());
+            android.util.Log.w("WatchedHistoryManager", "Room unmark failed: " + e.getMessage());
         }
     }
 
@@ -197,26 +195,16 @@ public class WatchedHistoryManager {
         } catch (Exception ignored) {}
 
         List<WatchedEntry> deduplicated = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        Collections.sort(list, (a, b) -> Long.compare(b.watchedAt, a.watchedAt));
         for (WatchedEntry entry : list) {
             if (entry == null || entry.detailUrl == null) continue;
-            boolean exists = false;
-            for (int i = 0; i < deduplicated.size(); i++) {
-                WatchedEntry existing = deduplicated.get(i);
-                if (com.example.anime.utils.CanonicalAnimeUtil.isSameTrackedAnime(
-                        existing.title, existing.detailUrl, entry.title, entry.detailUrl)) {
-                    exists = true;
-                    if (entry.watchedAt > existing.watchedAt) {
-                        deduplicated.set(i, entry);
-                    }
-                    break;
-                }
-            }
-            if (!exists) {
-                deduplicated.add(entry);
-            }
+            String cleanUrl = WatchedManager.cleanUrl(entry.detailUrl);
+            if (cleanUrl.isEmpty() || seen.contains(cleanUrl)) continue;
+            seen.add(cleanUrl);
+            deduplicated.add(entry);
         }
 
-        Collections.sort(deduplicated, (a, b) -> Long.compare(b.watchedAt, a.watchedAt));
         return deduplicated;
     }
 

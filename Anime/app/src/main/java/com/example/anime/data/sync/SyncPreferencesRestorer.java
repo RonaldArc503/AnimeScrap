@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.util.Log;
 
+import com.example.anime.WatchedHistoryManager;
 import com.example.anime.WatchedManager;
 import com.example.anime.data.local.LocalPersistenceManager;
 import com.example.anime.data.local.entity.ContinueWatchingEntity;
@@ -14,8 +15,13 @@ import com.example.anime.data.local.entity.WatchedEpisodeEntity;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 public class SyncPreferencesRestorer {
@@ -53,7 +59,7 @@ public class SyncPreferencesRestorer {
         try {
             List<WatchedEpisodeEntity> watchedEpisodes = localPersistenceManager.getWatchedEpisodes();
             restoreFavorites(context, localPersistenceManager.getFavorites());
-            restoreWatchHistory(context, localPersistenceManager.getWatchHistory());
+            restoreWatchHistory(context, localPersistenceManager.getWatchHistory(), watchedEpisodes);
             restoreCompleted(context, localPersistenceManager.getCompletedHistory());
             restoreContinueWatching(context,
                     localPersistenceManager.getContinueWatching(),
@@ -90,24 +96,100 @@ public class SyncPreferencesRestorer {
                 .apply();
     }
 
-    private static void restoreWatchHistory(Context context, List<WatchHistoryEntity> history) {
-        JSONArray arr = new JSONArray();
-        if (history != null) {
-            List<WatchHistoryEntity> consolidated =
-                    LocalPersistenceManager.consolidateWatchHistory(history);
-            for (WatchHistoryEntity item : consolidated) {
-                if (item == null || isEmpty(item.getDetailUrl())) continue;
-                JSONObject obj = new JSONObject();
-                put(obj, "titulo", item.getTitulo());
-                put(obj, "episodio", episodeLabel(item.getEpisodeNumber()));
-                put(obj, "imagenUrl", item.getImagenUrl());
-                put(obj, "detailUrl", item.getDetailUrl());
-                put(obj, "fuente", item.getFuente());
-                put(obj, "progressMs", item.getProgressMs());
-                put(obj, "watchedAt", item.getWatchedAt());
-                arr.put(obj);
+    private static void restoreWatchHistory(Context context,
+                                            List<WatchHistoryEntity> history,
+                                            List<WatchedEpisodeEntity> watchedEpisodes) {
+        List<WatchedHistoryManager.WatchedEntry> existing = WatchedHistoryManager.getWatchedHistory(context);
+        Map<String, WatchedHistoryManager.WatchedEntry> entryMap = new LinkedHashMap<>();
+        if (existing != null) {
+            for (WatchedHistoryManager.WatchedEntry e : existing) {
+                if (e != null && e.detailUrl != null) {
+                    String clean = WatchedManager.cleanUrl(e.detailUrl);
+                    if (!clean.isEmpty()) entryMap.put(clean, e);
+                }
             }
         }
+
+        Map<String, WatchHistoryEntity> animeMap = new HashMap<>();
+        if (history != null) {
+            for (WatchHistoryEntity h : history) {
+                if (h != null) {
+                    if (!isEmpty(h.getAnimeId())) animeMap.put(h.getAnimeId(), h);
+                    if (!isEmpty(h.getDetailUrl())) animeMap.put(WatchedManager.cleanUrl(h.getDetailUrl()), h);
+                }
+            }
+        }
+
+        if (watchedEpisodes != null) {
+            for (WatchedEpisodeEntity ep : watchedEpisodes) {
+                if (ep == null || isEmpty(ep.getEpisodeUrl())) continue;
+                String cleanEpUrl = WatchedManager.cleanUrl(ep.getEpisodeUrl());
+                if (cleanEpUrl.isEmpty()) continue;
+
+                WatchedHistoryManager.WatchedEntry existingEntry = entryMap.get(cleanEpUrl);
+                String title = !isEmpty(ep.getAnimeTitle()) ? ep.getAnimeTitle()
+                        : (existingEntry != null && !isEmpty(existingEntry.title) ? existingEntry.title : "");
+                String image = !isEmpty(ep.getImageUrl()) ? ep.getImageUrl()
+                        : (existingEntry != null && !isEmpty(existingEntry.imageUrl) ? existingEntry.imageUrl : "");
+                String fuente = existingEntry != null && !isEmpty(existingEntry.fuente) ? existingEntry.fuente : "";
+
+                if ((isEmpty(title) || isEmpty(image)) && !isEmpty(ep.getAnimeDetailUrl())) {
+                    WatchHistoryEntity anime = animeMap.get(WatchedManager.cleanUrl(ep.getAnimeDetailUrl()));
+                    if (anime != null) {
+                        if (isEmpty(title)) title = anime.getTitulo();
+                        if (isEmpty(image)) image = anime.getImagenUrl();
+                        if (isEmpty(fuente)) fuente = anime.getFuente();
+                    }
+                }
+                if (isEmpty(fuente)) {
+                    fuente = (cleanEpUrl != null && cleanEpUrl.contains("animeav1.com")) ? "AnimeOnlineNinja" : "JKAnime";
+                }
+
+                int epNum = ep.getEpisodeNumber() > 0 ? ep.getEpisodeNumber() : WatchedManager.extractEpisodeNumber(cleanEpUrl);
+                String epLabel = epNum > 0 ? "Episodio " + epNum : (existingEntry != null ? existingEntry.episode : "Episodio");
+                long watchedAt = ep.getWatchedAt() > 0 ? ep.getWatchedAt()
+                        : (existingEntry != null && existingEntry.watchedAt > 0 ? existingEntry.watchedAt : System.currentTimeMillis());
+                long progressMs = ep.getProgressMs() > 0 ? ep.getProgressMs()
+                        : (existingEntry != null ? existingEntry.progressMs : 0L);
+
+                entryMap.put(cleanEpUrl, new WatchedHistoryManager.WatchedEntry(
+                        title, epLabel, image, cleanEpUrl, fuente, progressMs, watchedAt
+                ));
+            }
+        }
+
+        if (history != null) {
+            for (WatchHistoryEntity h : history) {
+                if (h == null) continue;
+                String epUrl = !isEmpty(h.getLastEpisodeUrl()) ? h.getLastEpisodeUrl() : h.getDetailUrl();
+                if (isEmpty(epUrl)) continue;
+                String clean = WatchedManager.cleanUrl(epUrl);
+                if (!clean.isEmpty() && !entryMap.containsKey(clean)) {
+                    int epNum = h.getEpisodeNumber() > 0 ? h.getEpisodeNumber() : WatchedManager.extractEpisodeNumber(clean);
+                    String epLabel = epNum > 0 ? "Episodio " + epNum : "Episodio";
+                    entryMap.put(clean, new WatchedHistoryManager.WatchedEntry(
+                            h.getTitulo(), epLabel, h.getImagenUrl(), clean, h.getFuente(), h.getProgressMs(), h.getWatchedAt()
+                    ));
+                }
+            }
+        }
+
+        List<WatchedHistoryManager.WatchedEntry> allEntries = new ArrayList<>(entryMap.values());
+        Collections.sort(allEntries, (a, b) -> Long.compare(b.watchedAt, a.watchedAt));
+
+        JSONArray arr = new JSONArray();
+        for (WatchedHistoryManager.WatchedEntry item : allEntries) {
+            JSONObject obj = new JSONObject();
+            put(obj, "titulo", item.title);
+            put(obj, "episodio", item.episode);
+            put(obj, "imagenUrl", item.imageUrl);
+            put(obj, "detailUrl", item.detailUrl);
+            put(obj, "fuente", item.fuente);
+            put(obj, "progressMs", item.progressMs);
+            put(obj, "watchedAt", item.watchedAt);
+            arr.put(obj);
+        }
+
         context.getSharedPreferences(PREFS_WATCHED_HISTORY, Context.MODE_PRIVATE)
                 .edit()
                 .putString(KEY_WATCHED_HISTORY, arr.toString())

@@ -92,8 +92,14 @@ public class WatchedHistoryAdapter extends RecyclerView.Adapter<WatchedHistoryAd
         holder.tvLatBadge.setVisibility(isLat ? View.VISIBLE : View.GONE);
 
         // 4. Progreso y badge "Visto" vs "Xm restantes"
-        long progressMs = entry.progressMs;
-        if (progressMs > 1000L) {
+        boolean isWatched = WatchedManager.isWatched(ctx, entry.detailUrl, entry.title);
+        long savedProgress = ContinueWatchingManager.getSavedProgressMs(ctx, entry.detailUrl);
+        long progressMs = entry.progressMs > 0 ? entry.progressMs : savedProgress;
+
+        if (isWatched) {
+            holder.tvBadgeStatus.setText("Visto");
+            holder.layoutProgress.setVisibility(View.GONE);
+        } else if (progressMs > 1000L) {
             long remainingMs = Math.max(0, ESTIMATED_DURATION_MS - progressMs);
             if (remainingMs < 60000L) {
                 holder.tvBadgeStatus.setText("1m restante");
@@ -105,7 +111,7 @@ public class WatchedHistoryAdapter extends RecyclerView.Adapter<WatchedHistoryAd
             float ratio = Math.min(1.0f, (float) progressMs / ESTIMATED_DURATION_MS);
             setProgressBarWidth(holder.layoutProgress, holder.viewProgressFill, ratio);
         } else {
-            holder.tvBadgeStatus.setText("Visto");
+            holder.tvBadgeStatus.setText("En progreso");
             holder.layoutProgress.setVisibility(View.GONE);
         }
 

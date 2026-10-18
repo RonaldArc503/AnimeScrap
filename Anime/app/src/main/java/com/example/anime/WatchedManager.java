@@ -118,25 +118,35 @@ public class WatchedManager {
             int epNumber = extractEpisodeNumber(cleanUrl);
             String userId = FirebaseAuth.getInstance().getCurrentUser() != null
                     ? FirebaseAuth.getInstance().getCurrentUser().getUid() : "";
-            // Obtener progreso guardado
             long progressMs = ContinueWatchingManager.getSavedProgressMs(ctx, cleanUrl);
             String animeBaseUrl = getAnimeBaseUrl(cleanUrl);
 
-            WatchedEpisodeEntity entity = new WatchedEpisodeEntity(
-                    cleanUrl,
-                    animeBaseUrl,
-                    epNumber,
-                    userId,
-                    animeTitle != null ? animeTitle : "",
-                    "",  // imageUrl
-                    progressMs,
-                    0L,  // durationMs
-                    progressMs > 0 && epNumber > 0 // completed guess
-            );
-            entity.setWatchedAt(System.currentTimeMillis());
             LocalPersistenceManager persistence = LocalPersistenceManager.getInstance(ctx);
-            persistence.executeAsync(() -> persistence.markEpisodeWatched(entity));
-            android.util.Log.d("WatchedManager", "Bridge to Room: " + cleanUrl);
+            persistence.executeAsync(() -> {
+                String imageUrl = "";
+                try {
+                    String animeId = LocalPersistenceManager.normalizeUrlToId(animeBaseUrl);
+                    com.example.anime.data.local.entity.WatchHistoryEntity h = persistence.getDatabase().watchHistoryDao().getById(animeId);
+                    if (h != null && h.getImagenUrl() != null && !h.getImagenUrl().isEmpty()) {
+                        imageUrl = h.getImagenUrl();
+                    }
+                } catch (Exception ignored) {}
+
+                WatchedEpisodeEntity entity = new WatchedEpisodeEntity(
+                        cleanUrl,
+                        animeBaseUrl,
+                        epNumber,
+                        userId,
+                        animeTitle != null ? animeTitle : "",
+                        imageUrl,
+                        progressMs,
+                        0L,
+                        true
+                );
+                entity.setWatchedAt(System.currentTimeMillis());
+                persistence.markEpisodeWatched(entity);
+                android.util.Log.d("WatchedManager", "Bridge to Room: " + cleanUrl);
+            });
         } catch (Exception e) {
             android.util.Log.w("WatchedManager", "Bridge to Room failed: " + e.getMessage());
         }
