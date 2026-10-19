@@ -33,17 +33,26 @@ public final class WatchTrackingState {
         if (checkedAt == null) checkedAt = new TreeMap<>();
         if (available == null) available = new TreeSet<>();
         if (novelty == null) novelty = new TreeMap<>();
-        if (observedAt < checkedAt.getOrDefault(source, 0L)) return releases;
+        long lastCheck = 0L;
+        if (checkedAt.containsKey(source)) {
+            Object chk = checkedAt.get(source);
+            if (chk instanceof Number) lastCheck = ((Number) chk).longValue();
+        }
+        if (observedAt < lastCheck) return releases;
         int previousMax = maxAvailable();
         if (!initialized) previousMax = Math.max(previousMax, legacyBaseline);
         boolean caughtUp = previousMax > 0;
         Set<Integer> safeWatched = watched != null ? watched : new TreeSet<>();
         if (initialized) {
-            for (int ep : available) if (!safeWatched.contains(ep)) caughtUp = false;
+            for (Object obj : available) {
+                int ep = obj instanceof Number ? ((Number) obj).intValue() : -1;
+                if (ep > 0 && !safeWatched.contains(ep)) caughtUp = false;
+            }
         } else {
             for (int ep = 1; ep <= previousMax; ep++) if (!safeWatched.contains(ep)) caughtUp = false;
         }
-        for (int ep : episodes) {
+        for (Object obj : episodes) {
+            int ep = obj instanceof Number ? ((Number) obj).intValue() : -1;
             if (ep <= 0) continue;
             if (!available.contains(ep) && !safeWatched.contains(ep)
                     && ((caughtUp && ep > previousMax) || wasPending)) {
@@ -58,14 +67,18 @@ public final class WatchTrackingState {
             available.add(ep);
         }
         initialized = true;
-        checkedAt.put(source, Math.max(observedAt, checkedAt.getOrDefault(source, 0L)));
+        long prevSource = (checkedAt.containsKey(source) && checkedAt.get(source) != null) ? checkedAt.get(source) : 0L;
+        checkedAt.put(source, Math.max(observedAt, prevSource));
         return releases;
     }
 
     public int maxAvailable() {
         int max = 0;
         if (available != null) {
-            for (int ep : available) max = Math.max(max, ep);
+            for (Object epObj : available) {
+                int ep = epObj instanceof Number ? ((Number) epObj).intValue() : 0;
+                max = Math.max(max, ep);
+            }
         }
         return max;
     }
@@ -88,42 +101,169 @@ public final class WatchTrackingState {
         return true;
     }
 
+    /** Normaliza colecciones para garantizar tipos estrictos Integer/Long frente a des-serialización de Gson. */
+    public void sanitize() {
+        if (sources == null) {
+            sources = new TreeMap<>();
+        } else {
+            Map<String, String> clean = new TreeMap<>();
+            for (Map.Entry<?, ?> entry : sources.entrySet()) {
+                if (entry.getKey() != null && entry.getValue() != null) {
+                    clean.put(String.valueOf(entry.getKey()), String.valueOf(entry.getValue()));
+                }
+            }
+            sources = clean;
+        }
+        if (checkedAt == null) {
+            checkedAt = new TreeMap<>();
+        } else {
+            Map<String, Long> clean = new TreeMap<>();
+            for (Map.Entry<?, ?> entry : checkedAt.entrySet()) {
+                if (entry.getKey() != null) {
+                    if (entry.getValue() instanceof Number) {
+                        clean.put(String.valueOf(entry.getKey()), ((Number) entry.getValue()).longValue());
+                    } else if (entry.getValue() instanceof String) {
+                        try {
+                            clean.put(String.valueOf(entry.getKey()), Long.parseLong(((String) entry.getValue()).trim()));
+                        } catch (Exception ignored) {}
+                    }
+                }
+            }
+            checkedAt = clean;
+        }
+        if (resolveAttemptAt == null) {
+            resolveAttemptAt = new TreeMap<>();
+        } else {
+            Map<String, Long> clean = new TreeMap<>();
+            for (Map.Entry<?, ?> entry : resolveAttemptAt.entrySet()) {
+                if (entry.getKey() != null) {
+                    if (entry.getValue() instanceof Number) {
+                        clean.put(String.valueOf(entry.getKey()), ((Number) entry.getValue()).longValue());
+                    } else if (entry.getValue() instanceof String) {
+                        try {
+                            clean.put(String.valueOf(entry.getKey()), Long.parseLong(((String) entry.getValue()).trim()));
+                        } catch (Exception ignored) {}
+                    }
+                }
+            }
+            resolveAttemptAt = clean;
+        }
+        if (available == null) {
+            available = new TreeSet<>();
+        } else {
+            Set<Integer> clean = new TreeSet<>();
+            for (Object obj : available) {
+                if (obj instanceof Number) {
+                    clean.add(((Number) obj).intValue());
+                } else if (obj instanceof String) {
+                    try { clean.add(Integer.parseInt(((String) obj).trim())); } catch (Exception ignored) {}
+                }
+            }
+            available = clean;
+        }
+        if (novelty == null) {
+            novelty = new TreeMap<>();
+        } else {
+            Map<Integer, Novelty> clean = new TreeMap<>();
+            for (Map.Entry<?, ?> entry : novelty.entrySet()) {
+                int key = -1;
+                if (entry.getKey() instanceof Number) {
+                    key = ((Number) entry.getKey()).intValue();
+                } else if (entry.getKey() instanceof String) {
+                    try { key = Integer.parseInt(((String) entry.getKey()).trim()); } catch (Exception ignored) {}
+                }
+                if (key > 0 && entry.getValue() instanceof Novelty) {
+                    clean.put(key, (Novelty) entry.getValue());
+                }
+            }
+            novelty = clean;
+        }
+        if (episodeUrls == null) {
+            episodeUrls = new TreeMap<>();
+        } else {
+            Map<String, Map<Integer, String>> clean = new TreeMap<>();
+            for (Map.Entry<?, ?> entry : episodeUrls.entrySet()) {
+                if (entry.getKey() != null && entry.getValue() instanceof Map) {
+                    Map<Integer, String> innerClean = new TreeMap<>();
+                    for (Map.Entry<?, ?> inner : ((Map<?, ?>) entry.getValue()).entrySet()) {
+                        int epNum = -1;
+                        if (inner.getKey() instanceof Number) {
+                            epNum = ((Number) inner.getKey()).intValue();
+                        } else if (inner.getKey() instanceof String) {
+                            try { epNum = Integer.parseInt(((String) inner.getKey()).trim()); } catch (Exception ignored) {}
+                        }
+                        if (epNum > 0 && inner.getValue() != null) {
+                            innerClean.put(epNum, String.valueOf(inner.getValue()));
+                        }
+                    }
+                    clean.put(String.valueOf(entry.getKey()), innerClean);
+                }
+            }
+            episodeUrls = clean;
+        }
+    }
+
     /** Commutative episode events: consuming an episode wins over all older booleans. */
     public void merge(WatchTrackingState other) {
         if (other == null) return;
-        if (sources == null) sources = new TreeMap<>();
+        sanitize();
+        other.sanitize();
         if (other.sources != null) sources.putAll(other.sources);
-        if (episodeUrls == null) episodeUrls = new TreeMap<>();
         if (other.episodeUrls != null) {
-            for (Map.Entry<String, Map<Integer, String>> entry : other.episodeUrls.entrySet()) {
-                if (entry != null && entry.getKey() != null && entry.getValue() != null) {
-                    episodeUrls.computeIfAbsent(entry.getKey(), ignored -> new TreeMap<>()).putAll(entry.getValue());
+            for (Map.Entry<?, ?> entry : other.episodeUrls.entrySet()) {
+                if (entry != null && entry.getKey() != null && entry.getValue() instanceof Map) {
+                    String src = String.valueOf(entry.getKey());
+                    Map<Integer, String> target = episodeUrls.computeIfAbsent(src, ignored -> new TreeMap<>());
+                    for (Map.Entry<?, ?> inner : ((Map<?, ?>) entry.getValue()).entrySet()) {
+                        int ep = inner.getKey() instanceof Number ? ((Number) inner.getKey()).intValue() : -1;
+                        if (ep > 0 && inner.getValue() != null) {
+                            target.put(ep, String.valueOf(inner.getValue()));
+                        }
+                    }
                 }
             }
         }
-        if (available == null) available = new TreeSet<>();
-        if (other.available != null) available.addAll(other.available);
+        if (other.available != null) {
+            for (Object obj : other.available) {
+                if (obj instanceof Number) {
+                    available.add(((Number) obj).intValue());
+                }
+            }
+        }
         initialized |= other.initialized;
         finished |= other.finished;
         lastPlayedAt = Math.max(lastPlayedAt, other.lastPlayedAt);
         if (preferredSource == null || preferredSource.isEmpty()) {
             preferredSource = other.preferredSource != null ? other.preferredSource : "";
         }
-        if (checkedAt == null) checkedAt = new TreeMap<>();
         if (other.checkedAt != null) {
-            for (Map.Entry<String, Long> entry : other.checkedAt.entrySet()) {
+            for (Map.Entry<?, ?> entry : other.checkedAt.entrySet()) {
                 if (entry != null && entry.getKey() != null && entry.getValue() != null) {
-                    checkedAt.put(entry.getKey(), Math.max(checkedAt.getOrDefault(entry.getKey(), 0L), entry.getValue()));
+                    String key = String.valueOf(entry.getKey());
+                    long otherVal = entry.getValue() instanceof Number ? ((Number) entry.getValue()).longValue() : 0L;
+                    long ourVal = (checkedAt.containsKey(key) && checkedAt.get(key) != null) ? checkedAt.get(key) : 0L;
+                    checkedAt.put(key, Math.max(ourVal, otherVal));
                 }
             }
         }
-        if (novelty == null) novelty = new TreeMap<>();
+        if (other.resolveAttemptAt != null) {
+            for (Map.Entry<?, ?> entry : other.resolveAttemptAt.entrySet()) {
+                if (entry != null && entry.getKey() != null && entry.getValue() != null) {
+                    String key = String.valueOf(entry.getKey());
+                    long otherVal = entry.getValue() instanceof Number ? ((Number) entry.getValue()).longValue() : 0L;
+                    long ourVal = (resolveAttemptAt.containsKey(key) && resolveAttemptAt.get(key) != null) ? resolveAttemptAt.get(key) : 0L;
+                    resolveAttemptAt.put(key, Math.max(ourVal, otherVal));
+                }
+            }
+        }
         if (other.novelty != null) {
-            for (Map.Entry<Integer, Novelty> entry : other.novelty.entrySet()) {
-                if (entry == null || entry.getKey() == null || entry.getValue() == null) continue;
-                Novelty ours = novelty.get(entry.getKey());
-                if (ours == null) { ours = new Novelty(); novelty.put(entry.getKey(), ours); }
-                Novelty theirs = entry.getValue();
+            for (Map.Entry<?, ?> entry : other.novelty.entrySet()) {
+                if (entry == null || entry.getKey() == null || !(entry.getValue() instanceof Novelty)) continue;
+                int key = entry.getKey() instanceof Number ? ((Number) entry.getKey()).intValue() : -1;
+                if (key <= 0) continue;
+                Novelty ours = novelty.get(key);
+                if (ours == null) { ours = new Novelty(); novelty.put(key, ours); }
+                Novelty theirs = (Novelty) entry.getValue();
                 if (theirs.detectedAt > 0 && (ours.detectedAt == 0 || theirs.detectedAt < ours.detectedAt))
                     ours.detectedAt = theirs.detectedAt;
                 ours.consumedAt = Math.max(ours.consumedAt, theirs.consumedAt);
@@ -134,7 +274,8 @@ public final class WatchTrackingState {
     public static int firstPending(Set<Integer> available, Set<Integer> watched) {
         if (available == null) return 0;
         int first = Integer.MAX_VALUE;
-        for (int ep : available) {
+        for (Object obj : available) {
+            int ep = obj instanceof Number ? ((Number) obj).intValue() : 0;
             if (ep > 0 && (watched == null || !watched.contains(ep))) {
                 first = Math.min(first, ep);
             }

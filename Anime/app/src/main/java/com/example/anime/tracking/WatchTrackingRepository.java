@@ -95,18 +95,14 @@ public final class WatchTrackingRepository {
             if (json != null && !json.trim().isEmpty()) {
                 WatchTrackingState result = GsonInstance.getInstance().fromJson(json, WatchTrackingState.class);
                 if (result != null) {
-                    if (result.sources == null) result.sources = new java.util.HashMap<>();
-                    if (result.checkedAt == null) result.checkedAt = new java.util.HashMap<>();
-                    if (result.resolveAttemptAt == null) result.resolveAttemptAt = new java.util.HashMap<>();
-                    if (result.episodeUrls == null) result.episodeUrls = new java.util.HashMap<>();
-                    if (result.available == null) result.available = new java.util.TreeSet<>();
-                    if (result.novelty == null) result.novelty = new java.util.HashMap<>();
-                    if (result.preferredSource == null) result.preferredSource = "";
+                    result.sanitize();
                     return result;
                 }
             }
         } catch (Exception ignored) { }
-        return new WatchTrackingState();
+        WatchTrackingState fallback = new WatchTrackingState();
+        fallback.sanitize();
+        return fallback;
     }
     private WatchTrackingEntity row(String id, String title, String poster, String url, String source) {
         WatchTrackingEntity row = (id == null || id.isEmpty()) ? null : db.watchTrackingDao().get(id);
@@ -255,7 +251,8 @@ public final class WatchTrackingRepository {
                         state.episodeUrls.computeIfAbsent(source, ignored -> new java.util.TreeMap<>()).put(ep, episode.getDetailUrl());
                     }
                 }
-                if (observedAt < state.checkedAt.getOrDefault(source, 0L)) return;
+                long lastCheck = (state.checkedAt != null && state.checkedAt.containsKey(source) && state.checkedAt.get(source) != null) ? state.checkedAt.get(source) : 0L;
+                if (observedAt < lastCheck) return;
                 int baseline = WatchedManager.getLastKnownEpisodeCount(context, url);
                 state.observe(source, incoming, seen, baseline, observedAt, pending);
                 for (int ep : seen) state.consume(ep, observedAt);

@@ -10,6 +10,8 @@ import androidx.annotation.Nullable;
 import androidx.media3.common.C;
 import androidx.media3.common.Player;
 
+import com.example.anime.utils.PlaybackConstants;
+
 /**
  * Coordinador desacoplado para el seguimiento periódico de tiempo de reproducción (250 ms),
  * actualización de etiquetas de tiempo (tvCurrentTime / tvTotalTime), SeekBar
@@ -174,13 +176,14 @@ public class EpisodePlaybackTimeCoordinator {
         }
     }
 
-    public void syncOverlayForRemainingMs(long remainingMs) {
+    public void syncOverlayForRemainingMs(long remainingMs, boolean shouldShowOverlay) {
         if (destroyed) return;
         if (host == null) return;
         EpisodeNextOverlayController nextOverlayController = nextOverlay;
         if (nextOverlayController != null) {
             nextOverlayController.syncOverlayForRemainingMs(
                     remainingMs,
+                    shouldShowOverlay,
                     host.getCurrentEpisodeNumber(),
                     host.getAnimeBaseUrl(),
                     host.getNextEpisodeAvailable()
@@ -188,14 +191,21 @@ public class EpisodePlaybackTimeCoordinator {
         }
     }
 
+    public void syncOverlayForRemainingMs(long remainingMs) {
+        syncOverlayForRemainingMs(remainingMs, remainingMs > 0L && remainingMs <= 100_000L);
+    }
+
     public void syncOverlayFromRealPosition(long durationMs, long positionMs, boolean advancing) {
         if (destroyed) return;
         if (durationMs <= 0L || durationMs == C.TIME_UNSET || host == null) return;
         long boundedPosition = Math.max(0L, Math.min(positionMs, durationMs));
         long remainingMs = durationMs - boundedPosition;
-        syncOverlayForRemainingMs(remainingMs);
+        float progress = (float) boundedPosition / durationMs;
+        boolean reachedTrigger = progress >= PlaybackConstants.WATCHED_TRIGGER_PERCENTAGE;
 
-        if (advancing && remainingMs > 0L && remainingMs <= 100_000L && !host.isEpisodeMarkedWatched()) {
+        syncOverlayForRemainingMs(remainingMs, reachedTrigger);
+
+        if (advancing && remainingMs > 0L && reachedTrigger && !host.isEpisodeMarkedWatched()) {
             host.markCurrentEpisodeWatched();
         }
 

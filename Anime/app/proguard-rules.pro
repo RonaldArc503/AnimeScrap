@@ -42,6 +42,25 @@
 -keep class com.example.anime.data.models.** { *; }
 -keepclassmembers class com.example.anime.data.models.** { *; }
 
+# Keep tracking models and state for JSON serialization/deserialization
+-keep class com.example.anime.tracking.** { *; }
+-keepclassmembers class com.example.anime.tracking.** { *; }
+
+# Keep Room entities and DAOs
+-keep class com.example.anime.data.local.entity.** { *; }
+-keepclassmembers class com.example.anime.data.local.entity.** { *; }
+-keep class com.example.anime.data.local.dao.** { *; }
+-keepclassmembers class com.example.anime.data.local.dao.** { *; }
+
+# Keep data sync models and remote services
+-keep class com.example.anime.data.sync.** { *; }
+-keepclassmembers class com.example.anime.data.sync.** { *; }
+-keep class com.example.anime.data.remote.** { *; }
+-keepclassmembers class com.example.anime.data.remote.** { *; }
+
+# Preserve signatures, inner classes, enclosing methods, and annotations
+-keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*
+
 # Keep line numbers for crash debugging
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile

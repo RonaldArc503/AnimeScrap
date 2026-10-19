@@ -120,10 +120,10 @@ public class EpisodeNextOverlayController {
         });
     }
 
-    public void syncOverlayForRemainingMs(long remainingMs, int currentEpisodeNumber,
+    public void syncOverlayForRemainingMs(long remainingMs, boolean shouldShowOverlay, int currentEpisodeNumber,
                                           @Nullable String animeBaseUrl, @Nullable Boolean nextEpisodeAvailable) {
         if (destroyed) return;
-        if (remainingMs <= 0L || remainingMs > 100_000L) {
+        if (!shouldShowOverlay || remainingMs <= 0L) {
             if (overlayShown) hide();
             return;
         }
@@ -140,6 +140,12 @@ public class EpisodeNextOverlayController {
                 updateCountdown(remainingSeconds);
             }
         }
+    }
+
+    public void syncOverlayForRemainingMs(long remainingMs, int currentEpisodeNumber,
+                                          @Nullable String animeBaseUrl, @Nullable Boolean nextEpisodeAvailable) {
+        syncOverlayForRemainingMs(remainingMs, remainingMs > 0L && remainingMs <= 100_000L,
+                currentEpisodeNumber, animeBaseUrl, nextEpisodeAvailable);
     }
 
     public void startCountdownTicker() {

@@ -453,7 +453,7 @@ public class WebPlayerScriptProvider {
             "window.__webviewVideoTries=0;" +
             "if(!dur||isNaN(dur))return 'playing,0,0,1';" +
             "var r=dur-cur;" +
-            "var state=ended||r<=0?'ended':(paused===1?'paused':(r<=100?'near':'playing'));" +
+            "var state=ended||r<=0?'ended':(paused===1?'paused':((dur>0&&cur/dur>=0.91)?'near':'playing'));" +
             "return state+','+cur+','+dur+','+paused;})();";
 }
 

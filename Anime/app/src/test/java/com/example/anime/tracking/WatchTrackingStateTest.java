@@ -83,4 +83,51 @@ public class WatchTrackingStateTest {
     @Test public void maximumWatchedDoesNotHideGaps() {
         assertEquals(2,WatchTrackingState.firstPending(set(1,2,3,4,5),set(1,3,4,5)));
     }
+    @Test public void sanitizeConvertsDoubleTypesToIntegerAndLong() {
+        WatchTrackingState s = new WatchTrackingState();
+        // Simular deserialización Gson con Double
+        java.util.Set rawAvailable = new java.util.HashSet();
+        rawAvailable.add(1.0);
+        rawAvailable.add(2.0);
+        rawAvailable.add("3");
+        s.available = rawAvailable;
+
+        java.util.Map rawCheckedAt = new java.util.HashMap();
+        rawCheckedAt.put("jkanime", 123456.0);
+        rawCheckedAt.put("animeav1", "78910");
+        s.checkedAt = rawCheckedAt;
+
+        s.sanitize();
+
+        assertTrue(s.available.contains(1));
+        assertTrue(s.available.contains(2));
+        assertTrue(s.available.contains(3));
+        assertEquals(Long.valueOf(123456L), s.checkedAt.get("jkanime"));
+        assertEquals(Long.valueOf(78910L), s.checkedAt.get("animeav1"));
+        assertEquals(3, s.maxAvailable());
+    }
+    @Test public void mergeSafelyHandlesDoubleTypesWithoutClassCastException() {
+        WatchTrackingState local = new WatchTrackingState();
+        WatchTrackingState remote = new WatchTrackingState();
+        java.util.Map rawCheckedAt = new java.util.HashMap();
+        rawCheckedAt.put("jkanime", 999999.0);
+        remote.checkedAt = rawCheckedAt;
+
+        java.util.Set rawAvailable = new java.util.HashSet();
+        rawAvailable.add(10.0);
+        rawAvailable.add(11.0);
+        remote.available = rawAvailable;
+
+        local.merge(remote);
+        assertEquals(Long.valueOf(999999L), local.checkedAt.get("jkanime"));
+        assertTrue(local.available.contains(10));
+        assertTrue(local.available.contains(11));
+    }
+    @Test public void firstPendingHandlesDoubleSetsSafely() {
+        java.util.Set rawAvailable = new java.util.HashSet();
+        rawAvailable.add(1.0);
+        rawAvailable.add(2.0);
+        rawAvailable.add(3.0);
+        assertEquals(1, WatchTrackingState.firstPending(rawAvailable, set(2, 3)));
+    }
 }

@@ -175,7 +175,19 @@ public final class ContinueWatchingTracker {
         int max = 0;
         Set<Integer> seen = repo.watched(title, base, state);
         for (int ep : seen) max = Math.max(max, ep);
-        if (state.finished && (seen.containsAll(state.available)
+        boolean allAvailableSeen = false;
+        if (state.available != null && !state.available.isEmpty()) {
+            boolean allInSeen = true;
+            for (Object epObj : state.available) {
+                int ep = epObj instanceof Number ? ((Number) epObj).intValue() : -1;
+                if (ep <= 0 || !seen.contains(ep)) {
+                    allInSeen = false;
+                    break;
+                }
+            }
+            allAvailableSeen = allInSeen;
+        }
+        if (state.finished && (allAvailableSeen
                 || (playedAt > 0 && System.currentTimeMillis() - playedAt > MAX_HISTORY_SCAN_AGE_MS))) return;
         FollowedAnime previous = candidates.get(id);
         if (previous != null) {
@@ -198,7 +210,12 @@ public final class ContinueWatchingTracker {
             FollowedAnime anime = animes.get((start + visited) % animes.size());
             WatchTrackingState state = repo.state(anime.animeId);
             long latest = 0;
-            for (long at : state.checkedAt.values()) latest = Math.max(latest, at);
+            if (state.checkedAt != null) {
+                for (Object atObj : state.checkedAt.values()) {
+                    long at = atObj instanceof Number ? ((Number) atObj).longValue() : 0L;
+                    latest = Math.max(latest, at);
+                }
+            }
             long ttl = BroadcastScheduleResolver.isInAiringWindow(anime.broadcastDay) ? PER_ANIME_TTL_MS : RECOVERY_TTL_MS;
             if (!force && System.currentTimeMillis() - latest < ttl) continue;
             scanned++;
@@ -272,16 +289,21 @@ public final class ContinueWatchingTracker {
     public static void syncRecentEpisodes(Context ctx, List<AnimeItem> recentItems) {
         if (ctx == null || recentItems == null || recentItems.isEmpty() || playbackSessionActive) return;
         TRACKER_EXECUTOR.execute(() -> {
-            List<FollowedAnime> followed = getFollowedAnimes(ctx);
-            for (AnimeItem recent : recentItems) {
-                if (playbackSessionActive) break;
-                for (FollowedAnime anime : followed) {
-                    if (!CanonicalAnimeUtil.isSameTrackedAnime(anime.titulo, anime.detailUrl, recent.getTitulo(), recent.getDetailUrl())) continue;
-                    reconcileVerifiedEpisode(ctx, recent, false);
-                    break;
+            try {
+                List<FollowedAnime> followed = getFollowedAnimes(ctx);
+                for (AnimeItem recent : recentItems) {
+                    if (playbackSessionActive) break;
+                    for (FollowedAnime anime : followed) {
+                        if (!CanonicalAnimeUtil.isSameTrackedAnime(anime.titulo, anime.detailUrl, recent.getTitulo(), recent.getDetailUrl())) continue;
+                        reconcileVerifiedEpisode(ctx, recent, false);
+                        break;
+                    }
                 }
+            } catch (Throwable t) {
+                Log.w(TAG, "syncRecentEpisodes failed", t);
+            } finally {
+                new Handler(Looper.getMainLooper()).post(() -> com.example.anime.data.sync.SyncManager.getInstance(ctx).notifySyncComplete());
             }
-            new Handler(Looper.getMainLooper()).post(() -> com.example.anime.data.sync.SyncManager.getInstance(ctx).notifySyncComplete());
         });
     }
     public static void reconcileVerifiedEpisode(Context ctx, AnimeItem item, boolean wasPending) {
@@ -298,7 +320,11 @@ public final class ContinueWatchingTracker {
     private static void checkPendingEpisodes(Context ctx) {
         NextEpisodeValidator.checkPendingNextEpisodes(ctx, TRACKER_EXECUTOR, item ->
                 TRACKER_EXECUTOR.execute(() -> {
-                    if (!playbackSessionActive) reconcileVerifiedEpisode(ctx, item, true);
+                    try {
+                        if (!playbackSessionActive) reconcileVerifiedEpisode(ctx, item, true);
+                    } catch (Throwable t) {
+                        Log.w(TAG, "checkPendingEpisodes item execution failed", t);
+                    }
                 }));
     }
 }

@@ -177,8 +177,9 @@ public final class EpisodeWebTimingCoordinator {
     }
 
     public long getWebOverlayProbeIntervalMs() {
-        return lastConfirmedWebRemainingMs > 0L && lastConfirmedWebRemainingMs <= 105_000L
-                ? 250L : 500L;
+        boolean nearThreshold = (lastKnownWebDurationSec > 0f && (lastKnownWebCurrentTimeSec / lastKnownWebDurationSec) >= 0.90f)
+                || (lastConfirmedWebRemainingMs > 0L && lastConfirmedWebRemainingMs <= 105_000L);
+        return nearThreshold ? 250L : 500L;
     }
 
     public long getWebEndDetectorIntervalMs() {

@@ -12,6 +12,7 @@ import androidx.annotation.Nullable;
 import com.example.anime.AnimeApp;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.utils.NextEpisodeValidator;
+import com.example.anime.utils.PlaybackConstants;
 
 /**
  * Coordinador desacoplado de navegación y verificación de disponibilidad de episodios:
@@ -119,7 +120,7 @@ public class EpisodeNavigationCoordinator {
             return;
         }
 
-        // --- Lógica 90% para salto manual ---
+        // --- Lógica 85% para salto manual ---
         if (!isAutomatic && !callback.isEpisodeMarkedWatched()) {
             AnimeItem animeItem = callback.getAnimeItem();
             if (animeItem != null) {
@@ -127,7 +128,7 @@ public class EpisodeNavigationCoordinator {
                 long current = callback.getPlaybackCurrentPositionMs();
                 if (duration > 0 && current > 0) {
                     float progressPercent = (float) current / duration;
-                    if (progressPercent >= 0.90f) {
+                    if (progressPercent >= PlaybackConstants.MANUAL_NEXT_PENDING_PERCENTAGE) {
                         callback.savePendingWatchedEpisode(animeItem.getDetailUrl(), animeItem.getTitulo());
                     }
                 }

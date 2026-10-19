@@ -33,6 +33,8 @@ public class PlaybackConstants {
     // Video time detecting constants
     public static final int NEXT_EPISODE_TRIGGER_SECONDS = 100;
     public static final int NEXT_EPISODE_AUTOPLAY_SECONDS = 2;
+    public static final float WATCHED_TRIGGER_PERCENTAGE = 0.91f;
+    public static final float MANUAL_NEXT_PENDING_PERCENTAGE = 0.85f;
 
     // UIConstants
     public static final int CONTROLS_VISIBILITY_DURATION = 3000;

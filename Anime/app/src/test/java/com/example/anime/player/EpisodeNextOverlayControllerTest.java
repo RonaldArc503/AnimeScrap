@@ -88,6 +88,17 @@ public class EpisodeNextOverlayControllerTest {
         assertEquals(1, queue.clears);
     }
 
+    @Test public void dynamicRemainingSecondsAboveHundredShowsAndCountsDown() {
+        overlay.syncOverlayForRemainingMs(130_000, true, 3, "https://example.test/serie", true);
+        assertTrue(overlay.isShown());
+        assertEquals(130, overlay.getRemainingSeconds());
+        tick().run();
+        assertEquals(129, overlay.getRemainingSeconds());
+
+        overlay.syncOverlayForRemainingMs(200_000, false, 3, "https://example.test/serie", true);
+        assertFalse(overlay.isShown());
+    }
+
     private void sync(long remainingMs, Boolean available) {
         overlay.syncOverlayForRemainingMs(remainingMs, 3, "https://example.test/serie", available);
     }
