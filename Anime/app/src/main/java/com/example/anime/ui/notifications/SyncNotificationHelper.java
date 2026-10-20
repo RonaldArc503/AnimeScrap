@@ -5,16 +5,15 @@ import android.app.NotificationManager;
 import android.content.Context;
 import android.util.Log;
 
-import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Build;
-import androidx.annotation.NonNull;
+import android.content.Intent;
+import android.app.PendingIntent;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 
 import com.example.anime.R;
-import com.example.anime.activities.EpisodeDetailActivity;
-import com.example.anime.models.AnimeItem;
+import com.example.anime.MainActivity;
 
 /**
  * Helper para mostrar notificaciones sobre el estado de sincronización y nuevos episodios.
@@ -34,6 +33,7 @@ public class SyncNotificationHelper {
     private static final int NOTIFICATION_ID_SYNC_SUCCESS = 1001;
     private static final int NOTIFICATION_ID_SYNC_ERROR = 1002;
     private static final int NOTIFICATION_ID_SYNC_PROGRESS = 1003;
+    private static final int NOTIFICATION_ID_NEW_EPISODES = 1004;
 
     private static volatile SyncNotificationHelper INSTANCE;
     private final Context context;
@@ -90,16 +90,12 @@ public class SyncNotificationHelper {
         }
     }
 
-    /**
-     * Muestra una notificación local al detectar un nuevo episodio emitido.
-     */
-    public void notifyNewEpisode(String animeTitle, String episodeTitle, String episodeUrl, String posterUrl) {
-        if (context == null || animeTitle == null || episodeUrl == null) return;
-
+    /** Publica una sola tarjeta general por lote, actualizando la misma tarjeta si llega otro lote. */
+    public void notifyNewEpisodes(int count) {
+        if (count <= 0) return;
         SharedPreferences prefs = context.getSharedPreferences("anime_settings", Context.MODE_PRIVATE);
-        boolean enabled = prefs.getBoolean(PREF_KEY_NOTIFICATIONS_NEW_EPISODES, true);
+        boolean enabled = prefs.getBoolean(PREF_KEY_NOTIFICATIONS_NEW_EPISODES, false);
         if (!enabled) return;
-
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS)
                     != android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -107,54 +103,33 @@ public class SyncNotificationHelper {
                 return;
             }
         }
+        if (!notificationManager.areNotificationsEnabled()) return;
 
         try {
-            Intent intent = new Intent(context, EpisodeDetailActivity.class);
-            intent.putExtra("detailUrl", episodeUrl);
-            AnimeItem item = new AnimeItem(
-                    animeTitle,
-                    episodeTitle != null ? episodeTitle : "",
-                    posterUrl != null ? posterUrl : "",
-                    episodeUrl,
-                    0
+            Intent intent = new Intent(context, MainActivity.class);
+            intent.putExtra(MainActivity.EXTRA_SHOW_NEW_EPISODES, true);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            PendingIntent pendingIntent = PendingIntent.getActivity(
+                    context, NOTIFICATION_ID_NEW_EPISODES, intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
             );
-            intent.putExtra("animeItem", item);
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-
-            int requestCode = Math.abs(episodeUrl.hashCode());
-            android.app.PendingIntent pendingIntent = android.app.PendingIntent.getActivity(
-                    context,
-                    requestCode,
-                    intent,
-                    android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE
-            );
-
             NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_ID_NEW_EPISODES)
                     .setSmallIcon(R.mipmap.ic_launcher)
-                    .setContentTitle("¡Nuevo episodio disponible!")
-                    .setContentText(animeTitle + " • " + (episodeTitle != null ? episodeTitle : "Nuevo episodio"))
-                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setContentTitle("Nuevos episodios disponibles")
+                    .setContentText("Hay nuevos episodios de tus animes en seguimiento")
+                    .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                    .setOnlyAlertOnce(true)
                     .setAutoCancel(true)
                     .setContentIntent(pendingIntent);
-
-            if (posterUrl != null && !posterUrl.isEmpty()) {
-                try {
-                    android.graphics.Bitmap bitmap = com.bumptech.glide.Glide.with(context)
-                            .asBitmap()
-                            .load(posterUrl)
-                            .submit(128, 128)
-                            .get();
-                    if (bitmap != null) {
-                        builder.setLargeIcon(bitmap);
-                    }
-                } catch (Exception ignored) {}
-            }
-
-            notificationManager.notify(requestCode, builder.build());
-            Log.d(TAG, "Notificación de nuevo episodio enviada: " + animeTitle + " - " + episodeTitle);
+            notificationManager.notify(NOTIFICATION_ID_NEW_EPISODES, builder.build());
+            Log.d(TAG, "Notificación general de nuevos episodios actualizada; lote=" + count);
         } catch (Exception e) {
-            Log.w(TAG, "Error al mostrar notificación de nuevo episodio: " + e.getMessage());
+            Log.w(TAG, "Error al mostrar notificación de nuevos episodios: " + e.getMessage());
         }
+    }
+
+    public void dismissNewEpisodesNotification() {
+        notificationManager.cancel(NOTIFICATION_ID_NEW_EPISODES);
     }
 
     /**

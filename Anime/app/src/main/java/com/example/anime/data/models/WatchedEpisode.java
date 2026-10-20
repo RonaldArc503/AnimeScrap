@@ -7,6 +7,9 @@ public class WatchedEpisode {
     public static final String SUBCOLLECTION = "watchedEpisodes";
 
     private String episodeUrl;
+    private String playbackGeneration;
+    public String getPlaybackGeneration() { return playbackGeneration; }
+    public void setPlaybackGeneration(String value) { playbackGeneration = value; }
     private String animeDetailUrl;
     private int episodeNumber;
     private String animeTitle;

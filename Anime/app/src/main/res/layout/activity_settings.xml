@@ -394,7 +394,7 @@
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="Avisar cuando se estrenen episodios de tus animes en seguimiento"
+                        android:text="Un solo aviso general cuando haya episodios nuevos. Al activarlo se solicitará permiso al teléfono."
                         android:textSize="12sp"
                         android:textColor="@color/text_secondary" />
 

@@ -649,19 +649,41 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         updateActiveListVisibility();
     }
 
-    /** Limpia el historial de reproducción. */
+    /** Resets all playback activity for this account while retaining favorites. */
     private void clearHistory() {
-        Context context = requireContext();
-        cancelPendingLoad();
-        WatchedHistoryManager.clearHistory(context);
-        LocalPersistenceManager.getInstance(context.getApplicationContext()).clearWatchHistory();
+        new MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Limpiar todo el historial")
+                .setMessage("Se borrarán el historial, los episodios vistos, el progreso y los animes terminados de este dispositivo y de tu cuenta. Los favoritos se conservarán.")
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Limpiar todo", (dialog, which) -> performClearHistory())
+                .show();
+    }
 
-        watchedHistoryList.clear();
-        if (watchedHistoryAdapter != null) watchedHistoryAdapter.notifyDataSetChanged();
-        tvStatWatched.setText("0");
-        emptyHistory.setVisibility(View.VISIBLE);
-        updateActiveListVisibility();
-        Toast.makeText(context, "Historial limpiado", Toast.LENGTH_SHORT).show();
+    private void performClearHistory() {
+        Context context = requireContext().getApplicationContext();
+        tvClearHistory.setEnabled(false);
+        cancelPendingLoad();
+        LocalPersistenceManager.getInstance(context).resetPlaybackHistory(success ->
+                mainHandler.post(() -> {
+                    if (!isAdded() || getView() == null) return;
+                    tvClearHistory.setEnabled(true);
+                    if (!success) {
+                        Toast.makeText(context, "No se pudo limpiar el historial", Toast.LENGTH_LONG).show();
+                        scheduleLoad();
+                        return;
+                    }
+                    watchedHistoryList.clear();
+                    finishedList.clear();
+                    if (favoritesAdapter != null) favoritesAdapter.notifyDataSetChanged();
+                    if (watchedHistoryAdapter != null) watchedHistoryAdapter.notifyDataSetChanged();
+                    if (finishedAdapter != null) finishedAdapter.notifyDataSetChanged();
+                    tvStatWatched.setText("0");
+                    tvStatFinished.setText("0");
+                    emptyHistory.setVisibility(View.VISIBLE);
+                    emptyFinished.setVisibility(View.VISIBLE);
+                    updateActiveListVisibility();
+                    Toast.makeText(context, "Historial local limpiado. Sincronización pendiente si no hay conexión.", Toast.LENGTH_LONG).show();
+                }));
     }
 
     // ─── FavoritesAdapter.OnFavoriteActionListener ───

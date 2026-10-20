@@ -20,9 +20,11 @@ import com.google.firebase.firestore.CollectionReference;
 import com.google.firebase.firestore.DocumentReference;
 import com.google.firebase.firestore.DocumentSnapshot;
 import com.google.firebase.firestore.FieldValue;
+import com.google.firebase.firestore.FieldPath;
 import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.firestore.Query;
 import com.google.firebase.firestore.QuerySnapshot;
+import com.google.firebase.firestore.Source;
 import com.google.firebase.firestore.SetOptions;
 import com.google.firebase.firestore.WriteBatch;
 
@@ -31,6 +33,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -88,6 +91,61 @@ public class FirestoreService {
 
     private DocumentReference profileRef(String uid) {
         return firestore.collection(UserProfile.COLLECTION).document(uid);
+    }
+
+    private DocumentReference playbackResetRef(String uid) {
+        return userRef(uid).document("playbackReset");
+    }
+
+    public com.google.firebase.firestore.ListenerRegistration listenToPlaybackReset(
+            com.google.firebase.firestore.EventListener<DocumentSnapshot> listener) {
+        String uid = getCurrentUid();
+        if (uid == null) return null;
+        return playbackResetRef(uid).addSnapshotListener(listener);
+    }
+
+    /** Uses the server so a stale Firestore cache cannot revive pre-reset playback. */
+    public String loadPlaybackGenerationBlocking() throws Exception {
+        String uid = getCurrentUid();
+        if (uid == null) throw new IllegalStateException("No authenticated user");
+        DocumentSnapshot marker = Tasks.await(playbackResetRef(uid).get(Source.SERVER), 15, TimeUnit.SECONDS);
+        String generation = marker.getString("generation");
+        return generation == null ? "" : generation;
+    }
+
+    /** Idempotent, paged deletion of only playback documents from older generations. */
+    public void resetPlaybackCloudBlocking(String generation) throws Exception {
+        String uid = getCurrentUid();
+        if (uid == null || generation == null || generation.isEmpty()) {
+            throw new IllegalStateException("Missing user or playback generation");
+        }
+        Map<String, Object> marker = new HashMap<>();
+        marker.put("generation", generation);
+        marker.put("updatedAt", FieldValue.serverTimestamp());
+        Tasks.await(playbackResetRef(uid).set(marker), 20, TimeUnit.SECONDS);
+        for (String collection : new String[] {
+                WatchHistoryEntry.SUBCOLLECTION, WatchedEpisode.SUBCOLLECTION,
+                ContinueWatchingEntry.SUBCOLLECTION}) {
+            CollectionReference items = userRef(uid).document(collection).collection("items");
+            DocumentSnapshot cursor = null;
+            while (true) {
+                Query page = items.orderBy(FieldPath.documentId()).limit(350);
+                if (cursor != null) page = page.startAfter(cursor);
+                QuerySnapshot snapshot = Tasks.await(page.get(Source.SERVER), 20, TimeUnit.SECONDS);
+                if (snapshot.isEmpty()) break;
+                WriteBatch batch = firestore.batch();
+                int deletes = 0;
+                for (DocumentSnapshot doc : snapshot.getDocuments()) {
+                    if (!generation.equals(doc.getString("playbackGeneration"))) {
+                        batch.delete(doc.getReference());
+                        deletes++;
+                    }
+                }
+                if (deletes > 0) Tasks.await(batch.commit(), 20, TimeUnit.SECONDS);
+                cursor = snapshot.getDocuments().get(snapshot.size() - 1);
+                if (snapshot.size() < 350) break;
+            }
+        }
     }
 
     // ============================================================
@@ -226,8 +284,14 @@ public class FirestoreService {
                 .document(entry.getAnimeId());
         return firestore.<Void>runTransaction(transaction -> {
                     DocumentSnapshot remote = transaction.get(reference);
-                    entry.setTrackingStateJson(mergeTrackingJson(remote.getString("trackingStateJson"), entry.getTrackingStateJson()));
-                    transaction.set(reference, entry, SetOptions.merge());
+                    boolean sameGeneration = java.util.Objects.equals(
+                            remote.getString("playbackGeneration"), entry.getPlaybackGeneration());
+                    if (sameGeneration) {
+                        entry.setTrackingStateJson(mergeTrackingJson(remote.getString("trackingStateJson"), entry.getTrackingStateJson()));
+                        transaction.set(reference, entry, SetOptions.merge());
+                    } else {
+                        transaction.set(reference, entry);
+                    }
                     return null;
                 })
                 .addOnFailureListener(e ->
@@ -310,12 +374,19 @@ public class FirestoreService {
         return firestore.<Void>runTransaction(transaction -> {
                     DocumentSnapshot remote = transaction.get(reference);
                     DocumentSnapshot remoteHistory = transaction.get(history);
-                    String merged = mergeTrackingJson(remote.getString("trackingStateJson"), entry.getTrackingStateJson());
-                    entry.setTrackingStateJson(mergeTrackingJson(remoteHistory.getString("trackingStateJson"), merged));
+                    boolean sameGeneration = java.util.Objects.equals(
+                            remote.getString("playbackGeneration"), entry.getPlaybackGeneration());
+                    if (sameGeneration) {
+                        entry.setTrackingStateJson(mergeTrackingJson(remote.getString("trackingStateJson"), entry.getTrackingStateJson()));
+                    }
+                    if (java.util.Objects.equals(remoteHistory.getString("playbackGeneration"), entry.getPlaybackGeneration())) {
+                        entry.setTrackingStateJson(mergeTrackingJson(remoteHistory.getString("trackingStateJson"), entry.getTrackingStateJson()));
+                    }
                     com.example.anime.tracking.WatchTrackingState state =
                             com.example.anime.tracking.WatchTrackingRepository.decode(entry.getTrackingStateJson());
                     entry.setHasNewEpisode(state.isNew(entry.getEpisodeNumber(), entry.getProgressMs(), false, System.currentTimeMillis()));
-                    transaction.set(reference, entry, SetOptions.merge());
+                    if (sameGeneration) transaction.set(reference, entry, SetOptions.merge());
+                    else transaction.set(reference, entry);
                     return null;
                 })
                 .addOnSuccessListener(unused ->
@@ -444,7 +515,7 @@ public class FirestoreService {
                 .document(WatchedEpisode.SUBCOLLECTION)
                 .collection("items")
                 .document(normalizeUrlToId(episode.getEpisodeUrl()))
-                .set(episode, SetOptions.merge())
+                .set(episode)
                 .addOnFailureListener(e ->
                         Log.e(TAG, "Failed to save watched episode: " + e.getMessage()));
     }

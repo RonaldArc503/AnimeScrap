@@ -11,6 +11,9 @@ public class WatchHistoryEntry {
     private String trackingStateJson;
     public String getTrackingStateJson() { return trackingStateJson; }
     public void setTrackingStateJson(String value) { trackingStateJson = value; }
+    private String playbackGeneration;
+    public String getPlaybackGeneration() { return playbackGeneration; }
+    public void setPlaybackGeneration(String value) { playbackGeneration = value; }
 
     private String animeId;
 

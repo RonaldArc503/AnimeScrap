@@ -12,9 +12,7 @@ import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentTransaction;
-import androidx.lifecycle.Observer;
 
-import com.example.anime.data.sync.SyncManager;
 import com.example.anime.activities.LoginActivity;
 import com.example.anime.auth.FirebaseAuthService;
 import com.example.anime.ui.notifications.SyncNotificationHelper;
@@ -24,7 +22,7 @@ import com.google.android.material.bottomnavigation.BottomNavigationView;
 /**
  * Main container activity with bottom navigation.
  * Keeps fragments alive with show/hide to avoid expensive reloads.
- * Integra SyncManager para sincronización automática y notificaciones.
+ * Contenedor principal de las pestañas de la aplicación.
  */
 public class MainActivity extends AppCompatActivity {
 
@@ -35,6 +33,7 @@ public class MainActivity extends AppCompatActivity {
     private static final String TAG_CALENDAR = "tab_calendar";
     private static final String TAG_MANGA = "tab_manga";
     private static final String TAG_PROFILE = "tab_profile";
+    public static final String EXTRA_SHOW_NEW_EPISODES = "show_new_episodes";
 
     private Fragment homeFragment;
     private Fragment searchFragment;
@@ -44,11 +43,7 @@ public class MainActivity extends AppCompatActivity {
     private Fragment activeFragment;
     private BottomNavigationView bottomNav;
 
-    // Managers unificados
-    private SyncManager syncManager;
-    private SyncNotificationHelper notificationHelper;
     private FirebaseAuthService authService;
-    private boolean isSyncing = false;
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
@@ -62,38 +57,8 @@ public class MainActivity extends AppCompatActivity {
 
         setContentView(R.layout.activity_main);
 
-        // Inicializar managers
-        syncManager = SyncManager.getInstance(this);
-        notificationHelper = SyncNotificationHelper.getInstance(this);
-
-        // Observar estado de sincronización
-        syncManager.getSyncStatus().observe(this, syncStatus -> {
-            if (syncStatus == null) return;
-            switch (syncStatus) {
-                case SYNCING:
-                    isSyncing = true;
-                    notificationHelper.notifySyncProgress("Sincronizando datos...", 0, 1);
-                    break;
-                case SUCCESS:
-                    isSyncing = false;
-                    notificationHelper.notifySyncSuccess("Datos sincronizados correctamente");
-                    notificationHelper.dismissProgressNotification();
-                    break;
-                case ERROR:
-                    isSyncing = false;
-                    notificationHelper.notifySyncError("Error al sincronizar algunos datos");
-                    notificationHelper.dismissProgressNotification();
-                    break;
-                case OFFLINE:
-                    isSyncing = false;
-                    notificationHelper.dismissProgressNotification();
-                    // No mostrar error si el usuario está offline (es esperado)
-                    break;
-                case IDLE:
-                    isSyncing = false;
-                    break;
-            }
-        });
+        // Retirar avisos de estado de sincronización creados por versiones anteriores.
+        SyncNotificationHelper.getInstance(this).dismissAll();
 
         // syncOnLogin is handled by SplashActivity
 
@@ -122,6 +87,21 @@ public class MainActivity extends AppCompatActivity {
             switchToFragment(target);
             return true;
         });
+        openNewEpisodesFromNotification(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        openNewEpisodesFromNotification(intent);
+    }
+
+    private void openNewEpisodesFromNotification(Intent intent) {
+        if (intent != null && intent.getBooleanExtra(EXTRA_SHOW_NEW_EPISODES, false) && bottomNav != null) {
+            intent.removeExtra(EXTRA_SHOW_NEW_EPISODES);
+            bottomNav.setSelectedItemId(R.id.nav_home);
+        }
     }
 
     @Override
@@ -143,15 +123,6 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onPause() {
         super.onPause();
-    }
-
-    @Override
-    protected void onDestroy() {
-        super.onDestroy();
-        // Limpiar notificaciones al salir
-        if (notificationHelper != null) {
-            notificationHelper.dismissAll();
-        }
     }
 
     private void restoreFragments() {

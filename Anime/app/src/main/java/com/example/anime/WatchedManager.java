@@ -28,6 +28,17 @@ public class WatchedManager {
 
     private WatchedManager() {}
 
+    /** Clears both persisted and process-local watched markers, including canonical aliases. */
+    public static synchronized void clearAllWatched(Context ctx) {
+        memWatchedUrls.clear();
+        memCanonicalKeys.clear();
+        memLoaded = true;
+        backfillDone = false;
+        if (ctx != null) {
+            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().commit();
+        }
+    }
+
     private static void ensureMemoryLoaded(Context ctx) {
         if (memLoaded || ctx == null) return;
         synchronized (WatchedManager.class) {

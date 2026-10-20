@@ -91,21 +91,23 @@ public final class ContinueWatchingTracker {
         }
         TRACKER_EXECUTOR.execute(() -> {
             boolean forced = force;
+            List<AnimeItem> newEpisodes = new ArrayList<>();
             try {
                 do {
                     List<FollowedAnime> followed = getFollowedAnimes(app);
-                    int checked = checkFollowedAnimes(app, followed, forced);
-                    if (!playbackSessionActive) checkPendingEpisodes(app);
+                    int checked = checkFollowedAnimes(app, followed, forced, newEpisodes);
                     if (checked > 0 || followed.isEmpty()) lastGlobalSyncMs = System.currentTimeMillis();
                     synchronized (RUN_LOCK) {
                         if (!forcePending || playbackSessionActive) break;
                         forcePending = false; forced = true;
                     }
                 } while (true);
+                if (!playbackSessionActive) checkPendingEpisodes(app, newEpisodes);
             } catch (Exception error) {
                 lastSummary = "No se pudo completar la actualización";
                 Log.w(TAG, "Tracking failed", error);
             } finally {
+                notifyNewEpisodes(app, newEpisodes);
                 List<Runnable> done;
                 synchronized (RUN_LOCK) {
                     done = new ArrayList<>(callbacks); callbacks.clear(); isSyncRunning.set(false);
@@ -113,8 +115,15 @@ public final class ContinueWatchingTracker {
                     forcePending = false;
                 }
                 new Handler(Looper.getMainLooper()).post(() -> {
-                    com.example.anime.data.sync.SyncManager.getInstance(app).notifySyncComplete();
-                    for (Runnable callback : done) callback.run();
+                    try {
+                        com.example.anime.data.sync.SyncManager.getInstance(app).notifySyncComplete();
+                    } catch (Exception error) {
+                        Log.w(TAG, "Sync completion dispatch failed", error);
+                    }
+                    for (Runnable callback : done) {
+                        try { callback.run(); }
+                        catch (Exception error) { Log.w(TAG, "Tracking completion callback failed", error); }
+                    }
                 });
             }
         });
@@ -200,7 +209,8 @@ public final class ContinueWatchingTracker {
         candidates.put(id, anime);
     }
 
-    private static int checkFollowedAnimes(Context ctx, List<FollowedAnime> animes, boolean force) {
+    private static int checkFollowedAnimes(Context ctx, List<FollowedAnime> animes, boolean force,
+                                           List<AnimeItem> newEpisodes) {
         WatchTrackingRepository repo = WatchTrackingRepository.get(ctx);
         SharedPreferences prefs = ctx.getSharedPreferences("watch_tracking_scheduler", Context.MODE_PRIVATE);
         int start = animes.isEmpty() ? 0 : Math.floorMod(prefs.getInt("cursor", 0), animes.size());
@@ -228,7 +238,7 @@ public final class ContinueWatchingTracker {
                 AnimeDetail detail = fetchAnimeDetail(ctx, entry.getValue(), entry.getKey());
                 if (detail == null || detail.getSeasons() == null || detail.getSeasons().isEmpty()) { failed++; continue; }
                 AnimeItem candidate = repo.reconcile(anime.titulo, anime.posterUrl, entry.getValue(), entry.getKey(), detail, observedAt, false);
-                if (candidate != null) saveCandidate(ctx, candidate);
+                if (candidate != null) saveCandidate(ctx, candidate, newEpisodes);
                 success = true;
             }
             if (!success) Log.d(TAG, "No successful observation for " + anime.animeId);
@@ -272,7 +282,7 @@ public final class ContinueWatchingTracker {
             return detail;
         } catch (Exception error) { Log.w(TAG, "Detail observation failed for source " + source); return null; }
     }
-    private static void saveCandidate(Context ctx, AnimeItem candidate) {
+    private static void saveCandidate(Context ctx, AnimeItem candidate, List<AnimeItem> newEpisodes) {
         HomeFragment.saveToHistory(ctx, candidate);
         NextEpisodeValidator.removePendingForEpisodeUrl(ctx, candidate.getDetailUrl());
         if (candidate.isNewEpisode()) {
@@ -281,32 +291,45 @@ public final class ContinueWatchingTracker {
             SharedPreferences prefs = ctx.getSharedPreferences("watch_tracking_scheduler", Context.MODE_PRIVATE);
             if (!prefs.getBoolean("notified_" + key, false)) {
                 prefs.edit().putBoolean("notified_" + key, true).apply();
-                com.example.anime.ui.notifications.SyncNotificationHelper.getInstance(ctx)
-                        .notifyNewEpisode(candidate.getTitulo(), candidate.getEpisodio(), candidate.getDetailUrl(), candidate.getImagenUrl());
+                newEpisodes.add(candidate);
             }
+        }
+    }
+    private static void notifyNewEpisodes(Context ctx, List<AnimeItem> episodes) {
+        if (!episodes.isEmpty()) {
+            com.example.anime.ui.notifications.SyncNotificationHelper.getInstance(ctx)
+                    .notifyNewEpisodes(episodes.size());
         }
     }
     public static void syncRecentEpisodes(Context ctx, List<AnimeItem> recentItems) {
         if (ctx == null || recentItems == null || recentItems.isEmpty() || playbackSessionActive) return;
         TRACKER_EXECUTOR.execute(() -> {
+            List<AnimeItem> newEpisodes = new ArrayList<>();
             try {
                 List<FollowedAnime> followed = getFollowedAnimes(ctx);
                 for (AnimeItem recent : recentItems) {
                     if (playbackSessionActive) break;
                     for (FollowedAnime anime : followed) {
                         if (!CanonicalAnimeUtil.isSameTrackedAnime(anime.titulo, anime.detailUrl, recent.getTitulo(), recent.getDetailUrl())) continue;
-                        reconcileVerifiedEpisode(ctx, recent, false);
+                        reconcileVerifiedEpisode(ctx, recent, false, newEpisodes);
                         break;
                     }
                 }
             } catch (Throwable t) {
                 Log.w(TAG, "syncRecentEpisodes failed", t);
             } finally {
+                notifyNewEpisodes(ctx, newEpisodes);
                 new Handler(Looper.getMainLooper()).post(() -> com.example.anime.data.sync.SyncManager.getInstance(ctx).notifySyncComplete());
             }
         });
     }
     public static void reconcileVerifiedEpisode(Context ctx, AnimeItem item, boolean wasPending) {
+        List<AnimeItem> newEpisodes = new ArrayList<>();
+        reconcileVerifiedEpisode(ctx, item, wasPending, newEpisodes);
+        notifyNewEpisodes(ctx, newEpisodes);
+    }
+    private static void reconcileVerifiedEpisode(Context ctx, AnimeItem item, boolean wasPending,
+                                                  List<AnimeItem> newEpisodes) {
         WatchTrackingRepository repo = WatchTrackingRepository.get(ctx);
         int ep = WatchedManager.extractEpisodeNumber(item.getDetailUrl());
         if (ep <= 0) return;
@@ -315,16 +338,16 @@ public final class ContinueWatchingTracker {
         AnimeDetail detail = new AnimeDetail(); detail.setSeasons(java.util.Collections.singletonList(season));
         AnimeItem candidate = repo.reconcile(item.getTitulo(), item.getImagenUrl(), item.getDetailUrl(),
                 WatchTrackingRepository.source(item.getDetailUrl()), detail, System.currentTimeMillis(), wasPending);
-        if (candidate != null) saveCandidate(ctx, candidate);
+        if (candidate != null) saveCandidate(ctx, candidate, newEpisodes);
     }
-    private static void checkPendingEpisodes(Context ctx) {
-        NextEpisodeValidator.checkPendingNextEpisodes(ctx, TRACKER_EXECUTOR, item ->
-                TRACKER_EXECUTOR.execute(() -> {
-                    try {
-                        if (!playbackSessionActive) reconcileVerifiedEpisode(ctx, item, true);
-                    } catch (Throwable t) {
-                        Log.w(TAG, "checkPendingEpisodes item execution failed", t);
-                    }
-                }));
+    private static void checkPendingEpisodes(Context ctx, List<AnimeItem> newEpisodes) {
+        for (AnimeItem item : NextEpisodeValidator.findAvailablePendingEpisodes(ctx)) {
+            try {
+                if (playbackSessionActive) break;
+                reconcileVerifiedEpisode(ctx, item, true, newEpisodes);
+            } catch (Throwable t) {
+                Log.w(TAG, "checkPendingEpisodes item execution failed", t);
+            }
+        }
     }
 }

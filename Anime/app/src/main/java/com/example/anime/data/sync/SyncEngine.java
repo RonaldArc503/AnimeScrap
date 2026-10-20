@@ -53,8 +53,12 @@ public class SyncEngine {
     private final ExecutorService executor;
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final AtomicBoolean delayedQueueScheduled = new AtomicBoolean(false);
+    private final AtomicBoolean playbackResetPreparing = new AtomicBoolean(false);
     private boolean initialized = false;
     private com.google.firebase.firestore.ListenerRegistration cwRealtimeRegistration;
+    private com.google.firebase.firestore.ListenerRegistration playbackResetRegistration;
+    private String cwListenerUid;
+    private String playbackResetListenerUid;
 
     private SyncEngine(Context context) {
         this.context = context.getApplicationContext();
@@ -81,6 +85,7 @@ public class SyncEngine {
         initialized = true;
         networkObserver.init();
         networkObserver.setOnOnlineListener(this::processQueue);
+        startRealtimePlaybackResetListener();
         startRealtimeContinueWatchingListener();
         if (networkObserver.isConnected()) {
             processQueueDelayed();
@@ -136,6 +141,7 @@ public class SyncEngine {
         }
         executor.execute(() -> {
             try {
+                if (!reconcileCloudPlaybackGeneration()) return;
                 SyncRunStats stats = new SyncRunStats();
                 downloadAndMergeWatchedEpisodes(stats);
                 downloadAndMergeWatchHistory(stats);
@@ -157,13 +163,19 @@ public class SyncEngine {
     }
 
     public void startRealtimeContinueWatchingListener() {
-        if (cwRealtimeRegistration != null) return;
+        String uid = firestoreService.getCurrentUid();
+        if (uid == null) return;
+        if (cwRealtimeRegistration != null && uid.equals(cwListenerUid)) return;
+        stopRealtimeContinueWatchingListener();
         try {
             cwRealtimeRegistration = firestoreService.listenToContinueWatching((snapshots, e) -> {
+                if (!uid.equals(firestoreService.getCurrentUid())) return;
                 if (e != null || snapshots == null || snapshots.isEmpty()) return;
                 if (snapshots.getMetadata().hasPendingWrites()) return;
                 executor.execute(() -> {
                     try {
+                        if (!uid.equals(firestoreService.getCurrentUid())) return;
+                        if (!reconcileCloudPlaybackGeneration()) return;
                         SyncRunStats stats = new SyncRunStats();
                         List<ContinueWatchingEntry> cloudCW = new ArrayList<>();
                         for (DocumentSnapshot doc : snapshots.getDocuments()) {
@@ -184,6 +196,7 @@ public class SyncEngine {
                     }
                 });
             });
+            cwListenerUid = uid;
             Log.d(TAG, "Realtime continue watching listener registered");
         } catch (Exception ex) {
             Log.w(TAG, "Failed to register realtime CW listener: " + ex.getMessage());
@@ -197,12 +210,86 @@ public class SyncEngine {
             } catch (Exception ignored) {}
             cwRealtimeRegistration = null;
         }
+        cwListenerUid = null;
     }
 
     public void destroy() {
+        if (playbackResetRegistration != null) {
+            playbackResetRegistration.remove();
+            playbackResetRegistration = null;
+        }
+        playbackResetListenerUid = null;
         stopRealtimeContinueWatchingListener();
         networkObserver.destroy();
         running.set(false);
+    }
+
+    private void startRealtimePlaybackResetListener() {
+        String uid = firestoreService.getCurrentUid();
+        if (uid == null) return;
+        if (playbackResetRegistration != null && uid.equals(playbackResetListenerUid)) return;
+        if (playbackResetRegistration != null) playbackResetRegistration.remove();
+        playbackResetRegistration = firestoreService.listenToPlaybackReset((snapshot, error) -> {
+            if (!uid.equals(firestoreService.getCurrentUid())) return;
+            if (error != null || snapshot == null || snapshot.getMetadata().hasPendingWrites()) return;
+            executor.execute(() -> {
+                if (!uid.equals(firestoreService.getCurrentUid())) return;
+                if (reconcileCloudPlaybackGeneration()) {
+                    notifySyncComplete();
+                }
+            });
+        });
+        playbackResetListenerUid = uid;
+    }
+
+    public void beginPlaybackReset() {
+        playbackResetPreparing.set(true);
+    }
+
+    public void endPlaybackReset() {
+        playbackResetPreparing.set(false);
+        processQueue();
+        processQueueDelayed();
+    }
+
+    private boolean hasPendingPlaybackReset() {
+        String uid = firestoreService.getCurrentUid();
+        return uid != null && syncQueue.countByEntity(
+                SyncOperation.TYPE_PLAYBACK_RESET, SyncOperation.ACTION_DELETE, uid) > 0;
+    }
+
+    private boolean playbackSyncAllowed() {
+        return !playbackResetPreparing.get() && !hasPendingPlaybackReset();
+    }
+
+    private static String normalizedGeneration(String value) {
+        return value == null ? "" : value;
+    }
+
+    private boolean matchesPlaybackGeneration(String value) {
+        String uid = firestoreService.getCurrentUid();
+        return Objects.equals(normalizedGeneration(value), PlaybackResetState.get(context, uid));
+    }
+
+    private boolean reconcileCloudPlaybackGeneration() {
+        if (!playbackSyncAllowed()) return false;
+        String uid = firestoreService.getCurrentUid();
+        if (uid == null) return false;
+        try {
+            String cloud = firestoreService.loadPlaybackGenerationBlocking();
+            if (!uid.equals(firestoreService.getCurrentUid())) return false;
+            String local = PlaybackResetState.get(context, uid);
+            if (!Objects.equals(cloud, local)) {
+                com.example.anime.data.local.LocalPersistenceManager.getInstance(context)
+                        .clearPlaybackFromCloud();
+                PlaybackResetState.set(context, uid, cloud);
+                Log.i(TAG, "Applied playback reset from another device");
+            }
+            return playbackSyncAllowed();
+        } catch (Exception e) {
+            Log.w(TAG, "Cannot verify playback generation; postponing playback sync", e);
+            return false;
+        }
     }
 
     public void enqueueOperation(SyncOperation operation) {
@@ -256,6 +343,8 @@ public class SyncEngine {
         executor.execute(() -> {
             long startedAt = System.currentTimeMillis();
             try {
+                boolean playbackReady = hasPendingPlaybackReset()
+                        || reconcileCloudPlaybackGeneration();
                 int processed = 0;
                 int fatalErrors = 0;
                 int discarded = 0;
@@ -263,15 +352,33 @@ public class SyncEngine {
                 while (running.get() && networkObserver.isConnected() && fatalErrors < 5) {
                     List<SyncOperation> operations = syncQueue.getReady(System.currentTimeMillis());
                     if (operations.isEmpty()) break;
+                    int attempted = 0;
                     for (SyncOperation op : operations) {
                         if (!networkObserver.isConnected()) break;
+                        if (syncQueue.countById(op.getId()) == 0) continue;
+                        if (SyncOperation.TYPE_PLAYBACK_RESET.equals(op.getDataType())) {
+                            if (playbackResetPreparing.get()
+                                    || !op.getEntityId().equals(firestoreService.getCurrentUid())) continue;
+                        } else if (!SyncOperation.TYPE_FAVORITE.equals(op.getDataType())
+                                && !SyncOperation.TYPE_PROFILE.equals(op.getDataType())
+                                && (!playbackReady || !playbackSyncAllowed())) {
+                            continue;
+                        }
+                        attempted++;
                         boolean success = executeOperation(op);
                         if (success) {
                             syncQueue.dequeue(op);
+                            if (SyncOperation.TYPE_PLAYBACK_RESET.equals(op.getDataType())) {
+                                playbackReady = reconcileCloudPlaybackGeneration();
+                            }
                             processed++;
                             increment(processedByType, op.getDataType());
                         } else {
-                            if (isFatalError(op.getLastError())) {
+                            if (SyncOperation.TYPE_PLAYBACK_RESET.equals(op.getDataType())) {
+                                long retryAt = System.currentTimeMillis() + 60_000L;
+                                syncQueue.markPlaybackResetRetry(op.getId(), op.getLastError(), retryAt);
+                                schedulePlaybackResetRetry();
+                            } else if (isFatalError(op.getLastError())) {
                                 Log.e(TAG, "Fatal error, removing permanently: " + op.getId()
                                         + " error=" + op.getLastError());
                                 syncQueue.dequeue(op);
@@ -287,6 +394,7 @@ public class SyncEngine {
                             }
                         }
                     }
+                    if (attempted == 0) break;
                 }
                 if (processed > 0 || discarded > 0) {
                     Log.d(TAG, "Sync queue summary: uploaded=" + processed
@@ -302,6 +410,19 @@ public class SyncEngine {
                 running.set(false);
             }
         });
+    }
+
+    private void schedulePlaybackResetRetry() {
+        androidx.work.Constraints constraints = new androidx.work.Constraints.Builder()
+                .setRequiredNetworkType(androidx.work.NetworkType.CONNECTED)
+                .build();
+        androidx.work.OneTimeWorkRequest work = new androidx.work.OneTimeWorkRequest.Builder(SyncWorker.class)
+                .setConstraints(constraints)
+                .setInitialDelay(60, TimeUnit.SECONDS)
+                .addTag("playback_reset_retry")
+                .build();
+        androidx.work.WorkManager.getInstance(context).enqueueUniqueWork(
+                "playback_reset_retry", androidx.work.ExistingWorkPolicy.REPLACE, work);
     }
 
     private void processQueueDelayed() {
@@ -332,6 +453,8 @@ public class SyncEngine {
                     return executeContinueOp(op);
                 case SyncOperation.TYPE_PROFILE:
                     return executeProfileOp(op);
+                case SyncOperation.TYPE_PLAYBACK_RESET:
+                    return executePlaybackResetOp(op);
                 default:
                     Log.w(TAG, "Unknown data type: " + op.getDataType());
                     return true;
@@ -384,6 +507,7 @@ public class SyncEngine {
                 entry.setWatchedAt(entity.getWatchedAt());
                 entry.setProgressPercent(entity.getProgressPercent());
                 entry.setTrackingStateJson(com.example.anime.tracking.WatchTrackingRepository.get(context).json(entity.getAnimeId()));
+                entry.setPlaybackGeneration(PlaybackResetState.get(context, firestoreService.getCurrentUid()));
                 entry.setVersion(entity.getVersion());
                 entry.setUpdatedAt(Math.max(entity.getUpdatedAt(), System.currentTimeMillis()));
                 if (entity.getCompletedAt() > 0) entry.markCompleted();
@@ -395,6 +519,23 @@ public class SyncEngine {
             return false;
         }
         return true;
+    }
+
+    private boolean executePlaybackResetOp(SyncOperation op) {
+        try {
+            if (!op.getEntityId().equals(firestoreService.getCurrentUid())) {
+                op.setLastError("Playback reset belongs to another account");
+                return false;
+            }
+            String generation = op.getJsonPayload();
+            firestoreService.resetPlaybackCloudBlocking(generation);
+            PlaybackResetState.set(context, firestoreService.getCurrentUid(), generation);
+            return true;
+        } catch (Exception e) {
+            op.setLastError(e.getMessage());
+            Log.w(TAG, "Playback reset will retry", e);
+            return false;
+        }
     }
 
     private boolean executeWatchedOp(SyncOperation op) {
@@ -413,6 +554,7 @@ public class SyncEngine {
                 ep.setCompleted(entity.isCompleted());
                 ep.setVersion(entity.getVersion());
                 ep.setUpdatedAt(entity.getUpdatedAt());
+                ep.setPlaybackGeneration(PlaybackResetState.get(context, firestoreService.getCurrentUid()));
                 Tasks.await(firestoreService.saveWatchedEpisode(ep), TASK_TIMEOUT_SECONDS, TimeUnit.SECONDS);
                 return true;
             } else if (SyncOperation.ACTION_DELETE.equals(op.getAction())) {
@@ -444,6 +586,7 @@ public class SyncEngine {
                 entry.setLastWatchedAt(entity.getLastWatchedAt());
                 entry.setHasNewEpisode(entity.isHasNewEpisode());
                 entry.setTrackingStateJson(com.example.anime.tracking.WatchTrackingRepository.get(context).json(entity.getAnimeId()));
+                entry.setPlaybackGeneration(PlaybackResetState.get(context, firestoreService.getCurrentUid()));
                 entry.setVersion(entity.getVersion());
                 entry.setUpdatedAt(Math.max(entity.getUpdatedAt(), System.currentTimeMillis()));
                 entry.setProgressPercent(entity.getProgressPercent());
@@ -471,6 +614,8 @@ public class SyncEngine {
     }
 
     public void syncOnLogin(Runnable onComplete) {
+        startRealtimePlaybackResetListener();
+        startRealtimeContinueWatchingListener();
         Log.d(TAG, "Starting sync on login...");
         executor.execute(() -> {
             long startedAt = System.currentTimeMillis();
@@ -505,6 +650,7 @@ public class SyncEngine {
 
     private void downloadAndMergeAll(SyncRunStats stats) {
         try {
+            boolean playbackReady = reconcileCloudPlaybackGeneration();
             String uid = firestoreService.getCurrentUid();
             if (uid != null && !uid.isEmpty()) {
                 android.content.SharedPreferences prefs = getDeltaPrefs();
@@ -525,9 +671,11 @@ public class SyncEngine {
             }
 
             downloadAndMergeFavorites(stats);
-            downloadAndMergeWatchHistory(stats);
-            downloadAndMergeWatchedEpisodes(stats);
-            downloadAndMergeContinueWatching(stats);
+            if (playbackReady && playbackSyncAllowed()) {
+                downloadAndMergeWatchHistory(stats);
+                downloadAndMergeWatchedEpisodes(stats);
+                downloadAndMergeContinueWatching(stats);
+            }
             com.example.anime.data.local.LocalPersistenceManager.getInstance(context).refreshMemoryCacheSync();
             SyncPreferencesRestorer.restoreFromRoom(context,
                     com.example.anime.data.local.LocalPersistenceManager.getInstance(context));
@@ -610,6 +758,7 @@ public class SyncEngine {
     }
 
     private void downloadAndMergeWatchHistory(SyncRunStats stats) {
+        if (!playbackSyncAllowed()) return;
         try {
             String uid = firestoreService.getCurrentUid();
             android.content.SharedPreferences prefs = getDeltaPrefs();
@@ -628,6 +777,8 @@ public class SyncEngine {
                 }
                 appDatabase.runInTransaction(() -> {
                     for (WatchHistoryEntry cloudEntry : cloudHistory) {
+                        if (!playbackSyncAllowed()) break;
+                        if (cloudEntry == null || !matchesPlaybackGeneration(cloudEntry.getPlaybackGeneration())) continue;
                         stats.downloaded++;
                         com.example.anime.tracking.WatchTrackingRepository.get(context).mergeCloud(cloudEntry.getAnimeId(), cloudEntry.getTitulo(), cloudEntry.getImagenUrl(), cloudEntry.getDetailUrl(), cloudEntry.getFuente(), cloudEntry.getTrackingStateJson());
                         WatchHistoryEntity localEntry = appDatabase.watchHistoryDao().getById(cloudEntry.getAnimeId());
@@ -657,6 +808,7 @@ public class SyncEngine {
     }
 
     private void downloadAndMergeContinueWatching(SyncRunStats stats) {
+        if (!playbackSyncAllowed()) return;
         try {
             String uid = firestoreService.getCurrentUid();
             android.content.SharedPreferences prefs = getDeltaPrefs();
@@ -684,10 +836,12 @@ public class SyncEngine {
     }
 
     private void mergeContinueWatchingEntries(List<ContinueWatchingEntry> cloudCW, SyncRunStats stats) {
-        if (cloudCW == null || cloudCW.isEmpty()) return;
+        if (!playbackSyncAllowed() || cloudCW == null || cloudCW.isEmpty()) return;
         appDatabase.runInTransaction(() -> {
             for (ContinueWatchingEntry cloudEntry : cloudCW) {
+                if (!playbackSyncAllowed()) break;
                 if (cloudEntry == null || cloudEntry.getAnimeId() == null) continue;
+                if (!matchesPlaybackGeneration(cloudEntry.getPlaybackGeneration())) continue;
                 stats.downloaded++;
                 com.example.anime.tracking.WatchTrackingRepository.get(context).mergeCloud(cloudEntry.getAnimeId(), cloudEntry.getTitulo(), cloudEntry.getImagenUrl(), cloudEntry.getDetailUrl(), cloudEntry.getFuente(), cloudEntry.getTrackingStateJson());
                 ContinueWatchingEntity localEntry = appDatabase.continueWatchingDao().getById(cloudEntry.getAnimeId());
@@ -729,6 +883,7 @@ public class SyncEngine {
     }
 
     private void downloadAndMergeWatchedEpisodes(SyncRunStats stats) {
+        if (!playbackSyncAllowed()) return;
         try {
             String uid = firestoreService.getCurrentUid();
             android.content.SharedPreferences prefs = getDeltaPrefs();
@@ -747,6 +902,8 @@ public class SyncEngine {
                 }
                 appDatabase.runInTransaction(() -> {
                     for (WatchedEpisode cloudEp : cloudWatched) {
+                        if (!playbackSyncAllowed()) break;
+                        if (cloudEp == null || !matchesPlaybackGeneration(cloudEp.getPlaybackGeneration())) continue;
                         stats.downloaded++;
                         WatchedEpisodeEntity localEp = appDatabase.watchedEpisodeDao().getByUrl(cloudEp.getEpisodeUrl());
                         ConflictResolver.MergeResult<WatchedEpisodeEntity> result =

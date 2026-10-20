@@ -11,6 +11,8 @@ import com.example.anime.ContinueWatchingTracker;
 import com.example.anime.data.local.LocalPersistenceManager;
 import android.os.Handler;
 import android.os.Looper;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 public class SyncWorker extends Worker {
 
@@ -47,7 +49,12 @@ public class SyncWorker extends Worker {
             }
 
             if (!playbackActive) {
-                ContinueWatchingTracker.runTracking(context);
+                CountDownLatch trackingDone = new CountDownLatch(1);
+                ContinueWatchingTracker.runTracking(context, false, trackingDone::countDown);
+                if (!trackingDone.await(8, TimeUnit.MINUTES)) {
+                    Log.w(TAG, "Tracker did not finish within the worker window");
+                    return Result.retry();
+                }
             }
             Log.d(TAG, "SyncWorker completed");
             // Notify UI listeners that sync is complete
@@ -57,6 +64,10 @@ public class SyncWorker extends Worker {
                 } catch (Exception ignored) {}
             });
             return Result.success();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            Log.w(TAG, "SyncWorker interrupted while waiting for tracker", e);
+            return Result.retry();
         } catch (Exception e) {
             Log.e(TAG, "SyncWorker failed: " + e.getMessage(), e);
             return Result.retry();

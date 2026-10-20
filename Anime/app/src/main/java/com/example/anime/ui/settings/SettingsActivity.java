@@ -1,20 +1,31 @@
 package com.example.anime.ui.settings;
 
+import android.Manifest;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
 import android.net.NetworkCapabilities;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.util.Log;
 import android.widget.RadioButton;
 import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
+import android.widget.Toast;
 
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.app.ActivityCompat;
+import androidx.core.app.NotificationManagerCompat;
+import androidx.core.content.ContextCompat;
 
 import com.example.anime.R;
+import com.example.anime.ui.notifications.SyncNotificationHelper;
 import com.example.anime.video.VideoQualityManager;
 
 /**
@@ -29,6 +40,7 @@ import com.example.anime.video.VideoQualityManager;
 public class SettingsActivity extends AppCompatActivity {
     
     private static final String TAG = "SettingsActivity";
+    private static final String PREF_KEY_NOTIFICATION_PERMISSION_REQUESTED = "notification_permission_requested";
     
     private RadioButton radioAuto;
     private RadioButton radio420p;
@@ -43,6 +55,17 @@ public class SettingsActivity extends AppCompatActivity {
     
     private VideoQualityManager qualityManager;
     private SharedPreferences sharedPreferences;
+    private boolean updatingNotificationsSwitch;
+    private boolean awaitingSystemNotificationSettings;
+    private final ActivityResultLauncher<String> notificationPermissionLauncher =
+            registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
+                if (granted && NotificationManagerCompat.from(this).areNotificationsEnabled()) {
+                    setNotificationsEnabled(true);
+                } else {
+                    setNotificationsEnabled(false);
+                    Toast.makeText(this, "Permiso de notificaciones no concedido", Toast.LENGTH_SHORT).show();
+                }
+            });
     
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -52,6 +75,9 @@ public class SettingsActivity extends AppCompatActivity {
         // Inicializar
         qualityManager = new VideoQualityManager(this);
         sharedPreferences = getSharedPreferences("anime_settings", Context.MODE_PRIVATE);
+        if (savedInstanceState != null) {
+            awaitingSystemNotificationSettings = savedInstanceState.getBoolean("awaiting_notification_settings", false);
+        }
         
         // Referencias UI
         radioAuto = findViewById(R.id.radio_auto);
@@ -106,9 +132,13 @@ public class SettingsActivity extends AppCompatActivity {
 
         // Notificaciones de nuevos episodios
         boolean notifEnabled = sharedPreferences.getBoolean(
-                com.example.anime.ui.notifications.SyncNotificationHelper.PREF_KEY_NOTIFICATIONS_NEW_EPISODES,
-                true
+                SyncNotificationHelper.PREF_KEY_NOTIFICATIONS_NEW_EPISODES,
+                false
         );
+        if (notifEnabled && !canPostNotifications()) {
+            notifEnabled = false;
+            sharedPreferences.edit().putBoolean(SyncNotificationHelper.PREF_KEY_NOTIFICATIONS_NEW_EPISODES, false).apply();
+        }
         if (notificationsSwitch != null) {
             notificationsSwitch.setChecked(notifEnabled);
         }
@@ -138,13 +168,9 @@ public class SettingsActivity extends AppCompatActivity {
         // Notifications toggle
         if (notificationsSwitch != null) {
             notificationsSwitch.setOnCheckedChangeListener((buttonView, isChecked) -> {
-                sharedPreferences.edit()
-                        .putBoolean(
-                                com.example.anime.ui.notifications.SyncNotificationHelper.PREF_KEY_NOTIFICATIONS_NEW_EPISODES,
-                                isChecked
-                        )
-                        .apply();
-                Log.d(TAG, "Notificaciones de nuevos episodios: " + (isChecked ? "enabled" : "disabled"));
+                if (updatingNotificationsSwitch) return;
+                if (isChecked) requestEnableNotifications();
+                else setNotificationsEnabled(false);
             });
         }
         
@@ -168,6 +194,59 @@ public class SettingsActivity extends AppCompatActivity {
                 Log.d(TAG, "Preload size: " + mb + " MB");
             }
         });
+    }
+
+    private boolean canPostNotifications() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) return false;
+        return NotificationManagerCompat.from(this).areNotificationsEnabled();
+    }
+
+    private void requestEnableNotifications() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+            setNotificationsEnabled(false);
+            if (sharedPreferences.getBoolean(PREF_KEY_NOTIFICATION_PERMISSION_REQUESTED, false)
+                    && !ActivityCompat.shouldShowRequestPermissionRationale(this, Manifest.permission.POST_NOTIFICATIONS)) {
+                openSystemNotificationSettings();
+                return;
+            }
+            sharedPreferences.edit().putBoolean(PREF_KEY_NOTIFICATION_PERMISSION_REQUESTED, true).apply();
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS);
+            return;
+        }
+        if (!NotificationManagerCompat.from(this).areNotificationsEnabled()) {
+            setNotificationsEnabled(false);
+            openSystemNotificationSettings();
+            return;
+        }
+        setNotificationsEnabled(true);
+    }
+
+    private void openSystemNotificationSettings() {
+        awaitingSystemNotificationSettings = true;
+        Intent intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+        intent.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+        startActivity(intent);
+    }
+
+    private void setNotificationsEnabled(boolean enabled) {
+        sharedPreferences.edit().putBoolean(SyncNotificationHelper.PREF_KEY_NOTIFICATIONS_NEW_EPISODES, enabled).apply();
+        if (notificationsSwitch != null) {
+            updatingNotificationsSwitch = true;
+            notificationsSwitch.setChecked(enabled);
+            updatingNotificationsSwitch = false;
+        }
+        if (!enabled) SyncNotificationHelper.getInstance(this).dismissNewEpisodesNotification();
+        Log.d(TAG, "Notificaciones de nuevos episodios: " + (enabled ? "enabled" : "disabled"));
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        outState.putBoolean("awaiting_notification_settings", awaitingSystemNotificationSettings);
+        super.onSaveInstanceState(outState);
     }
 
     /**
@@ -288,5 +367,12 @@ public class SettingsActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         updateConnectionInfo();
+        if (awaitingSystemNotificationSettings) {
+            awaitingSystemNotificationSettings = false;
+            setNotificationsEnabled(canPostNotifications());
+        } else if (sharedPreferences.getBoolean(SyncNotificationHelper.PREF_KEY_NOTIFICATIONS_NEW_EPISODES, false)
+                && !canPostNotifications()) {
+            setNotificationsEnabled(false);
+        }
     }
 }

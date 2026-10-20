@@ -35,6 +35,9 @@ public interface SyncQueue {
     @Query("SELECT * FROM sync_queue ORDER BY priority DESC, createdAt ASC")
     List<SyncOperation> getAll();
 
+    @Query("SELECT * FROM sync_queue WHERE dataType = 'playback_reset'")
+    List<SyncOperation> getPendingPlaybackResets();
+
     @Query("SELECT COUNT(*) FROM sync_queue")
     int count();
 
@@ -47,6 +50,12 @@ public interface SyncQueue {
      */
     @Query("DELETE FROM sync_queue WHERE dataType = :dataType AND entityId = :entityId")
     void deleteByDataTypeAndEntity(String dataType, String entityId);
+
+    @Query("DELETE FROM sync_queue WHERE dataType IN ('history', 'watched', 'continue')")
+    void deletePlaybackOperations();
+
+    @Query("SELECT COUNT(*) FROM sync_queue WHERE id = :id")
+    int countById(String id);
 
     @Query("SELECT COUNT(*) FROM sync_queue WHERE dataType = :dataType")
     int countByType(String dataType);
@@ -65,4 +74,7 @@ public interface SyncQueue {
 
     @Query("UPDATE sync_queue SET retryCount = retryCount + 1, lastError = :error, nextRetryAt = :nextRetryAt WHERE id = :id")
     void markFailed(String id, String error, long nextRetryAt);
+
+    @Query("UPDATE sync_queue SET retryCount = 0, lastError = :error, nextRetryAt = :nextRetryAt WHERE id = :id")
+    void markPlaybackResetRetry(String id, String error, long nextRetryAt);
 }

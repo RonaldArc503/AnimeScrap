@@ -29,7 +29,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *  3a. Si existe → se guarda en historial con episodeAvailable = true.
  *  3b. Si NO existe → se guarda un "placeholder pending" con la URL del episodio actual
  *      marcado como terminado y el número del próximo episodio.
- *  4. En HomeFragment.onResume() (o polling) se llama a checkPendingNextEpisodes() para
+ *  4. El tracker llama a findAvailablePendingEpisodes() para
  *     verificar si los placeholders ya tienen episodio disponible y actualizar el badge "Nuevo".
  */
 public class NextEpisodeValidator {
@@ -67,15 +67,6 @@ public class NextEpisodeValidator {
          * @param isNew     true si el episodio estaba pendiente y acaba de aparecer (badge "Nuevo")
          */
         void onResult(AnimeItem nextItem, boolean isNew);
-    }
-
-    public interface PendingCheckCallback {
-        /**
-         * Llamado por cada item pendiente que ahora ya está disponible.
-         *
-         * @param nextItem AnimeItem con isNewEpisode = true para mostrar badge.
-         */
-        void onNewEpisodeAvailable(AnimeItem nextItem);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -135,51 +126,42 @@ public class NextEpisodeValidator {
     }
 
     /**
-     * Recorre todos los "pending" guardados y verifica en red si ya están disponibles.
-     * Llamar en HomeFragment.onResume() o en un WorkManager periódico.
-     *
-     * @param context  contexto
-     * @param executor ExecutorService compartido
-     * @param callback por cada episodio que ya esté disponible
+     * Recorre los episodios pendientes en el hilo del tracker y devuelve los disponibles.
+     * Debe llamarse desde un hilo de fondo porque hace comprobaciones de red.
      */
-    public static void checkPendingNextEpisodes(
-            Context context,
-            ExecutorService executor,
-            PendingCheckCallback callback) {
+    public static java.util.List<AnimeItem> findAvailablePendingEpisodes(Context context) {
+        java.util.List<AnimeItem> available = new java.util.ArrayList<>();
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_PENDING, Context.MODE_PRIVATE);
+        java.util.Map<String, ?> all = prefs.getAll();
 
-        executor.execute(() -> {
-            SharedPreferences prefs = context.getSharedPreferences(PREFS_PENDING, Context.MODE_PRIVATE);
-            java.util.Map<String, ?> all = prefs.getAll();
-            android.os.Handler mainHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+        for (java.util.Map.Entry<String, ?> entry : all.entrySet()) {
+            if (!entry.getKey().startsWith(PENDING_KEY_PREFIX)) continue;
+            String value = (String) entry.getValue();
+            if (value == null || value.isEmpty()) continue;
 
-            for (java.util.Map.Entry<String, ?> entry : all.entrySet()) {
-                if (!entry.getKey().startsWith(PENDING_KEY_PREFIX)) continue;
-                String value = (String) entry.getValue();
-                if (value == null || value.isEmpty()) continue;
+            PendingEntry pending = PendingEntry.fromString(value);
+            if (pending == null) continue;
 
-                PendingEntry pending = PendingEntry.fromString(value);
-                if (pending == null) continue;
-
-                if (com.example.anime.DismissedContinueWatchingManager.isDismissed(context, pending.titulo, pending.nextUrl)) {
-                    removePending(context, entry.getKey().substring(PENDING_KEY_PREFIX.length()));
-                    continue;
-                }
-
-                boolean exists = checkEpisodeExists(pending.nextUrl);
-                if (exists) {
-                    Log.d(TAG, "¡Nuevo episodio disponible!: " + pending.nextUrl);
-                    AnimeItem newItem = buildNextItemFromPending(context, pending, true);
-                    mainHandler.post(() -> callback.onNewEpisodeAvailable(newItem));
-                }
+            if (com.example.anime.DismissedContinueWatchingManager.isDismissed(context, pending.titulo, pending.nextUrl)) {
+                removePending(context, entry.getKey().substring(PENDING_KEY_PREFIX.length()));
+                continue;
             }
-        });
+
+            boolean exists = checkEpisodeExists(pending.nextUrl);
+            if (exists) {
+                Log.d(TAG, "¡Nuevo episodio disponible!: " + pending.nextUrl);
+                AnimeItem newItem = buildNextItemFromPending(context, pending, true);
+                available.add(newItem);
+            }
+        }
+        return available;
     }
 
     /**
      * Creates a pending entry for when the user watched an episode and the next one
      * is not yet available. This is used when marking as watched from outside the
      * EpisodeDetailActivity (e.g., from the CW adapter context menu).
-     * The pending entry will be checked periodically by checkPendingNextEpisodes().
+     * The pending entry will be checked periodically by findAvailablePendingEpisodes().
      *
      * @param context     context
      * @param currentItem the item that was just marked as watched

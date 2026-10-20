@@ -17,6 +17,7 @@ import androidx.lifecycle.LiveData;
 import java.util.List;
 import java.util.Map;
 import java.util.ArrayList;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -842,6 +843,85 @@ public class LocalPersistenceManager {
         database.watchHistoryDao().deleteAll();
     }
 
+    /** Resets playback only. Favorites, profile data, and poster caches are untouched. */
+    public void resetPlaybackHistory(ResultCallback<Boolean> onComplete) {
+        SyncEngine engine = getSyncEngine();
+        final String uid = FirestoreService.getInstance().getCurrentUid();
+        engine.beginPlaybackReset();
+        executeAsync(() -> {
+            boolean success = false;
+            try {
+                String generation = uid == null ? null : UUID.randomUUID().toString();
+                clearPlaybackData(generation, uid);
+                success = true;
+            } catch (Exception e) {
+                Log.e(TAG, "Could not reset playback data", e);
+            } finally {
+                engine.endPlaybackReset();
+                if (onComplete != null) onComplete.onResult(success);
+            }
+        });
+    }
+
+    /** Called when another device has already reset this account's playback. */
+    public void clearPlaybackFromCloud() {
+        clearPlaybackData(null, FirestoreService.getInstance().getCurrentUid());
+    }
+
+    private void clearPlaybackData(String resetGeneration, String uid) {
+        database.runInTransaction(() -> {
+            database.watchHistoryDao().deleteAll();
+            database.watchedEpisodeDao().deleteAll();
+            database.continueWatchingDao().deleteAll();
+            database.watchTrackingDao().clear();
+            database.syncQueue().deletePlaybackOperations();
+            if (resetGeneration != null) {
+                database.syncQueue().deleteByDataTypeAndEntity(
+                        SyncOperation.TYPE_PLAYBACK_RESET, uid);
+                database.syncQueue().enqueue(new SyncOperation(
+                        SyncOperation.TYPE_PLAYBACK_RESET, SyncOperation.ACTION_DELETE,
+                        uid, resetGeneration, 100));
+            }
+        });
+        String[] playbackPrefs = {
+                "watched_history", "anime_completed", "watch_history",
+                "continue_watching_new_episodes",
+                "episode_progress", "episode_position", "watch_progress",
+                "pending_next_episodes", "PendingWatchedPrefs", "watch_tracking_scheduler"
+        };
+        for (String name : playbackPrefs) {
+            context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit();
+        }
+        SharedPreferences videoPrefs = context.getSharedPreferences("video_progress", Context.MODE_PRIVATE);
+        String language = videoPrefs.getString("language_preference", null);
+        SharedPreferences.Editor videoEditor = videoPrefs.edit().clear();
+        if (language != null) videoEditor.putString("language_preference", language);
+        videoEditor.commit();
+        WatchedManager.clearAllWatched(context);
+        if (uid != null) {
+            context.getSharedPreferences("sync_engine_delta_prefs", Context.MODE_PRIVATE).edit()
+                    .remove("last_login_sync_at_" + uid)
+                    .remove("last_history_tracking_v2_" + uid)
+                    .remove("last_watched_sync_" + uid)
+                    .remove("last_cw_tracking_v2_" + uid)
+                    .commit();
+        }
+        context.getSharedPreferences(PREFS_MIGRATION, Context.MODE_PRIVATE).edit()
+                .putBoolean(KEY_LEGACY_MIGRATION_V1, true).commit();
+        com.example.anime.tracking.WatchTrackingRepository.get(context).reload();
+        continueWatchingCache.clear();
+        episodeProgressCache.clear();
+        episodeDurationCache.clear();
+        watchedEpisodeCache.clear();
+        lastContinueSyncAtMs.clear();
+        lastContinueSyncProgressMs.clear();
+        lastContinueSyncEpisode.clear();
+        lastHistorySyncAtMs.clear();
+        lastHistorySyncProgressMs.clear();
+        lastHistorySyncEpisode.clear();
+        Log.i(TAG, "Playback data reset; favorites retained");
+    }
+
     // ============================================================
     // CONTINUAR VIENDO
     // ============================================================
@@ -1263,12 +1343,14 @@ public class LocalPersistenceManager {
         } catch (Exception e) {
             Log.w(TAG, "Error flushing sync before clear: " + e.getMessage());
         }
+        List<SyncOperation> pendingPlaybackResets = database.syncQueue().getPendingPlaybackResets();
         database.runInTransaction(() -> {
             database.favoriteAnimeDao().deleteAll();
             database.watchHistoryDao().deleteAll();
             database.continueWatchingDao().deleteAll();
             database.watchedEpisodeDao().deleteAll();
             database.syncQueue().clear();
+            database.syncQueue().enqueueAll(pendingPlaybackResets);
             com.example.anime.tracking.WatchTrackingRepository.get(context).clear();
             context.getSharedPreferences("watch_tracking_scheduler", Context.MODE_PRIVATE).edit().clear().apply();
         });

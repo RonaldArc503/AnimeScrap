@@ -88,6 +88,7 @@ public class SyncOperation {
     public static final String TYPE_WATCHED = "watched";
     public static final String TYPE_CONTINUE = "continue";
     public static final String TYPE_PROFILE = "profile";
+    public static final String TYPE_PLAYBACK_RESET = "playback_reset";
 
     public static final String ACTION_SET = "SET";
     public static final String ACTION_DELETE = "DELETE";
