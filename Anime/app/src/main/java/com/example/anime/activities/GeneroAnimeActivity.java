@@ -16,6 +16,10 @@ import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -78,7 +82,9 @@ public class GeneroAnimeActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         setContentView(R.layout.activity_genero_anime);
+        applySystemBarInsets();
 
         generoSlug = getIntent().getStringExtra(EXTRA_GENERO_SLUG);
         moduleType = getIntent().getStringExtra(EXTRA_MODULE_TYPE);
@@ -138,6 +144,22 @@ public class GeneroAnimeActivity extends AppCompatActivity {
         });
 
         loadInitial();
+    }
+
+    private void applySystemBarInsets() {
+        View root = findViewById(R.id.layoutGeneroRoot);
+        final int baseLeft = root.getPaddingLeft();
+        final int baseTop = root.getPaddingTop();
+        final int baseRight = root.getPaddingRight();
+        final int baseBottom = root.getPaddingBottom();
+        ViewCompat.setOnApplyWindowInsetsListener(root, (view, windowInsets) -> {
+            Insets safe = windowInsets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            view.setPadding(baseLeft + safe.left, baseTop + safe.top,
+                    baseRight + safe.right, baseBottom + safe.bottom);
+            return windowInsets;
+        });
+        ViewCompat.requestApplyInsets(root);
     }
 
     private boolean isSpecialModule() {
