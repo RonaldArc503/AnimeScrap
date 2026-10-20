@@ -16,6 +16,9 @@ import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.fragment.app.Fragment;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -96,6 +99,29 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         super.onViewCreated(view, savedInstanceState);
 
         authService = FirebaseAuthService.getInstance(requireContext());
+
+        // ── Ajuste de margen superior seguro (Status Bar / Recorte de cámara) ──
+        View layoutProfileHeader = view.findViewById(R.id.layoutProfileHeader);
+        if (layoutProfileHeader != null) {
+            final int basePaddingTop = layoutProfileHeader.getPaddingTop();
+            final int basePaddingStart = layoutProfileHeader.getPaddingStart();
+            final int basePaddingEnd = layoutProfileHeader.getPaddingEnd();
+            final int basePaddingBottom = layoutProfileHeader.getPaddingBottom();
+
+            ViewCompat.setOnApplyWindowInsetsListener(layoutProfileHeader, (v, windowInsets) -> {
+                Insets topInsets = windowInsets.getInsets(
+                        WindowInsetsCompat.Type.statusBars() | WindowInsetsCompat.Type.displayCutout()
+                );
+                v.setPaddingRelative(
+                        basePaddingStart,
+                        basePaddingTop + topInsets.top,
+                        basePaddingEnd,
+                        basePaddingBottom
+                );
+                return windowInsets;
+            });
+            ViewCompat.requestApplyInsets(layoutProfileHeader);
+        }
 
         // Bind login section views
         loginSection = view.findViewById(R.id.loginSection);

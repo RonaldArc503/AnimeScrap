@@ -12,6 +12,9 @@ import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.fragment.app.Fragment;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -86,6 +89,29 @@ public class MangaFragment extends Fragment implements
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
+
+        // ── Ajuste de margen superior seguro (Status Bar / Recorte de cámara) ──
+        View layoutMangaHeader = view.findViewById(R.id.layoutMangaHeader);
+        if (layoutMangaHeader != null) {
+            final int basePaddingTop = layoutMangaHeader.getPaddingTop();
+            final int basePaddingStart = layoutMangaHeader.getPaddingStart();
+            final int basePaddingEnd = layoutMangaHeader.getPaddingEnd();
+            final int basePaddingBottom = layoutMangaHeader.getPaddingBottom();
+
+            ViewCompat.setOnApplyWindowInsetsListener(layoutMangaHeader, (v, windowInsets) -> {
+                Insets topInsets = windowInsets.getInsets(
+                        WindowInsetsCompat.Type.statusBars() | WindowInsetsCompat.Type.displayCutout()
+                );
+                v.setPaddingRelative(
+                        basePaddingStart,
+                        basePaddingTop + topInsets.top,
+                        basePaddingEnd,
+                        basePaddingBottom
+                );
+                return windowInsets;
+            });
+            ViewCompat.requestApplyInsets(layoutMangaHeader);
+        }
 
         repository = MangaDexRepository.getInstance();
         progressManager = MangaProgressManager.getInstance(requireContext());

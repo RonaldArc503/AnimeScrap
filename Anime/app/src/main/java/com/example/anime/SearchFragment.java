@@ -21,6 +21,9 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.widget.PopupMenu;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.fragment.app.Fragment;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -125,6 +128,29 @@ public class SearchFragment extends Fragment implements
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
+
+        // ── Ajuste de margen superior seguro (Status Bar / Recorte de cámara) ──
+        View layoutSearchRoot = view.findViewById(R.id.layoutSearchRoot);
+        if (layoutSearchRoot != null) {
+            final int basePaddingTop = layoutSearchRoot.getPaddingTop();
+            final int basePaddingStart = layoutSearchRoot.getPaddingStart();
+            final int basePaddingEnd = layoutSearchRoot.getPaddingEnd();
+            final int basePaddingBottom = layoutSearchRoot.getPaddingBottom();
+
+            ViewCompat.setOnApplyWindowInsetsListener(layoutSearchRoot, (v, windowInsets) -> {
+                Insets topInsets = windowInsets.getInsets(
+                        WindowInsetsCompat.Type.statusBars() | WindowInsetsCompat.Type.displayCutout()
+                );
+                v.setPaddingRelative(
+                        basePaddingStart,
+                        basePaddingTop + topInsets.top,
+                        basePaddingEnd,
+                        basePaddingBottom
+                );
+                return windowInsets;
+            });
+            ViewCompat.requestApplyInsets(layoutSearchRoot);
+        }
 
         // Inicializar Room DB en segundo plano para no bloquear el hilo principal
         executor.execute(() -> {

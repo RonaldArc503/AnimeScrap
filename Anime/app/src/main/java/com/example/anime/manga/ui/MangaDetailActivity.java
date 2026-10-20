@@ -16,6 +16,9 @@ import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.Toolbar;
 import androidx.browser.customtabs.CustomTabsIntent;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -95,6 +98,26 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
     }
 
     private void initViews() {
+        // ── Ajuste de márgenes seguros del sistema (WindowInsets / Edge-to-Edge) ──
+        View coordinatorRoot = findViewById(R.id.coordinatorMangaDetailRoot);
+        View layoutContent = findViewById(R.id.layoutMangaDetailContent);
+        if (coordinatorRoot != null) {
+            final int basePaddingBottom = (layoutContent != null) ? layoutContent.getPaddingBottom() : 0;
+            ViewCompat.setOnApplyWindowInsetsListener(coordinatorRoot, (v, windowInsets) -> {
+                Insets navInsets = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars());
+                if (layoutContent != null) {
+                    layoutContent.setPadding(
+                            layoutContent.getPaddingLeft(),
+                            layoutContent.getPaddingTop(),
+                            layoutContent.getPaddingRight(),
+                            basePaddingBottom + navInsets.bottom
+                    );
+                }
+                return ViewCompat.onApplyWindowInsets(v, windowInsets);
+            });
+            ViewCompat.requestApplyInsets(coordinatorRoot);
+        }
+
         Toolbar toolbar = findViewById(R.id.toolbarMangaDetail);
         setSupportActionBar(toolbar);
         if (getSupportActionBar() != null) {

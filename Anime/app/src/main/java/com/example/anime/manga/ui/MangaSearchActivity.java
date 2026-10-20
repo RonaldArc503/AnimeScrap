@@ -17,6 +17,9 @@ import android.widget.TextView;
 
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -63,6 +66,40 @@ public class MangaSearchActivity extends AppCompatActivity implements MangaGridA
         rvResults.setLayoutManager(new GridLayoutManager(this, 3));
         adapter = new MangaGridAdapter(this);
         rvResults.setAdapter(adapter);
+
+        // ── Ajuste de márgenes seguros del sistema (WindowInsets / Edge-to-Edge) ──
+        View root = findViewById(R.id.layoutMangaSearchRoot);
+        View layoutHeader = findViewById(R.id.layoutMangaSearchHeader);
+        if (root != null) {
+            final int baseHeaderTop = (layoutHeader != null) ? layoutHeader.getPaddingTop() : 0;
+            final int baseRvBottom = (rvResults != null) ? rvResults.getPaddingBottom() : 0;
+            ViewCompat.setOnApplyWindowInsetsListener(root, (v, windowInsets) -> {
+                Insets topInsets = windowInsets.getInsets(
+                        WindowInsetsCompat.Type.statusBars() | WindowInsetsCompat.Type.displayCutout()
+                );
+                Insets navInsets = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars());
+
+                if (layoutHeader != null) {
+                    layoutHeader.setPaddingRelative(
+                            layoutHeader.getPaddingStart(),
+                            baseHeaderTop + topInsets.top,
+                            layoutHeader.getPaddingEnd(),
+                            layoutHeader.getPaddingBottom()
+                    );
+                }
+
+                if (rvResults != null) {
+                    rvResults.setPadding(
+                            rvResults.getPaddingLeft(),
+                            rvResults.getPaddingTop(),
+                            rvResults.getPaddingRight(),
+                            baseRvBottom + navInsets.bottom
+                    );
+                }
+                return windowInsets;
+            });
+            ViewCompat.requestApplyInsets(root);
+        }
 
         btnClear.setOnClickListener(v -> {
             etQuery.setText("");

@@ -17,6 +17,9 @@ import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.fragment.app.Fragment;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -139,6 +142,29 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
                 R.color.pink_accent
         );
         swipeRefreshCalendar.setProgressBackgroundColorSchemeResource(R.color.surface_dark);
+
+        // ── Ajuste de margen superior seguro (Status Bar / Recorte de cámara) ──
+        View layoutCalendarHeader = view.findViewById(R.id.layoutCalendarHeader);
+        if (layoutCalendarHeader != null) {
+            final int basePaddingTop = layoutCalendarHeader.getPaddingTop();
+            final int basePaddingStart = layoutCalendarHeader.getPaddingStart();
+            final int basePaddingEnd = layoutCalendarHeader.getPaddingEnd();
+            final int basePaddingBottom = layoutCalendarHeader.getPaddingBottom();
+
+            ViewCompat.setOnApplyWindowInsetsListener(layoutCalendarHeader, (v, windowInsets) -> {
+                Insets topInsets = windowInsets.getInsets(
+                        WindowInsetsCompat.Type.statusBars() | WindowInsetsCompat.Type.displayCutout()
+                );
+                v.setPaddingRelative(
+                        basePaddingStart,
+                        basePaddingTop + topInsets.top,
+                        basePaddingEnd,
+                        basePaddingBottom
+                );
+                return windowInsets;
+            });
+            ViewCompat.requestApplyInsets(layoutCalendarHeader);
+        }
     }
 
     private void setupRecyclerView() {
