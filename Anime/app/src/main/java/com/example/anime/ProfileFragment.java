@@ -22,7 +22,6 @@ import androidx.annotation.Nullable;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
-import androidx.core.widget.NestedScrollView;
 import androidx.fragment.app.Fragment;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -65,7 +64,7 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
     private static final int SECTION_FAVORITOS = 1;
     private static final int SECTION_TERMINADOS = 2;
     private static final long LOAD_DEBOUNCE_MS = 100L;
-    private static final int HISTORY_CHUNK_SIZE = 16;
+    private static final int POSTER_PRIORITY_COUNT = 32;
     private static final String PERF_TAG = "ProfilePerf";
 
     // ─── Authentication ───
@@ -83,8 +82,7 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
 
     // ─── UI ───
     private TextView tvStatFavorites, tvStatWatched, tvStatFinished, tvClearHistory;
-    private NestedScrollView profileScrollView;
-    private RecyclerView rvFavorites, rvHistoryProfile, rvFinished;
+    private RecyclerView profileItemsRecycler;
     private View emptyFavorites, emptyHistory, emptyFinished;
     private View statCardHistorial, statCardFavoritos, statCardTerminados;
     private LinearLayout sectionHistorial, sectionFavoritos, sectionTerminados;
@@ -93,7 +91,6 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
     // ─── Datos ───
     private final List<AnimeItem> favoritesList = new ArrayList<>();
     private final List<WatchedHistoryAdapter.Card> watchedHistoryList = new ArrayList<>();
-    private final List<WatchedHistoryAdapter.Card> fullHistoryList = new ArrayList<>();
     private final List<AnimeItem> finishedList  = new ArrayList<>();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private Runnable pendingLoad;
@@ -151,14 +148,11 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         tvAvatarInitial = view.findViewById(R.id.tvAvatarInitial);
 
         // Bind other views
-        profileScrollView = view.findViewById(R.id.profileScrollView);
+        profileItemsRecycler = view.findViewById(R.id.profileItemsRecycler);
         tvStatFavorites  = view.findViewById(R.id.tvStatFavorites);
         tvStatWatched    = view.findViewById(R.id.tvStatWatched);
         tvStatFinished   = view.findViewById(R.id.tvStatFinished);
         tvClearHistory   = view.findViewById(R.id.tvClearHistory);
-        rvFavorites      = view.findViewById(R.id.rvFavorites);
-        rvHistoryProfile = view.findViewById(R.id.rvHistoryProfile);
-        rvFinished       = view.findViewById(R.id.rvFinished);
         emptyFavorites   = view.findViewById(R.id.emptyFavorites);
         emptyHistory     = view.findViewById(R.id.emptyHistory);
         emptyFinished    = view.findViewById(R.id.emptyFinished);
@@ -190,12 +184,8 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
             statCardTerminados.setOnClickListener(v -> setActiveSection(SECTION_TERMINADOS));
         }
 
-        // ─── Favorites RecyclerView (grid 2 columnas) ───
+        // One bounded RecyclerView recycles cards across all three sections.
         favoritesAdapter = new FavoritesAdapter(requireContext(), favoritesList, this);
-        rvFavorites.setLayoutManager(new GridLayoutManager(requireContext(), 2));
-        rvFavorites.setAdapter(favoritesAdapter);
-        rvFavorites.setHasFixedSize(false);
-        rvFavorites.setItemAnimator(null);
 
         // ─── Historial de vistos (grilla 2 columnas estilo Crunchyroll) ───
         watchedHistoryAdapter = new WatchedHistoryAdapter(requireContext(), watchedHistoryList);
@@ -211,35 +201,19 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
                         && watchedHistoryList.get(position).entry == entry) {
                     cancelPendingLoad();
                     WatchedHistoryManager.removeWatchedEpisode(requireContext(), entry.detailUrl, entry.title);
-                    for (int i = 0; i < fullHistoryList.size(); i++) {
-                        if (fullHistoryList.get(i).entry == entry) {
-                            fullHistoryList.remove(i);
-                            break;
-                        }
-                    }
                     watchedHistoryList.remove(position);
                     watchedHistoryAdapter.notifyItemRemoved(position);
-                    tvStatWatched.setText(String.valueOf(fullHistoryList.size()));
-                    if (fullHistoryList.isEmpty()) {
-                        emptyHistory.setVisibility(View.VISIBLE);
-                        rvHistoryProfile.setVisibility(View.GONE);
-                    }
+                    tvStatWatched.setText(String.valueOf(watchedHistoryList.size()));
+                    emptyHistory.setVisibility(watchedHistoryList.isEmpty() ? View.VISIBLE : View.GONE);
+                    updateActiveListVisibility();
                     scheduleLoad();
                     android.widget.Toast.makeText(requireContext(), "Episodio quitado del historial", android.widget.Toast.LENGTH_SHORT).show();
                 }
             }
         });
-        rvHistoryProfile.setLayoutManager(new GridLayoutManager(requireContext(), 2));
-        rvHistoryProfile.setAdapter(watchedHistoryAdapter);
-        rvHistoryProfile.setHasFixedSize(false);
-        rvHistoryProfile.setItemAnimator(null);
-        final int preloadDistancePx = (int) (600 * getResources().getDisplayMetrics().density);
-        profileScrollView.setOnScrollChangeListener((NestedScrollView v, int scrollX, int scrollY,
-                                                      int oldScrollX, int oldScrollY) -> {
-            if (activeSection != SECTION_HISTORIAL || scrollY <= oldScrollY || v.getChildCount() == 0) return;
-            int remaining = v.getChildAt(0).getMeasuredHeight() - (scrollY + v.getMeasuredHeight());
-            if (remaining <= preloadDistancePx) loadNextHistoryChunk();
-        });
+        profileItemsRecycler.setLayoutManager(new GridLayoutManager(requireContext(), 2));
+        profileItemsRecycler.setItemAnimator(null);
+        profileItemsRecycler.setAdapter(watchedHistoryAdapter);
 
         // ─── Finished RecyclerView (grid 2 columnas) ───
         finishedAdapter = new AnimeAdapter(requireContext(), finishedList, item -> {
@@ -249,10 +223,6 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
             if (item.getFuente() != null) intent.putExtra("fuente", item.getFuente());
             startActivity(intent);
         });
-        rvFinished.setLayoutManager(new GridLayoutManager(requireContext(), 2));
-        rvFinished.setAdapter(finishedAdapter);
-        rvFinished.setHasFixedSize(false);
-        rvFinished.setItemAnimator(null);
 
         // Limpiar historial
         tvClearHistory.setOnClickListener(v -> clearHistory());
@@ -347,6 +317,7 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         loginSection.setVisibility(View.VISIBLE);
         userProfileSection.setVisibility(View.GONE);
         profileContentSection.setVisibility(View.GONE);
+        if (profileItemsRecycler != null) profileItemsRecycler.setVisibility(View.GONE);
     }
 
     private void bindUserFallback(FirebaseUser firebaseUser) {
@@ -612,7 +583,7 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         }
         List<AnimeItem> finished = completed != null ? new ArrayList<>(completed) : new ArrayList<>();
         LinkedHashSet<String> posterUrls = new LinkedHashSet<>();
-        for (int i = 0; i < Math.min(HISTORY_CHUNK_SIZE * 2, history.size()); i++) {
+        for (int i = 0; i < Math.min(POSTER_PRIORITY_COUNT, history.size()); i++) {
             if (history.get(i).imageUrl != null) posterUrls.add(history.get(i).imageUrl);
         }
         for (AnimeItem item : favorites) {
@@ -621,7 +592,7 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         for (AnimeItem item : finished) {
             if (item.getImagenUrl() != null && !item.getImagenUrl().isEmpty()) posterUrls.add(item.getImagenUrl());
         }
-        for (int i = HISTORY_CHUNK_SIZE * 2; i < history.size(); i++) {
+        for (int i = POSTER_PRIORITY_COUNT; i < history.size(); i++) {
             if (history.get(i).imageUrl != null) posterUrls.add(history.get(i).imageUrl);
         }
         Map<String, File> localPosters = new HashMap<>();
@@ -641,34 +612,20 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         favoritesAdapter.notifyDataSetChanged();
         tvStatFavorites.setText(String.valueOf(favoritesList.size()));
         emptyFavorites.setVisibility(favoritesList.isEmpty() ? View.VISIBLE : View.GONE);
-        rvFavorites.setVisibility(favoritesList.isEmpty() ? View.GONE : View.VISIBLE);
 
-        fullHistoryList.clear();
-        fullHistoryList.addAll(snapshot.history);
         watchedHistoryList.clear();
-        watchedHistoryList.addAll(fullHistoryList.subList(0,
-                Math.min(HISTORY_CHUNK_SIZE, fullHistoryList.size())));
+        watchedHistoryList.addAll(snapshot.history);
         watchedHistoryAdapter.notifyDataSetChanged();
-        tvStatWatched.setText(String.valueOf(fullHistoryList.size()));
-        emptyHistory.setVisibility(fullHistoryList.isEmpty() ? View.VISIBLE : View.GONE);
-        rvHistoryProfile.setVisibility(fullHistoryList.isEmpty() ? View.GONE : View.VISIBLE);
+        tvStatWatched.setText(String.valueOf(watchedHistoryList.size()));
+        emptyHistory.setVisibility(watchedHistoryList.isEmpty() ? View.VISIBLE : View.GONE);
 
         finishedList.clear();
         finishedList.addAll(snapshot.finished);
         finishedAdapter.notifyDataSetChanged();
         tvStatFinished.setText(String.valueOf(finishedList.size()));
         emptyFinished.setVisibility(finishedList.isEmpty() ? View.VISIBLE : View.GONE);
-        rvFinished.setVisibility(finishedList.isEmpty() ? View.GONE : View.VISIBLE);
+        updateActiveListVisibility();
         snapshot.posterStore.prefetch(requireContext(), snapshot.posterUrls);
-    }
-
-    private void loadNextHistoryChunk() {
-        if (watchedHistoryAdapter == null) return;
-        int start = watchedHistoryList.size();
-        if (start >= fullHistoryList.size()) return;
-        int end = Math.min(start + HISTORY_CHUNK_SIZE, fullHistoryList.size());
-        watchedHistoryList.addAll(fullHistoryList.subList(start, end));
-        watchedHistoryAdapter.notifyItemRangeInserted(start, end - start);
     }
 
     private void resetProfileDataViews() {
@@ -676,7 +633,6 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         if (finishedAdapter != null) finishedAdapter.setLocalPosters(Collections.emptyMap());
         favoritesList.clear();
         watchedHistoryList.clear();
-        fullHistoryList.clear();
         finishedList.clear();
 
         if (favoritesAdapter != null) favoritesAdapter.notifyDataSetChanged();
@@ -688,11 +644,9 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         tvStatFinished.setText("0");
 
         emptyFavorites.setVisibility(View.VISIBLE);
-        rvFavorites.setVisibility(View.GONE);
         emptyHistory.setVisibility(View.VISIBLE);
-        rvHistoryProfile.setVisibility(View.GONE);
         emptyFinished.setVisibility(View.VISIBLE);
-        rvFinished.setVisibility(View.GONE);
+        updateActiveListVisibility();
     }
 
     /** Limpia el historial de reproducción. */
@@ -703,11 +657,10 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         LocalPersistenceManager.getInstance(context.getApplicationContext()).clearWatchHistory();
 
         watchedHistoryList.clear();
-        fullHistoryList.clear();
         if (watchedHistoryAdapter != null) watchedHistoryAdapter.notifyDataSetChanged();
         tvStatWatched.setText("0");
         emptyHistory.setVisibility(View.VISIBLE);
-        rvHistoryProfile.setVisibility(View.GONE);
+        updateActiveListVisibility();
         Toast.makeText(context, "Historial limpiado", Toast.LENGTH_SHORT).show();
     }
 
@@ -728,8 +681,8 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         tvStatFavorites.setText(String.valueOf(favCount));
         if (favCount == 0) {
             emptyFavorites.setVisibility(View.VISIBLE);
-            rvFavorites.setVisibility(View.GONE);
         }
+        updateActiveListVisibility();
         Toast.makeText(requireContext(), "Quitado de favoritos", Toast.LENGTH_SHORT).show();
     }
 
@@ -744,6 +697,26 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         if (sectionTerminados != null) {
             sectionTerminados.setVisibility(section == SECTION_TERMINADOS ? View.VISIBLE : View.GONE);
         }
+        if (profileItemsRecycler == null || watchedHistoryAdapter == null
+                || favoritesAdapter == null || finishedAdapter == null) return;
+        RecyclerView.Adapter<?> adapter = section == SECTION_FAVORITOS ? favoritesAdapter
+                : section == SECTION_TERMINADOS ? finishedAdapter : watchedHistoryAdapter;
+        if (profileItemsRecycler.getAdapter() != adapter) {
+            profileItemsRecycler.setAdapter(null);
+            profileItemsRecycler.getRecycledViewPool().clear();
+            profileItemsRecycler.setAdapter(adapter);
+            profileItemsRecycler.scrollToPosition(0);
+        }
+        updateActiveListVisibility();
+    }
+
+    private void updateActiveListVisibility() {
+        if (profileItemsRecycler == null || authService == null) return;
+        int count = activeSection == SECTION_FAVORITOS ? favoritesList.size()
+                : activeSection == SECTION_TERMINADOS ? finishedList.size()
+                : watchedHistoryList.size();
+        profileItemsRecycler.setVisibility(authService.isLoggedIn() && count > 0
+                ? View.VISIBLE : View.GONE);
     }
 
 }
