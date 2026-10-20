@@ -23,7 +23,9 @@ import com.example.anime.R;
 import com.example.anime.WatchedHistoryManager;
 import com.example.anime.WatchedManager;
 import com.example.anime.models.AnimeItem;
+import com.example.anime.utils.ProfilePosterStore;
 
+import java.io.File;
 import java.util.List;
 
 /**
@@ -47,10 +49,70 @@ public class WatchedHistoryAdapter extends RecyclerView.Adapter<WatchedHistoryAd
     }
 
     private final Context ctx;
-    private final List<WatchedHistoryManager.WatchedEntry> items;
+    /** Immutable presentation data prepared before RecyclerView binds a card. */
+    public static final class Card {
+        public final WatchedHistoryManager.WatchedEntry entry;
+        public final String episodeTitle;
+        public final String subInfo;
+        public final String imageUrl;
+        public final File localPoster;
+        public final long progressMs;
+        public final boolean watched;
+        public final boolean latino;
+
+        private Card(WatchedHistoryManager.WatchedEntry entry, String episodeTitle,
+                     String subInfo, String imageUrl, File localPoster, long progressMs,
+                     boolean watched, boolean latino) {
+            this.entry = entry;
+            this.episodeTitle = episodeTitle;
+            this.subInfo = subInfo;
+            this.imageUrl = imageUrl;
+            this.localPoster = localPoster;
+            this.progressMs = progressMs;
+            this.watched = watched;
+            this.latino = latino;
+        }
+
+        /** Call on a worker thread: watched/progress fallbacks can read persistence. */
+        public static Card prepare(Context context, WatchedHistoryManager.WatchedEntry entry,
+                                   ProfilePosterStore posterStore) {
+            int epNum = WatchedManager.extractEpisodeNumber(entry.detailUrl);
+            String epTitle = entry.episode != null && !entry.episode.trim().isEmpty()
+                    ? entry.episode.trim() : (epNum > 0 ? "Episodio " + epNum : "Episodio");
+            String epLabel = epNum > 0 ? "E" + epNum : epTitle;
+            boolean latino = (entry.fuente != null && entry.fuente.toLowerCase().contains("latino"))
+                    || (entry.title != null && entry.title.toLowerCase().contains("latino"))
+                    || (entry.episode != null && entry.episode.toLowerCase().contains("latino"));
+            boolean watched = WatchedManager.isWatched(context, entry.detailUrl, entry.title);
+            long progressMs = entry.progressMs > 0 ? entry.progressMs
+                    : ContinueWatchingManager.getSavedProgressMs(context, entry.detailUrl);
+            String imageUrl = normalizeImageUrl(entry);
+            return new Card(entry, epTitle, epLabel + " • " + (latino ? "Dob | Sub" : "Sub"),
+                    imageUrl, posterStore.find(imageUrl), progressMs, watched, latino);
+        }
+
+        private static String normalizeImageUrl(WatchedHistoryManager.WatchedEntry entry) {
+            String imageUrl = entry.imageUrl;
+            if (imageUrl == null) return null;
+            imageUrl = imageUrl.trim();
+            if (imageUrl.isEmpty() || "null".equalsIgnoreCase(imageUrl)
+                    || "undefined".equalsIgnoreCase(imageUrl)) return null;
+            if (imageUrl.startsWith("//")) return "https:" + imageUrl;
+            if (imageUrl.startsWith("/")) {
+                if ("animeav1".equalsIgnoreCase(entry.fuente)
+                        || (entry.detailUrl != null && entry.detailUrl.contains("animeav1.com"))) {
+                    return "https://animeav1.com" + imageUrl;
+                }
+                return "https://jkanime.net" + imageUrl;
+            }
+            return imageUrl;
+        }
+    }
+
+    private final List<Card> items;
     private OnHistoryActionListener actionListener;
 
-    public WatchedHistoryAdapter(Context ctx, List<WatchedHistoryManager.WatchedEntry> items) {
+    public WatchedHistoryAdapter(Context ctx, List<Card> items) {
         this.ctx = ctx;
         this.items = items;
     }
@@ -68,33 +130,24 @@ public class WatchedHistoryAdapter extends RecyclerView.Adapter<WatchedHistoryAd
 
     @Override
     public void onBindViewHolder(@NonNull VH holder, int position) {
-        WatchedHistoryManager.WatchedEntry entry = items.get(position);
+        Card card = items.get(position);
+        WatchedHistoryManager.WatchedEntry entry = card.entry;
 
         // 1. Título del anime (línea superior sutil)
         holder.tvAnimeTitle.setText(entry.title != null ? entry.title : "");
 
         // 2. Título del episodio
-        int epNum = WatchedManager.extractEpisodeNumber(entry.detailUrl);
-        String epTitle = (entry.episode != null && !entry.episode.trim().isEmpty())
-                ? entry.episode.trim()
-                : (epNum > 0 ? "Episodio " + epNum : "Episodio");
-        holder.tvEpisodeTitle.setText(epTitle);
+        holder.tvEpisodeTitle.setText(card.episodeTitle);
 
         // 3. Sub info: "E6 • Dob | Sub" o "E6 • Sub"
-        String epLabel = epNum > 0 ? "E" + epNum : epTitle;
-        boolean isLat = (entry.fuente != null && entry.fuente.toLowerCase().contains("latino"))
-                || (entry.title != null && entry.title.toLowerCase().contains("latino"))
-                || (entry.episode != null && entry.episode.toLowerCase().contains("latino"));
-        String audioLabel = isLat ? "Dob | Sub" : "Sub";
-        holder.tvSubInfo.setText(epLabel + " • " + audioLabel);
+        holder.tvSubInfo.setText(card.subInfo);
 
         // Badge LAT
-        holder.tvLatBadge.setVisibility(isLat ? View.VISIBLE : View.GONE);
+        holder.tvLatBadge.setVisibility(card.latino ? View.VISIBLE : View.GONE);
 
         // 4. Progreso y badge "Visto" vs "Xm restantes"
-        boolean isWatched = WatchedManager.isWatched(ctx, entry.detailUrl, entry.title);
-        long savedProgress = ContinueWatchingManager.getSavedProgressMs(ctx, entry.detailUrl);
-        long progressMs = entry.progressMs > 0 ? entry.progressMs : savedProgress;
+        boolean isWatched = card.watched;
+        long progressMs = card.progressMs;
 
         if (isWatched) {
             holder.tvBadgeStatus.setText("Visto");
@@ -116,25 +169,11 @@ public class WatchedHistoryAdapter extends RecyclerView.Adapter<WatchedHistoryAd
         }
 
         // 5. Miniatura
-        String imageUrl = entry.imageUrl;
-        if (imageUrl != null) {
-            imageUrl = imageUrl.trim();
-            if (imageUrl.isEmpty() || "null".equalsIgnoreCase(imageUrl) || "undefined".equalsIgnoreCase(imageUrl)) {
-                imageUrl = null;
-            } else if (imageUrl.startsWith("//")) {
-                imageUrl = "https:" + imageUrl;
-            } else if (imageUrl.startsWith("/")) {
-                if ("animeav1".equalsIgnoreCase(entry.fuente) || (entry.detailUrl != null && entry.detailUrl.contains("animeav1.com"))) {
-                    imageUrl = "https://animeav1.com" + imageUrl;
-                } else {
-                    imageUrl = "https://jkanime.net" + imageUrl;
-                }
-            }
-        }
+        String imageUrl = card.imageUrl;
 
         if (imageUrl != null && !imageUrl.isEmpty()) {
             Glide.with(holder.ivThumb)
-                    .load(imageUrl)
+                    .load(card.localPoster != null ? card.localPoster : imageUrl)
                     .apply(GLIDE_OPTS)
                     .into(holder.ivThumb);
         } else {

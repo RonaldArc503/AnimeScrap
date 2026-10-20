@@ -9,6 +9,8 @@ import android.webkit.WebView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.example.anime.utils.PlaybackConstants;
+
 /**
  * Coordinador desacoplado de tiempos, monitoreo continuo de progreso y detección de fin de reproducción en WebView (Fase 20).
  *
@@ -177,7 +179,7 @@ public final class EpisodeWebTimingCoordinator {
     }
 
     public long getWebOverlayProbeIntervalMs() {
-        boolean nearThreshold = (lastKnownWebDurationSec > 0f && (lastKnownWebCurrentTimeSec / lastKnownWebDurationSec) >= 0.90f)
+        boolean nearThreshold = (lastKnownWebDurationSec > 0f && (lastKnownWebCurrentTimeSec / lastKnownWebDurationSec) >= PlaybackConstants.WATCHED_TRIGGER_PERCENTAGE)
                 || (lastConfirmedWebRemainingMs > 0L && lastConfirmedWebRemainingMs <= 105_000L);
         return nearThreshold ? 250L : 500L;
     }

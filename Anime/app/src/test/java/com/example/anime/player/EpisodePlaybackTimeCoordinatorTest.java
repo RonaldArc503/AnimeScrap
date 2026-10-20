@@ -52,14 +52,14 @@ public class EpisodePlaybackTimeCoordinatorTest {
         assertEquals(initial + 2, f.time.getPlaybackTimingGeneration());
     }
 
-    @Test public void watchedThresholdTriggersAtNinetyOnePercentOnlyWhileAdvancing() {
+    @Test public void watchedThresholdTriggersAtEightyNinePercentOnlyWhileAdvancing() {
         Fixture f = new Fixture();
-        // 91% de 200_000 = 182_000
-        f.time.syncOverlayFromRealPosition(200_000, 181_999, true);
+        // 89% de 200_000 = 178_000
+        f.time.syncOverlayFromRealPosition(200_000, 177_999, true);
         assertEquals(0, f.host.watchedMarks);
-        f.time.syncOverlayFromRealPosition(200_000, 182_000, false);
+        f.time.syncOverlayFromRealPosition(200_000, 178_000, false);
         assertEquals(0, f.host.watchedMarks);
-        f.time.syncOverlayFromRealPosition(200_000, 182_000, true);
+        f.time.syncOverlayFromRealPosition(200_000, 178_000, true);
         f.time.syncOverlayFromRealPosition(200_000, 190_000, true);
         assertEquals(1, f.host.watchedMarks);
     }

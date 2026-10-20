@@ -36,7 +36,8 @@ public class SplashActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        if (!NetworkUtils.isInternetAvailable(this)) {
+        if (!NetworkUtils.isInternetAvailable(this)
+                && !FirebaseAuthService.getInstance(this).isLoggedIn()) {
             navigateToNoInternet();
             return;
         }
@@ -233,13 +234,13 @@ public class SplashActivity extends AppCompatActivity {
     }
 
     private void checkAuthAndExit(View... views) {
-        if (!NetworkUtils.isInternetAvailable(this)) {
+        boolean online = NetworkUtils.isInternetAvailable(this);
+        FirebaseAuthService authService = FirebaseAuthService.getInstance(this);
+        boolean loggedIn = authService.isLoggedIn();
+        if (!online && !loggedIn) {
             navigateToNoInternet();
             return;
         }
-
-        FirebaseAuthService authService = FirebaseAuthService.getInstance(this);
-        boolean loggedIn = authService.isLoggedIn();
 
         for (View v : views) {
             if (v == null) continue;
@@ -254,6 +255,10 @@ public class SplashActivity extends AppCompatActivity {
         }
 
         if (loggedIn) {
+            if (!online) {
+                handler.postDelayed(this::navigateToHome, EXIT_DURATION);
+                return;
+            }
             // Sincronizar datos en background con timeout corto para no retener al usuario en Splash
             final java.util.concurrent.atomic.AtomicBoolean navigated = new java.util.concurrent.atomic.AtomicBoolean(false);
             Runnable goToHome = () -> {

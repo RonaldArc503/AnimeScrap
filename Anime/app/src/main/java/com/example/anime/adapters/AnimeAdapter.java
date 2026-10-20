@@ -34,7 +34,10 @@ import com.example.anime.WatchedManager;
 import com.example.anime.models.AnimeItem;
 
 import java.util.ArrayList;
+import java.io.File;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Adapter para mostrar items de anime en RecyclerView con CardView.
@@ -53,6 +56,7 @@ public class AnimeAdapter extends RecyclerView.Adapter<AnimeAdapter.AnimeViewHol
     private final List<AnimeItem> animeList;
     private final OnAnimeClickListener listener;
     private OnWatchedListener watchedListener;
+    private Map<String, File> localPosters = Collections.emptyMap();
 
     /**
      * Interface para manejar clicks en items de anime
@@ -72,6 +76,11 @@ public class AnimeAdapter extends RecyclerView.Adapter<AnimeAdapter.AnimeViewHol
         this.context = context;
         this.animeList = animeList;
         this.listener = listener;
+    }
+
+    /** Optional file sources for the Profile screen's offline posters. */
+    public void setLocalPosters(Map<String, File> posters) {
+        localPosters = posters != null ? posters : Collections.emptyMap();
     }
 
     /** Establecer el listener para cuando se marca como visto */
@@ -115,7 +124,8 @@ public class AnimeAdapter extends RecyclerView.Adapter<AnimeAdapter.AnimeViewHol
         // Cargar imagen con Glide (maneja caché, placeholder y errores)
         if (item.getImagenUrl() != null && !item.getImagenUrl().isEmpty()) {
             Glide.with(holder.ivThumbnail)
-                    .load(item.getImagenUrl())
+                    .load(localPosters.containsKey(item.getImagenUrl())
+                            ? localPosters.get(item.getImagenUrl()) : item.getImagenUrl())
                     .apply(GLIDE_OPTIONS)
                     .into(holder.ivThumbnail);
         } else {

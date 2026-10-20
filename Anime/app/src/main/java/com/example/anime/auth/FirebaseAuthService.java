@@ -100,6 +100,7 @@ public class FirebaseAuthService {
                     if (task.isSuccessful()) {
                         FirebaseUser firebaseUser = firebaseAuth.getCurrentUser();
                         if (firebaseUser != null) {
+                            cacheFirebaseUserFallback(firebaseUser);
                             loadUserFromFirestore(firebaseUser.getUid(), listener);
                         }
                     } else {
@@ -119,6 +120,7 @@ public class FirebaseAuthService {
                                     if (fallbackTask.isSuccessful()) {
                                         FirebaseUser fallbackUser = firebaseAuth.getCurrentUser();
                                         if (fallbackUser != null) {
+                                            cacheFirebaseUserFallback(fallbackUser);
                                             loadUserFromFirestore(fallbackUser.getUid(), listener);
                                         }
                                     } else {
@@ -162,6 +164,7 @@ public class FirebaseAuthService {
                     if (task.isSuccessful()) {
                         FirebaseUser firebaseUser = firebaseAuth.getCurrentUser();
                         if (firebaseUser != null) {
+                            cacheFirebaseUserFallback(firebaseUser);
                             loadUserFromFirestore(firebaseUser.getUid(),
                                     new OnAuthCompleteListener() {
                                 @Override
@@ -253,15 +256,18 @@ public class FirebaseAuthService {
                             Log.d(TAG, "User loaded from Firestore: " + uid);
                             listener.onSuccess(user);
                         } else {
+                            markProfileLookupAttempt(uid);
                             Log.w(TAG, "User profile null in Firestore: " + uid);
                             listener.onSuccess(null);
                         }
                     } else {
+                        markProfileLookupAttempt(uid);
                         Log.w(TAG, "User not found in Firestore: " + uid);
                         listener.onSuccess(null);
                     }
                 })
                 .addOnFailureListener(e -> {
+                    markProfileLookupAttempt(uid);
                     Log.e(TAG, "Failed to load user from Firestore: " + e.getMessage());
                     listener.onError(e.getMessage());
                 });
@@ -365,10 +371,11 @@ public class FirebaseAuthService {
 
     public boolean isUserProfileCacheFresh(String uid, long maxAgeMs) {
         if (uid == null || uid.trim().isEmpty()) return false;
+        LocalJsonCacheManager cache = LocalJsonCacheManager.getInstance(context);
+        if (cache.isFresh(profileLookupKey(uid))) return true;
         com.example.anime.utils.LocalJsonCacheManager.CacheEntry entry =
-                LocalJsonCacheManager.getInstance(context)
-                .getEntry(LocalJsonCacheManager.profileUserKey(uid));
-        if (entry == null || entry.savedAtMs <= 0L) return false;
+                cache.getEntry(LocalJsonCacheManager.profileUserKey(uid));
+        if (entry == null || entry.savedAtMs <= 0L || entry.ttlMs <= 0L) return false;
         long ttlToUse = maxAgeMs > 0L ? maxAgeMs : USER_PROFILE_CACHE_TTL_MS;
         return (System.currentTimeMillis() - entry.savedAtMs) <= ttlToUse;
     }
@@ -379,9 +386,28 @@ public class FirebaseAuthService {
         // Convertir UserProfile a User antes de cachear (compatibilidad legacy)
         User legacyUser = User.fromUserProfile(profile);
         if (legacyUser != null) {
-            LocalJsonCacheManager.getInstance(context)
-                    .putUserProfile(profile.getUid(), legacyUser, USER_PROFILE_CACHE_TTL_MS);
+            LocalJsonCacheManager cache = LocalJsonCacheManager.getInstance(context);
+            cache.putUserProfile(profile.getUid(), legacyUser, USER_PROFILE_CACHE_TTL_MS);
+            cache.invalidate(profileLookupKey(profile.getUid()));
         }
+    }
+
+    private static String profileLookupKey(String uid) {
+        return "profile_lookup_" + uid;
+    }
+
+    private void markProfileLookupAttempt(String uid) {
+        if (uid != null && !uid.trim().isEmpty()) {
+            LocalJsonCacheManager.getInstance(context).put(profileLookupKey(uid), true, 5 * 60 * 1000L);
+        }
+    }
+
+    private void cacheFirebaseUserFallback(FirebaseUser firebaseUser) {
+        if (firebaseUser == null || getCachedUserProfile(firebaseUser.getUid()) != null) return;
+        String name = firebaseUser.getDisplayName();
+        User fallback = new User(firebaseUser.getUid(), firebaseUser.getEmail(),
+                name == null || name.trim().isEmpty() ? "Usuario" : name);
+        LocalJsonCacheManager.getInstance(context).putUserProfile(firebaseUser.getUid(), fallback, 0L);
     }
 
     // ============================================================

@@ -5,6 +5,8 @@ import android.webkit.WebView;
 
 import androidx.annotation.Nullable;
 
+import com.example.anime.utils.PlaybackConstants;
+
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
@@ -453,7 +455,7 @@ public class WebPlayerScriptProvider {
             "window.__webviewVideoTries=0;" +
             "if(!dur||isNaN(dur))return 'playing,0,0,1';" +
             "var r=dur-cur;" +
-            "var state=ended||r<=0?'ended':(paused===1?'paused':((dur>0&&cur/dur>=0.91)?'near':'playing'));" +
+            "var state=ended||r<=0?'ended':(paused===1?'paused':((dur>0&&cur/dur>=" + PlaybackConstants.WATCHED_TRIGGER_PERCENTAGE + ")?'near':'playing'));" +
             "return state+','+cur+','+dur+','+paused;})();";
 }
 

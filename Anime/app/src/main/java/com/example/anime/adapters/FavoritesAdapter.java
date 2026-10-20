@@ -20,7 +20,10 @@ import com.example.anime.FavoritesManager;
 import com.example.anime.R;
 import com.example.anime.models.AnimeItem;
 
+import java.io.File;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Adapter para la grilla de favoritos en ProfileFragment.
@@ -41,11 +44,16 @@ public class FavoritesAdapter extends RecyclerView.Adapter<FavoritesAdapter.VH> 
     private final Context ctx;
     private final List<AnimeItem> list;
     private final OnFavoriteActionListener listener;
+    private Map<String, File> localPosters = Collections.emptyMap();
 
     public FavoritesAdapter(Context ctx, List<AnimeItem> list, OnFavoriteActionListener listener) {
         this.ctx = ctx;
         this.list = list;
         this.listener = listener;
+    }
+
+    public void setLocalPosters(Map<String, File> posters) {
+        localPosters = posters != null ? posters : Collections.emptyMap();
     }
 
     @NonNull
@@ -63,7 +71,8 @@ public class FavoritesAdapter extends RecyclerView.Adapter<FavoritesAdapter.VH> 
 
         if (item.getImagenUrl() != null && !item.getImagenUrl().isEmpty()) {
             Glide.with(holder.ivThumb)
-                    .load(item.getImagenUrl())
+                    .load(localPosters.containsKey(item.getImagenUrl())
+                            ? localPosters.get(item.getImagenUrl()) : item.getImagenUrl())
                     .apply(GLIDE_OPTS)
                     .into(holder.ivThumb);
         } else {
@@ -76,7 +85,7 @@ public class FavoritesAdapter extends RecyclerView.Adapter<FavoritesAdapter.VH> 
         });
 
         holder.btnRemove.setOnClickListener(v -> {
-            int pos = holder.getAbsoluteAdapterPosition();
+            int pos = holder.getBindingAdapterPosition();
             if (pos == RecyclerView.NO_POSITION) return;
             FavoritesManager.removeFavorite(ctx, item);
             list.remove(pos);
