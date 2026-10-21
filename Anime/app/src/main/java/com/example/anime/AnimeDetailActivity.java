@@ -189,10 +189,15 @@ public class AnimeDetailActivity extends AppCompatActivity {
         collapsingToolbar = findViewById(R.id.collapsingToolbar);
         setSupportActionBar(toolbar);
         if (getSupportActionBar() != null) {
-            getSupportActionBar().setDisplayHomeAsUpEnabled(true);
+            getSupportActionBar().setDisplayHomeAsUpEnabled(false);
             getSupportActionBar().setDisplayShowTitleEnabled(false);
         }
-        toolbar.setNavigationOnClickListener(v -> finish());
+        com.example.anime.ui.GlassBackButton backButton = new com.example.anime.ui.GlassBackButton(this);
+        int backTouchSize = Math.round(48 * getResources().getDisplayMetrics().density);
+        toolbar.addView(backButton, new androidx.appcompat.widget.Toolbar.LayoutParams(
+                backTouchSize, backTouchSize, android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL));
+        backButton.setBackdrop(findViewById(R.id.ivAnimeImage));
+        backButton.setOnClickListener(v -> finish());
         collapsingToolbar.setTitle("");
 
         // ── Bind views ───────────────────────────────────────────
@@ -791,6 +796,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
         com.bumptech.glide.RequestBuilder<android.graphics.drawable.Drawable> req = Glide.with(this)
                 .load(cleanUrl)
                 .diskCacheStrategy(DiskCacheStrategy.ALL)
+                .disallowHardwareConfig() // El cristal del botón toma una muestra del banner con Canvas.
                 .dontTransform() // Validar proporcion original; el ImageView mantiene su recorte visual.
                 .listener(new RequestListener<Drawable>() {
                     @Override public boolean onLoadFailed(@Nullable GlideException error, Object model,

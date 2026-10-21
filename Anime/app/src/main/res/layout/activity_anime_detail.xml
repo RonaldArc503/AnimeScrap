@@ -99,14 +99,16 @@
         android:layout_height="wrap_content"
         android:layout_margin="20dp"
         android:contentDescription="Agregar a favoritos"
+        android:foreground="@drawable/bg_detail_favorite_outline"
+        app:shapeAppearanceOverlay="@style/ShapeAppearanceOverlay.Anime.DetailFavorite"
         app:srcCompat="@drawable/ic_favorite_border"
         app:tint="@android:color/white"
-        app:backgroundTint="#7C3AED"
+        app:backgroundTint="#B3101824"
         app:fabSize="normal"
         app:maxImageSize="24dp"
         app:elevation="12dp"
         app:pressedTranslationZ="8dp"
-        app:rippleColor="#B57BED"
+        app:rippleColor="#38FFFFFF"
         app:layout_anchor="@id/appBarLayout"
         app:layout_anchorGravity="bottom|end" />
 
