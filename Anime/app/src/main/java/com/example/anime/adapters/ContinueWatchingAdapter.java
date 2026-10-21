@@ -123,8 +123,8 @@ public class ContinueWatchingAdapter extends RecyclerView.Adapter<ContinueWatchi
                 String oldEp = oldItem.getEpisodio() != null ? oldItem.getEpisodio() : "";
                 String newEp = newItem.getEpisodio() != null ? newItem.getEpisodio() : "";
                 if (!oldEp.equals(newEp)) return false;
-                String oldImg = oldItem.getImagenUrl() != null ? oldItem.getImagenUrl() : "";
-                String newImg = newItem.getImagenUrl() != null ? newItem.getImagenUrl() : "";
+                String oldImg = oldItem.getEffectiveImageUrl();
+                String newImg = newItem.getEffectiveImageUrl();
                 return oldImg.equals(newImg);
             }
 
@@ -187,7 +187,7 @@ public class ContinueWatchingAdapter extends RecyclerView.Adapter<ContinueWatchi
         }
 
         // Thumbnail
-        String imageUrl = item.getImagenUrl();
+        String imageUrl = item.getEffectiveImageUrl();
         if (imageUrl != null) {
             imageUrl = imageUrl.trim();
             if (imageUrl.isEmpty() || imageUrl.equalsIgnoreCase("null") || imageUrl.equalsIgnoreCase("undefined")) {
@@ -207,6 +207,7 @@ public class ContinueWatchingAdapter extends RecyclerView.Adapter<ContinueWatchi
             Glide.with(holder.ivThumbnail)
                     .load(imageUrl)
                     .apply(GLIDE_OPTIONS)
+                    .transition(com.bumptech.glide.load.resource.drawable.DrawableTransitionOptions.withCrossFade(200))
                     .into(holder.ivThumbnail);
         } else {
             holder.ivThumbnail.setImageResource(R.drawable.bg_poster_placeholder);

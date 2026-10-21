@@ -25,6 +25,9 @@ public class AnimeItem implements Serializable {
     private String titulo;
     private String episodio;
     private String imagenUrl;
+    /** Episode screenshot, kept separate from the anime poster in playback history. */
+    private String episodeThumbnailUrl;
+    private String animePosterUrl;
     private String detailUrl;
     private String sinopsis;
     
@@ -44,6 +47,7 @@ public class AnimeItem implements Serializable {
     private long progressMs = 0L;
     private long durationMs = 0L;
     private long lastWatchedAt = 0L;
+    private long newEpisodeDetectedAt = 0L;
 
     public AnimeItem() {
     }
@@ -103,6 +107,33 @@ public class AnimeItem implements Serializable {
 
     public void setImagenUrl(String imagenUrl) {
         this.imagenUrl = imagenUrl;
+    }
+
+    public String getEpisodeThumbnailUrl() { return episodeThumbnailUrl; }
+    public void setEpisodeThumbnailUrl(String value) { episodeThumbnailUrl = value; }
+    public String getAnimePosterUrl() { return animePosterUrl; }
+    public void setAnimePosterUrl(String value) { animePosterUrl = value; }
+
+    public String getPreviewUrl() { return episodeThumbnailUrl; }
+    public void setPreviewUrl(String value) { episodeThumbnailUrl = value; }
+    public String getPosterUrl() { return animePosterUrl; }
+    public void setPosterUrl(String value) { animePosterUrl = value; }
+
+    public long getNewEpisodeDetectedAt() { return newEpisodeDetectedAt; }
+    public void setNewEpisodeDetectedAt(long timestamp) { this.newEpisodeDetectedAt = timestamp; }
+
+    public String getEffectiveImageUrl() {
+        if (episodeThumbnailUrl != null && !episodeThumbnailUrl.trim().isEmpty()
+                && !episodeThumbnailUrl.trim().equalsIgnoreCase("null")
+                && !episodeThumbnailUrl.trim().equalsIgnoreCase("undefined")) {
+            return episodeThumbnailUrl.trim();
+        }
+        if (animePosterUrl != null && !animePosterUrl.trim().isEmpty()
+                && !animePosterUrl.trim().equalsIgnoreCase("null")
+                && !animePosterUrl.trim().equalsIgnoreCase("undefined")) {
+            return animePosterUrl.trim();
+        }
+        return imagenUrl != null ? imagenUrl.trim() : "";
     }
 
     public String getDetailUrl() {

@@ -7,6 +7,7 @@ import com.example.anime.data.local.entity.ContinueWatchingEntity;
 /** Identidad y metadatos inmutables de una escritura; nunca referencia la Activity. */
 public final class EpisodeProgressSnapshot {
     public final String url, title, image, source, episodeText;
+    public final String thumbnailUrl, posterUrl;
     public final int episodeNumber, dayOfWeek;
     public final long durationMs, itemProgressMs;
     public final boolean newEpisode, replayFromStart;
@@ -14,7 +15,9 @@ public final class EpisodeProgressSnapshot {
     public EpisodeProgressSnapshot(AnimeItem item, int episodeNumber, long durationMs, boolean replayFromStart) {
         this.url = item.getDetailUrl();
         this.title = item.getTitulo();
-        this.image = item.getImagenUrl();
+        this.image = item.getEffectiveImageUrl();
+        this.thumbnailUrl = item.getPreviewUrl();
+        this.posterUrl = item.getPosterUrl();
         this.source = item.getFuente();
         this.episodeText = item.getEpisodio();
         this.dayOfWeek = item.getDayOfWeek();
@@ -28,6 +31,8 @@ public final class EpisodeProgressSnapshot {
     public AnimeItem toAnimeItem() {
         AnimeItem item = new AnimeItem(title, episodeText, image, url, dayOfWeek);
         item.setFuente(source);
+        item.setPreviewUrl(thumbnailUrl);
+        item.setPosterUrl(posterUrl);
         item.setProgressMs(itemProgressMs);
         item.setNewEpisode(newEpisode);
         return item;
@@ -48,6 +53,8 @@ public final class EpisodeProgressSnapshot {
         continuing.setEpisodeNumber(episodeNumber);
         continuing.setProgressMs(progressMs);
         continuing.setLastWatchedAt(now);
+        continuing.setPreviewUrl(thumbnailUrl);
+        continuing.setPosterUrl(posterUrl);
         if (durationMs > 0L) {
             history.setDurationMs(durationMs);
             continuing.setDurationMs(durationMs);

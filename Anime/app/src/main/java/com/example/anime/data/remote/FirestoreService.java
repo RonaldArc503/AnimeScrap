@@ -6,6 +6,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.example.anime.data.models.ContinueWatchingEntry;
+import com.example.anime.data.sync.EpisodeHistoryMerge;
 import com.example.anime.data.models.FavoriteAnime;
 import com.example.anime.data.models.UserProfile;
 import com.example.anime.data.models.WatchedEpisode;
@@ -288,6 +289,8 @@ public class FirestoreService {
                             remote.getString("playbackGeneration"), entry.getPlaybackGeneration());
                     if (sameGeneration) {
                         entry.setTrackingStateJson(mergeTrackingJson(remote.getString("trackingStateJson"), entry.getTrackingStateJson()));
+                        entry.setEpisodeHistoryJson(EpisodeHistoryMerge.mergeJson(
+                                entry.getEpisodeHistoryJson(), remote.getString("episodeHistoryJson")));
                         transaction.set(reference, entry, SetOptions.merge());
                     } else {
                         transaction.set(reference, entry);
@@ -310,24 +313,30 @@ public class FirestoreService {
                 .document(WatchHistoryEntry.SUBCOLLECTION)
                 .collection("items");
         if (sinceTimestampMs > 0L) {
-            query = query.whereGreaterThan("watchedAt", sinceTimestampMs);
+            query = query.whereGreaterThan("updatedAt", sinceTimestampMs);
         }
-        query = query.orderBy("watchedAt", Query.Direction.DESCENDING).limit(200);
+        query = query.orderBy("updatedAt", Query.Direction.DESCENDING).limit(200);
+        return loadWatchHistoryPage(query, null, new ArrayList<>());
+    }
 
-        return query.get()
-                .continueWith(task -> {
-                    List<WatchHistoryEntry> result = new ArrayList<>();
-                    if (task.isSuccessful()) {
-                        QuerySnapshot snap = task.getResult();
-                        if (snap != null) {
-                            for (DocumentSnapshot doc : snap.getDocuments()) {
-                                WatchHistoryEntry entry = doc.toObject(WatchHistoryEntry.class);
-                                if (entry != null) result.add(entry);
-                            }
-                        }
-                    }
-                    return result;
-                });
+    private Task<List<WatchHistoryEntry>> loadWatchHistoryPage(Query query,
+            DocumentSnapshot after, List<WatchHistoryEntry> result) {
+        Query page = after == null ? query : query.startAfter(after);
+        return page.get().continueWithTask(task -> {
+            if (!task.isSuccessful()) {
+                Exception error = task.getException();
+                return Tasks.forException(error != null ? error : new Exception("Watch history download failed"));
+            }
+            QuerySnapshot snapshot = task.getResult();
+            if (snapshot == null) return Tasks.forResult(result);
+            List<DocumentSnapshot> documents = snapshot.getDocuments();
+            for (DocumentSnapshot doc : documents) {
+                WatchHistoryEntry entry = doc.toObject(WatchHistoryEntry.class);
+                if (entry != null) result.add(entry);
+            }
+            return documents.size() < 200 ? Tasks.forResult(result)
+                    : loadWatchHistoryPage(query, documents.get(documents.size() - 1), result);
+        });
     }
 
     public Task<WatchHistoryEntry> loadWatchHistoryEntry(String animeId) {

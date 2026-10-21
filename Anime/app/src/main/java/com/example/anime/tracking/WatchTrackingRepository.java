@@ -279,9 +279,31 @@ public final class WatchTrackingRepository {
                     if (selectedUrl != null) {
                         AnimeItem item = new AnimeItem(row.title, "Episodio " + candidate, row.poster, selectedUrl, 0);
                         item.setFuente(selectedSource);
+                        item.setAnimePosterUrl(row.poster);
+                        if (partial != null && partial.getPreviewUrl() != null && !partial.getPreviewUrl().isEmpty()) {
+                            item.setEpisodeThumbnailUrl(partial.getPreviewUrl());
+                        }
+                        if (detail != null && detail.getSeasons() != null) {
+                            for (Season s : detail.getSeasons()) {
+                                if (s != null && s.getEpisodes() != null) {
+                                    for (Episode epObj : s.getEpisodes()) {
+                                        if (epObj != null && epObj.getEpisodeNumberInt() == candidate) {
+                                            if (epObj.getThumbnail() != null && !epObj.getThumbnail().isEmpty()) {
+                                                item.setEpisodeThumbnailUrl(epObj.getThumbnail());
+                                            }
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         item.setLastWatchedAt(state.lastPlayedAt);
                         if (partial != null) { item.setProgressMs(partial.getProgressMs()); item.setDurationMs(partial.getDurationMs()); }
-                        item.setNewEpisode(state.isNew(candidate, item.getProgressMs(), false, System.currentTimeMillis()));
+                        boolean isNew = state.isNew(candidate, item.getProgressMs(), false, System.currentTimeMillis());
+                        item.setNewEpisode(isNew);
+                        if (isNew) {
+                            item.setNewEpisodeDetectedAt(System.currentTimeMillis());
+                        }
                         chosen[0] = item;
                     }
                 }

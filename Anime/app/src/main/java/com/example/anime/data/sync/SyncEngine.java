@@ -6,6 +6,7 @@ import android.util.Log;
 import com.example.anime.WatchedManager;
 import com.example.anime.data.local.AppDatabase;
 import com.example.anime.data.local.entity.ContinueWatchingEntity;
+import com.example.anime.data.local.entity.EpisodeHistoryEntity;
 import com.example.anime.data.local.entity.FavoriteAnimeEntity;
 import com.example.anime.data.local.entity.WatchHistoryEntity;
 import com.example.anime.data.local.entity.WatchedEpisodeEntity;
@@ -507,6 +508,8 @@ public class SyncEngine {
                 entry.setWatchedAt(entity.getWatchedAt());
                 entry.setProgressPercent(entity.getProgressPercent());
                 entry.setTrackingStateJson(com.example.anime.tracking.WatchTrackingRepository.get(context).json(entity.getAnimeId()));
+                entry.setEpisodeHistoryJson(EpisodeHistoryMerge.encode(
+                        appDatabase.episodeHistoryDao().getByAnime(entity.getAnimeId())));
                 entry.setPlaybackGeneration(PlaybackResetState.get(context, firestoreService.getCurrentUid()));
                 entry.setVersion(entity.getVersion());
                 entry.setUpdatedAt(Math.max(entity.getUpdatedAt(), System.currentTimeMillis()));
@@ -762,24 +765,44 @@ public class SyncEngine {
         try {
             String uid = firestoreService.getCurrentUid();
             android.content.SharedPreferences prefs = getDeltaPrefs();
-            String syncKey = "last_history_tracking_v2_" + (uid != null ? uid : "");
+            String syncKey = "last_history_images_v3_" + (uid != null ? uid : "");
             boolean hasLocalHistory = !appDatabase.watchHistoryDao().getAll().isEmpty();
             long lastSync = (uid != null && hasLocalHistory) ? prefs.getLong(syncKey, 0L) : 0L;
 
             List<WatchHistoryEntry> cloudHistory = Tasks.await(
                     firestoreService.loadWatchHistorySince(lastSync), TASK_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-            long maxWatchedAt = lastSync;
+            long maxUpdatedAt = lastSync;
             if (cloudHistory != null && !cloudHistory.isEmpty()) {
                 for (WatchHistoryEntry ch : cloudHistory) {
-                    if (ch != null && ch.getWatchedAt() > maxWatchedAt) {
-                        maxWatchedAt = ch.getWatchedAt();
+                    if (ch != null && ch.getUpdatedAt() > maxUpdatedAt) {
+                        maxUpdatedAt = ch.getUpdatedAt();
                     }
                 }
                 appDatabase.runInTransaction(() -> {
                     for (WatchHistoryEntry cloudEntry : cloudHistory) {
                         if (!playbackSyncAllowed()) break;
-                        if (cloudEntry == null || !matchesPlaybackGeneration(cloudEntry.getPlaybackGeneration())) continue;
+                        if (cloudEntry == null || cloudEntry.getAnimeId() == null
+                                || cloudEntry.getAnimeId().isEmpty()
+                                || !matchesPlaybackGeneration(cloudEntry.getPlaybackGeneration())) continue;
                         stats.downloaded++;
+                        String localEpisodes = EpisodeHistoryMerge.encode(
+                                appDatabase.episodeHistoryDao().getByAnime(cloudEntry.getAnimeId()));
+                        String mergedEpisodes = EpisodeHistoryMerge.mergeJson(
+                                localEpisodes, cloudEntry.getEpisodeHistoryJson());
+                        for (EpisodeHistoryEntity mergedEpisode : EpisodeHistoryMerge.decode(mergedEpisodes)) {
+                            if (!cloudEntry.getAnimeId().equals(mergedEpisode.animeId)) continue;
+                            EpisodeHistoryEntity localEpisode = appDatabase.episodeHistoryDao().getByUrl(mergedEpisode.episodeUrl);
+                            if (localEpisode == null || !EpisodeHistoryMerge.encode(java.util.Collections.singletonList(localEpisode))
+                                    .equals(EpisodeHistoryMerge.encode(java.util.Collections.singletonList(mergedEpisode)))) {
+                                appDatabase.episodeHistoryDao().insert(mergedEpisode);
+                                stats.roomApplied++;
+                            }
+                        }
+                        if (!mergedEpisodes.equals(EpisodeHistoryMerge.mergeJson(
+                                "[]", cloudEntry.getEpisodeHistoryJson()))) {
+                            enqueueIfNotExists(SyncOperation.TYPE_HISTORY, SyncOperation.ACTION_SET,
+                                    cloudEntry.getAnimeId());
+                        }
                         com.example.anime.tracking.WatchTrackingRepository.get(context).mergeCloud(cloudEntry.getAnimeId(), cloudEntry.getTitulo(), cloudEntry.getImagenUrl(), cloudEntry.getDetailUrl(), cloudEntry.getFuente(), cloudEntry.getTrackingStateJson());
                         WatchHistoryEntity localEntry = appDatabase.watchHistoryDao().getById(cloudEntry.getAnimeId());
                         ConflictResolver.MergeResult<WatchHistoryEntity> result =
@@ -800,7 +823,7 @@ public class SyncEngine {
                 });
             }
             if (uid != null) {
-                prefs.edit().putLong(syncKey, Math.max(maxWatchedAt, System.currentTimeMillis() - 5000L)).apply();
+                prefs.edit().putLong(syncKey, maxUpdatedAt).apply();
             }
         } catch (Exception e) {
             Log.e(TAG, "Error merging watch history", e);

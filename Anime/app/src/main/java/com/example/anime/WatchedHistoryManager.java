@@ -5,6 +5,7 @@ import android.content.Context;
 import com.example.anime.data.local.LocalPersistenceManager;
 import com.example.anime.data.local.entity.WatchHistoryEntity;
 import com.example.anime.models.AnimeItem;
+import com.example.anime.utils.EpisodeImageUrls;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -33,6 +34,8 @@ public class WatchedHistoryManager {
         public final String title;
         public final String episode;
         public final String imageUrl;
+        public final String thumbnailUrl;
+        public final String posterUrl;
         public final String detailUrl;
         public final String fuente;
         public final long progressMs;
@@ -45,9 +48,17 @@ public class WatchedHistoryManager {
                             String fuente,
                             long progressMs,
                             long watchedAt) {
+            this(title, episode, imageUrl, "", imageUrl, detailUrl, fuente, progressMs, watchedAt);
+        }
+
+        public WatchedEntry(String title, String episode, String imageUrl,
+                            String thumbnailUrl, String posterUrl, String detailUrl,
+                            String fuente, long progressMs, long watchedAt) {
             this.title = title;
             this.episode = episode;
             this.imageUrl = imageUrl;
+            this.thumbnailUrl = thumbnailUrl;
+            this.posterUrl = posterUrl;
             this.detailUrl = detailUrl;
             this.fuente = fuente;
             this.progressMs = progressMs;
@@ -63,10 +74,25 @@ public class WatchedHistoryManager {
         long safeProgress = progressMs > 0 ? progressMs
                 : ContinueWatchingManager.getSavedProgressMs(ctx, cleanUrl);
 
+        WatchedEntry previous = null;
+        for (WatchedEntry old : getWatchedHistory(ctx)) {
+            if (old != null && cleanUrl.equals(WatchedManager.cleanUrl(old.detailUrl))) {
+                previous = old;
+                break;
+            }
+        }
+        String preview = EpisodeImageUrls.normalize(item.getEpisodeThumbnailUrl(), cleanUrl);
+        if (preview.isEmpty() && previous != null) preview = EpisodeImageUrls.normalize(previous.thumbnailUrl, cleanUrl);
+        String poster = EpisodeImageUrls.normalize(item.getAnimePosterUrl(), cleanUrl);
+        String legacyImage = EpisodeImageUrls.normalize(item.getImagenUrl(), cleanUrl);
+        if (poster.isEmpty() && !legacyImage.equals(preview)) poster = legacyImage;
+        if (poster.isEmpty() && previous != null) poster = EpisodeImageUrls.normalize(previous.posterUrl, cleanUrl);
         WatchedEntry entry = new WatchedEntry(
                 safeText(item.getTitulo()),
                 safeText(item.getEpisodio()),
-                safeText(item.getImagenUrl()),
+                !preview.isEmpty() ? preview : poster,
+                preview,
+                poster,
                 cleanUrl,
                 safeText(item.getFuente()),
                 safeProgress,
@@ -96,6 +122,9 @@ public class WatchedHistoryManager {
 
         // BRIDGE: Guardar tambiÃ©n en Room para que SyncManager sincronice a Firestore
         bridgeToRoom(ctx, item, safeProgress, cleanUrl);
+        item.setProgressMs(Math.max(item.getProgressMs(), safeProgress));
+        LocalPersistenceManager.getInstance(ctx).recordEpisodeHistory(item,
+                WatchedManager.isWatched(ctx, cleanUrl, item.getTitulo()));
     }
 
     /**
@@ -110,7 +139,8 @@ public class WatchedHistoryManager {
             WatchHistoryEntity historyEntity = new WatchHistoryEntity(
                     animeId,
                     item.getTitulo(),
-                    item.getImagenUrl(),
+                    item.getAnimePosterUrl() != null && !item.getAnimePosterUrl().isEmpty()
+                            ? item.getAnimePosterUrl() : item.getImagenUrl(),
                     animeBaseUrl,
                     item.getFuente()
             );
@@ -186,6 +216,8 @@ public class WatchedHistoryManager {
                         obj.optString("titulo", ""),
                         obj.optString("episodio", ""),
                         obj.optString("imagenUrl", ""),
+                        obj.optString("thumbnailUrl", ""),
+                        obj.optString("posterUrl", obj.optString("imagenUrl", "")),
                         detailUrl,
                         obj.optString("fuente", ""),
                         obj.optLong("progressMs", 0L),
@@ -249,6 +281,8 @@ public class WatchedHistoryManager {
                 obj.put("titulo", safeText(entry.title));
                 obj.put("episodio", safeText(entry.episode));
                 obj.put("imagenUrl", safeText(entry.imageUrl));
+                obj.put("thumbnailUrl", safeText(entry.thumbnailUrl));
+                obj.put("posterUrl", safeText(entry.posterUrl));
                 obj.put("detailUrl", safeText(entry.detailUrl));
                 obj.put("fuente", safeText(entry.fuente));
                 obj.put("progressMs", entry.progressMs);

@@ -11,9 +11,11 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.appcompat.widget.PopupMenu;
+import androidx.recyclerview.widget.DiffUtil;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.bumptech.glide.Glide;
+import com.bumptech.glide.RequestBuilder;
 import com.bumptech.glide.load.engine.DiskCacheStrategy;
 import com.bumptech.glide.load.resource.bitmap.CenterCrop;
 import com.bumptech.glide.request.RequestOptions;
@@ -24,9 +26,12 @@ import com.example.anime.WatchedHistoryManager;
 import com.example.anime.WatchedManager;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.utils.ProfilePosterStore;
+import com.example.anime.utils.EpisodeImageUrls;
 
 import java.io.File;
 import java.util.List;
+import java.util.ArrayList;
+import java.util.Objects;
 
 /**
  * Adapter estilo Crunchyroll para la sección de Vistos en Perfil.
@@ -56,18 +61,23 @@ public class WatchedHistoryAdapter extends RecyclerView.Adapter<WatchedHistoryAd
         public final String subInfo;
         public final String imageUrl;
         public final File localPoster;
+        public final String fallbackUrl;
+        public final File localFallback;
         public final long progressMs;
         public final boolean watched;
         public final boolean latino;
 
         private Card(WatchedHistoryManager.WatchedEntry entry, String episodeTitle,
-                     String subInfo, String imageUrl, File localPoster, long progressMs,
+                     String subInfo, String imageUrl, File localPoster,
+                     String fallbackUrl, File localFallback, long progressMs,
                      boolean watched, boolean latino) {
             this.entry = entry;
             this.episodeTitle = episodeTitle;
             this.subInfo = subInfo;
             this.imageUrl = imageUrl;
             this.localPoster = localPoster;
+            this.fallbackUrl = fallbackUrl;
+            this.localFallback = localFallback;
             this.progressMs = progressMs;
             this.watched = watched;
             this.latino = latino;
@@ -86,9 +96,17 @@ public class WatchedHistoryAdapter extends RecyclerView.Adapter<WatchedHistoryAd
             boolean watched = WatchedManager.isWatched(context, entry.detailUrl, entry.title);
             long progressMs = entry.progressMs > 0 ? entry.progressMs
                     : ContinueWatchingManager.getSavedProgressMs(context, entry.detailUrl);
-            String imageUrl = normalizeImageUrl(entry);
+            String previewUrl = EpisodeImageUrls.normalize(entry.thumbnailUrl, entry.detailUrl);
+            String posterUrl = EpisodeImageUrls.normalize(entry.posterUrl, entry.detailUrl);
+            String legacyUrl = normalizeImageUrl(entry);
+            if (legacyUrl == null) legacyUrl = "";
+            if (previewUrl.isEmpty() && posterUrl.isEmpty()) posterUrl = legacyUrl;
+            String imageUrl = !previewUrl.isEmpty() ? previewUrl : posterUrl;
+            String fallbackUrl = !previewUrl.isEmpty() && !posterUrl.equals(previewUrl)
+                    ? posterUrl : "";
             return new Card(entry, epTitle, epLabel + " • " + (latino ? "Dob | Sub" : "Sub"),
-                    imageUrl, posterStore.find(imageUrl), progressMs, watched, latino);
+                    imageUrl, posterStore.find(imageUrl), fallbackUrl,
+                    posterStore.find(fallbackUrl), progressMs, watched, latino);
         }
 
         private static String normalizeImageUrl(WatchedHistoryManager.WatchedEntry entry) {
@@ -119,6 +137,31 @@ public class WatchedHistoryAdapter extends RecyclerView.Adapter<WatchedHistoryAd
 
     public void setOnHistoryActionListener(OnHistoryActionListener listener) {
         this.actionListener = listener;
+    }
+
+    public void submitCards(List<Card> updated) {
+        List<Card> before = new ArrayList<>(items);
+        List<Card> after = updated == null ? java.util.Collections.emptyList() : updated;
+        DiffUtil.DiffResult diff = DiffUtil.calculateDiff(new DiffUtil.Callback() {
+            @Override public int getOldListSize() { return before.size(); }
+            @Override public int getNewListSize() { return after.size(); }
+            @Override public boolean areItemsTheSame(int oldPos, int newPos) {
+                return Objects.equals(before.get(oldPos).entry.detailUrl, after.get(newPos).entry.detailUrl);
+            }
+            @Override public boolean areContentsTheSame(int oldPos, int newPos) {
+                Card a = before.get(oldPos), b = after.get(newPos);
+                return Objects.equals(a.entry.title, b.entry.title)
+                        && Objects.equals(a.episodeTitle, b.episodeTitle)
+                        && Objects.equals(a.imageUrl, b.imageUrl)
+                        && Objects.equals(a.fallbackUrl, b.fallbackUrl)
+                        && Objects.equals(a.localPoster, b.localPoster)
+                        && Objects.equals(a.localFallback, b.localFallback)
+                        && a.progressMs == b.progressMs && a.watched == b.watched;
+            }
+        });
+        items.clear();
+        items.addAll(after);
+        diff.dispatchUpdatesTo(this);
     }
 
     @NonNull
@@ -172,10 +215,15 @@ public class WatchedHistoryAdapter extends RecyclerView.Adapter<WatchedHistoryAd
         String imageUrl = card.imageUrl;
 
         if (imageUrl != null && !imageUrl.isEmpty()) {
-            Glide.with(holder.ivThumb)
+            RequestBuilder<android.graphics.drawable.Drawable> request = Glide.with(holder.ivThumb)
                     .load(card.localPoster != null ? card.localPoster : imageUrl)
-                    .apply(GLIDE_OPTS)
-                    .into(holder.ivThumb);
+                    .apply(GLIDE_OPTS);
+            if (card.fallbackUrl != null && !card.fallbackUrl.isEmpty()) {
+                request = request.error(Glide.with(holder.ivThumb)
+                        .load(card.localFallback != null ? card.localFallback : card.fallbackUrl)
+                        .apply(GLIDE_OPTS));
+            }
+            request.into(holder.ivThumb);
         } else {
             Glide.with(holder.ivThumb).clear(holder.ivThumb);
             holder.ivThumb.setImageResource(R.drawable.bg_poster_placeholder);
@@ -223,6 +271,8 @@ public class WatchedHistoryAdapter extends RecyclerView.Adapter<WatchedHistoryAd
                 Intent intent = new Intent(ctx, AnimeDetailActivity.class);
                 intent.putExtra("detailUrl", animeUrl);
                 AnimeItem item = new AnimeItem(entry.title, entry.episode, entry.imageUrl, entry.detailUrl, 0);
+                item.setEpisodeThumbnailUrl(entry.thumbnailUrl);
+                item.setAnimePosterUrl(entry.posterUrl);
                 if (entry.fuente != null) intent.putExtra("fuente", entry.fuente);
                 intent.putExtra("animeItem", item);
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -250,6 +300,8 @@ public class WatchedHistoryAdapter extends RecyclerView.Adapter<WatchedHistoryAd
                 entry.detailUrl,
                 0
         );
+        item.setEpisodeThumbnailUrl(entry.thumbnailUrl);
+        item.setAnimePosterUrl(entry.posterUrl);
         if (entry.fuente != null && !entry.fuente.isEmpty()) {
             item.setFuente(entry.fuente);
         }

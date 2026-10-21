@@ -370,7 +370,35 @@ public final class ContinueWatchingHistoryManager {
             long lastWatched = item.getLastWatchedAt();
             entity.setLastWatchedAt(lastWatched);
             entity.setHasNewEpisode(com.example.anime.tracking.WatchTrackingRepository.get(context).isNew(item.getTitulo(), cleanUrl, progressMs));
-            lpm.executeAsync(() -> lpm.saveContinueWatching(entity));
+            lpm.executeAsync(() -> {
+                ContinueWatchingEntity existing = lpm.getContinueWatchingEntry(animeId);
+                String preview = item.getPreviewUrl();
+                String poster = item.getPosterUrl();
+                if ((preview == null || preview.trim().isEmpty() || preview.trim().equalsIgnoreCase("null")) && existing != null) {
+                    preview = existing.getPreviewUrl();
+                }
+                if ((poster == null || poster.trim().isEmpty() || poster.trim().equalsIgnoreCase("null")) && existing != null) {
+                    poster = existing.getPosterUrl();
+                }
+                entity.setPreviewUrl(preview);
+                entity.setPosterUrl(poster);
+
+                long detectedAt = item.getNewEpisodeDetectedAt();
+                if (detectedAt <= 0 && existing != null) {
+                    detectedAt = existing.getNewEpisodeDetectedAt();
+                }
+                if (detectedAt <= 0 && entity.isHasNewEpisode()) {
+                    detectedAt = System.currentTimeMillis();
+                }
+                entity.setNewEpisodeDetectedAt(detectedAt);
+
+                String effImg = entity.getEffectiveImageUrl();
+                if (!effImg.isEmpty()) {
+                    entity.setImagenUrl(effImg);
+                }
+
+                lpm.saveContinueWatching(entity);
+            });
             Log.d(TAG, "Bridge ContinueWatching to Room: " + cleanUrl);
         } catch (Exception e) {
             Log.w(TAG, "Bridge ContinueWatching to Room failed: " + e.getMessage());

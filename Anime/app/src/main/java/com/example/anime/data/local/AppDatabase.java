@@ -9,10 +9,12 @@ import androidx.room.migration.Migration;
 import androidx.sqlite.db.SupportSQLiteDatabase;
 
 import com.example.anime.data.local.dao.ContinueWatchingDao;
+import com.example.anime.data.local.dao.EpisodeHistoryDao;
 import com.example.anime.data.local.dao.FavoriteAnimeDao;
 import com.example.anime.data.local.dao.WatchHistoryDao;
 import com.example.anime.data.local.dao.WatchedEpisodeDao;
 import com.example.anime.data.local.entity.ContinueWatchingEntity;
+import com.example.anime.data.local.entity.EpisodeHistoryEntity;
 import com.example.anime.data.local.entity.FavoriteAnimeEntity;
 import com.example.anime.data.local.entity.WatchHistoryEntity;
 import com.example.anime.data.local.entity.WatchedEpisodeEntity;
@@ -25,10 +27,11 @@ import com.example.anime.data.sync.SyncQueue;
         WatchHistoryEntity.class,
         ContinueWatchingEntity.class,
         WatchedEpisodeEntity.class,
+        EpisodeHistoryEntity.class,
         SyncOperation.class,
         com.example.anime.data.local.entity.WatchTrackingEntity.class
     },
-    version = 10,
+    version = 12,
     exportSchema = false
 )
 public abstract class AppDatabase extends RoomDatabase {
@@ -40,12 +43,28 @@ public abstract class AppDatabase extends RoomDatabase {
     public abstract WatchHistoryDao watchHistoryDao();
     public abstract ContinueWatchingDao continueWatchingDao();
     public abstract WatchedEpisodeDao watchedEpisodeDao();
+    public abstract EpisodeHistoryDao episodeHistoryDao();
     public abstract SyncQueue syncQueue();
     public abstract com.example.anime.data.local.dao.WatchTrackingDao watchTrackingDao();
 
     public static final Migration MIGRATION_9_10 = new Migration(9, 10) {
         @Override public void migrate(SupportSQLiteDatabase database) {
             database.execSQL("CREATE TABLE IF NOT EXISTS watch_tracking (animeId TEXT NOT NULL PRIMARY KEY, title TEXT, poster TEXT, detailUrl TEXT, source TEXT, stateJson TEXT, updatedAt INTEGER NOT NULL)");
+        }
+    };
+
+    public static final Migration MIGRATION_10_11 = new Migration(10, 11) {
+        @Override public void migrate(SupportSQLiteDatabase database) {
+            database.execSQL("CREATE TABLE IF NOT EXISTS `episode_history` (`episodeUrl` TEXT NOT NULL, `animeId` TEXT, `animeTitle` TEXT, `episodeLabel` TEXT, `thumbnailUrl` TEXT, `posterUrl` TEXT, `source` TEXT, `progressMs` INTEGER NOT NULL, `watched` INTEGER NOT NULL, `visible` INTEGER NOT NULL, `lastViewedAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `imageUpdatedAt` INTEGER NOT NULL, `thumbnailUpdatedAt` INTEGER NOT NULL, `posterUpdatedAt` INTEGER NOT NULL, `positionUpdatedAt` INTEGER NOT NULL, `watchedUpdatedAt` INTEGER NOT NULL, `visibilityUpdatedAt` INTEGER NOT NULL, PRIMARY KEY(`episodeUrl`))");
+            database.execSQL("CREATE INDEX IF NOT EXISTS `index_episode_history_animeId` ON `episode_history` (`animeId`)");
+        }
+    };
+
+    public static final Migration MIGRATION_11_12 = new Migration(11, 12) {
+        @Override public void migrate(SupportSQLiteDatabase database) {
+            database.execSQL("ALTER TABLE `continue_watching` ADD COLUMN `previewUrl` TEXT");
+            database.execSQL("ALTER TABLE `continue_watching` ADD COLUMN `posterUrl` TEXT");
+            database.execSQL("ALTER TABLE `continue_watching` ADD COLUMN `newEpisodeDetectedAt` INTEGER NOT NULL DEFAULT 0");
         }
     };
 
@@ -95,7 +114,7 @@ public abstract class AppDatabase extends RoomDatabase {
                             AppDatabase.class,
                             DB_NAME
                     )
-                    .addMigrations(MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
+                    .addMigrations(MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12)
                     .fallbackToDestructiveMigration()
                     .fallbackToDestructiveMigrationOnDowngrade()
                     .build();

@@ -6,12 +6,16 @@ import android.util.Log;
 
 import com.example.anime.WatchedManager;
 import com.example.anime.data.local.entity.ContinueWatchingEntity;
+import com.example.anime.data.local.entity.EpisodeHistoryEntity;
 import com.example.anime.data.local.entity.FavoriteAnimeEntity;
 import com.example.anime.data.local.entity.WatchHistoryEntity;
 import com.example.anime.data.local.entity.WatchedEpisodeEntity;
 import com.example.anime.data.remote.FirestoreService;
 import com.example.anime.data.sync.SyncEngine;
 import com.example.anime.data.sync.SyncOperation;
+import com.example.anime.data.sync.EpisodeHistoryMerge;
+import com.example.anime.models.AnimeItem;
+import com.example.anime.utils.EpisodeImageUrls;
 import androidx.lifecycle.LiveData;
 
 import java.util.List;
@@ -795,6 +799,208 @@ public class LocalPersistenceManager {
 
     public LiveData<List<WatchHistoryEntity>> getWatchHistoryLive() { return database.watchHistoryDao().getAllLive(); }
 
+    public LiveData<List<EpisodeHistoryEntity>> getEpisodeHistoryLive() {
+        return database.episodeHistoryDao().getAllLive();
+    }
+
+    public List<EpisodeHistoryEntity> getEpisodeHistory() {
+        return database.episodeHistoryDao().getAll();
+    }
+
+    /** Saves a visit immediately to Room; the existing history sync queue uploads it later. */
+    public void recordEpisodeHistory(AnimeItem item, boolean watched) {
+        if (item == null) return;
+        String url = WatchedManager.cleanUrl(item.getDetailUrl());
+        if (url.isEmpty() || (WatchedManager.extractEpisodeNumber(url) <= 0
+                && (item.getEpisodio() == null || item.getEpisodio().trim().isEmpty()))) return;
+        if (isMainThread()) {
+            executeAsync(() -> recordEpisodeHistory(item, watched));
+            return;
+        }
+        String baseUrl = WatchedManager.getAnimeBaseUrl(url);
+        String animeId = com.example.anime.tracking.WatchTrackingRepository.get(context)
+                .identity(item.getTitulo(), url);
+        if (animeId == null || animeId.isEmpty()) animeId = normalizeUrlToId(baseUrl);
+        if (animeId == null || animeId.isEmpty()) return;
+        long now = System.currentTimeMillis();
+        EpisodeHistoryEntity entry = database.episodeHistoryDao().getByUrl(url);
+        if (entry == null) {
+            entry = new EpisodeHistoryEntity();
+            entry.episodeUrl = url;
+            entry.animeId = animeId;
+            entry.visibilityUpdatedAt = now;
+        }
+        entry.animeId = animeId;
+        if (item.getTitulo() != null && !item.getTitulo().trim().isEmpty()) entry.animeTitle = item.getTitulo().trim();
+        if (item.getEpisodio() != null && !item.getEpisodio().trim().isEmpty()) entry.episodeLabel = item.getEpisodio().trim();
+        if (item.getFuente() != null && !item.getFuente().trim().isEmpty()) entry.source = item.getFuente().trim();
+        String preview = EpisodeImageUrls.normalize(item.getEpisodeThumbnailUrl(), url);
+        String poster = EpisodeImageUrls.normalize(item.getAnimePosterUrl(), url);
+        if (poster.isEmpty() && !preview.equals(item.getImagenUrl())) {
+            poster = EpisodeImageUrls.normalize(item.getImagenUrl(), url);
+        }
+        if (!preview.isEmpty() && !preview.equals(entry.thumbnailUrl)) {
+            entry.thumbnailUrl = preview;
+            entry.imageUpdatedAt = now;
+            entry.thumbnailUpdatedAt = now;
+        }
+        if (!poster.isEmpty() && !poster.equals(entry.posterUrl)) {
+            entry.posterUrl = poster;
+            entry.imageUpdatedAt = now;
+            entry.posterUpdatedAt = now;
+        }
+        if (item.getProgressMs() > 0 && item.getProgressMs() != entry.progressMs) {
+            entry.progressMs = item.getProgressMs();
+            entry.positionUpdatedAt = now;
+        }
+        if (watched && !entry.watched) {
+            entry.watched = true;
+            entry.watchedUpdatedAt = now;
+        }
+        if (!entry.visible) {
+            entry.visible = true;
+            entry.visibilityUpdatedAt = now;
+        }
+        entry.lastViewedAt = now;
+        entry.updatedAt = now;
+        database.episodeHistoryDao().insert(entry);
+        ensureAnimeHistoryForEpisode(entry, baseUrl);
+        String uid = FirestoreService.getInstance().getCurrentUid();
+        if (uid != null && (!entry.thumbnailUrl.isEmpty() || !entry.posterUrl.isEmpty())) {
+            new com.example.anime.utils.ProfilePosterStore(context, uid).prefetch(context,
+                    java.util.Arrays.asList(entry.thumbnailUrl, entry.posterUrl));
+        }
+        getSyncEngine().enqueueOperation(new SyncOperation(
+                SyncOperation.TYPE_HISTORY, SyncOperation.ACTION_SET, animeId, null, 0));
+        if (watched && !entry.thumbnailUrl.isEmpty()) {
+            enrichWatchedEpisodeImage(url, entry.thumbnailUrl);
+        }
+    }
+
+    private void ensureAnimeHistoryForEpisode(EpisodeHistoryEntity episode, String baseUrl) {
+        WatchHistoryEntity history = database.watchHistoryDao().getById(episode.animeId);
+        if (history == null) {
+            history = new WatchHistoryEntity(episode.animeId, episode.animeTitle,
+                    episode.posterUrl, baseUrl, episode.source);
+            history.setLastEpisodeUrl(episode.episodeUrl);
+            int number = WatchedManager.extractEpisodeNumber(episode.episodeUrl);
+            history.setEpisodeNumber(number);
+            history.setLastEpisodeNumber(number);
+            history.setWatchedAt(episode.lastViewedAt);
+            database.watchHistoryDao().insert(history);
+        } else if ((history.getImagenUrl() == null || history.getImagenUrl().isEmpty())
+                && !episode.posterUrl.isEmpty()) {
+            history.setImagenUrl(episode.posterUrl);
+            database.watchHistoryDao().update(history);
+        }
+    }
+
+    private void enrichWatchedEpisodeImage(String episodeUrl, String previewUrl) {
+        WatchedEpisodeEntity watched = database.watchedEpisodeDao().getByUrl(episodeUrl);
+        if (watched == null || previewUrl.equals(watched.getImageUrl())) return;
+        watched.setImageUrl(previewUrl);
+        watched.setUpdatedAt(System.currentTimeMillis());
+        watched.setVersion(watched.getVersion() + 1);
+        watched.setSynced(false);
+        database.watchedEpisodeDao().insert(watched);
+        getSyncEngine().enqueueOperation(new SyncOperation(
+                SyncOperation.TYPE_WATCHED, SyncOperation.ACTION_SET, episodeUrl, null, 0));
+    }
+
+    public void hideEpisodeHistory(String episodeUrl, String title) {
+        String clean = WatchedManager.cleanUrl(episodeUrl);
+        if (clean.isEmpty()) return;
+        if (isMainThread()) {
+            executeAsync(() -> hideEpisodeHistory(clean, title));
+            return;
+        }
+        long now = System.currentTimeMillis();
+        EpisodeHistoryEntity entry = database.episodeHistoryDao().getByUrl(clean);
+        if (entry == null) {
+            entry = new EpisodeHistoryEntity();
+            entry.episodeUrl = clean;
+            entry.lastViewedAt = now;
+            entry.animeTitle = title == null ? "" : title;
+            String id = com.example.anime.tracking.WatchTrackingRepository.get(context).identity(title, clean);
+            entry.animeId = id != null && !id.isEmpty() ? id
+                    : normalizeUrlToId(WatchedManager.getAnimeBaseUrl(clean));
+            ensureAnimeHistoryForEpisode(entry, WatchedManager.getAnimeBaseUrl(clean));
+        }
+        entry.visible = false;
+        entry.visibilityUpdatedAt = now;
+        entry.watched = false;
+        entry.watchedUpdatedAt = now;
+        entry.updatedAt = now;
+        database.episodeHistoryDao().insert(entry);
+        getSyncEngine().enqueueOperation(new SyncOperation(
+                SyncOperation.TYPE_HISTORY, SyncOperation.ACTION_SET, entry.animeId, null, 0));
+    }
+
+    public void updateEpisodeHistoryProgress(String episodeUrl, long progressMs) {
+        String clean = WatchedManager.cleanUrl(episodeUrl);
+        if (clean.isEmpty() || progressMs < 0) return;
+        if (isMainThread()) {
+            executeAsync(() -> updateEpisodeHistoryProgress(clean, progressMs));
+            return;
+        }
+        EpisodeHistoryEntity entry = database.episodeHistoryDao().getByUrl(clean);
+        if (entry == null || entry.progressMs == progressMs) return;
+        long now = System.currentTimeMillis();
+        entry.progressMs = progressMs;
+        entry.positionUpdatedAt = now;
+        entry.updatedAt = now;
+        entry.lastViewedAt = now;
+        database.episodeHistoryDao().insert(entry);
+        if (entry.animeId != null && !entry.animeId.isEmpty()) {
+            getSyncEngine().enqueueOperation(new SyncOperation(
+                    SyncOperation.TYPE_HISTORY, SyncOperation.ACTION_SET, entry.animeId, null, 0));
+        }
+    }
+
+    /** Imports legacy history once per account without replacing richer episode previews. */
+    public void migrateLegacyEpisodeHistory(String uid) {
+        if (uid == null || uid.isEmpty() || isMainThread()) return;
+        String marker = "episode_history_v1_" + uid;
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_MIGRATION, Context.MODE_PRIVATE);
+        if (prefs.getBoolean(marker, false)) return;
+        for (com.example.anime.WatchedHistoryManager.WatchedEntry legacy
+                : com.example.anime.WatchedHistoryManager.getWatchedHistory(context)) {
+            if (legacy == null || legacy.detailUrl == null) continue;
+            String clean = WatchedManager.cleanUrl(legacy.detailUrl);
+            if (clean.isEmpty() || database.episodeHistoryDao().getByUrl(clean) != null) continue;
+            AnimeItem item = new AnimeItem(legacy.title, legacy.episode,
+                    legacy.imageUrl, clean, 0);
+            item.setFuente(legacy.fuente);
+            item.setAnimePosterUrl(legacy.imageUrl);
+            item.setProgressMs(legacy.progressMs);
+            recordEpisodeHistory(item, WatchedManager.isWatched(context, clean, legacy.title));
+        }
+        for (WatchedEpisodeEntity legacy : database.watchedEpisodeDao().getAll()) {
+            if (legacy == null || legacy.getEpisodeUrl() == null) continue;
+            String clean = WatchedManager.cleanUrl(legacy.getEpisodeUrl());
+            if (clean.isEmpty() || database.episodeHistoryDao().getByUrl(clean) != null) continue;
+            AnimeItem item = new AnimeItem(legacy.getAnimeTitle(),
+                    legacy.getEpisodeNumber() > 0 ? "Episodio " + legacy.getEpisodeNumber() : "Episodio",
+                    legacy.getImageUrl(), clean, 0);
+            item.setAnimePosterUrl(legacy.getImageUrl());
+            item.setFuente(clean.contains("animeav1.com") ? "animeav1" : "jkanime");
+            item.setProgressMs(legacy.getProgressMs());
+            recordEpisodeHistory(item, true);
+        }
+        for (WatchHistoryEntity legacy : database.watchHistoryDao().getAll()) {
+            if (legacy == null || legacy.getLastEpisodeUrl() == null) continue;
+            String clean = WatchedManager.cleanUrl(legacy.getLastEpisodeUrl());
+            if (clean.isEmpty() || database.episodeHistoryDao().getByUrl(clean) != null) continue;
+            AnimeItem item = new AnimeItem(legacy.getTitulo(),
+                    "Episodio " + legacy.getEpisodeNumber(), legacy.getImagenUrl(), clean, 0);
+            item.setAnimePosterUrl(legacy.getImagenUrl());
+            item.setFuente(legacy.getFuente());
+            item.setProgressMs(legacy.getProgressMs());
+            recordEpisodeHistory(item, WatchedManager.isWatched(context, clean, legacy.getTitulo()));
+        }
+        prefs.edit().putBoolean(marker, true).apply();
+    }
+
     public List<WatchHistoryEntity> getWatchHistory() {
         if (isMainThread()) return new ArrayList<>();
         return consolidateWatchHistory(database.watchHistoryDao().getAll());
@@ -872,6 +1078,7 @@ public class LocalPersistenceManager {
         database.runInTransaction(() -> {
             database.watchHistoryDao().deleteAll();
             database.watchedEpisodeDao().deleteAll();
+            database.episodeHistoryDao().deleteAll();
             database.continueWatchingDao().deleteAll();
             database.watchTrackingDao().clear();
             database.syncQueue().deletePlaybackOperations();
@@ -902,6 +1109,7 @@ public class LocalPersistenceManager {
             context.getSharedPreferences("sync_engine_delta_prefs", Context.MODE_PRIVATE).edit()
                     .remove("last_login_sync_at_" + uid)
                     .remove("last_history_tracking_v2_" + uid)
+                    .remove("last_history_images_v3_" + uid)
                     .remove("last_watched_sync_" + uid)
                     .remove("last_cw_tracking_v2_" + uid)
                     .commit();
@@ -1349,6 +1557,7 @@ public class LocalPersistenceManager {
             database.watchHistoryDao().deleteAll();
             database.continueWatchingDao().deleteAll();
             database.watchedEpisodeDao().deleteAll();
+            database.episodeHistoryDao().deleteAll();
             database.syncQueue().clear();
             database.syncQueue().enqueueAll(pendingPlaybackResets);
             com.example.anime.tracking.WatchTrackingRepository.get(context).clear();

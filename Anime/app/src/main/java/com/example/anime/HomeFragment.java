@@ -380,16 +380,14 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
 
         List<AnimeItem> nextList = new ArrayList<>(pendingByAnime.values());
         nextList.sort((a, b) -> {
-            // Prioridad 1: Episodios nuevos recién descubiertos van al frente del carrusel
-            if (a.isNewEpisode() && !b.isNewEpisode()) return -1;
-            if (!a.isNewEpisode() && b.isNewEpisode()) return 1;
-
-            // Prioridad 2: Fecha de visualización más reciente
-            int timeCmp = Long.compare(b.getLastWatchedAt(), a.getLastWatchedAt());
+            // Ordenamiento unificado estilo Netflix: la actividad más reciente siempre va al frente
+            long timeA = Math.max(a.getLastWatchedAt(), a.getNewEpisodeDetectedAt());
+            long timeB = Math.max(b.getLastWatchedAt(), b.getNewEpisodeDetectedAt());
+            int timeCmp = Long.compare(timeB, timeA);
             if (timeCmp != 0) {
                 return timeCmp;
             }
-            return 0;
+            return Long.compare(b.getLastWatchedAt(), a.getLastWatchedAt());
         });
 
         int prewarmQueued = 0;
@@ -413,8 +411,20 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         if (!nextList.isEmpty()) {
             sectionContinueWatching.setVisibility(View.VISIBLE);
             if (changed) {
+                String oldFirstUrl = !listContinue.isEmpty() ? WatchedManager.cleanUrl(listContinue.get(0).getDetailUrl()) : null;
+                String newFirstUrl = !nextList.isEmpty() ? WatchedManager.cleanUrl(nextList.get(0).getDetailUrl()) : null;
+                boolean firstItemChanged = oldFirstUrl == null || !oldFirstUrl.equals(newFirstUrl);
+
                 adapterContinue.updateItems(nextList);
                 animateContinueWatchingEntranceIfNeeded();
+
+                if (firstItemChanged && rvContinueWatching != null) {
+                    rvContinueWatching.post(() -> {
+                        if (rvContinueWatching != null) {
+                            rvContinueWatching.scrollToPosition(0);
+                        }
+                    });
+                }
             }
         } else {
             if (!listContinue.isEmpty()) {
@@ -456,8 +466,8 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         String rightEpisode = right.getEpisodio() != null ? right.getEpisodio().trim() : "";
         if (!leftEpisode.equals(rightEpisode)) return false;
 
-        String leftImage = left.getImagenUrl() != null ? left.getImagenUrl().trim() : "";
-        String rightImage = right.getImagenUrl() != null ? right.getImagenUrl().trim() : "";
+        String leftImage = left.getEffectiveImageUrl();
+        String rightImage = right.getEffectiveImageUrl();
         if (!leftImage.equals(rightImage)) return false;
 
         String leftFuente = left.getFuente() != null ? left.getFuente().trim() : "";
@@ -512,7 +522,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
             for (com.example.anime.data.local.entity.ContinueWatchingEntity entity : entries) {
                 if (entity == null) continue;
                 String title = entity.getTitulo();
-                String img = entity.getImagenUrl();
+                String img = entity.getEffectiveImageUrl();
                 if (title == null || title.trim().isEmpty() || img == null || img.trim().isEmpty()
                         || img.trim().equalsIgnoreCase("null") || img.trim().equalsIgnoreCase("undefined")) continue;
                 String lowerTitle = title.trim().toLowerCase();
@@ -531,6 +541,9 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                         episodeUrl,
                         0
                 );
+                item.setPreviewUrl(entity.getPreviewUrl());
+                item.setPosterUrl(entity.getPosterUrl());
+                item.setNewEpisodeDetectedAt(entity.getNewEpisodeDetectedAt());
                 if (entity.getFuente() != null && !entity.getFuente().isEmpty()) {
                     item.setFuente(entity.getFuente());
                 }
@@ -586,6 +599,9 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         if (existing == null) {
             item.setDetailUrl(cleanUrl);
             item.setNewEpisode(isNew);
+            if (isNew && item.getNewEpisodeDetectedAt() <= 0) {
+                item.setNewEpisodeDetectedAt(System.currentTimeMillis());
+            }
             pendingByAnime.put(animeBase, item);
             return;
         }
@@ -615,6 +631,18 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
             item.setDetailUrl(cleanUrl);
             boolean finalIsNew = isNew;
             item.setNewEpisode(finalIsNew);
+            if (item.getPreviewUrl() == null || item.getPreviewUrl().isEmpty()) {
+                item.setPreviewUrl(existing.getPreviewUrl());
+            }
+            if (item.getPosterUrl() == null || item.getPosterUrl().isEmpty()) {
+                item.setPosterUrl(existing.getPosterUrl());
+            }
+            if (item.getNewEpisodeDetectedAt() <= 0) {
+                item.setNewEpisodeDetectedAt(existing.getNewEpisodeDetectedAt());
+            }
+            if (finalIsNew && item.getNewEpisodeDetectedAt() <= 0) {
+                item.setNewEpisodeDetectedAt(System.currentTimeMillis());
+            }
             if (item.getLastWatchedAt() <= 0) {
                 item.setLastWatchedAt(existing.getLastWatchedAt());
             }
@@ -624,6 +652,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
             if (item.getDurationMs() <= 0 && episodeNumber == existingEpisode) {
                 item.setDurationMs(existing.getDurationMs());
             }
+            item.setImagenUrl(item.getEffectiveImageUrl());
             pendingByAnime.put(animeBase, item);
         }
     }

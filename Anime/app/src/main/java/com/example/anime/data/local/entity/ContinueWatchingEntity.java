@@ -17,6 +17,8 @@ public class ContinueWatchingEntity {
 
     private String titulo;
     private String imagenUrl;
+    private String previewUrl;
+    private String posterUrl;
     private String detailUrl;
     private String fuente;
 
@@ -26,6 +28,7 @@ public class ContinueWatchingEntity {
     private long durationMs;
     private long lastWatchedAt;
     private boolean hasNewEpisode;
+    private long newEpisodeDetectedAt;
     private long updatedAt;
     private int version;
     private int progressPercent;
@@ -57,6 +60,25 @@ public class ContinueWatchingEntity {
 
     public String getImagenUrl() { return imagenUrl; }
     public void setImagenUrl(String imagenUrl) { this.imagenUrl = imagenUrl; }
+
+    public String getPreviewUrl() { return previewUrl; }
+    public void setPreviewUrl(String previewUrl) { this.previewUrl = previewUrl; }
+
+    public String getPosterUrl() { return posterUrl; }
+    public void setPosterUrl(String posterUrl) { this.posterUrl = posterUrl; }
+
+    public long getNewEpisodeDetectedAt() { return newEpisodeDetectedAt; }
+    public void setNewEpisodeDetectedAt(long newEpisodeDetectedAt) { this.newEpisodeDetectedAt = newEpisodeDetectedAt; }
+
+    public String getEffectiveImageUrl() {
+        if (previewUrl != null && !previewUrl.trim().isEmpty() && !previewUrl.trim().equalsIgnoreCase("null") && !previewUrl.trim().equalsIgnoreCase("undefined")) {
+            return previewUrl.trim();
+        }
+        if (posterUrl != null && !posterUrl.trim().isEmpty() && !posterUrl.trim().equalsIgnoreCase("null") && !posterUrl.trim().equalsIgnoreCase("undefined")) {
+            return posterUrl.trim();
+        }
+        return imagenUrl != null ? imagenUrl.trim() : "";
+    }
 
     public String getDetailUrl() { return detailUrl; }
     public void setDetailUrl(String detailUrl) { this.detailUrl = detailUrl; }

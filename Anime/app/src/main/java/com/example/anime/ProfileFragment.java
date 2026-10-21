@@ -34,8 +34,10 @@ import com.example.anime.adapters.WatchedHistoryAdapter;
 import com.example.anime.auth.FirebaseAuthService;
 import com.example.anime.data.local.LocalPersistenceManager;
 import com.example.anime.data.local.entity.FavoriteAnimeEntity;
+import com.example.anime.data.local.entity.EpisodeHistoryEntity;
 import com.example.anime.data.local.entity.WatchHistoryEntity;
 import com.example.anime.data.local.entity.WatchedEpisodeEntity;
+import com.example.anime.data.sync.SyncEngine;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.models.User;
 import com.example.anime.repository.CacheRepository;
@@ -93,6 +95,8 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
     private final List<WatchedHistoryAdapter.Card> watchedHistoryList = new ArrayList<>();
     private final List<AnimeItem> finishedList  = new ArrayList<>();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final SyncEngine.OnSyncCompleteListener historySyncListener =
+            () -> mainHandler.post(this::scheduleLoad);
     private Runnable pendingLoad;
     private long loadGeneration;
     private String profileRequestUid;
@@ -201,6 +205,7 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
                         && watchedHistoryList.get(position).entry == entry) {
                     cancelPendingLoad();
                     WatchedHistoryManager.removeWatchedEpisode(requireContext(), entry.detailUrl, entry.title);
+                    LocalPersistenceManager.getInstance(requireContext()).hideEpisodeHistory(entry.detailUrl, entry.title);
                     watchedHistoryList.remove(position);
                     watchedHistoryAdapter.notifyItemRemoved(position);
                     tvStatWatched.setText(String.valueOf(watchedHistoryList.size()));
@@ -232,6 +237,10 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         LocalPersistenceManager.getInstance(requireContext()).getWatchedEpisodesLive().observe(getViewLifecycleOwner(), episodes -> {
             scheduleLoad();
         });
+        LocalPersistenceManager.getInstance(requireContext()).getEpisodeHistoryLive().observe(getViewLifecycleOwner(), episodes -> {
+            scheduleLoad();
+        });
+        SyncEngine.getInstance(requireContext()).addSyncCompleteListener(historySyncListener);
     }
 
     @Override
@@ -256,6 +265,7 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
 
     @Override
     public void onDestroyView() {
+        SyncEngine.getInstance(requireContext()).removeSyncCompleteListener(historySyncListener);
         cancelPendingLoad();
         super.onDestroyView();
     }
@@ -482,10 +492,12 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
     }
 
     private static ProfileSnapshot buildSnapshot(Context context, LocalPersistenceManager persistence, String uid) {
+        persistence.migrateLegacyEpisodeHistory(uid);
         ProfilePosterStore posterStore = new ProfilePosterStore(context, uid);
         List<FavoriteAnimeEntity> roomFavorites = persistence.getFavorites();
         List<WatchHistoryEntity> roomHistory = persistence.getWatchHistory();
         List<WatchedEpisodeEntity> roomWatchedEpisodes = persistence.getWatchedEpisodes();
+        List<EpisodeHistoryEntity> episodeHistory = persistence.getEpisodeHistory();
         List<WatchedHistoryManager.WatchedEntry> spHistory = WatchedHistoryManager.getWatchedHistory(context);
         List<AnimeItem> completed = CompletedManager.getCompleted(context);
 
@@ -575,6 +587,42 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
             }
         }
 
+        if (episodeHistory != null) {
+            for (EpisodeHistoryEntity ep : episodeHistory) {
+                if (ep == null || ep.episodeUrl == null) continue;
+                String clean = WatchedManager.cleanUrl(ep.episodeUrl);
+                if (clean.isEmpty()) continue;
+                if (!ep.visible) {
+                    entryMap.remove(clean);
+                    continue;
+                }
+                WatchedHistoryManager.WatchedEntry existing = entryMap.get(clean);
+                String preview = com.example.anime.utils.EpisodeImageUrls.normalize(ep.thumbnailUrl, clean);
+                String poster = com.example.anime.utils.EpisodeImageUrls.normalize(ep.posterUrl, clean);
+                if (poster.isEmpty() && existing != null) {
+                    poster = com.example.anime.utils.EpisodeImageUrls.normalize(existing.posterUrl, clean);
+                }
+                if (poster.isEmpty()) {
+                    WatchHistoryEntity meta = animeMeta.get(ep.animeId);
+                    if (meta != null) poster = com.example.anime.utils.EpisodeImageUrls.normalize(
+                            meta.getImagenUrl(), clean);
+                }
+                String image = !preview.isEmpty() ? preview : !poster.isEmpty() ? poster
+                        : (existing != null ? existing.imageUrl : "");
+                String title = ep.animeTitle != null && !ep.animeTitle.isEmpty() ? ep.animeTitle
+                        : existing != null ? existing.title : "";
+                String label = ep.episodeLabel != null && !ep.episodeLabel.isEmpty() ? ep.episodeLabel
+                        : existing != null ? existing.episode : "Episodio";
+                String source = ep.source != null && !ep.source.isEmpty() ? ep.source
+                        : existing != null ? existing.fuente : "";
+                long progress = ep.progressMs > 0 ? ep.progressMs : existing != null ? existing.progressMs : 0L;
+                long viewedAt = ep.lastViewedAt > 0 ? ep.lastViewedAt
+                        : existing != null ? existing.watchedAt : 0L;
+                entryMap.put(clean, new WatchedHistoryManager.WatchedEntry(
+                        title, label, image, preview, poster, clean, source, progress, viewedAt));
+            }
+        }
+
         List<WatchedHistoryManager.WatchedEntry> historyEntries = new ArrayList<>(entryMap.values());
         historyEntries.sort((a, b) -> Long.compare(b.watchedAt, a.watchedAt));
         List<WatchedHistoryAdapter.Card> history = new ArrayList<>(historyEntries.size());
@@ -585,6 +633,7 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         LinkedHashSet<String> posterUrls = new LinkedHashSet<>();
         for (int i = 0; i < Math.min(POSTER_PRIORITY_COUNT, history.size()); i++) {
             if (history.get(i).imageUrl != null) posterUrls.add(history.get(i).imageUrl);
+            if (history.get(i).fallbackUrl != null) posterUrls.add(history.get(i).fallbackUrl);
         }
         for (AnimeItem item : favorites) {
             if (item.getImagenUrl() != null && !item.getImagenUrl().isEmpty()) posterUrls.add(item.getImagenUrl());
@@ -594,6 +643,7 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         }
         for (int i = POSTER_PRIORITY_COUNT; i < history.size(); i++) {
             if (history.get(i).imageUrl != null) posterUrls.add(history.get(i).imageUrl);
+            if (history.get(i).fallbackUrl != null) posterUrls.add(history.get(i).fallbackUrl);
         }
         Map<String, File> localPosters = new HashMap<>();
         for (String url : posterUrls) {
@@ -613,9 +663,7 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         tvStatFavorites.setText(String.valueOf(favoritesList.size()));
         emptyFavorites.setVisibility(favoritesList.isEmpty() ? View.VISIBLE : View.GONE);
 
-        watchedHistoryList.clear();
-        watchedHistoryList.addAll(snapshot.history);
-        watchedHistoryAdapter.notifyDataSetChanged();
+        watchedHistoryAdapter.submitCards(snapshot.history);
         tvStatWatched.setText(String.valueOf(watchedHistoryList.size()));
         emptyHistory.setVisibility(watchedHistoryList.isEmpty() ? View.VISIBLE : View.GONE);
 

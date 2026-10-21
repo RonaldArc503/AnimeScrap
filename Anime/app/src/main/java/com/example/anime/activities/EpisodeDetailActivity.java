@@ -420,6 +420,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
         }
 
         if (animeItem != null) {
+            localPersistenceManager.recordEpisodeHistory(animeItem,
+                    WatchedManager.isWatched(this, animeItem.getDetailUrl()));
             com.example.anime.DismissedContinueWatchingManager.undismissAnime(this, animeItem.getTitulo(), animeItem.getDetailUrl());
             // No guardar en Continuar viendo si ya fue visto
             String tmpCleanUrl = WatchedManager.cleanUrl(animeItem.getDetailUrl());

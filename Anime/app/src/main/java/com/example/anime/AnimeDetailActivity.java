@@ -840,6 +840,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
                     animePoster,
                     episode.getDetailUrl(),
                     0);
+                attachEpisodeArtwork(epItem, episode, animePoster);
                 epItem.setFuente(animeFuente != null && !animeFuente.isEmpty()
                     ? animeFuente : (parentAnimeItem != null && parentAnimeItem.getFuente() != null
                     ? parentAnimeItem.getFuente() : "jkanime"));
@@ -939,6 +940,20 @@ public class AnimeDetailActivity extends AppCompatActivity {
         }
     }
 
+    private void attachEpisodeArtwork(AnimeItem item, Episode episode, String poster) {
+        if (item == null) return;
+        item.setAnimePosterUrl(poster);
+        if (episode == null) return;
+        String preview = com.example.anime.utils.EpisodeImageUrls.normalize(
+                episode.getThumbnail(), episode.getDetailUrl());
+        String normalizedPoster = com.example.anime.utils.EpisodeImageUrls.normalize(
+                poster, episode.getDetailUrl());
+        if (!preview.isEmpty() && !preview.equals(normalizedPoster)) {
+            item.setEpisodeThumbnailUrl(preview);
+        }
+        item.setImagenUrl(item.getEffectiveImageUrl());
+    }
+
     private boolean isFromJkAnimeSource(String animeFuente) {
         if (animeFuente == null) return true;
         String source = animeFuente.trim().toLowerCase(Locale.ROOT);
@@ -991,6 +1006,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
                 epUrl,
                 0
         );
+        attachEpisodeArtwork(epItem, episode, currentAnimePoster);
         epItem.setFuente(parentAnimeItem != null && parentAnimeItem.getFuente() != null
                 ? parentAnimeItem.getFuente() : currentAnimeFuente);
 
@@ -1031,6 +1047,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
                         nextCleanUrl,
                         0
                 );
+                attachEpisodeArtwork(nextItem, nextUnwatched, currentAnimePoster);
                 nextItem.setFuente(parentAnimeItem != null && parentAnimeItem.getFuente() != null
                         ? parentAnimeItem.getFuente() : currentAnimeFuente);
 
@@ -1084,6 +1101,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
                         unwatchedCleanUrl,
                         0
                 );
+                attachEpisodeArtwork(resumeItem, firstUnwatched, currentAnimePoster);
                 resumeItem.setFuente(parentAnimeItem != null && parentAnimeItem.getFuente() != null
                         ? parentAnimeItem.getFuente() : currentAnimeFuente);
                 HomeFragment.saveToHistory(this, resumeItem);

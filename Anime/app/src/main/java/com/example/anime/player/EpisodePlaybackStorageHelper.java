@@ -68,6 +68,7 @@ public class EpisodePlaybackStorageHelper {
                     boolean alreadyWatched = legacyWatched
                             || local.isEpisodeWatched(cleanEpisodeUrl);
                     local.saveProgress(records.history, forceCloudSync);
+                    local.updateEpisodeHistoryProgress(cleanEpisodeUrl, progressMs);
                     if (alreadyWatched) {
                         local.removeContinueWatching(animeId);
                     } else {

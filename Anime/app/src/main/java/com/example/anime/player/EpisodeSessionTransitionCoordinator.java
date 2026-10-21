@@ -81,6 +81,8 @@ public class EpisodeSessionTransitionCoordinator {
         this(host, item -> {
             Context context = host.getContext();
             DismissedContinueWatchingManager.undismissAnime(context, item.getTitulo(), item.getDetailUrl());
+            com.example.anime.data.local.LocalPersistenceManager.getInstance(context)
+                    .recordEpisodeHistory(item, false);
             HomeFragment.saveToHistory(context, item);
         }, playbackState, selection, progress);
     }
@@ -125,11 +127,14 @@ public class EpisodeSessionTransitionCoordinator {
         AnimeItem newItem = new AnimeItem(
                 sourceItem.getTitulo(),
                 "Episodio " + episodeNumber,
-                sourceItem.getImagenUrl(),
+                sourceItem.getAnimePosterUrl() != null && !sourceItem.getAnimePosterUrl().isEmpty()
+                        ? sourceItem.getAnimePosterUrl() : sourceItem.getImagenUrl(),
                 newUrl,
                 sourceItem.getDayOfWeek()
         );
         newItem.setFuente(sourceItem.getFuente());
+        newItem.setAnimePosterUrl(sourceItem.getAnimePosterUrl() != null
+                ? sourceItem.getAnimePosterUrl() : sourceItem.getImagenUrl());
 
         boolean wasFullscreen = host.isFullscreenMode();
         host.cancelTimeout();

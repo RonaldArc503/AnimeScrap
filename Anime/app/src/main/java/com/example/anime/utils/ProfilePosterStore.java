@@ -1,6 +1,7 @@
 package com.example.anime.utils;
 
 import android.content.Context;
+import android.graphics.BitmapFactory;
 import android.util.Log;
 
 import androidx.annotation.Nullable;
@@ -16,6 +17,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Arrays;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -24,6 +26,7 @@ import java.util.concurrent.TimeUnit;
 public final class ProfilePosterStore {
     private static final String TAG = "ProfilePosterStore";
     private static final long MAX_POSTER_BYTES = 10L * 1024L * 1024L;
+    private static final long MAX_STORE_BYTES = 150L * 1024L * 1024L;
     private static final ExecutorService PREFETCH = Executors.newSingleThreadExecutor();
 
     private final File directory;
@@ -37,7 +40,9 @@ public final class ProfilePosterStore {
     public File find(String url) {
         if (url == null || url.trim().isEmpty()) return null;
         File file = new File(directory, hash(url));
-        return file.isFile() && file.length() > 0L ? file : null;
+        if (!file.isFile() || file.length() <= 0L) return null;
+        file.setLastModified(System.currentTimeMillis());
+        return file;
     }
 
     /** Prefetches unique posters without delaying Room reads or UI updates. */
@@ -56,10 +61,16 @@ public final class ProfilePosterStore {
                     target = Glide.with(appContext).downloadOnly().load(url).submit();
                     File source = target.get(20L, TimeUnit.SECONDS);
                     if (source == null || source.length() <= 0L || source.length() > MAX_POSTER_BYTES) continue;
+                    BitmapFactory.Options bounds = new BitmapFactory.Options();
+                    bounds.inJustDecodeBounds = true;
+                    BitmapFactory.decodeFile(source.getAbsolutePath(), bounds);
+                    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) continue;
                     copy(source, temporary);
                     File destination = new File(directory, hash(url));
                     if (!temporary.renameTo(destination)) {
                         Log.w(TAG, "Could not store poster locally");
+                    } else {
+                        trimStore();
                     }
                 } catch (Exception e) {
                     Log.w(TAG, "Poster prefetch failed", e);
@@ -69,6 +80,20 @@ public final class ProfilePosterStore {
                 }
             }
         });
+    }
+
+    private void trimStore() {
+        File[] files = directory.listFiles(file -> file.isFile() && !file.getName().endsWith(".tmp"));
+        if (files == null) return;
+        long total = 0L;
+        for (File file : files) total += file.length();
+        if (total <= MAX_STORE_BYTES) return;
+        Arrays.sort(files, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
+        for (File file : files) {
+            if (total <= MAX_STORE_BYTES) break;
+            long size = file.length();
+            if (file.delete()) total -= size;
+        }
     }
 
     private static void copy(File source, File destination) throws IOException {

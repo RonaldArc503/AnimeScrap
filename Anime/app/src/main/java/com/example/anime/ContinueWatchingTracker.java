@@ -333,12 +333,29 @@ public final class ContinueWatchingTracker {
         WatchTrackingRepository repo = WatchTrackingRepository.get(ctx);
         int ep = WatchedManager.extractEpisodeNumber(item.getDetailUrl());
         if (ep <= 0) return;
-        Episode episode = new Episode(); episode.setDetailUrl(item.getDetailUrl()); episode.setEpisodeNumberInt(ep);
-        Season season = new Season("Temporada"); season.setEpisodes(java.util.Collections.singletonList(episode));
-        AnimeDetail detail = new AnimeDetail(); detail.setSeasons(java.util.Collections.singletonList(season));
-        AnimeItem candidate = repo.reconcile(item.getTitulo(), item.getImagenUrl(), item.getDetailUrl(),
+        Episode episode = new Episode();
+        episode.setDetailUrl(item.getDetailUrl());
+        episode.setEpisodeNumberInt(ep);
+        String preview = item.getPreviewUrl();
+        if (preview == null || preview.isEmpty()) preview = item.getImagenUrl();
+        episode.setThumbnail(preview);
+        Season season = new Season("Temporada");
+        season.setEpisodes(java.util.Collections.singletonList(episode));
+        AnimeDetail detail = new AnimeDetail();
+        detail.setSeasons(java.util.Collections.singletonList(season));
+        String poster = item.getPosterUrl();
+        if (poster == null || poster.isEmpty()) poster = item.getImagenUrl();
+        AnimeItem candidate = repo.reconcile(item.getTitulo(), poster, item.getDetailUrl(),
                 WatchTrackingRepository.source(item.getDetailUrl()), detail, System.currentTimeMillis(), wasPending);
-        if (candidate != null) saveCandidate(ctx, candidate, newEpisodes);
+        if (candidate != null) {
+            if (preview != null && !preview.isEmpty()) {
+                candidate.setEpisodeThumbnailUrl(preview);
+            }
+            if (candidate.isNewEpisode()) {
+                candidate.setNewEpisodeDetectedAt(System.currentTimeMillis());
+            }
+            saveCandidate(ctx, candidate, newEpisodes);
+        }
     }
     private static void checkPendingEpisodes(Context ctx, List<AnimeItem> newEpisodes) {
         for (AnimeItem item : NextEpisodeValidator.findAvailablePendingEpisodes(ctx)) {
