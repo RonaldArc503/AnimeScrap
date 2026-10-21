@@ -83,6 +83,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
     // ─── Views hero ───────────────────────────────────────────────
     private ImageView ivAnimeImage, ivPosterSmall;
     private CollapsingToolbarLayout collapsingToolbar;
+    private com.example.anime.ui.DetailStickyHeader stickyHeader;
     private FloatingActionButton fabFavorite;
 
     // ─── Views info ───────────────────────────────────────────────
@@ -193,7 +194,8 @@ public class AnimeDetailActivity extends AppCompatActivity {
             getSupportActionBar().setDisplayShowTitleEnabled(false);
         }
         com.example.anime.ui.GlassBackButton backButton = new com.example.anime.ui.GlassBackButton(this);
-        int backTouchSize = Math.round(48 * getResources().getDisplayMetrics().density);
+        // La toolbar es una capa fija fuera del AppBar desplazable.
+        int backTouchSize = dpToPx(48);
         toolbar.addView(backButton, new androidx.appcompat.widget.Toolbar.LayoutParams(
                 backTouchSize, backTouchSize, android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL));
         backButton.setBackdrop(findViewById(R.id.ivAnimeImage));
@@ -204,6 +206,8 @@ public class AnimeDetailActivity extends AppCompatActivity {
         ivAnimeImage      = findViewById(R.id.ivAnimeImage);
         ivPosterSmall     = findViewById(R.id.ivPosterSmall);
         tvAnimeTitle      = findViewById(R.id.tvAnimeTitle);
+        stickyHeader = new com.example.anime.ui.DetailStickyHeader(
+                toolbar, ivAnimeImage, tvAnimeTitle, collapsingToolbar, findViewById(R.id.nestedScroll));
         tvAnimeSynopsis   = findViewById(R.id.tvAnimeSynopsis);
         tvSynopsisToggle  = findViewById(R.id.tvSynopsisToggle);
         tvEpisodeCount    = findViewById(R.id.tvEpisodeCount);
@@ -2428,6 +2432,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         artworkState.close();
+        if (stickyHeader != null) stickyHeader.close();
         super.onDestroy();
         if (executor != null && !executor.isShutdown()) executor.shutdown();
     }

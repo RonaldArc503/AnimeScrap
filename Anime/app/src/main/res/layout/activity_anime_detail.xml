@@ -39,6 +39,7 @@
             android:id="@+id/collapsingToolbar"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
+            android:minHeight="?attr/actionBarSize"
             android:fitsSystemWindows="true"
             app:layout_scrollFlags="scroll|exitUntilCollapsed|snap"
             app:contentScrim="#0D0D12"
@@ -76,16 +77,6 @@
                 android:layout_height="match_parent"
                 android:background="@drawable/gradient_hero_vignette"
                 app:layout_collapseMode="pin" />
-
-            <!-- ── Toolbar transparente ── -->
-            <androidx.appcompat.widget.Toolbar
-                android:id="@+id/toolbar"
-                android:layout_width="match_parent"
-                android:layout_height="?attr/actionBarSize"
-                android:layout_gravity="top"
-                app:layout_collapseMode="pin"
-                app:titleTextColor="@android:color/white"
-                android:background="@android:color/transparent" />
 
         </com.google.android.material.appbar.CollapsingToolbarLayout>
     </com.google.android.material.appbar.AppBarLayout>
@@ -687,5 +678,17 @@
 
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>
+
+    <!-- Superpuesta al banner; el AppBar reserva esta misma altura al colapsar. -->
+    <androidx.appcompat.widget.Toolbar
+        android:id="@+id/toolbar"
+        android:layout_width="match_parent"
+        android:layout_height="?attr/actionBarSize"
+        android:layout_gravity="top"
+        android:elevation="32dp"
+        android:background="@android:color/transparent"
+        app:contentInsetStart="16dp"
+        app:contentInsetEnd="16dp"
+        app:titleTextColor="@android:color/white" />
 
 </androidx.coordinatorlayout.widget.CoordinatorLayout>
