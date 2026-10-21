@@ -3,7 +3,7 @@
     ANIME DETAIL LAYOUT — PREMIUM REDESIGN
     =======================================
     Cambios principales:
-    • Hero image: full-bleed 420dp con parallax collapse
+    • Hero image: 200dp con parallax collapse
     • Gradient cinematic multi-capa (negro abajo + tinte superior)
     • Poster flotante 130×195dp con sombra profunda + stroke glowing
     • Chip de género, badge LAT con animación pulse
@@ -25,12 +25,12 @@
     android:fitsSystemWindows="true">
 
     <!-- ══════════════════════════════════════════
-         APP BAR — hero 420dp con parallax
+         APP BAR — hero 200dp con parallax
          ══════════════════════════════════════════ -->
     <com.google.android.material.appbar.AppBarLayout
         android:id="@+id/appBarLayout"
         android:layout_width="match_parent"
-        android:layout_height="420dp"
+        android:layout_height="200dp"
         android:fitsSystemWindows="true"
         android:background="@android:color/transparent"
         app:liftOnScroll="false">
@@ -55,6 +55,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:scaleType="centerCrop"
+                android:background="#0D0D12"
                 android:fitsSystemWindows="true"
                 app:layout_collapseMode="parallax"
                 app:layout_collapseParallaxMultiplier="0.7"
@@ -64,7 +65,7 @@
             <!-- ── Gradient scrim inferior (negro profundo) ── -->
             <View
                 android:layout_width="match_parent"
-                android:layout_height="300dp"
+                android:layout_height="145dp"
                 android:layout_gravity="bottom"
                 android:background="@drawable/gradient_hero_bottom"
                 app:layout_collapseMode="pin" />
