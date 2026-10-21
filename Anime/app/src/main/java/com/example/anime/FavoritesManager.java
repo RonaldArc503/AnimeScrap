@@ -23,6 +23,7 @@ public class FavoritesManager {
     private static final String PREFS_NAME = "anime_favorites";
     private static final String KEY_FAVORITES = "favorites_list";
     private static final int CACHE_VERSION = 1;
+    private static final FavoriteMutationState mutations = new FavoriteMutationState();
 
     private static volatile List<AnimeItem> memFavoritesList = null;
     private static final java.util.Set<String> memNormalizedUrls = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -103,9 +104,12 @@ public class FavoritesManager {
             save(ctx, list);
         }
 
+        String canonId = CanonicalAnimeUtil.getCanonicalAnimeId(title, normUrl);
+        FavoriteMutationState.Mutation mutation = mutations.begin(
+                favoriteMutationKey(canonId, normUrl), true);
+
         // BRIDGE: Guardar también en Room para que SyncManager pueda sincronizar a Firestore
         try {
-            String canonId = CanonicalAnimeUtil.getCanonicalAnimeId(title, normUrl);
             String animeId = (!canonId.isEmpty()) ? canonId : LocalPersistenceManager.normalizeUrlToId(normUrl);
             FavoriteAnimeEntity entity = new FavoriteAnimeEntity(
                     animeId,
@@ -116,8 +120,17 @@ public class FavoritesManager {
                     toSave.getSinopsis()
             );
             LocalPersistenceManager persistence = LocalPersistenceManager.getInstance(ctx);
-            persistence.executeAsync(() -> persistence.addFavorite(entity));
+            persistence.executeAsync(() -> {
+                try {
+                    persistence.addFavorite(entity);
+                } catch (Exception e) {
+                    android.util.Log.w("FavoritesManager", "Bridge to Room failed: " + e.getMessage());
+                } finally {
+                    mutations.complete(mutation);
+                }
+            });
         } catch (Exception e) {
+            mutations.complete(mutation);
             android.util.Log.w("FavoritesManager", "Bridge to Room failed: " + e.getMessage());
         }
     }
@@ -141,17 +154,27 @@ public class FavoritesManager {
             save(ctx, list);
         }
 
+        String canonId = CanonicalAnimeUtil.getCanonicalAnimeId(title, normUrl);
+        FavoriteMutationState.Mutation mutation = mutations.begin(
+                favoriteMutationKey(canonId, normUrl), false);
+
         // BRIDGE: Eliminar también de Room (tanto por ID Canónico como por ID de URL)
         try {
-            String canonId = CanonicalAnimeUtil.getCanonicalAnimeId(title, normUrl);
             String urlId = LocalPersistenceManager.normalizeUrlToId(normUrl);
             LocalPersistenceManager persistence = LocalPersistenceManager.getInstance(ctx);
             persistence.executeAsync(() -> {
-                if (!canonId.isEmpty()) persistence.removeFavorite(canonId);
-                if (!urlId.isEmpty() && !urlId.equals(canonId)) persistence.removeFavorite(urlId);
-                persistence.removeFavoriteCanonical(title, normUrl);
+                try {
+                    if (!canonId.isEmpty()) persistence.removeFavorite(canonId);
+                    if (!urlId.isEmpty() && !urlId.equals(canonId)) persistence.removeFavorite(urlId);
+                    persistence.removeFavoriteCanonical(title, normUrl);
+                } catch (Exception e) {
+                    android.util.Log.w("FavoritesManager", "Bridge remove from Room failed: " + e.getMessage());
+                } finally {
+                    mutations.complete(mutation);
+                }
             });
         } catch (Exception e) {
+            mutations.complete(mutation);
             android.util.Log.w("FavoritesManager", "Bridge remove from Room failed: " + e.getMessage());
         }
     }
@@ -164,6 +187,10 @@ public class FavoritesManager {
         String normUrl = normalizeAnimeUrl(rawUrl);
         if (normUrl.isEmpty() && rawUrl != null) normUrl = rawUrl.trim();
         String canonId = CanonicalAnimeUtil.getCanonicalAnimeId(title, normUrl);
+
+        // A pending local choice takes priority over Room's previous cached value.
+        Boolean pending = mutations.getPendingValue(favoriteMutationKey(canonId, normUrl));
+        if (pending != null) return pending;
 
         // 1. Consulta ultra-rápida (0ms en RAM) en la caché canónica L1 de Room
         try {
@@ -191,6 +218,10 @@ public class FavoritesManager {
             return true;
         }
         return false;
+    }
+
+    private static String favoriteMutationKey(String canonId, String normUrl) {
+        return !canonId.isEmpty() ? canonId : normUrl;
     }
 
     /** Devuelve la lista completa de favoritos guardados. */
