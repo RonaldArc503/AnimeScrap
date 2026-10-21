@@ -113,8 +113,10 @@ public final class HomeDiscoveryRepository {
         if (!force && cached != null && cached.fresh && !cached.page.items.isEmpty()) return cached.page;
 
         Exception last = null;
+        // AniList responde en redes donde el host de Jikan no llega a conectar.
+        // Jikan queda como alternativa sin retrasar cada carga del Inicio.
         Provider[] candidates = requested == Provider.AUTO
-                ? new Provider[]{Provider.JIKAN, Provider.ANILIST} : new Provider[]{requested};
+                ? new Provider[]{Provider.ANILIST, Provider.JIKAN} : new Provider[]{requested};
         for (Provider provider : candidates) {
             try {
                 AniListDiscoveryClient.TitlesPage titles = query.fetch(provider == Provider.JIKAN ? jikan : anilist);
@@ -145,7 +147,7 @@ public final class HomeDiscoveryRepository {
     }
 
     private static String notice(Provider provider) {
-        return provider == Provider.ANILIST ? "Fuente alternativa: AniList." : "";
+        return provider == Provider.JIKAN ? "Fuente alternativa: Jikan." : "";
     }
 
     private CachedPage readCompatible(String key, Provider provider) {
@@ -223,8 +225,8 @@ public final class HomeDiscoveryRepository {
                 List<AnimeItem> items = GsonInstance.getInstance().fromJson(json.get("items"),
                         TypeToken.getParameterized(List.class, AnimeItem.class).getType());
                 if (items == null || items.isEmpty()) return null;
-                String notice = provider == Provider.ANILIST ? "Fuente alternativa: AniList." : "";
-                return new CachedPage(new Page(items, provider, json.get("hasMore").getAsBoolean(), notice), entry.isFresh());
+                return new CachedPage(new Page(items, provider, json.get("hasMore").getAsBoolean(),
+                        notice(provider)), entry.isFresh());
             } catch (RuntimeException invalidCache) {
                 return null;
             }

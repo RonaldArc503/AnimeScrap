@@ -31,6 +31,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.google.android.material.card.MaterialCardView;
 
 import com.bumptech.glide.Glide;
+import com.bumptech.glide.load.engine.DiskCacheStrategy;
 import com.bumptech.glide.load.resource.drawable.DrawableTransitionOptions;
 import com.google.android.material.appbar.CollapsingToolbarLayout;
 import com.google.android.material.floatingactionbutton.FloatingActionButton;
@@ -110,6 +111,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
     private String currentAnimeTitle = "";
     private String currentAnimePoster = "";
     private String currentAnimeFuente = "jkanime";
+    private String lastLoadedPosterUrl = "";
     private CacheRepository cacheRepository;
     private ExecutorService executor = Executors.newSingleThreadExecutor();
     private Set<String> loadingSeasonUrls = new HashSet<>();
@@ -252,6 +254,39 @@ public class AnimeDetailActivity extends AppCompatActivity {
             fabFavorite.setOnClickListener(v -> handleFavoriteToggle());
             if (btnFloatingFavorite != null) {
                 btnFloatingFavorite.setOnClickListener(v -> handleFavoriteToggle());
+            }
+
+            // ── Carga Inmediata Optimista (0 ms) desde Intent ──
+            String initialTitle = parentAnimeItem.getTitulo();
+            if (initialTitle != null && !initialTitle.trim().isEmpty()) {
+                currentAnimeTitle = initialTitle.trim();
+                applyDynamicTitleStyling(currentAnimeTitle);
+                tvAnimeTitle.setText(currentAnimeTitle);
+                collapsingToolbar.setTitle(currentAnimeTitle);
+            }
+
+            String initialPoster = parentAnimeItem.getImagenUrl();
+            if (initialPoster != null && !initialPoster.trim().isEmpty()) {
+                currentAnimePoster = initialPoster.trim();
+                loadPosterImages(currentAnimePoster);
+            }
+        } else if (detailUrl != null && !detailUrl.isEmpty()) {
+            // Si no viene parentAnimeItem, revisar si ya existe en la memoria caché rápida
+            String initialFuente = getIntent().getStringExtra("fuente");
+            if (initialFuente == null) initialFuente = detectFuente();
+            String cacheKey = buildDetailCacheKey(detailUrl, initialFuente);
+            MemoryCachedAnimeDetail mem = getMemoryCachedAnimeDetail(cacheKey);
+            if (mem != null && mem.detail != null) {
+                if (mem.detail.getTitle() != null && !mem.detail.getTitle().trim().isEmpty()) {
+                    currentAnimeTitle = mem.detail.getTitle().trim();
+                    applyDynamicTitleStyling(currentAnimeTitle);
+                    tvAnimeTitle.setText(currentAnimeTitle);
+                    collapsingToolbar.setTitle(currentAnimeTitle);
+                }
+                if (mem.detail.getPoster() != null && !mem.detail.getPoster().trim().isEmpty()) {
+                    currentAnimePoster = mem.detail.getPoster().trim();
+                    loadPosterImages(currentAnimePoster);
+                }
             }
         }
 
@@ -527,6 +562,25 @@ public class AnimeDetailActivity extends AppCompatActivity {
                     try {
                         com.example.anime.database.entities.CachedAnimeDetail diskCached =
                                 cacheRepository.peekAnimeDetail(normalizedUrl);
+                        if (diskCached != null) {
+                            if (lastLoadedPosterUrl.isEmpty() && diskCached.posterUrl != null && !diskCached.posterUrl.trim().isEmpty()) {
+                                final String cachedPoster = diskCached.posterUrl.trim();
+                                final String cachedTitle = diskCached.title != null ? diskCached.title.trim() : "";
+                                runOnUiThread(() -> {
+                                    if (isDestroyed() || isFinishing()) return;
+                                    if (currentAnimeTitle.isEmpty() && !cachedTitle.isEmpty()) {
+                                        currentAnimeTitle = cachedTitle;
+                                        applyDynamicTitleStyling(cachedTitle);
+                                        tvAnimeTitle.setText(cachedTitle);
+                                        collapsingToolbar.setTitle(cachedTitle);
+                                    }
+                                    if (lastLoadedPosterUrl.isEmpty()) {
+                                        currentAnimePoster = cachedPoster;
+                                        loadPosterImages(cachedPoster);
+                                    }
+                                });
+                            }
+                        }
                         if (diskCached != null && diskCached.jsonData != null && !diskCached.jsonData.isEmpty()) {
                             AnimeDetail diskDetail = GsonInstance.getInstance().fromJson(diskCached.jsonData, AnimeDetail.class);
                             if (diskDetail != null && diskDetail.getSeasons() != null && !diskDetail.getSeasons().isEmpty()) {
@@ -699,6 +753,39 @@ public class AnimeDetailActivity extends AppCompatActivity {
     }
 
     // ═══════════════════════════════════════════════════════════════
+    //  CARGA OPTIMIZADA DE POSTERS (ANTI-FLICKER / PERSISTENTE)
+    // ═══════════════════════════════════════════════════════════════
+
+    private void loadPosterImages(String posterUrl) {
+        if (posterUrl == null || posterUrl.trim().isEmpty()) return;
+        String cleanUrl = posterUrl.trim();
+
+        // Anti-flicker: si la misma URL ya está cargada y los ImageViews tienen imagen, evitar recarga
+        if (cleanUrl.equals(lastLoadedPosterUrl)
+                && ivAnimeImage != null && ivAnimeImage.getDrawable() != null
+                && ivPosterSmall != null && ivPosterSmall.getDrawable() != null) {
+            return;
+        }
+        lastLoadedPosterUrl = cleanUrl;
+
+        // Hero — imagen de fondo con parallax, usando caché de disco completa y placeholder sutil
+        Glide.with(this)
+                .load(cleanUrl)
+                .diskCacheStrategy(DiskCacheStrategy.ALL)
+                .placeholder(R.drawable.bg_poster_placeholder)
+                .error(R.drawable.bg_poster_placeholder)
+                .into(ivAnimeImage);
+
+        // Poster flotante pequeño
+        Glide.with(this)
+                .load(cleanUrl)
+                .diskCacheStrategy(DiskCacheStrategy.ALL)
+                .placeholder(R.drawable.bg_poster_placeholder)
+                .error(R.drawable.bg_poster_placeholder)
+                .into(ivPosterSmall);
+    }
+
+    // ═══════════════════════════════════════════════════════════════
     //  BIND DETAIL
     // ═══════════════════════════════════════════════════════════════
 
@@ -735,21 +822,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
 
         // ── Imágenes (hero + poster) ──────────────────────────────
         if (!animePoster.isEmpty()) {
-            // Hero — alta resolución con crossfade
-            Glide.with(this)
-                    .load(animePoster)
-                    .placeholder(R.drawable.ic_launcher_foreground)
-                    .error(R.drawable.ic_launcher_foreground)
-                    .transition(DrawableTransitionOptions.withCrossFade(400))
-                    .into(ivAnimeImage);
-
-            // Poster pequeño flotante
-            Glide.with(this)
-                    .load(animePoster)
-                    .placeholder(R.drawable.ic_launcher_foreground)
-                    .error(R.drawable.ic_launcher_foreground)
-                    .transition(DrawableTransitionOptions.withCrossFade(400))
-                    .into(ivPosterSmall);
+            loadPosterImages(animePoster);
         }
 
         // ── Sinopsis ──────────────────────────────────────────────
@@ -1239,7 +1312,9 @@ public class AnimeDetailActivity extends AppCompatActivity {
             if (rel.getPoster() != null && !rel.getPoster().isEmpty()) {
                 Glide.with(this)
                         .load(rel.getPoster())
-                        .placeholder(R.drawable.ic_launcher_foreground)
+                        .diskCacheStrategy(DiskCacheStrategy.ALL)
+                        .placeholder(R.drawable.bg_poster_placeholder)
+                        .error(R.drawable.bg_poster_placeholder)
                         .transition(DrawableTransitionOptions.withCrossFade(300))
                         .into(ivPoster);
             }
@@ -2000,6 +2075,9 @@ public class AnimeDetailActivity extends AppCompatActivity {
                     }
                     if (seasonAdapter != null) {
                         seasonAdapter.notifyDataSetChanged();
+                    }
+                    if (lastLoadedPosterUrl.isEmpty() && detail.getPoster() != null && !detail.getPoster().isEmpty()) {
+                        loadPosterImages(detail.getPoster());
                     }
                     persistDetailToCache(detail);
                 });
