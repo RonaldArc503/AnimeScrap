@@ -127,9 +127,7 @@ public final class AniListApiClient {
          * ofrece la mayor definición sin distorsión ni zoom agresivo.
          */
         public String getBestCarouselImage() {
-            if (!coverExtraLarge.isEmpty()) return coverExtraLarge;
-            if (!bannerImage.isEmpty()) return bannerImage;
-            return "";
+            return coverExtraLarge;
         }
     }
 
@@ -144,9 +142,7 @@ public final class AniListApiClient {
         public List<String> genres = new ArrayList<>();
 
         public String getBestCarouselImage() {
-            if (coverExtraLarge != null && !coverExtraLarge.isEmpty()) return coverExtraLarge;
-            if (bannerImage != null && !bannerImage.isEmpty()) return bannerImage;
-            return "";
+            return coverExtraLarge != null ? coverExtraLarge : "";
         }
 
         public String getPreferredTitle() {

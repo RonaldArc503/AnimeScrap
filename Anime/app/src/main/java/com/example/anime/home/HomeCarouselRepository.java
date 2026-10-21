@@ -8,6 +8,7 @@ import com.example.anime.network.AniListApiClient;
 import com.example.anime.network.AnimeAV1Scraper;
 import com.example.anime.network.KitsuDiscoveryClient;
 import com.example.anime.utils.LocalJsonCacheManager;
+import com.example.anime.utils.DetailArtworkState;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -80,6 +81,7 @@ public final class HomeCarouselRepository {
     public HomeCarouselRepository(LocalJsonCacheManager cache, AnimeSourceResolver resolver) {
         this(new DiskCache() {
             @Override public Entry read() {
+                cache.invalidate("home_carousel"); // Cache anterior: podia guardar banners como posters.
                 LocalJsonCacheManager.CacheEntry entry = cache.getEntry(LocalJsonCacheManager.KEY_HOME_CAROUSEL);
                 return entry == null ? null : new Entry(cache.parseAnimeItemList(entry), entry.savedAtMs, entry.isFresh());
             }
@@ -153,7 +155,8 @@ public final class HomeCarouselRepository {
     private static boolean hasValidImages(List<AnimeItem> items) {
         if (items == null) return true;
         for (AnimeItem item : items) {
-            if (item == null || !isUsableImageUrl(item.getImagenUrl())) return false;
+            if (item == null || !isUsableImageUrl(item.getImagenUrl())
+                    || !DetailArtworkState.isPosterUrl(item.getImagenUrl())) return false;
         }
         return true;
     }
@@ -179,6 +182,8 @@ public final class HomeCarouselRepository {
             copy.setDublado(false);
             copy.setFuente(item.getFuente());
             copy.setSinopsis(item.getSinopsis());
+            copy.setAnimePosterUrl(item.getAnimePosterUrl());
+            copy.setAnimeBannerUrl(item.getAnimeBannerUrl());
             copy.setSeasonUrls(item.getSeasonUrls());
             copies.add(copy);
         }
@@ -230,6 +235,8 @@ public final class HomeCarouselRepository {
                                     : null;
                             if (resolved != null) {
                                 if (!anime.image.isEmpty()) resolved.setImagenUrl(anime.image);
+                                resolved.setAnimePosterUrl(resolved.getImagenUrl());
+                                resolved.setAnimeBannerUrl(anime.banner);
                                 if (!anime.synopsis.isEmpty()) resolved.setSinopsis(anime.synopsis);
                                 resolved.setEpisodio("DESTACADO");
                                 boolean alreadyAdded = false;
@@ -268,6 +275,7 @@ public final class HomeCarouselRepository {
                         if (art != null && !art.getBestCarouselImage().isEmpty()) {
                             item.setImagenUrl(art.getBestCarouselImage());
                         }
+                        if (art != null) item.setAnimeBannerUrl(art.bannerImage);
                     } catch (Exception e) {
                         Log.w("HomeFragment", "Error enriqueciendo fallback con AniList HD", e);
                     }
@@ -281,6 +289,7 @@ public final class HomeCarouselRepository {
                         }
                     }
                     if (!alreadyAdded) {
+                        item.setAnimePosterUrl(item.getImagenUrl());
                         featured.add(item);
                     }
                     if (featured.size() >= 8) break;

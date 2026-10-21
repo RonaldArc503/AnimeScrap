@@ -1,0 +1,96 @@
+package com.example.anime.utils;
+
+import com.example.anime.models.AnimeItem;
+import java.util.LinkedHashSet;
+import java.util.Locale;
+import java.util.Set;
+
+/** Arte estable durante una visita; solo cambia una imagen ausente o fallida. */
+public final class DetailArtworkState {
+    private final Set<String> posters = new LinkedHashSet<>();
+    private final Set<String> failedPosters = new LinkedHashSet<>();
+    private final Set<String> banners = new LinkedHashSet<>();
+    private final Set<String> failedBanners = new LinkedHashSet<>();
+    private String poster = "", banner = "";
+    private long generation;
+    private Object boundDetail;
+    private boolean closed;
+
+    public synchronized long beginRequest() { return ++generation; }
+    public synchronized long requestId() { return generation; }
+    public synchronized void bind(Object detail) { boundDetail = detail; }
+    public synchronized boolean isCurrent(long request) { return !closed && request == generation; }
+    public synchronized boolean isCurrent(long request, Object detail) {
+        return isCurrent(request) && detail == boundDetail;
+    }
+    public synchronized void close() { closed = true; generation++; boundDetail = null; }
+
+    public synchronized String offerPoster(String candidate) {
+        String url = clean(candidate);
+        if (isPosterUrl(url)) posters.add(url);
+        if (poster.isEmpty()) poster = firstAvailable(posters, failedPosters);
+        return poster;
+    }
+
+    public synchronized String failPoster(String failedUrl) {
+        String url = clean(failedUrl);
+        if (!url.equals(poster)) return poster;
+        failedPosters.add(url);
+        poster = firstAvailable(posters, failedPosters);
+        return poster;
+    }
+
+    public synchronized String offerBanner(String candidate) {
+        String url = clean(candidate);
+        if (isImageUrl(url) && !url.equals(poster) && !isKnownPosterUrl(url)) banners.add(url);
+        if (banner.isEmpty()) banner = firstAvailable(banners, failedBanners);
+        return banner;
+    }
+
+    public synchronized String failBanner(String failedUrl) {
+        String url = clean(failedUrl);
+        if (!url.equals(banner)) return banner;
+        failedBanners.add(url);
+        banner = firstAvailable(banners, failedBanners);
+        return banner;
+    }
+
+    public synchronized String poster() { return poster; }
+    public synchronized String banner() { return banner; }
+    public synchronized String hero() { return banner.isEmpty() ? poster : banner; }
+
+    public static String posterFor(AnimeItem item) {
+        if (item == null) return "";
+        if (isPosterUrl(item.getAnimePosterUrl())) return clean(item.getAnimePosterUrl());
+        String image = clean(item.getImagenUrl());
+        if (image.equals(clean(item.getEpisodeThumbnailUrl()))) return "";
+        return isPosterUrl(image) ? image : "";
+    }
+
+    public static boolean isPosterUrl(String value) {
+        String url = clean(value).toLowerCase(Locale.ROOT);
+        return isImageUrl(url) && !url.contains("/cover_image/") && !url.contains("/banner/")
+                && !url.contains("/backdrops/") && !url.contains("/screenshots/")
+                && !url.contains("/thumbnails/");
+    }
+
+    public static boolean isPortrait(int width, int height) {
+        return width > 0 && height > width;
+    }
+
+    private static boolean isKnownPosterUrl(String value) {
+        String url = value.toLowerCase(Locale.ROOT);
+        return url.contains("/poster_image/") || url.contains("/media/anime/cover/")
+                || url.contains("/assets/images/animes/image/");
+    }
+
+    private static boolean isImageUrl(String value) {
+        return value.startsWith("https://") || value.startsWith("http://");
+    }
+
+    private static String clean(String value) { return value == null ? "" : value.trim(); }
+    private static String firstAvailable(Set<String> choices, Set<String> rejected) {
+        for (String choice : choices) if (!rejected.contains(choice)) return choice;
+        return "";
+    }
+}

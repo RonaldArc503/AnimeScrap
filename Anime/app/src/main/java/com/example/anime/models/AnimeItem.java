@@ -28,6 +28,8 @@ public class AnimeItem implements Serializable {
     /** Episode screenshot, kept separate from the anime poster in playback history. */
     private String episodeThumbnailUrl;
     private String animePosterUrl;
+    /** Banner panoramico independiente del poster y de la captura de episodio. */
+    private String animeBannerUrl;
     private String detailUrl;
     private String sinopsis;
     
@@ -113,6 +115,8 @@ public class AnimeItem implements Serializable {
     public void setEpisodeThumbnailUrl(String value) { episodeThumbnailUrl = value; }
     public String getAnimePosterUrl() { return animePosterUrl; }
     public void setAnimePosterUrl(String value) { animePosterUrl = value; }
+    public String getAnimeBannerUrl() { return animeBannerUrl; }
+    public void setAnimeBannerUrl(String value) { animeBannerUrl = value; }
 
     public String getPreviewUrl() { return episodeThumbnailUrl; }
     public void setPreviewUrl(String value) { episodeThumbnailUrl = value; }

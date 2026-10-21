@@ -12,6 +12,26 @@ import static org.junit.Assert.*;
 public class HomeCarouselRepositoryTest {
     private static final long NOW = 10_000_000L;
 
+    @Test public void legacyWideKitsuImageIsInvalidatedInsteadOfUsedAsPoster() {
+        Fixture f = new Fixture();
+        AnimeItem invalid = item("banner");
+        invalid.setImagenUrl("https://media.kitsu.app/anime/1/cover_image/original.jpg");
+        f.diskItems(true, invalid);
+        assertTrue(f.repository.readCache(false).shouldRefresh);
+        assertEquals(1, f.disk.clears);
+    }
+
+    @Test public void cachedCarouselCopiesKeepSeparateDetailPosterAndBanner() {
+        Fixture f = new Fixture();
+        AnimeItem anime = item("cached");
+        anime.setAnimePosterUrl(anime.getImagenUrl());
+        anime.setAnimeBannerUrl("https://images.test/banner.jpg");
+        f.memory.put(Arrays.asList(anime), NOW);
+        AnimeItem restored = f.repository.readCache(false).items.get(0);
+        assertEquals(anime.getAnimePosterUrl(), restored.getAnimePosterUrl());
+        assertEquals(anime.getAnimeBannerUrl(), restored.getAnimeBannerUrl());
+    }
+
     private static AnimeItem item(String title) {
         AnimeItem item = new AnimeItem(title, "DESTACADO", "https://images.test/" + title + ".jpg",
                 "https://anime.test/" + title, 2);

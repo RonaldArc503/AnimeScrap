@@ -22,9 +22,9 @@ public final class KitsuDiscoveryClient {
             .callTimeout(8, TimeUnit.SECONDS).retryOnConnectionFailure(false).build();
 
     public static final class Anime {
-        public final String title, image, synopsis;
-        Anime(String title, String image, String synopsis) {
-            this.title = title; this.image = image; this.synopsis = synopsis;
+        public final String title, image, banner, synopsis;
+        Anime(String title, String image, String banner, String synopsis) {
+            this.title = title; this.image = image; this.banner = banner; this.synopsis = synopsis;
         }
     }
 
@@ -125,8 +125,8 @@ public final class KitsuDiscoveryClient {
                 String title = first(read(titles, "en_jp"), read(attr, "canonicalTitle"), read(titles, "en"), read(titles, "en_us"));
                 if (title.isEmpty()) continue;
                 JsonObject cover = object(attr, "coverImage"), poster = object(attr, "posterImage");
-                items.add(new Anime(title, first(read(cover, "original"), read(cover, "large"),
-                        read(poster, "original"), read(poster, "large")), read(attr, "synopsis")));
+                items.add(new Anime(title, first(read(poster, "original"), read(poster, "large")),
+                        first(read(cover, "original"), read(cover, "large")), read(attr, "synopsis")));
             }
             boolean hasNext = !read(object(root, "links"), "next").isEmpty();
             return new Batch(items, data.size(), hasNext);

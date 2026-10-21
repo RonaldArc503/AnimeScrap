@@ -58,6 +58,12 @@ import com.example.anime.repository.CacheRepository;
 import com.example.anime.utils.BroadcastScheduleResolver;
 import com.example.anime.utils.CanonicalAnimeUtil;
 import com.example.anime.utils.GsonInstance;
+import com.example.anime.utils.DetailArtworkState;
+import com.bumptech.glide.request.RequestListener;
+import com.bumptech.glide.request.target.Target;
+import com.bumptech.glide.load.DataSource;
+import com.bumptech.glide.load.engine.GlideException;
+import android.graphics.drawable.Drawable;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -113,6 +119,8 @@ public class AnimeDetailActivity extends AppCompatActivity {
     private String currentAnimeFuente = "jkanime";
     private String lastLoadedPosterUrl = "";
     private String lastLoadedHeroUrl = "";
+    private final DetailArtworkState artworkState = new DetailArtworkState();
+    private boolean artworkRecoveryRequested;
     private CacheRepository cacheRepository;
     private ExecutorService executor = Executors.newSingleThreadExecutor();
     private Set<String> loadingSeasonUrls = new HashSet<>();
@@ -266,10 +274,10 @@ public class AnimeDetailActivity extends AppCompatActivity {
                 collapsingToolbar.setTitle(currentAnimeTitle);
             }
 
-            String initialPoster = parentAnimeItem.getImagenUrl();
+            String initialPoster = DetailArtworkState.posterFor(parentAnimeItem);
             if (initialPoster != null && !initialPoster.trim().isEmpty()) {
                 currentAnimePoster = initialPoster.trim();
-                loadPosterImages(currentAnimePoster);
+                loadPosterImages(currentAnimePoster, parentAnimeItem.getAnimeBannerUrl());
             }
         } else if (detailUrl != null && !detailUrl.isEmpty()) {
             // Si no viene parentAnimeItem, revisar si ya existe en la memoria caché rápida
@@ -286,7 +294,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
                 }
                 if (mem.detail.getPoster() != null && !mem.detail.getPoster().trim().isEmpty()) {
                     currentAnimePoster = mem.detail.getPoster().trim();
-                    loadPosterImages(currentAnimePoster);
+                    loadPosterImages(currentAnimePoster, mem.detail.getCover());
                 }
             }
         }
@@ -492,6 +500,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
     }
 
     private void fetchDetailForUrl(String url, String fuente, @Nullable String preferSource) {
+        final long request = artworkState.beginRequest();
         boolean hasBoundFromMem = false;
         if (preferSource == null || preferSource.isEmpty()) {
             final String cacheKey = buildDetailCacheKey(url, fuente);
@@ -510,6 +519,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
 
         final boolean alreadyBoundOnMain = hasBoundFromMem;
         executor.execute(() -> {
+            if (!isCurrentDetailRequest(request)) return;
             try {
                 String targetUrl = url;
                 String targetFuente = fuente;
@@ -545,7 +555,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
                         final String finalTargetUrl = targetUrl;
                         final String finalTargetFuente = targetFuente;
                         runOnUiThread(() -> {
-                            if (isDestroyed() || isFinishing()) return;
+                            if (!isCurrentDetailRequest(request)) return;
                             progress.setVisibility(View.GONE);
                             applyResolvedSource(finalTargetUrl, finalTargetFuente);
                             bindDetail(memCached.detail);
@@ -568,7 +578,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
                                 final String cachedPoster = diskCached.posterUrl.trim();
                                 final String cachedTitle = diskCached.title != null ? diskCached.title.trim() : "";
                                 runOnUiThread(() -> {
-                                    if (isDestroyed() || isFinishing()) return;
+                                    if (!isCurrentDetailRequest(request)) return;
                                     if (currentAnimeTitle.isEmpty() && !cachedTitle.isEmpty()) {
                                         currentAnimeTitle = cachedTitle;
                                         applyDynamicTitleStyling(cachedTitle);
@@ -591,7 +601,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
                                     final String finalTargetUrl = targetUrl;
                                     final String finalTargetFuente = targetFuente;
                                     runOnUiThread(() -> {
-                                        if (isDestroyed() || isFinishing()) return;
+                                        if (!isCurrentDetailRequest(request)) return;
                                         progress.setVisibility(View.GONE);
                                         applyResolvedSource(finalTargetUrl, finalTargetFuente);
                                         bindDetail(diskDetail);
@@ -646,6 +656,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
                 final String finalActiveUrl = activeUrl;
                 final String finalActiveFuente = activeFuente;
                 final AnimeDetail finalDetail = detail;
+                if (!isCurrentDetailRequest(request)) return;
 
                 if (finalDetail != null && finalDetail.getSeasons() != null && !finalDetail.getSeasons().isEmpty()) {
                     long freshTimestamp = System.currentTimeMillis();
@@ -670,7 +681,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
                 }
 
                 runOnUiThread(() -> {
-                    if (isDestroyed() || isFinishing()) return;
+                    if (!isCurrentDetailRequest(request)) return;
                     progress.setVisibility(View.GONE);
                     applyResolvedSource(finalActiveUrl, finalActiveFuente);
                     if (finalDetail != null && finalDetail.getSeasons() != null && !finalDetail.getSeasons().isEmpty()) {
@@ -684,7 +695,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
             } catch (Exception e) {
                 android.util.Log.e("AnimeDetailActivity", "Error fetching detail", e);
                 runOnUiThread(() -> {
-                    if (isDestroyed() || isFinishing()) return;
+                    if (!isCurrentDetailRequest(request)) return;
                     progress.setVisibility(View.GONE);
                     if (currentDetail != null) {
                         android.util.Log.w("AnimeDetailActivity", "Detail refresh failed but cached UI is active");
@@ -704,6 +715,14 @@ public class AnimeDetailActivity extends AppCompatActivity {
             parentAnimeItem.setDetailUrl(finalUrl);
             parentAnimeItem.setFuente(finalFuente);
         }
+    }
+
+    private boolean isCurrentDetailRequest(long request) {
+        return !isDestroyed() && !isFinishing() && artworkState.isCurrent(request);
+    }
+
+    private boolean isCurrentDetailRequest(long request, AnimeDetail detail) {
+        return isCurrentDetailRequest(request) && artworkState.isCurrent(request, detail);
     }
 
     private String buildDetailCacheKey(String url, String fuente) {
@@ -771,7 +790,29 @@ public class AnimeDetailActivity extends AppCompatActivity {
 
         com.bumptech.glide.RequestBuilder<android.graphics.drawable.Drawable> req = Glide.with(this)
                 .load(cleanUrl)
-                .diskCacheStrategy(DiskCacheStrategy.ALL);
+                .diskCacheStrategy(DiskCacheStrategy.ALL)
+                .dontTransform() // Validar proporcion original; el ImageView mantiene su recorte visual.
+                .listener(new RequestListener<Drawable>() {
+                    @Override public boolean onLoadFailed(@Nullable GlideException error, Object model,
+                            Target<Drawable> target, boolean first) {
+                        rejectBanner(cleanUrl);
+                        return true;
+                    }
+                    @Override public boolean onResourceReady(Drawable image, Object model, Target<Drawable> target,
+                            DataSource source, boolean first) {
+                        if (!cleanUrl.equals(artworkState.hero())) return true;
+                        if (cleanUrl.equals(artworkState.poster())
+                                && !DetailArtworkState.isPortrait(image.getIntrinsicWidth(), image.getIntrinsicHeight())) {
+                            rejectPoster(cleanUrl);
+                            return true;
+                        }
+                        if (cleanUrl.equals(artworkState.banner()) && image.getIntrinsicWidth() < image.getIntrinsicHeight()) {
+                            rejectBanner(cleanUrl);
+                            return true;
+                        }
+                        return false;
+                    }
+                });
 
         if (isFirstLoad) {
             req = req.placeholder(R.drawable.bg_poster_placeholder);
@@ -784,30 +825,78 @@ public class AnimeDetailActivity extends AppCompatActivity {
                 .into(ivAnimeImage);
     }
 
+    private void rejectBanner(String failedUrl) {
+        if (isDestroyed() || isFinishing() || !failedUrl.equals(artworkState.banner())) return;
+        artworkState.failBanner(failedUrl);
+        lastLoadedHeroUrl = "";
+        ivAnimeImage.post(() -> {
+            if (!isDestroyed() && !isFinishing()) loadHeroImage(artworkState.hero());
+        });
+    }
+
     private void loadPosterCardImage(String posterUrl) {
-        if (posterUrl == null || posterUrl.trim().isEmpty() || ivPosterSmall == null) return;
-        String cleanUrl = posterUrl.trim();
+        String cleanUrl = artworkState.offerPoster(posterUrl);
+        currentAnimePoster = cleanUrl;
+        if (currentDetail != null) currentDetail.setPoster(cleanUrl);
+        if (cleanUrl.isEmpty() || ivPosterSmall == null) return;
 
         // Anti-flicker: si ya tenemos la misma imagen en la tarjeta flotante, no reiniciar Glide
         if (cleanUrl.equals(lastLoadedPosterUrl) && ivPosterSmall.getDrawable() != null) {
             return;
         }
 
-        boolean isFirstLoad = (lastLoadedPosterUrl == null || lastLoadedPosterUrl.isEmpty());
         lastLoadedPosterUrl = cleanUrl;
 
         com.bumptech.glide.RequestBuilder<android.graphics.drawable.Drawable> req = Glide.with(this)
                 .load(cleanUrl)
-                .diskCacheStrategy(DiskCacheStrategy.ALL);
-
-        if (isFirstLoad) {
-            req = req.placeholder(R.drawable.bg_poster_placeholder);
-        } else {
-            req = req.transition(DrawableTransitionOptions.withCrossFade(450));
-        }
+                .diskCacheStrategy(DiskCacheStrategy.ALL)
+                .dontTransform() // Evitar que centerCrop oculte una imagen horizontal al listener.
+                .placeholder(R.drawable.bg_poster_placeholder)
+                .listener(new RequestListener<Drawable>() {
+                    @Override public boolean onLoadFailed(@Nullable GlideException error, Object model,
+                            Target<Drawable> target, boolean first) {
+                        rejectPoster(cleanUrl);
+                        return true;
+                    }
+                    @Override public boolean onResourceReady(Drawable image, Object model, Target<Drawable> target,
+                            DataSource source, boolean first) {
+                        if (!cleanUrl.equals(artworkState.poster())) return true;
+                        if (!DetailArtworkState.isPortrait(image.getIntrinsicWidth(), image.getIntrinsicHeight())) {
+                            rejectPoster(cleanUrl);
+                            return true;
+                        }
+                        return false;
+                    }
+                });
 
         req.error(R.drawable.bg_poster_placeholder)
                 .into(ivPosterSmall);
+    }
+
+    private void rejectPoster(String failedUrl) {
+        if (isDestroyed() || isFinishing() || !failedUrl.equals(artworkState.poster())) return;
+        final String next = artworkState.failPoster(failedUrl);
+        currentAnimePoster = next;
+        if (currentDetail != null) currentDetail.setPoster(next);
+        lastLoadedPosterUrl = "";
+        // Glide no permite iniciar otra carga dentro de su listener.
+        ivPosterSmall.post(() -> {
+            if (isDestroyed() || isFinishing() || !next.equals(artworkState.poster())) return;
+            if (next.isEmpty()) ivPosterSmall.setImageResource(R.drawable.bg_poster_placeholder);
+            else loadPosterCardImage(next);
+            if (artworkState.banner().isEmpty()) {
+                lastLoadedHeroUrl = "";
+                if (artworkState.hero().isEmpty()) {
+                    Glide.with(this).clear(ivAnimeImage);
+                    ivAnimeImage.setImageResource(R.color.background_dark);
+                } else loadHeroImage(artworkState.hero());
+            }
+            if (next.isEmpty() && currentDetail != null && !artworkRecoveryRequested) {
+                artworkRecoveryRequested = true;
+                resolveAniListMetadata(currentDetail);
+            }
+            if (currentDetail != null) persistDetailToCache(currentDetail);
+        });
     }
 
     private void loadPosterImages(String posterUrl) {
@@ -816,8 +905,8 @@ public class AnimeDetailActivity extends AppCompatActivity {
 
     private void loadPosterImages(String posterUrl, @Nullable String coverUrl) {
         loadPosterCardImage(posterUrl);
-        String heroUrl = (coverUrl != null && !coverUrl.trim().isEmpty()) ? coverUrl.trim() : posterUrl;
-        loadHeroImage(heroUrl);
+        artworkState.offerBanner(coverUrl);
+        loadHeroImage(artworkState.hero());
     }
 
     // ═══════════════════════════════════════════════════════════════
@@ -826,6 +915,14 @@ public class AnimeDetailActivity extends AppCompatActivity {
 
     private void bindDetail(AnimeDetail detail) {
         currentDetail = detail;
+        artworkState.bind(detail);
+        boolean migratedArtwork = false;
+        if (detail.getPoster() != null && !detail.getPoster().isEmpty()
+                && !DetailArtworkState.isPosterUrl(detail.getPoster())) {
+            if (detail.getCover() == null || detail.getCover().isEmpty()) detail.setCover(detail.getPoster());
+            detail.setPoster("");
+            migratedArtwork = true;
+        }
 
         String resolvedTitle = detail.getTitle() != null ? detail.getTitle().trim() : "";
         if (resolvedTitle.isEmpty() && parentAnimeItem != null && parentAnimeItem.getTitulo() != null) {
@@ -836,12 +933,11 @@ public class AnimeDetailActivity extends AppCompatActivity {
         }
 
         String resolvedPoster = detail.getPoster() != null ? detail.getPoster().trim() : "";
-        if (resolvedPoster.isEmpty() && parentAnimeItem != null && parentAnimeItem.getImagenUrl() != null) {
-            resolvedPoster = parentAnimeItem.getImagenUrl().trim();
-        }
+        if (resolvedPoster.isEmpty()) resolvedPoster = DetailArtworkState.posterFor(parentAnimeItem);
 
         final String animeTitle  = resolvedTitle;
-        final String animePoster = resolvedPoster;
+        final String animePoster = artworkState.offerPoster(resolvedPoster);
+        detail.setPoster(animePoster);
         final String animeFuente = (currentAnimeFuente != null && !currentAnimeFuente.isEmpty())
                 ? currentAnimeFuente : detectFuente();
         currentAnimeTitle = animeTitle;
@@ -860,6 +956,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
         if (!animePoster.isEmpty() || !resolvedCover.isEmpty()) {
             loadPosterImages(animePoster, resolvedCover);
         }
+        if (migratedArtwork) persistDetailToCache(detail);
 
         // ── Sinopsis ──────────────────────────────────────────────
         String desc = detail.getDescription();
@@ -1955,12 +2052,15 @@ public class AnimeDetailActivity extends AppCompatActivity {
 
     private void resolveAniListMetadata(AnimeDetail detail) {
         if (detail == null) return;
+        final long request = artworkState.requestId();
+        final boolean needsArtwork = artworkState.poster().isEmpty() || artworkState.banner().isEmpty();
         final String title = (detail.getTitle() != null && !detail.getTitle().trim().isEmpty())
                 ? detail.getTitle()
                 : currentAnimeTitle;
         if (title == null || title.trim().isEmpty()) return;
 
         executor.execute(() -> {
+            if (!isCurrentDetailRequest(request, detail)) return;
             try {
                 AniListApiClient.AniListAnimeMetadata meta = null;
                 try {
@@ -1971,7 +2071,9 @@ public class AnimeDetailActivity extends AppCompatActivity {
 
                 AniListApiClient.Artwork artwork = null;
                 try {
-                    artwork = AniListApiClient.fetchArtwork(0, title);
+                    if (needsArtwork && isCurrentDetailRequest(request, detail)) {
+                        artwork = AniListApiClient.fetchArtwork(0, title);
+                    }
                 } catch (Exception eArt) {
                     android.util.Log.w("AnimeDetailActivity", "Error resolviendo arte AniList: " + eArt.getMessage());
                 }
@@ -1982,7 +2084,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
                 if (finalMeta == null && finalArtwork == null) return;
 
                 runOnUiThread(() -> {
-                    if (isDestroyed() || isFinishing()) return;
+                    if (!isCurrentDetailRequest(request, detail)) return;
                     boolean updated = false;
 
                     if (finalMeta != null) {
@@ -2018,29 +2120,18 @@ public class AnimeDetailActivity extends AppCompatActivity {
                         }
                     }
 
-                    // ── Enriquecimiento Ultra HD (Banner panorámico y Poster Ultra HD) ──
+                    // Completar arte faltante sin sustituir el poster elegido durante esta visita.
                     if (finalArtwork != null) {
                         String hdCover = finalArtwork.bannerImage != null ? finalArtwork.bannerImage.trim() : "";
                         String hdPoster = finalArtwork.coverExtraLarge != null ? finalArtwork.coverExtraLarge.trim() : "";
 
-                        if (!hdCover.isEmpty()) {
-                            if (!hdCover.equals(detail.getCover())) {
-                                detail.setCover(hdCover);
-                                updated = true;
-                            }
-                            loadHeroImage(hdCover);
-                        } else if (!hdPoster.isEmpty() && (detail.getCover() == null || detail.getCover().trim().isEmpty())) {
-                            loadHeroImage(hdPoster);
-                        }
-
-                        if (!hdPoster.isEmpty()) {
-                            if (!hdPoster.equals(detail.getPoster())) {
-                                detail.setPoster(hdPoster);
-                                currentAnimePoster = hdPoster;
-                                updated = true;
-                            }
-                            loadPosterCardImage(hdPoster);
-                        }
+                        String previousPoster = detail.getPoster();
+                        String previousCover = detail.getCover();
+                        loadPosterImages(hdPoster, hdCover);
+                        detail.setPoster(artworkState.poster());
+                        detail.setCover(artworkState.banner());
+                        if (!java.util.Objects.equals(previousPoster, detail.getPoster())
+                                || !java.util.Objects.equals(previousCover, detail.getCover())) updated = true;
                     }
 
                     if (updated) {
@@ -2056,6 +2147,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
 
     private void resolveCatalogMetadata(AnimeDetail detail) {
         if (detail == null) return;
+        final long request = artworkState.requestId();
 
         // Consultar en Firestore catalogo_metadata colaborativo para enriquecer datos, posters y previsualizaciones
         String animeTitle = detail.getTitle() != null ? detail.getTitle() : currentAnimeTitle;
@@ -2071,7 +2163,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
         }
 
         FirestoreService.getInstance().getCatalogMetadata(candidateKeys, cloudMeta -> {
-            if (isDestroyed() || isFinishing() || cloudMeta == null) return;
+            if (!isCurrentDetailRequest(request, detail) || cloudMeta == null) return;
             boolean updated = false;
 
             if (cloudMeta.getStatus() != null && !cloudMeta.getStatus().isEmpty()) {
@@ -2149,24 +2241,21 @@ public class AnimeDetailActivity extends AppCompatActivity {
 
             if (updated) {
                 runOnUiThread(() -> {
-                    if (isDestroyed() || isFinishing()) return;
+                    if (!isCurrentDetailRequest(request, detail)) return;
                     if (detail.getStatusText() != null && !detail.getStatusText().isEmpty()) {
                         applyStatus(detail.getStatusText());
                     }
                     if (seasonAdapter != null) {
                         seasonAdapter.notifyDataSetChanged();
                     }
-                    if (detail.getCover() != null && !detail.getCover().trim().isEmpty()) {
-                        loadHeroImage(detail.getCover());
-                    }
-                    if (detail.getPoster() != null && !detail.getPoster().trim().isEmpty()) {
-                        loadPosterCardImage(detail.getPoster());
-                    }
+                    loadPosterImages(detail.getPoster(), detail.getCover());
+                    detail.setPoster(artworkState.poster());
+                    detail.setCover(artworkState.banner());
                     persistDetailToCache(detail);
                 });
             }
 
-            saveCatalogMetadataIfAppropriate(detail);
+            if (isCurrentDetailRequest(request, detail)) saveCatalogMetadataIfAppropriate(detail);
         });
     }
 
@@ -2332,6 +2421,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        artworkState.close();
         super.onDestroy();
         if (executor != null && !executor.isShutdown()) executor.shutdown();
     }

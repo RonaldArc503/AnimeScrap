@@ -198,7 +198,9 @@ public class AnimeSourceResolver {
         AnimeItem item = cloneItem(matched);
         if (item == null) return null;
 
-        item.setImagenUrl(media.getBestCarouselImage());
+        if (!media.getBestCarouselImage().isEmpty()) item.setImagenUrl(media.getBestCarouselImage());
+        item.setAnimePosterUrl(item.getImagenUrl());
+        item.setAnimeBannerUrl(media.bannerImage);
         if (media.synopsis != null && !media.synopsis.isEmpty()) {
             item.setSinopsis(media.synopsis);
         }
@@ -401,6 +403,9 @@ public class AnimeSourceResolver {
         copy.setDublado(source.isDublado());
         copy.setFuente(source.getFuente());
         copy.setSinopsis(source.getSinopsis());
+        copy.setAnimePosterUrl(source.getAnimePosterUrl());
+        copy.setAnimeBannerUrl(source.getAnimeBannerUrl());
+        copy.setEpisodeThumbnailUrl(source.getEpisodeThumbnailUrl());
         copy.setSeasonUrls(source.getSeasonUrls());
         return copy;
     }

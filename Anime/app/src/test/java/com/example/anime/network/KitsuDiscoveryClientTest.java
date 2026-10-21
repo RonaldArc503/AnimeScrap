@@ -107,11 +107,20 @@ public class KitsuDiscoveryClientTest {
         assertFalse(parsed.hasNext);
     }
 
-    @Test public void featuredSeasonUsesCoverAndSynopsisWhenAvailable() throws Exception {
+    @Test public void featuredSeasonKeepsBannerSeparateAndNeverUsesItAsPoster() throws Exception {
         KitsuDiscoveryClient.Batch batch = KitsuDiscoveryClient.parse("{\"data\":[{\"type\":\"anime\",\"attributes\":{"
                 + "\"canonicalTitle\":\"Anime\",\"coverImage\":{\"original\":\"https://image.test/cover\"},"
                 + "\"synopsis\":\"Synopsis\"}}],\"links\":{}}");
-        assertEquals("https://image.test/cover", batch.items.get(0).image);
+        assertEquals("", batch.items.get(0).image);
+        assertEquals("https://image.test/cover", batch.items.get(0).banner);
         assertEquals("Synopsis", batch.items.get(0).synopsis);
+    }
+
+    @Test public void portraitPosterWinsEvenWhenWideCoverIsPresent() throws Exception {
+        KitsuDiscoveryClient.Batch batch = KitsuDiscoveryClient.parse("{\"data\":[{\"type\":\"anime\",\"attributes\":{"
+                + "\"canonicalTitle\":\"Anime\",\"coverImage\":{\"original\":\"https://image.test/banner\"},"
+                + "\"posterImage\":{\"original\":\"https://image.test/poster\"}}}],\"links\":{}}");
+        assertEquals("https://image.test/poster", batch.items.get(0).image);
+        assertEquals("https://image.test/banner", batch.items.get(0).banner);
     }
 }

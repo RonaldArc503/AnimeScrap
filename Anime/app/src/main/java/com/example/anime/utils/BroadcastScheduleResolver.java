@@ -317,26 +317,8 @@ public final class BroadcastScheduleResolver {
         Log.d(TAG, "Día de emisión resuelto desde calendario: " + title + " -> " + normDay);
     }
 
-    private static final java.util.concurrent.atomic.AtomicBoolean IS_FETCHING_SCHEDULE = new java.util.concurrent.atomic.AtomicBoolean(false);
-
     private static void triggerBackgroundScheduleFetch(@NonNull Context ctx) {
-        if (!IS_FETCHING_SCHEDULE.compareAndSet(false, true)) return;
-        final Context appCtx = ctx.getApplicationContext();
-        new Thread(() -> {
-            try {
-                Log.d(TAG, "Precargando horario semanal en segundo plano para optimizar rastreo...");
-                Map<String, List<AnimeSchedule>> schedule = com.example.anime.network.ScheduleScraper.fetchSchedule();
-                if (schedule != null && !schedule.isEmpty()) {
-                    String json = GsonInstance.getInstance().toJson(schedule);
-                    CacheRepository.getInstance(appCtx).cacheSchedule("schedule_week_jkanime", json, "jkanime");
-                    Log.d(TAG, "Horario semanal precargado con éxito (" + schedule.size() + " días).");
-                }
-            } catch (Exception e) {
-                Log.w(TAG, "Error precargando horario en segundo plano: " + e.getMessage());
-            } finally {
-                IS_FETCHING_SCHEDULE.set(false);
-            }
-        }).start();
+        com.example.anime.calendar.ScheduleRepository.getInstance(ctx).refreshIfNeeded(null);
     }
 
     /**
@@ -350,6 +332,11 @@ public final class BroadcastScheduleResolver {
                 if (meta != null && meta.getBroadcastDay() != null && !meta.getBroadcastDay().isEmpty()) {
                     String norm = normalizeDayName(meta.getBroadcastDay());
                     if (norm != null) {
+                        Map<String, List<AnimeSchedule>> schedule = com.example.anime.calendar.ScheduleRepository.peekMemory();
+                        String cachedDay = matchDayFromMap(schedule, title, detailUrl);
+                        if (cachedDay != null && !norm.equals(cachedDay)) {
+                            com.example.anime.calendar.ScheduleRepository.getInstance(ctx).onImportantChange();
+                        }
                         RESOLVED_DAYS_CACHE.put(animeId, norm);
                         LocalPersistenceManager.getInstance(ctx).updateContinueWatchingBroadcastDay(animeId, norm);
                         Log.d(TAG, "Día de emisión resuelto desde Firestore: " + title + " -> " + norm);

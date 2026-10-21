@@ -67,18 +67,6 @@
             android:clickable="true"
             android:focusable="true" />
 
-        <!-- Botón de refresco manual -->
-        <ImageButton
-            android:id="@+id/btnRefresh"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
-            android:background="@drawable/bg_btn_circle_translucent"
-            android:src="@drawable/ic_refresh"
-            android:scaleType="centerInside"
-            android:padding="8dp"
-            app:tint="@color/white"
-            android:contentDescription="Actualizar calendario" />
-
     </LinearLayout>
 
     <!-- Selector de días de la semana (tabs desplazables) -->
@@ -103,9 +91,9 @@
         android:layout_height="1dp"
         android:background="#1F1F35" />
 
-    <!-- SwipeRefreshLayout para pull-to-refresh nativo -->
-    <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
-        android:id="@+id/swipeRefreshCalendar"
+    <!-- Arrastre deliberado en los extremos para navegar entre días -->
+    <com.example.anime.calendar.CalendarDaySwipeLayout
+        android:id="@+id/calendarDaySwipe"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1">
@@ -169,7 +157,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Selecciona otro día de la semana o desliza para actualizar."
+                    android:text="Selecciona otro día o desliza hacia arriba o abajo para cambiar de día."
                     android:textColor="@color/text_secondary"
                     android:textSize="13sp"
                     android:gravity="center"
@@ -179,6 +167,17 @@
 
         </FrameLayout>
 
-    </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
+        <TextView
+            android:id="@+id/tvCalendarEdgeHint"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|center_horizontal"
+            android:layout_margin="12dp"
+            android:padding="10dp"
+            android:background="@drawable/bg_chip_today"
+            android:textColor="@color/white"
+            android:textSize="12sp"
+            android:visibility="gone" />
+    </com.example.anime.calendar.CalendarDaySwipeLayout>
 
 </LinearLayout>

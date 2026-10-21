@@ -5,15 +5,13 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.util.Log;
+import android.os.Parcelable;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -23,20 +21,15 @@ import androidx.core.view.WindowInsetsCompat;
 import androidx.fragment.app.Fragment;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
-import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
 import com.example.anime.adapters.CalendarAnimeAdapter;
-import com.example.anime.database.entities.CachedSchedule;
+import com.example.anime.calendar.CalendarDaySwipeLayout;
+import com.example.anime.calendar.ScheduleRepository;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.models.AnimeSchedule;
-import com.example.anime.network.ScheduleScraper;
-import com.example.anime.network.ScheduleWebRenderer;
-import com.example.anime.repository.CacheRepository;
 import com.example.anime.utils.BroadcastScheduleResolver;
-import com.example.anime.utils.GsonInstance;
 import com.facebook.shimmer.ShimmerFrameLayout;
 import com.google.android.material.tabs.TabLayout;
-import com.google.gson.reflect.TypeToken;
 
 import java.text.Normalizer;
 import java.util.ArrayList;
@@ -44,33 +37,21 @@ import java.util.Calendar;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 /**
  * Fragmento de Calendario de Emisiones Semanal.
- * Implementa estrategia Cache-First / Stale-While-Revalidate con carga instantánea (0ms)
- * tanto desde memoria (L1) como desde Room Database (L2) y precarga agresiva de posters en Glide.
+ * Caché compartida y navegación por día independiente de las actualizaciones.
  */
 public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.OnCalendarAnimeClickListener {
-    private static final String TAG = "CalendarFragment";
-    private static final String SCHEDULE_CACHE_KEY = "schedule_week_jkanime";
-    private static final long CACHE_STALE_THRESHOLD_MS = 24 * 60 * 60 * 1000L; // 24 horas
-
-    // L1 Caché estática en memoria para reapertura instantánea a 0ms
-    private static Map<String, List<AnimeSchedule>> sMemoryScheduleCache = null;
-    private static long sMemoryCachedAt = 0L;
-
     public static Map<String, List<AnimeSchedule>> getMemoryScheduleCache() {
-        return sMemoryScheduleCache;
+        return ScheduleRepository.peekMemory();
     }
 
     private TextView tvCalendarTitle;
     private TextView tvCalendarSubtitle;
     private TextView btnJumpToday;
-    private ImageButton btnRefresh;
     private TabLayout tabLayoutDays;
-    private SwipeRefreshLayout swipeRefreshCalendar;
+    private CalendarDaySwipeLayout daySwipeLayout;
     private RecyclerView rvCalendarDays;
     private ProgressBar progressCalendar;
     private ShimmerFrameLayout shimmerCalendarGrid;
@@ -80,14 +61,21 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
     private GridLayoutManager dayLayoutManager;
     private final List<AnimeItem> currentDayAnimeList = new ArrayList<>();
 
-    private ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-
-    private CacheRepository cacheRepository;
+    private ScheduleRepository scheduleRepository;
     private Map<String, List<AnimeSchedule>> fullScheduleMap;
-    private int currentDayIndex = 0;
-    private boolean isUpdatingFromCode = false;
-    private boolean isNetworkLoading = false;
+    private final Parcelable[] dayScrollStates = new Parcelable[7];
+    private int currentDayIndex;
+    private int labeledToday = -1;
+    private boolean isUpdatingFromCode, resetTodayOnEntry, foreground;
+    private final Runnable checkFreshness = new Runnable() {
+        @Override public void run() {
+            if (!foreground || isHidden() || getView() == null) return;
+            if (labeledToday != getTodayIndex()) jumpToToday();
+            scheduleRepository.refreshIfNeeded(getActivity());
+            mainHandler.postDelayed(this, 60_000);
+        }
+    };
 
     private final String[] DAYS = {
             "Lunes",
@@ -108,40 +96,38 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
-        cacheRepository = CacheRepository.getInstance(requireContext());
-        ensureExecutorAlive();
+        scheduleRepository = ScheduleRepository.getInstance(requireContext());
+        if (savedInstanceState != null) {
+            currentDayIndex = normalizeDayIndex(savedInstanceState.getInt("calendar_day", getTodayIndex()));
+            for (int i = 0; i < DAYS.length; i++) dayScrollStates[i] = savedInstanceState.getParcelable("calendar_scroll_" + i);
+        } else currentDayIndex = getTodayIndex();
         initViews(view);
         setupRecyclerView();
         setupTabLayout();
-        setupActions();
-
-        // 1. Carga inmediata de datos (0ms)
-        loadScheduleFast();
-    }
-
-    private void ensureExecutorAlive() {
-        if (executor == null || executor.isShutdown() || executor.isTerminated()) {
-            executor = Executors.newSingleThreadExecutor();
-        }
+        btnJumpToday.setOnClickListener(v -> jumpToToday());
+        daySwipeLayout.bind(rvCalendarDays, view.findViewById(R.id.tvCalendarEdgeHint),
+                direction -> selectDay(currentDayIndex + direction, true));
+        selectDay(currentDayIndex, false);
+        setCalendarLoading(true);
+        scheduleRepository.state().observe(getViewLifecycleOwner(), state -> {
+            if (state.schedule != null && fullScheduleMap != state.schedule) applySchedule(state.schedule, false);
+            setCalendarLoading(state.loading && fullScheduleMap == null);
+            daySwipeLayout.setAvailable(fullScheduleMap != null);
+            if (!state.loading && fullScheduleMap == null) handleEmptyStateIfNeeded();
+        });
+        scheduleRepository.refreshIfNeeded(requireActivity());
     }
 
     private void initViews(View view) {
         tvCalendarTitle = view.findViewById(R.id.tvCalendarTitle);
         tvCalendarSubtitle = view.findViewById(R.id.tvCalendarSubtitle);
         btnJumpToday = view.findViewById(R.id.btnJumpToday);
-        btnRefresh = view.findViewById(R.id.btnRefresh);
         tabLayoutDays = view.findViewById(R.id.tabLayoutDays);
-        swipeRefreshCalendar = view.findViewById(R.id.swipeRefreshCalendar);
+        daySwipeLayout = view.findViewById(R.id.calendarDaySwipe);
         rvCalendarDays = view.findViewById(R.id.rvCalendarDays);
         progressCalendar = view.findViewById(R.id.progressCalendar);
         shimmerCalendarGrid = view.findViewById(R.id.shimmerCalendarGrid);
         layoutEmptyState = view.findViewById(R.id.layoutEmptyState);
-
-        swipeRefreshCalendar.setColorSchemeResources(
-                R.color.purple_primary,
-                R.color.pink_accent
-        );
-        swipeRefreshCalendar.setProgressBackgroundColorSchemeResource(R.color.surface_dark);
 
         // ── Ajuste de margen superior seguro (Status Bar / Recorte de cámara) ──
         View layoutCalendarHeader = view.findViewById(R.id.layoutCalendarHeader);
@@ -183,6 +169,7 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
     private void setupTabLayout() {
         tabLayoutDays.removeAllTabs();
         int todayIndex = getTodayIndex();
+        labeledToday = todayIndex;
 
         for (int i = 0; i < DAYS.length; i++) {
             String label = DAYS[i];
@@ -196,7 +183,7 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
             @Override
             public void onTabSelected(TabLayout.Tab tab) {
                 if (!isUpdatingFromCode) {
-                    switchToDay(tab.getPosition(), false);
+                    selectDay(tab.getPosition(), true);
                 }
             }
 
@@ -206,44 +193,34 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
             @Override
             public void onTabReselected(TabLayout.Tab tab) {
                 if (!isUpdatingFromCode) {
-                    switchToDay(tab.getPosition(), false);
+                    selectDay(tab.getPosition(), true);
                 }
             }
         });
     }
 
-    private void setupActions() {
-        btnJumpToday.setOnClickListener(v -> jumpToToday());
-
-        btnRefresh.setOnClickListener(v -> {
-            if (!isNetworkLoading) {
-                swipeRefreshCalendar.setRefreshing(true);
-                fetchScheduleFromNetwork(true);
-            }
-        });
-
-        swipeRefreshCalendar.setOnRefreshListener(() -> fetchScheduleFromNetwork(true));
-    }
-
     private void jumpToToday() {
-        int todayIdx = getTodayIndex();
-        if (tabLayoutDays != null) {
-            TabLayout.Tab tab = tabLayoutDays.getTabAt(todayIdx);
-            if (tab != null && !tab.isSelected()) {
-                tab.select();
-            } else {
-                switchToDay(todayIdx, false);
-            }
+        labeledToday = getTodayIndex();
+        for (int i = 0; i < DAYS.length; i++) {
+            TabLayout.Tab tab = tabLayoutDays.getTabAt(i);
+            if (tab != null) tab.setText(DAYS[i] + (i == labeledToday ? " (Hoy)" : ""));
         }
+        selectDay(labeledToday, false);
     }
 
-    /**
-     * Carga rápida: Cache-First.
-     * 1) Si existe en RAM (L1) -> Renderiza al instante en 0ms.
-     * 2) Si existe en Room (L2) -> Renderiza de inmediato.
-     * 3) Si la caché tiene más de 24h -> Solicita actualización en segundo plano sin bloquear.
-     * 4) Si no hay ninguna caché -> Muestra spinner y solicita scraping.
-     */
+    private void selectDay(int index, boolean animate) {
+        daySwipeLayout.reset();
+        int target = normalizeDayIndex(index);
+        boolean changed = currentDayIndex != target;
+        if (changed && dayLayoutManager != null) dayScrollStates[currentDayIndex] = dayLayoutManager.onSaveInstanceState();
+        isUpdatingFromCode = true;
+        TabLayout.Tab tab = tabLayoutDays.getTabAt(target);
+        if (tab != null && !tab.isSelected()) tab.select();
+        isUpdatingFromCode = false;
+        if (changed || currentDayAnimeList.isEmpty()) switchToDay(target, animate);
+        daySwipeLayout.setDays(DAYS[normalizeDayIndex(target - 1)], DAYS[normalizeDayIndex(target + 1)]);
+    }
+
     private void setCalendarLoading(boolean loading) {
         if (progressCalendar != null) {
             progressCalendar.setVisibility(View.GONE);
@@ -261,191 +238,11 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
         }
     }
 
-    private void loadScheduleFast() {
-        // Nivel 1: Caché en memoria
-        if (sMemoryScheduleCache != null && !sMemoryScheduleCache.isEmpty()) {
-            Log.d(TAG, "L1 Cache HIT: Renderizando calendario desde memoria (0ms)");
-            setCalendarLoading(false);
-            applySchedule(sMemoryScheduleCache, false);
-            triggerBackgroundPreload(sMemoryScheduleCache);
-
-            long ageMs = System.currentTimeMillis() - sMemoryCachedAt;
-            if (ageMs > CACHE_STALE_THRESHOLD_MS) {
-                Log.d(TAG, "Caché de memoria obsoleta (" + (ageMs / 3600000) + "h). Refrescando en segundo plano.");
-                fetchScheduleFromNetwork(false);
-            }
-            return;
-        }
-
-        // Nivel 2: Caché Room en disco
-        ensureExecutorAlive();
-        executor.execute(() -> {
-            CachedSchedule cached = null;
-            try {
-                if (cacheRepository != null) {
-                    cached = cacheRepository.peekSchedule(SCHEDULE_CACHE_KEY);
-                }
-            } catch (Exception e) {
-                Log.w(TAG, "Error leyendo caché de Room: " + e.getMessage());
-            }
-
-            if (cached != null && cached.jsonScheduleData != null && !cached.jsonScheduleData.isEmpty()) {
-                try {
-                    java.lang.reflect.Type mapType = new TypeToken<Map<String, List<AnimeSchedule>>>() {}.getType();
-                    Map<String, List<AnimeSchedule>> cachedMap = GsonInstance.getInstance()
-                            .fromJson(cached.jsonScheduleData, mapType);
-
-                    if (cachedMap != null && getTotalScheduleItems(cachedMap) > 0) {
-                        final Map<String, List<AnimeSchedule>> finalMap = cachedMap;
-                        final long cachedTime = cached.cachedAt;
-
-                        sMemoryScheduleCache = finalMap;
-                        sMemoryCachedAt = cachedTime;
-
-                        mainHandler.post(() -> {
-                            if (!isAdded()) return;
-                            Log.d(TAG, "L2 Room HIT: Renderizando calendario desde base de datos local");
-                            setCalendarLoading(false);
-                            applySchedule(finalMap, false);
-                            triggerBackgroundPreload(finalMap);
-                        });
-
-                        long ageMs = System.currentTimeMillis() - cachedTime;
-                        if (ageMs > CACHE_STALE_THRESHOLD_MS) {
-                            Log.d(TAG, "Caché de Room superó 24h. Solicitando actualización en segundo plano.");
-                            mainHandler.post(() -> fetchScheduleFromNetwork(false));
-                        }
-                        return;
-                    }
-                } catch (Exception e) {
-                    Log.w(TAG, "Error deserializando JSON de Room: " + e.getMessage());
-                }
-            }
-
-            // Nivel 3: Primera ejecución sin ninguna caché previa
-            mainHandler.post(() -> {
-                if (!isAdded()) return;
-                setCalendarLoading(true);
-                fetchScheduleFromNetwork(false);
-            });
-        });
-    }
-
-    private void fetchScheduleFromNetwork(boolean isManualRefresh) {
-        if (isNetworkLoading) return;
-        isNetworkLoading = true;
-        ensureExecutorAlive();
-
-        executor.execute(() -> {
-            try {
-                Log.d(TAG, "Iniciando scraping de horario desde JKAnime...");
-                Map<String, List<AnimeSchedule>> schedule = ScheduleScraper.fetchSchedule();
-                int totalItems = getTotalScheduleItems(schedule);
-
-                if (schedule != null && totalItems > 0) {
-                    Log.d(TAG, "Scraping exitoso. " + totalItems + " animes encontrados.");
-                    sMemoryScheduleCache = schedule;
-                    sMemoryCachedAt = System.currentTimeMillis();
-
-                    // Guardar asíncronamente en Room
-                    if (cacheRepository != null) {
-                        cacheRepository.cacheScheduleAsync(
-                                SCHEDULE_CACHE_KEY,
-                                GsonInstance.getInstance().toJson(schedule),
-                                "jkanime",
-                                null
-                        );
-                    }
-
-                    mainHandler.post(() -> {
-                        if (!isAdded()) return;
-                        isNetworkLoading = false;
-                        setCalendarLoading(false);
-                        swipeRefreshCalendar.setRefreshing(false);
-                        applySchedule(schedule, true);
-                        triggerBackgroundPreload(schedule);
-                        if (isManualRefresh) {
-                            Toast.makeText(requireContext(), "Calendario actualizado", Toast.LENGTH_SHORT).show();
-                        }
-                    });
-                } else {
-                    // Fallback a WebRenderer si Jsoup no obtuvo elementos
-                    mainHandler.post(() -> tryWebRendererFallback(isManualRefresh));
-                }
-            } catch (Exception e) {
-                Log.e(TAG, "Error en fetchSchedule: " + e.getMessage());
-                mainHandler.post(() -> {
-                    if (!isAdded()) return;
-                    isNetworkLoading = false;
-                    swipeRefreshCalendar.setRefreshing(false);
-
-                    // Si ya teníamos datos cacheados, no romper la experiencia
-                    if (fullScheduleMap == null || fullScheduleMap.isEmpty()) {
-                        tryWebRendererFallback(isManualRefresh);
-                    } else {
-                        setCalendarLoading(false);
-                        if (isManualRefresh) {
-                            Toast.makeText(requireContext(), "No se pudo actualizar: " + e.getMessage(), Toast.LENGTH_SHORT).show();
-                        }
-                    }
-                });
-            }
-        });
-    }
-
-    private void tryWebRendererFallback(boolean isManualRefresh) {
-        if (!isAdded() || getActivity() == null) {
-            isNetworkLoading = false;
-            return;
-        }
-
-        ScheduleWebRenderer.render(requireActivity(), "https://jkanime.net/horario", 18000,
-                new ScheduleWebRenderer.DataCallback() {
-                    @Override
-                    public void onResult(Map<String, List<AnimeSchedule>> groupedSchedule, String rawHtml) {
-                        if (!isAdded()) return;
-                        isNetworkLoading = false;
-                        setCalendarLoading(false);
-                        swipeRefreshCalendar.setRefreshing(false);
-
-                        int total = getTotalScheduleItems(groupedSchedule);
-                        if (total > 0) {
-                            sMemoryScheduleCache = groupedSchedule;
-                            sMemoryCachedAt = System.currentTimeMillis();
-                            if (cacheRepository != null) {
-                                cacheRepository.cacheScheduleAsync(
-                                        SCHEDULE_CACHE_KEY,
-                                        GsonInstance.getInstance().toJson(groupedSchedule),
-                                        "jkanime",
-                                        null
-                                );
-                            }
-                            applySchedule(groupedSchedule, true);
-                            triggerBackgroundPreload(groupedSchedule);
-                        } else {
-                            handleEmptyStateIfNeeded();
-                        }
-                    }
-
-                    @Override
-                    public void onError(Exception e) {
-                        if (!isAdded()) return;
-                        isNetworkLoading = false;
-                        setCalendarLoading(false);
-                        swipeRefreshCalendar.setRefreshing(false);
-                        handleEmptyStateIfNeeded();
-                        if (isManualRefresh) {
-                            Toast.makeText(requireContext(), "Error al cargar: " + e.getMessage(), Toast.LENGTH_SHORT).show();
-                        }
-                    }
-                });
-    }
-
     private void handleEmptyStateIfNeeded() {
         if (fullScheduleMap == null || fullScheduleMap.isEmpty()) {
             layoutEmptyState.setVisibility(View.VISIBLE);
             rvCalendarDays.setVisibility(View.GONE);
-            tvCalendarSubtitle.setText("Sin datos de emisión");
+            tvCalendarSubtitle.setText("Sin datos de emisión. Se reintentará automáticamente.");
         }
     }
 
@@ -474,24 +271,19 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
     }
 
     private void applySchedule(Map<String, List<AnimeSchedule>> schedule, boolean animate) {
+        Parcelable position = fullScheduleMap == null ? dayScrollStates[currentDayIndex] : dayLayoutManager.onSaveInstanceState();
         fullScheduleMap = schedule;
         BroadcastScheduleResolver.populateFromScheduleMap(schedule);
-        int todayIndex = getTodayIndex();
-        int initialDay = resolveInitialDayIndex(todayIndex);
-
-        isUpdatingFromCode = true;
-        if (tabLayoutDays != null) {
-            TabLayout.Tab tab = tabLayoutDays.getTabAt(initialDay);
-            if (tab != null && !tab.isSelected()) {
-                tab.select();
-            }
-        }
-        isUpdatingFromCode = false;
-
-        switchToDay(initialDay, animate);
+        switchToDay(currentDayIndex, animate);
+        if (position != null) dayLayoutManager.onRestoreInstanceState(position);
+        triggerBackgroundPreload(schedule);
     }
 
     private void switchToDay(int dayIndex, boolean animate) {
+        rvCalendarDays.stopScroll();
+        rvCalendarDays.animate().cancel();
+        rvCalendarDays.setAlpha(1f);
+        rvCalendarDays.animate().translationY(0).setDuration(160).start();
         currentDayIndex = normalizeDayIndex(dayIndex);
         String dayName = DAYS[currentDayIndex];
 
@@ -519,7 +311,7 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
 
             if (animate) {
                 rvCalendarDays.setAlpha(0.2f);
-                rvCalendarDays.animate().alpha(1f).setDuration(160).start();
+                rvCalendarDays.animate().translationY(0).alpha(1f).setDuration(160).start();
             }
         }
 
@@ -528,7 +320,8 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
         }
 
         updateSubtitle(dayName, items.size());
-        rvCalendarDays.scrollToPosition(0);
+        if (dayScrollStates[currentDayIndex] != null) dayLayoutManager.onRestoreInstanceState(dayScrollStates[currentDayIndex]);
+        else rvCalendarDays.scrollToPosition(0);
     }
 
     private void updateSubtitle(String dayName, int count) {
@@ -549,9 +342,9 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
 
         for (Map.Entry<String, List<AnimeSchedule>> entry : fullScheduleMap.entrySet()) {
             String keyNormalized = normalizeDayName(entry.getKey());
-            if (keyNormalized.equals(expectedNormalized)
+            if (!keyNormalized.isEmpty() && (keyNormalized.equals(expectedNormalized)
                     || keyNormalized.contains(expectedNormalized)
-                    || expectedNormalized.contains(keyNormalized)) {
+                    || expectedNormalized.contains(keyNormalized))) {
                 return entry.getValue();
             }
         }
@@ -575,27 +368,12 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
         return new ArrayList<>();
     }
 
-    private int resolveInitialDayIndex(int preferredIndex) {
-        int normalizedPreferred = normalizeDayIndex(preferredIndex);
-        List<AnimeSchedule> preferred = getSchedulesForDay(DAYS[normalizedPreferred]);
-        if (preferred != null && !preferred.isEmpty()) {
-            return normalizedPreferred;
-        }
-
-        for (int i = 0; i < DAYS.length; i++) {
-            List<AnimeSchedule> list = getSchedulesForDay(DAYS[i]);
-            if (list != null && !list.isEmpty()) {
-                return i;
-            }
-        }
-        return normalizedPreferred;
-    }
-
     private List<AnimeItem> toAnimeItems(List<AnimeSchedule> schedules) {
         List<AnimeItem> animeItems = new ArrayList<>();
         if (schedules == null) return animeItems;
 
         for (AnimeSchedule schedule : schedules) {
+            if (schedule == null) continue;
             AnimeItem item = new AnimeItem();
             item.setTitulo(schedule.title);
             item.setImagenUrl(schedule.imageUrl);
@@ -628,15 +406,6 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
                 .replaceAll("\\p{M}+", "")
                 .replaceAll("[^a-z]", "");
         return normalized.trim();
-    }
-
-    private int getTotalScheduleItems(Map<String, List<AnimeSchedule>> map) {
-        if (map == null || map.isEmpty()) return 0;
-        int total = 0;
-        for (List<AnimeSchedule> list : map.values()) {
-            if (list != null) total += list.size();
-        }
-        return total;
     }
 
     private int getTodayIndex() {
@@ -679,30 +448,66 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
     }
 
     @Override
-    public void onResume() {
+    public void onHiddenChanged(boolean hidden) {
+        super.onHiddenChanged(hidden);
+        if (hidden) {
+            resetTodayOnEntry = true;
+            mainHandler.removeCallbacks(checkFreshness);
+            if (daySwipeLayout != null) daySwipeLayout.reset();
+        } else if (getView() != null) {
+            jumpToToday();
+            resetTodayOnEntry = false;
+            if (foreground) { mainHandler.removeCallbacks(checkFreshness); mainHandler.post(checkFreshness); }
+        }
+    }
+
+    @Override public void onResume() {
         super.onResume();
-        if (animeAdapter != null) {
-            animeAdapter.notifyDataSetChanged();
+        foreground = true;
+        if (!isHidden()) {
+            if (resetTodayOnEntry || labeledToday != getTodayIndex()) jumpToToday();
+            resetTodayOnEntry = false;
+            mainHandler.removeCallbacks(checkFreshness);
+            mainHandler.post(checkFreshness);
         }
+        if (animeAdapter != null) animeAdapter.notifyDataSetChanged();
     }
 
-    @Override
-    public void onDestroyView() {
-        super.onDestroyView();
-        if (shimmerCalendarGrid != null) {
-            shimmerCalendarGrid.stopShimmer();
-        }
-        // Limpiar animaciones pendientes para prevenir fugas de vista
+    @Override public void onPause() {
+        foreground = false;
+        mainHandler.removeCallbacks(checkFreshness);
+        if (daySwipeLayout != null) daySwipeLayout.reset();
+        super.onPause();
+    }
+
+    @Override public void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (dayLayoutManager != null) dayScrollStates[currentDayIndex] = dayLayoutManager.onSaveInstanceState();
+        outState.putInt("calendar_day", currentDayIndex);
+        for (int i = 0; i < DAYS.length; i++) outState.putParcelable("calendar_scroll_" + i, dayScrollStates[i]);
+    }
+
+    @Override public void onDestroyView() {
+        mainHandler.removeCallbacksAndMessages(null);
+        if (shimmerCalendarGrid != null) shimmerCalendarGrid.stopShimmer();
         if (rvCalendarDays != null) {
+            dayScrollStates[currentDayIndex] = dayLayoutManager.onSaveInstanceState();
             rvCalendarDays.animate().cancel();
+            rvCalendarDays.setAdapter(null);
         }
-    }
-
-    @Override
-    public void onDestroy() {
-        super.onDestroy();
-        if (executor != null && !executor.isShutdown()) {
-            executor.shutdownNow();
-        }
+        fullScheduleMap = null;
+        currentDayAnimeList.clear();
+        animeAdapter = null;
+        dayLayoutManager = null;
+        rvCalendarDays = null;
+        daySwipeLayout = null;
+        tabLayoutDays = null;
+        shimmerCalendarGrid = null;
+        progressCalendar = null;
+        layoutEmptyState = null;
+        tvCalendarSubtitle = null;
+        tvCalendarTitle = null;
+        btnJumpToday = null;
+        super.onDestroyView();
     }
 }
