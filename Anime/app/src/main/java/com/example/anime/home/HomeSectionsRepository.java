@@ -202,7 +202,7 @@ public final class HomeSectionsRepository {
     }
 
     private static boolean needsDiscoveryRefresh(Section section, String notice) {
-        return notice == null && (section.kind == Kind.POPULAR || section.kind == Kind.CURRENT_SEASON
+        return (notice == null || notice.contains("Jikan")) && (section.kind == Kind.POPULAR || section.kind == Kind.CURRENT_SEASON
                 || section.kind == Kind.SEARCHED_SEASON);
     }
 

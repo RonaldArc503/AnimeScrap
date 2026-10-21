@@ -6,11 +6,12 @@ import com.example.anime.managers.AnimeSourceResolver;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.network.AniListApiClient;
 import com.example.anime.network.AnimeAV1Scraper;
-import com.example.anime.network.JikanApiClient;
+import com.example.anime.network.KitsuDiscoveryClient;
 import com.example.anime.utils.LocalJsonCacheManager;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.time.LocalDate;
 import java.util.function.LongSupplier;
 
 /** Datos y cache del carrusel. No conserva vistas ni referencias al Fragment. */
@@ -217,15 +218,20 @@ public final class HomeCarouselRepository {
 
         @Override public void appendSeason(List<AnimeItem> featured) {
             try {
-                List<JikanApiClient.JikanSeasonAnime> seasonPopular = JikanApiClient.fetchCurrentSeasonPopular(15);
+                LocalDate now = LocalDate.now();
+                List<KitsuDiscoveryClient.Anime> seasonPopular = KitsuDiscoveryClient.featuredSeason(
+                        now.getYear(), HomeDiscoveryRepository.seasonForMonth(now.getMonthValue()), 15);
                 if (seasonPopular != null && !seasonPopular.isEmpty()) {
-                    for (JikanApiClient.JikanSeasonAnime jikanAnime : seasonPopular) {
+                    for (KitsuDiscoveryClient.Anime anime : seasonPopular) {
                         if (featured.size() >= 10) break;
                         try {
                             AnimeItem resolved = animeSourceResolver != null
-                                    ? animeSourceResolver.resolveJikanToAnimeAV1(jikanAnime)
+                                    ? animeSourceResolver.resolvePreferAnimeAV1(anime.title)
                                     : null;
                             if (resolved != null) {
+                                if (!anime.image.isEmpty()) resolved.setImagenUrl(anime.image);
+                                if (!anime.synopsis.isEmpty()) resolved.setSinopsis(anime.synopsis);
+                                resolved.setEpisodio("DESTACADO");
                                 boolean alreadyAdded = false;
                                 for (AnimeItem existing : featured) {
                                     if (existing != null && existing.getDetailUrl() != null
@@ -237,12 +243,12 @@ public final class HomeCarouselRepository {
                                 if (!alreadyAdded) featured.add(resolved);
                             }
                         } catch (Exception e) {
-                            Log.w("HomeFragment", "Error resolviendo anime para carrusel: " + jikanAnime.title, e);
+                            Log.w("HomeFragment", "Error resolviendo anime de Kitsu para carrusel: " + anime.title, e);
                         }
                     }
                 }
             } catch (Exception e) {
-                Log.w("HomeFragment", "Error consultando temporada actual en Jikan", e);
+                Log.w("HomeFragment", "Error consultando temporada actual en Kitsu", e);
             }
         }
 

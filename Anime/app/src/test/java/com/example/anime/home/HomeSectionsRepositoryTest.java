@@ -22,12 +22,22 @@ public class HomeSectionsRepositoryTest {
     @Test public void alternativeNoticeSurvivesMemoryAndDiskCache() {
         Fixture f = new Fixture();
         f.repository.saveFresh(f.popular, new HomeSectionsRepository.Result(
-                Arrays.asList(item("alternative")), "Fuente alternativa: AniList."));
-        assertTrue(f.repository.readCache(f.popular, false, true).notice.contains("AniList"));
+                Arrays.asList(item("alternative")), "Fuente alternativa: Kitsu."));
+        assertTrue(f.repository.readCache(f.popular, false, true).notice.contains("Kitsu"));
         HomeSectionsRepository recreated = new HomeSectionsRepository(f.disk,
                 new HomeSectionsRepository.MemoryCache(), f.sources, f.clock::get);
-        assertTrue(recreated.readCache(f.popular, false, true).notice.contains("AniList"));
+        assertTrue(recreated.readCache(f.popular, false, true).notice.contains("Kitsu"));
         assertTrue(recreated.readCache(f.popular, false, true).fresh);
+    }
+
+    @Test public void retiredJikanSectionCacheRemainsVisibleButMustRefresh() {
+        Fixture f = new Fixture();
+        f.disk.entries.put(f.popular.cacheKey, new HomeSectionsRepository.Entry(
+                Arrays.asList(item("old")), NOW, "Fuente alternativa: Jikan."));
+        HomeSectionsRepository.CachedResult cached = f.repository.readCache(f.popular, false, true);
+        assertFalse(cached.fresh);
+        assertEquals("old", cached.items.get(0).getTitulo());
+        assertFalse(f.repository.readCache(f.popular, false, true).fresh);
     }
 
     @Test public void emptyUpdateDoesNotOverwritePreviouslyStoredData() {

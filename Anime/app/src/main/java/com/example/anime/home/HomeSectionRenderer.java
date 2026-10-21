@@ -170,17 +170,8 @@ public final class HomeSectionRenderer implements HomeSectionsCoordinator.View {
     }
 
     @Override public void showError(HomeSectionsRepository.Section section, boolean keepCached) {
-        Binding binding = bindings.get(section.cacheKey);
-        if (binding == null) return;
-        setSectionLoading(binding, false);
-        binding.section.setVisibility(View.VISIBLE);
-        if (!keepCached) binding.recyclerView.setVisibility(View.GONE);
-        String message = keepCached
-                ? "No se pudo actualizar. Mostrando datos guardados. Toca para reintentar."
-                : "No se pudo cargar esta seccion. Toca para reintentar.";
-        binding.status.setText(message);
-        binding.status.setVisibility(View.VISIBLE);
-        binding.status.setOnClickListener(v -> { if (retryAction != null) retryAction.accept(section); });
+        // Mantener el skeleton existente sin mostrar errores tecnicos al usuario.
+        showLoading(section);
     }
 
     @Override public void refresh() {

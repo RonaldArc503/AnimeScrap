@@ -19,6 +19,7 @@ android {
 
     buildTypes {
         release {
+            signingConfig signingConfigs.debug
             minifyEnabled true  // FIX FASE 3: Minificar en release
             shrinkResources true  // FIX FASE 3: Eliminar recursos no usados
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'

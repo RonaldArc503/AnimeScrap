@@ -207,7 +207,7 @@ public final class AniListApiClient {
                 .header("User-Agent", "AnimeApp/2.0 (Android)")
                 .build();
 
-        try (Response response = CLIENT.newCall(request).execute()) {
+        try (Response response = CatalogHttp.execute(CLIENT, request)) {
             if (!response.isSuccessful()) {
                 Log.w(TAG, "AniList fetchTrending HTTP " + response.code());
                 return result;
@@ -372,7 +372,7 @@ public final class AniListApiClient {
                 .header("User-Agent", "AnimeApp/2.0 (Android)")
                 .build();
 
-        try (Response response = CLIENT.newCall(request).execute()) {
+        try (Response response = CatalogHttp.execute(CLIENT, request)) {
             if (response.isSuccessful()) {
                 String respBody = response.body() != null ? response.body().string() : "";
                 if (!respBody.isEmpty()) {
@@ -433,7 +433,7 @@ public final class AniListApiClient {
                 .header("User-Agent", "AnimeApp/2.0 (Android)")
                 .build();
 
-        try (Response response = CLIENT.newCall(request).execute()) {
+        try (Response response = CatalogHttp.execute(CLIENT, request)) {
             if (!response.isSuccessful()) return null;
 
             String respBody = response.body() != null ? response.body().string() : "";
@@ -480,7 +480,7 @@ public final class AniListApiClient {
                     .header("User-Agent", "AnimeApp/2.0 (Android)")
                     .build();
 
-            try (Response response = CLIENT.newCall(request).execute()) {
+            try (Response response = CatalogHttp.execute(CLIENT, request)) {
                 if (!response.isSuccessful()) return null;
                 String respBody = response.body() != null ? response.body().string() : "";
                 if (respBody.isEmpty()) return null;
@@ -624,7 +624,7 @@ public final class AniListApiClient {
                 .header("User-Agent", "AnimeApp/2.0 (Android)")
                 .build();
 
-        try (Response response = CLIENT.newCall(request).execute()) {
+        try (Response response = CatalogHttp.execute(CLIENT, request)) {
             if (!response.isSuccessful()) return null;
             String respBody = response.body() != null ? response.body().string() : "";
             if (respBody.isEmpty()) return null;

@@ -14,7 +14,7 @@ import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
 
-/** Alternativa AniList con ranking y temporada equivalentes; no usa generos arbitrarios. */
+/** Fuente AniList de rankings y temporadas; comparte pausas por interrupcion del servicio. */
 public final class AniListDiscoveryClient {
     private static final OkHttpClient CLIENT = new OkHttpClient.Builder()
             .callTimeout(10, TimeUnit.SECONDS)
@@ -66,8 +66,7 @@ public final class AniListDiscoveryClient {
                 .post(RequestBody.create(MediaType.parse("application/json; charset=utf-8"),
                         payload(year, season, page, limit).toString()))
                 .build();
-        try (Response response = CLIENT.newCall(request).execute()) {
-            if (!response.isSuccessful()) throw new IOException("AniList HTTP " + response.code());
+        try (Response response = CatalogHttp.execute(CLIENT, request)) {
             return parse(response.body() != null ? response.body().string() : "");
         }
     }

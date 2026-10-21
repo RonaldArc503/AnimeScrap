@@ -112,6 +112,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
     private String currentAnimePoster = "";
     private String currentAnimeFuente = "jkanime";
     private String lastLoadedPosterUrl = "";
+    private String lastLoadedHeroUrl = "";
     private CacheRepository cacheRepository;
     private ExecutorService executor = Executors.newSingleThreadExecutor();
     private Set<String> loadingSeasonUrls = new HashSet<>();
@@ -753,36 +754,70 @@ public class AnimeDetailActivity extends AppCompatActivity {
     }
 
     // ═══════════════════════════════════════════════════════════════
-    //  CARGA OPTIMIZADA DE POSTERS (ANTI-FLICKER / PERSISTENTE)
+    //  CARGA OPTIMIZADA DE POSTERS Y BANNERS ULTRA HD (PROGRESIVA)
     // ═══════════════════════════════════════════════════════════════
 
-    private void loadPosterImages(String posterUrl) {
-        if (posterUrl == null || posterUrl.trim().isEmpty()) return;
-        String cleanUrl = posterUrl.trim();
+    private void loadHeroImage(String heroUrl) {
+        if (heroUrl == null || heroUrl.trim().isEmpty() || ivAnimeImage == null) return;
+        String cleanUrl = heroUrl.trim();
 
-        // Anti-flicker: si la misma URL ya está cargada y los ImageViews tienen imagen, evitar recarga
-        if (cleanUrl.equals(lastLoadedPosterUrl)
-                && ivAnimeImage != null && ivAnimeImage.getDrawable() != null
-                && ivPosterSmall != null && ivPosterSmall.getDrawable() != null) {
+        // Anti-flicker: si ya tenemos la misma imagen cargada en el hero, no reiniciar Glide
+        if (cleanUrl.equals(lastLoadedHeroUrl) && ivAnimeImage.getDrawable() != null) {
             return;
         }
+
+        boolean isFirstLoad = (lastLoadedHeroUrl == null || lastLoadedHeroUrl.isEmpty());
+        lastLoadedHeroUrl = cleanUrl;
+
+        com.bumptech.glide.RequestBuilder<android.graphics.drawable.Drawable> req = Glide.with(this)
+                .load(cleanUrl)
+                .diskCacheStrategy(DiskCacheStrategy.ALL);
+
+        if (isFirstLoad) {
+            req = req.placeholder(R.drawable.bg_poster_placeholder);
+        } else {
+            // Actualización progresiva a Ultra HD: transición suave de crossfade sobre la imagen previa
+            req = req.transition(DrawableTransitionOptions.withCrossFade(450));
+        }
+
+        req.error(R.drawable.bg_poster_placeholder)
+                .into(ivAnimeImage);
+    }
+
+    private void loadPosterCardImage(String posterUrl) {
+        if (posterUrl == null || posterUrl.trim().isEmpty() || ivPosterSmall == null) return;
+        String cleanUrl = posterUrl.trim();
+
+        // Anti-flicker: si ya tenemos la misma imagen en la tarjeta flotante, no reiniciar Glide
+        if (cleanUrl.equals(lastLoadedPosterUrl) && ivPosterSmall.getDrawable() != null) {
+            return;
+        }
+
+        boolean isFirstLoad = (lastLoadedPosterUrl == null || lastLoadedPosterUrl.isEmpty());
         lastLoadedPosterUrl = cleanUrl;
 
-        // Hero — imagen de fondo con parallax, usando caché de disco completa y placeholder sutil
-        Glide.with(this)
+        com.bumptech.glide.RequestBuilder<android.graphics.drawable.Drawable> req = Glide.with(this)
                 .load(cleanUrl)
-                .diskCacheStrategy(DiskCacheStrategy.ALL)
-                .placeholder(R.drawable.bg_poster_placeholder)
-                .error(R.drawable.bg_poster_placeholder)
-                .into(ivAnimeImage);
+                .diskCacheStrategy(DiskCacheStrategy.ALL);
 
-        // Poster flotante pequeño
-        Glide.with(this)
-                .load(cleanUrl)
-                .diskCacheStrategy(DiskCacheStrategy.ALL)
-                .placeholder(R.drawable.bg_poster_placeholder)
-                .error(R.drawable.bg_poster_placeholder)
+        if (isFirstLoad) {
+            req = req.placeholder(R.drawable.bg_poster_placeholder);
+        } else {
+            req = req.transition(DrawableTransitionOptions.withCrossFade(450));
+        }
+
+        req.error(R.drawable.bg_poster_placeholder)
                 .into(ivPosterSmall);
+    }
+
+    private void loadPosterImages(String posterUrl) {
+        loadPosterImages(posterUrl, null);
+    }
+
+    private void loadPosterImages(String posterUrl, @Nullable String coverUrl) {
+        loadPosterCardImage(posterUrl);
+        String heroUrl = (coverUrl != null && !coverUrl.trim().isEmpty()) ? coverUrl.trim() : posterUrl;
+        loadHeroImage(heroUrl);
     }
 
     // ═══════════════════════════════════════════════════════════════
@@ -821,8 +856,9 @@ public class AnimeDetailActivity extends AppCompatActivity {
         collapsingToolbar.setTitle(animeTitle);
 
         // ── Imágenes (hero + poster) ──────────────────────────────
-        if (!animePoster.isEmpty()) {
-            loadPosterImages(animePoster);
+        String resolvedCover = detail.getCover() != null ? detail.getCover().trim() : "";
+        if (!animePoster.isEmpty() || !resolvedCover.isEmpty()) {
+            loadPosterImages(animePoster, resolvedCover);
         }
 
         // ── Sinopsis ──────────────────────────────────────────────
@@ -1926,50 +1962,94 @@ public class AnimeDetailActivity extends AppCompatActivity {
 
         executor.execute(() -> {
             try {
-                AniListApiClient.AniListAnimeMetadata meta = AniListApiClient.fetchAnimeMetadata(title);
-                if (meta == null) return;
+                AniListApiClient.AniListAnimeMetadata meta = null;
+                try {
+                    meta = AniListApiClient.fetchAnimeMetadata(title);
+                } catch (Exception eMeta) {
+                    android.util.Log.w("AnimeDetailActivity", "Error resolviendo metadatos de AniList: " + eMeta.getMessage());
+                }
+
+                AniListApiClient.Artwork artwork = null;
+                try {
+                    artwork = AniListApiClient.fetchArtwork(0, title);
+                } catch (Exception eArt) {
+                    android.util.Log.w("AnimeDetailActivity", "Error resolviendo arte AniList: " + eArt.getMessage());
+                }
+
+                final AniListApiClient.AniListAnimeMetadata finalMeta = meta;
+                final AniListApiClient.Artwork finalArtwork = artwork;
+
+                if (finalMeta == null && finalArtwork == null) return;
 
                 runOnUiThread(() -> {
                     if (isDestroyed() || isFinishing()) return;
                     boolean updated = false;
 
-                    if (meta.scoreText != null && !meta.scoreText.isEmpty()) {
-                        if (!meta.scoreText.equals(detail.getScore())) {
-                            detail.setScore(meta.scoreText);
+                    if (finalMeta != null) {
+                        if (finalMeta.scoreText != null && !finalMeta.scoreText.isEmpty()) {
+                            if (!finalMeta.scoreText.equals(detail.getScore())) {
+                                detail.setScore(finalMeta.scoreText);
+                                updated = true;
+                            }
+                            if (tvDetailScore != null) tvDetailScore.setText(finalMeta.scoreText);
+                        }
+                        if (finalMeta.studio != null && !finalMeta.studio.isEmpty() && !finalMeta.studio.equals(detail.getStudio())) {
+                            detail.setStudio(finalMeta.studio);
                             updated = true;
                         }
-                        if (tvDetailScore != null) tvDetailScore.setText(meta.scoreText);
-                    }
-                    if (meta.studio != null && !meta.studio.isEmpty() && !meta.studio.equals(detail.getStudio())) {
-                        detail.setStudio(meta.studio);
-                        updated = true;
-                    }
-                    // Las webs oficiales (AnimeAV1, JKAnime) tienen prioridad absoluta para el estado.
-                    // AniList solo se usa como fallback si la web no aportó ningún estado válido.
-                    boolean hasValidStatus = detail.getStatusText() != null
-                            && !detail.getStatusText().trim().isEmpty()
-                            && !detail.getStatusText().trim().equals("--");
+                        // Las webs oficiales (AnimeAV1, JKAnime) tienen prioridad absoluta para el estado.
+                        // AniList solo se usa como fallback si la web no aportó ningún estado válido.
+                        boolean hasValidStatus = detail.getStatusText() != null
+                                && !detail.getStatusText().trim().isEmpty()
+                                && !detail.getStatusText().trim().equals("--");
 
-                    if (!hasValidStatus && meta.status != null && !meta.status.isEmpty()) {
-                        detail.setStatusText(meta.status);
-                        applyStatus(meta.status);
-                        saveCatalogMetadataIfAppropriate(detail);
-                        updated = true;
-                    }
-                    if (meta.genres != null && !meta.genres.isEmpty()) {
-                        if (!meta.genres.equals(detail.getGenres())) {
-                            detail.setGenres(meta.genres);
+                        if (!hasValidStatus && finalMeta.status != null && !finalMeta.status.isEmpty()) {
+                            detail.setStatusText(finalMeta.status);
+                            applyStatus(finalMeta.status);
+                            saveCatalogMetadataIfAppropriate(detail);
                             updated = true;
                         }
-                        renderGenreChips(meta.genres);
+                        if (finalMeta.genres != null && !finalMeta.genres.isEmpty()) {
+                            if (!finalMeta.genres.equals(detail.getGenres())) {
+                                detail.setGenres(finalMeta.genres);
+                                updated = true;
+                            }
+                            renderGenreChips(finalMeta.genres);
+                        }
+                    }
+
+                    // ── Enriquecimiento Ultra HD (Banner panorámico y Poster Ultra HD) ──
+                    if (finalArtwork != null) {
+                        String hdCover = finalArtwork.bannerImage != null ? finalArtwork.bannerImage.trim() : "";
+                        String hdPoster = finalArtwork.coverExtraLarge != null ? finalArtwork.coverExtraLarge.trim() : "";
+
+                        if (!hdCover.isEmpty()) {
+                            if (!hdCover.equals(detail.getCover())) {
+                                detail.setCover(hdCover);
+                                updated = true;
+                            }
+                            loadHeroImage(hdCover);
+                        } else if (!hdPoster.isEmpty() && (detail.getCover() == null || detail.getCover().trim().isEmpty())) {
+                            loadHeroImage(hdPoster);
+                        }
+
+                        if (!hdPoster.isEmpty()) {
+                            if (!hdPoster.equals(detail.getPoster())) {
+                                detail.setPoster(hdPoster);
+                                currentAnimePoster = hdPoster;
+                                updated = true;
+                            }
+                            loadPosterCardImage(hdPoster);
+                        }
                     }
 
                     if (updated) {
                         persistDetailToCache(detail);
+                        saveCatalogMetadataIfAppropriate(detail);
                     }
                 });
             } catch (Exception e) {
-                android.util.Log.w("AnimeDetailActivity", "Error resolviendo metadatos de AniList: " + e.getMessage());
+                android.util.Log.w("AnimeDetailActivity", "Error en resolveAniListMetadata: " + e.getMessage());
             }
         });
     }
@@ -2076,8 +2156,11 @@ public class AnimeDetailActivity extends AppCompatActivity {
                     if (seasonAdapter != null) {
                         seasonAdapter.notifyDataSetChanged();
                     }
-                    if (lastLoadedPosterUrl.isEmpty() && detail.getPoster() != null && !detail.getPoster().isEmpty()) {
-                        loadPosterImages(detail.getPoster());
+                    if (detail.getCover() != null && !detail.getCover().trim().isEmpty()) {
+                        loadHeroImage(detail.getCover());
+                    }
+                    if (detail.getPoster() != null && !detail.getPoster().trim().isEmpty()) {
+                        loadPosterCardImage(detail.getPoster());
                     }
                     persistDetailToCache(detail);
                 });

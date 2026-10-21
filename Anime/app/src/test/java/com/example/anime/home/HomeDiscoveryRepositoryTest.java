@@ -47,10 +47,10 @@ public class HomeDiscoveryRepositoryTest {
         @Override public void clear() { entries.clear(); }
     }
     private static final class Setup {
-        final Source jikan = new Source(), anilist = new Source();
+        final Source kitsu = new Source(), anilist = new Source();
         final Store store = new Store();
         final List<String> failures = new ArrayList<>();
-        final HomeDiscoveryRepository repository = new HomeDiscoveryRepository(store, jikan, anilist,
+        final HomeDiscoveryRepository repository = new HomeDiscoveryRepository(store, kitsu, anilist,
                 (titles, limit) -> {
                     List<AnimeItem> items = new ArrayList<>();
                     for (String title : titles) items.add(item(title));
@@ -61,15 +61,15 @@ public class HomeDiscoveryRepositoryTest {
         return new AnimeItem(title, "", "https://img.test/" + title, "https://anime.test/" + title, 0);
     }
 
-    @Test public void primaryPopularUsesAniListWithoutWaitingForJikanAndReturnsMetadata() throws Exception {
+    @Test public void primaryPopularUsesAniListWithoutWaitingForKitsuAndReturnsMetadata() throws Exception {
         Setup s = new Setup();
-        s.jikan.fail = true;
+        s.kitsu.fail = true;
         HomeDiscoveryRepository.Page page = s.repository.loadPopularPage(1, HomeDiscoveryRepository.Provider.AUTO, false);
         assertEquals(HomeDiscoveryRepository.Provider.ANILIST, page.provider);
         assertTrue(page.hasMore);
         assertEquals("", page.notice);
         assertEquals(Arrays.asList("popular:1:25"), s.anilist.calls);
-        assertTrue(s.jikan.calls.isEmpty());
+        assertTrue(s.kitsu.calls.isEmpty());
         assertTrue(s.failures.isEmpty());
         assertEquals(1, s.store.writes);
     }
@@ -80,7 +80,7 @@ public class HomeDiscoveryRepositoryTest {
         HomeDiscoveryRepository.Page page = s.repository.loadPopularPage(1, HomeDiscoveryRepository.Provider.AUTO, false);
         assertEquals(HomeDiscoveryRepository.Provider.ANILIST, page.provider);
         assertFalse(page.items.isEmpty());
-        assertTrue(s.jikan.calls.isEmpty());
+        assertTrue(s.kitsu.calls.isEmpty());
         assertEquals(Arrays.asList("cache"), s.failures);
     }
 
@@ -88,9 +88,9 @@ public class HomeDiscoveryRepositoryTest {
         Setup s = new Setup();
         s.anilist.fail = true;
         HomeDiscoveryRepository.Page page = s.repository.loadPopularPage(1, HomeDiscoveryRepository.Provider.AUTO, false);
-        assertEquals(HomeDiscoveryRepository.Provider.JIKAN, page.provider);
-        assertTrue(page.notice.contains("Jikan"));
-        assertEquals(Arrays.asList("popular:1:25"), s.jikan.calls);
+        assertEquals(HomeDiscoveryRepository.Provider.KITSU, page.provider);
+        assertTrue(page.notice.contains("Kitsu"));
+        assertEquals(Arrays.asList("popular:1:25"), s.kitsu.calls);
         assertEquals(Arrays.asList("ANILIST"), s.failures);
     }
 
@@ -98,8 +98,8 @@ public class HomeDiscoveryRepositoryTest {
         Setup s = new Setup();
         s.anilist.fail = true;
         HomeDiscoveryRepository.Page page = s.repository.loadCurrentSeason(false);
-        assertEquals(HomeDiscoveryRepository.Provider.JIKAN, page.provider);
-        assertEquals(Arrays.asList("now:16"), s.jikan.calls);
+        assertEquals(HomeDiscoveryRepository.Provider.KITSU, page.provider);
+        assertEquals(Arrays.asList("now:16"), s.kitsu.calls);
         assertEquals(Arrays.asList("now:16"), s.anilist.calls);
         assertFalse(page.hasMore);
     }
@@ -108,24 +108,24 @@ public class HomeDiscoveryRepositoryTest {
         Setup s = new Setup();
         s.anilist.fail = true;
         HomeDiscoveryRepository.Page page = s.repository.loadSearchedSeason(false);
-        assertEquals(HomeDiscoveryRepository.Provider.JIKAN, page.provider);
-        assertEquals(Arrays.asList("season:2024:spring:16"), s.jikan.calls);
+        assertEquals(HomeDiscoveryRepository.Provider.KITSU, page.provider);
+        assertEquals(Arrays.asList("season:2024:spring:16"), s.kitsu.calls);
     }
 
-    @Test public void bothSeasonSectionsUseAniListWithoutContactingUnreachableJikan() throws Exception {
+    @Test public void bothSeasonSectionsUseAniListWithoutContactingUnreachableKitsu() throws Exception {
         Setup s = new Setup();
-        s.jikan.fail = true;
+        s.kitsu.fail = true;
         assertEquals(HomeDiscoveryRepository.Provider.ANILIST, s.repository.loadCurrentSeason(false).provider);
         assertEquals(HomeDiscoveryRepository.Provider.ANILIST, s.repository.loadSearchedSeason(false).provider);
         assertEquals(Arrays.asList("now:16", "season:2024:spring:16"), s.anilist.calls);
-        assertTrue(s.jikan.calls.isEmpty());
+        assertTrue(s.kitsu.calls.isEmpty());
         assertTrue(s.failures.isEmpty());
     }
 
     @Test public void bothProvidersFailWithoutOverwritingCache() throws Exception {
         Setup s = new Setup();
         HomeDiscoveryRepository.Page cached = s.repository.loadPopularPage(1, HomeDiscoveryRepository.Provider.AUTO, false);
-        s.jikan.fail = true;
+        s.kitsu.fail = true;
         s.anilist.fail = true;
         assertThrows(IOException.class, () -> s.repository.loadPopularPage(1, HomeDiscoveryRepository.Provider.AUTO, true));
         assertSame(cached, s.repository.cachedPopularPage(1, HomeDiscoveryRepository.Provider.AUTO).page);
@@ -135,24 +135,24 @@ public class HomeDiscoveryRepositoryTest {
     @Test public void emptyPrimaryResultActivatesAlternativeOnFirstPage() throws Exception {
         Setup s = new Setup();
         s.anilist.titles = new ArrayList<>();
-        assertEquals(HomeDiscoveryRepository.Provider.JIKAN,
+        assertEquals(HomeDiscoveryRepository.Provider.KITSU,
                 s.repository.loadPopularPage(1, HomeDiscoveryRepository.Provider.AUTO, false).provider);
     }
 
     @Test public void unresolvedPrimaryTitlesActivateAlternative() throws Exception {
         Setup s = new Setup();
-        HomeDiscoveryRepository repository = new HomeDiscoveryRepository(s.store, s.jikan, s.anilist,
+        HomeDiscoveryRepository repository = new HomeDiscoveryRepository(s.store, s.kitsu, s.anilist,
                 (titles, limit) -> titles.get(0).equals("missing") ? new ArrayList<>() : Arrays.asList(item("valid")),
                 (name, error) -> { });
         s.anilist.titles = Arrays.asList("missing");
-        assertEquals(HomeDiscoveryRepository.Provider.JIKAN,
+        assertEquals(HomeDiscoveryRepository.Provider.KITSU,
                 repository.loadPopularPage(1, HomeDiscoveryRepository.Provider.AUTO, false).provider);
     }
 
     @Test public void freshPopularCacheIsSharedWithSeeMore() throws Exception {
         Setup s = new Setup();
         HomeDiscoveryRepository.Page home = s.repository.loadPopularPage(1, HomeDiscoveryRepository.Provider.AUTO, false);
-        HomeDiscoveryRepository otherScreen = new HomeDiscoveryRepository(s.store, s.jikan, s.anilist,
+        HomeDiscoveryRepository otherScreen = new HomeDiscoveryRepository(s.store, s.kitsu, s.anilist,
                 (titles, limit) -> { fail("must use cache"); return null; }, (name, error) -> { });
         HomeDiscoveryRepository.Page more = otherScreen.loadPopularPage(1, HomeDiscoveryRepository.Provider.AUTO, false);
         assertSame(home, more);
@@ -166,7 +166,7 @@ public class HomeDiscoveryRepositoryTest {
         HomeDiscoveryRepository.Page page = s.repository.loadPopularPage(1, HomeDiscoveryRepository.Provider.AUTO, false);
         HomeDiscoveryRepository.CachedPage cached = s.repository.cachedPopularPage(1, HomeDiscoveryRepository.Provider.AUTO);
         assertEquals(page.provider, cached.page.provider);
-        assertTrue(cached.page.notice.contains("Jikan"));
+        assertTrue(cached.page.notice.contains("Kitsu"));
     }
 
     @Test public void forcedRefreshDoesNotJustReturnFreshCache() throws Exception {
@@ -188,16 +188,16 @@ public class HomeDiscoveryRepositoryTest {
         Setup s = new Setup();
         s.anilist.fail = true;
         assertThrows(IOException.class, () -> s.repository.loadPopularPage(2, HomeDiscoveryRepository.Provider.ANILIST, false));
-        assertTrue(s.jikan.calls.isEmpty());
+        assertTrue(s.kitsu.calls.isEmpty());
         assertEquals(Arrays.asList("popular:2:25"), s.anilist.calls);
     }
 
     @Test public void incompatibleCachedPageCannotMixRankings() throws Exception {
         Setup s = new Setup();
-        s.repository.loadPopularPage(2, HomeDiscoveryRepository.Provider.JIKAN, false);
+        s.repository.loadPopularPage(2, HomeDiscoveryRepository.Provider.KITSU, false);
         s.repository.loadPopularPage(2, HomeDiscoveryRepository.Provider.ANILIST, false);
         assertEquals(Arrays.asList("popular:2:25"), s.anilist.calls);
-        assertNull(s.repository.cachedPopularPage(2, HomeDiscoveryRepository.Provider.JIKAN));
+        assertNull(s.repository.cachedPopularPage(2, HomeDiscoveryRepository.Provider.KITSU));
     }
 
     @Test public void subsequentEmptyPageEndsPaginationWithoutSwitchingSource() throws Exception {
@@ -207,12 +207,12 @@ public class HomeDiscoveryRepositoryTest {
         assertTrue(page.items.isEmpty());
         assertFalse(page.hasMore);
         assertEquals(HomeDiscoveryRepository.Provider.ANILIST, page.provider);
-        assertTrue(s.jikan.calls.isEmpty());
+        assertTrue(s.kitsu.calls.isEmpty());
     }
 
     @Test public void firstPageWithNoResultsIsNotSavedAsSuccessfulEmptyCache() {
         Setup s = new Setup();
-        s.jikan.titles = new ArrayList<>();
+        s.kitsu.titles = new ArrayList<>();
         s.anilist.titles = new ArrayList<>();
         assertThrows(IOException.class, () -> s.repository.loadPopularPage(1, HomeDiscoveryRepository.Provider.AUTO, false));
         assertEquals(0, s.store.writes);
@@ -221,7 +221,7 @@ public class HomeDiscoveryRepositoryTest {
     @Test public void unknownSourceIsRejectedForLaterPages() {
         Setup s = new Setup();
         assertThrows(IllegalArgumentException.class, () -> s.repository.loadPopularPage(2, HomeDiscoveryRepository.Provider.AUTO, false));
-        assertTrue(s.jikan.calls.isEmpty());
+        assertTrue(s.kitsu.calls.isEmpty());
     }
 
     @Test public void legacyHomeItemsArePreviewOnlyAndCannotSuppressRankingFetch() throws Exception {
@@ -235,8 +235,8 @@ public class HomeDiscoveryRepositoryTest {
 
     @Test public void lastAllowedPageCannotAdvertiseMorePages() throws Exception {
         Setup s = new Setup();
-        assertFalse(s.repository.loadPopularPage(20, HomeDiscoveryRepository.Provider.JIKAN, false).hasMore);
-        assertThrows(IllegalArgumentException.class, () -> s.repository.loadPopularPage(21, HomeDiscoveryRepository.Provider.JIKAN, false));
+        assertFalse(s.repository.loadPopularPage(20, HomeDiscoveryRepository.Provider.KITSU, false).hasMore);
+        assertThrows(IllegalArgumentException.class, () -> s.repository.loadPopularPage(21, HomeDiscoveryRepository.Provider.KITSU, false));
     }
 
     @Test public void currentSeasonUsesCalendarQuarter() {
@@ -265,5 +265,29 @@ public class HomeDiscoveryRepositoryTest {
         s.repository.loadPopularPage(1, HomeDiscoveryRepository.Provider.AUTO, false);
         s.repository.clearCache();
         assertNull(s.repository.cachedPopularPage(1, HomeDiscoveryRepository.Provider.AUTO));
+    }
+
+    @Test public void retiredJikanIsNeverRequestedOrKeptAsFreshAutoCache() throws Exception {
+        Setup s = new Setup();
+        s.store.entries.put(HomeDiscoveryRepository.popularKey(1), new HomeDiscoveryRepository.CachedPage(
+                new HomeDiscoveryRepository.Page(Arrays.asList(item("old")),
+                        HomeDiscoveryRepository.Provider.JIKAN, true, "Fuente alternativa: Jikan."), true));
+        assertFalse(s.repository.cachedPopularPage(1, HomeDiscoveryRepository.Provider.AUTO).fresh);
+        assertEquals(HomeDiscoveryRepository.Provider.ANILIST,
+                s.repository.loadPopularPage(1, HomeDiscoveryRepository.Provider.AUTO, false).provider);
+        assertTrue(s.kitsu.calls.isEmpty());
+        assertThrows(IOException.class, () -> s.repository.loadPopularPage(2, HomeDiscoveryRepository.Provider.JIKAN, true));
+    }
+
+    @Test public void kitsuFallbackPaginationDoesNotSwitchBackWhenAniListRecovers() throws Exception {
+        Setup s = new Setup();
+        s.anilist.fail = true;
+        HomeDiscoveryRepository.Page first = s.repository.loadPopularPage(1, HomeDiscoveryRepository.Provider.AUTO, true);
+        assertEquals(HomeDiscoveryRepository.Provider.KITSU, first.provider);
+        s.anilist.fail = false;
+        HomeDiscoveryRepository.Page second = s.repository.loadPopularPage(2, first.provider, true);
+        assertEquals(HomeDiscoveryRepository.Provider.KITSU, second.provider);
+        assertEquals(Arrays.asList("popular:1:25", "popular:2:25"), s.kitsu.calls);
+        assertEquals(1, s.anilist.calls.size());
     }
 }

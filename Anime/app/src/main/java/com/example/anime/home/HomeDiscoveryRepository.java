@@ -4,7 +4,7 @@ import android.util.Log;
 import com.example.anime.managers.AnimeSourceResolver;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.network.AniListDiscoveryClient;
-import com.example.anime.network.JikanApiClient;
+import com.example.anime.network.KitsuDiscoveryClient;
 import com.example.anime.utils.GsonInstance;
 import com.example.anime.utils.LocalJsonCacheManager;
 import com.google.gson.JsonObject;
@@ -25,7 +25,8 @@ public final class HomeDiscoveryRepository {
     public static final int MAX_POPULAR_PAGES = 20;
     private static final long CACHE_TTL_MS = 2 * 60 * 60 * 1000L;
 
-    public enum Provider { AUTO, JIKAN, ANILIST }
+    // JIKAN se conserva para reconocer la cache anterior, sin consultar el servicio retirado.
+    public enum Provider { AUTO, JIKAN, ANILIST, KITSU }
 
     public static final class Page {
         public final List<AnimeItem> items;
@@ -60,19 +61,19 @@ public final class HomeDiscoveryRepository {
     }
 
     private final Store store;
-    private final Source jikan, anilist;
+    private final Source kitsu, anilist;
     private final Resolver resolver;
     private final BiConsumer<String, Exception> onFailure;
 
     public HomeDiscoveryRepository(LocalJsonCacheManager cache, AnimeSourceResolver resolver) {
-        this(new LocalStore(cache), jikanSource(), anilistSource(), resolver::resolvePreferAnimeAV1,
+        this(new LocalStore(cache), kitsuSource(), anilistSource(), resolver::resolvePreferAnimeAV1,
                 (name, error) -> Log.w("HomeDiscovery", name + " no disponible", error));
     }
 
-    HomeDiscoveryRepository(Store store, Source jikan, Source anilist, Resolver resolver,
+    HomeDiscoveryRepository(Store store, Source kitsu, Source anilist, Resolver resolver,
             BiConsumer<String, Exception> onFailure) {
         this.store = store;
-        this.jikan = jikan;
+        this.kitsu = kitsu;
         this.anilist = anilist;
         this.resolver = resolver;
         this.onFailure = onFailure;
@@ -109,17 +110,17 @@ public final class HomeDiscoveryRepository {
 
     private Page load(String key, Provider requested, boolean force, int limit,
             boolean canHaveMore, boolean allowEmpty, Query query) throws Exception {
+        if (requested == Provider.JIKAN) throw new IOException("La API publica de Jikan fue retirada. Actualiza la primera pagina.");
         CachedPage cached = readCompatible(key, requested);
         if (!force && cached != null && cached.fresh && !cached.page.items.isEmpty()) return cached.page;
 
         Exception last = null;
-        // AniList responde en redes donde el host de Jikan no llega a conectar.
-        // Jikan queda como alternativa sin retrasar cada carga del Inicio.
+        // La API publica de Jikan fue retirada el 1 de octubre de 2026.
         Provider[] candidates = requested == Provider.AUTO
-                ? new Provider[]{Provider.ANILIST, Provider.JIKAN} : new Provider[]{requested};
+                ? new Provider[]{Provider.ANILIST, Provider.KITSU} : new Provider[]{requested};
         for (Provider provider : candidates) {
             try {
-                AniListDiscoveryClient.TitlesPage titles = query.fetch(provider == Provider.JIKAN ? jikan : anilist);
+                AniListDiscoveryClient.TitlesPage titles = query.fetch(provider == Provider.KITSU ? kitsu : anilist);
                 if (titles == null || titles.titles.isEmpty()) {
                     if (allowEmpty) return new Page(new ArrayList<>(), provider, false, notice(provider));
                     throw new IOException("El proveedor no devolvio titulos");
@@ -147,11 +148,15 @@ public final class HomeDiscoveryRepository {
     }
 
     private static String notice(Provider provider) {
-        return provider == Provider.JIKAN ? "Fuente alternativa: Jikan." : "";
+        if (provider == Provider.KITSU) return "Fuente alternativa: Kitsu.";
+        return provider == Provider.JIKAN ? "Datos guardados de Jikan; fuente retirada." : "";
     }
 
     private CachedPage readCompatible(String key, Provider provider) {
         CachedPage cached = store.read(key);
+        if (cached != null && cached.page.provider == Provider.JIKAN) {
+            cached = new CachedPage(cached.page, false);
+        }
         return cached != null && (provider == Provider.AUTO || cached.page.provider == provider) ? cached : null;
     }
 
@@ -176,17 +181,17 @@ public final class HomeDiscoveryRepository {
         return items;
     }
 
-    private static Source jikanSource() {
+    private static Source kitsuSource() {
         return new Source() {
             @Override public AniListDiscoveryClient.TitlesPage popular(int page, int limit) throws Exception {
-                List<String> titles = JikanApiClient.fetchTopAnimeTitles(limit, page);
-                return new AniListDiscoveryClient.TitlesPage(titles, titles.size() >= limit);
+                return KitsuDiscoveryClient.popular(page, limit);
             }
             @Override public AniListDiscoveryClient.TitlesPage currentSeason(int limit) throws Exception {
-                return new AniListDiscoveryClient.TitlesPage(JikanApiClient.fetchCurrentSeasonAnimeTitles(limit), false);
+                LocalDate now = LocalDate.now();
+                return KitsuDiscoveryClient.season(now.getYear(), seasonForMonth(now.getMonthValue()), limit);
             }
             @Override public AniListDiscoveryClient.TitlesPage season(int year, String season, int limit) throws Exception {
-                return new AniListDiscoveryClient.TitlesPage(JikanApiClient.fetchSeasonAnimeTitles(year, season, limit), false);
+                return KitsuDiscoveryClient.season(year, season, limit);
             }
         };
     }
@@ -220,7 +225,8 @@ public final class HomeDiscoveryRepository {
                 if (json == null) return null;
                 String source = json.get("provider").getAsString();
                 Provider provider = "jikan".equals(source) ? Provider.JIKAN
-                        : "anilist".equals(source) ? Provider.ANILIST : Provider.AUTO;
+                        : "anilist".equals(source) ? Provider.ANILIST
+                        : "kitsu".equals(source) ? Provider.KITSU : Provider.AUTO;
                 if (provider == Provider.AUTO) return null;
                 List<AnimeItem> items = GsonInstance.getInstance().fromJson(json.get("items"),
                         TypeToken.getParameterized(List.class, AnimeItem.class).getType());
@@ -234,7 +240,7 @@ public final class HomeDiscoveryRepository {
 
         @Override public void write(String key, Page page) {
             JsonObject json = new JsonObject();
-            json.addProperty("provider", page.provider == Provider.JIKAN ? "jikan" : "anilist");
+            json.addProperty("provider", page.provider.name().toLowerCase(Locale.ROOT));
             json.addProperty("hasMore", page.hasMore);
             json.add("items", GsonInstance.getInstance().toJsonTree(page.items));
             cache.put(key, json, CACHE_TTL_MS);
