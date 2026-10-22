@@ -94,6 +94,7 @@ public class AnimeApp extends Application {
                 currentActivityRef = new WeakReference<>(activity);
                 if (!(activity instanceof NoInternetActivity) && !(activity instanceof AccountRestrictedActivity)
                         && !(activity instanceof TermsPrivacyActivity)
+                        && !(activity instanceof com.example.anime.updates.AppUpdateActivity)
                         && !NetworkUtils.isInternetAvailable(activity)) {
                     showNoInternetIfOffline();
                 }
@@ -171,7 +172,8 @@ public class AnimeApp extends Application {
         Activity activity = currentActivityRef.get();
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         if (activity instanceof NoInternetActivity || activity instanceof AccountRestrictedActivity
-                || activity instanceof TermsPrivacyActivity) return;
+                || activity instanceof TermsPrivacyActivity
+                || activity instanceof com.example.anime.updates.AppUpdateActivity) return;
 
         Intent intent = new Intent(activity, NoInternetActivity.class);
         if (activity instanceof SplashActivity || activity instanceof BootstrapLoadingActivity) {

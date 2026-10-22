@@ -44,6 +44,7 @@ public class MainActivity extends AppCompatActivity {
     private BottomNavigationView bottomNav;
 
     private FirebaseAuthService authService;
+    private com.example.anime.updates.AppUpdateController appUpdates;
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
@@ -56,6 +57,7 @@ public class MainActivity extends AppCompatActivity {
         }
 
         setContentView(R.layout.activity_main);
+        appUpdates = new com.example.anime.updates.AppUpdateController(this, null);
 
         // Retirar avisos de estado de sincronización creados por versiones anteriores.
         SyncNotificationHelper.getInstance(this).dismissAll();
@@ -107,6 +109,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (appUpdates != null) appUpdates.onResume(true);
     }
 
     @Override
@@ -122,7 +125,13 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onPause() {
+        if (appUpdates != null) appUpdates.onPause();
         super.onPause();
+    }
+
+    @Override protected void onDestroy() {
+        if (appUpdates != null) appUpdates.destroy();
+        super.onDestroy();
     }
 
     private void restoreFragments() {

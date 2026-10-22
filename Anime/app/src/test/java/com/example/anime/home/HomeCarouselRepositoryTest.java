@@ -25,6 +25,29 @@ public class HomeCarouselRepositoryTest {
         assertEquals(0, f.disk.clears);
     }
 
+    @Test public void oldOneHourCacheWithSmallSourceCoversIsVisibleButRequestsUpgrade() {
+        Fixture f = new Fixture();
+        AnimeItem small = item("small"); small.setImagenUrl("https://cdn.animeav1.com/covers/4477.jpg");
+        f.disk.entry = new HomeCarouselRepository.Entry(Arrays.asList(small), NOW - 61_000, true);
+        HomeCarouselRepository.CachedResult result = f.repository.readCache(false);
+        assertEquals(1, result.items.size()); assertTrue(result.shouldRefresh);
+        assertEquals(0, f.disk.clears);
+    }
+
+    @Test public void fallbackMemoryUsesShortRetryAndPreservesThePortrait() {
+        Fixture f = new Fixture();
+        AnimeItem small = item("small"); small.setImagenUrl("https://cdn.animeav1.com/covers/4477.jpg");
+        small.setAnimeBannerUrl("https://cdn.test/banner/4477.jpg");
+        f.repository.saveFresh(Arrays.asList(small));
+        assertEquals(HomeCarouselRepository.FALLBACK_RETRY_MS, f.disk.ttl);
+        assertFalse(f.repository.readCache(false).shouldRefresh);
+        HomeCarouselRepository later = new HomeCarouselRepository(f.disk, f.memory, f.sources, () -> NOW + 61_000);
+        HomeCarouselRepository.CachedResult stale = later.readCache(false);
+        assertTrue(stale.shouldRefresh);
+        assertEquals(small.getImagenUrl(), stale.items.get(0).getImagenUrl());
+        assertEquals(small.getAnimeBannerUrl(), stale.items.get(0).getAnimeBannerUrl());
+    }
+
     @Test public void legacyWideKitsuImageIsInvalidatedInsteadOfUsedAsPoster() {
         Fixture f = new Fixture();
         AnimeItem invalid = item("banner");

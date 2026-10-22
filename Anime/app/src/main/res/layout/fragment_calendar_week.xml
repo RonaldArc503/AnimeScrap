@@ -146,6 +146,7 @@
                     android:contentDescription="Sin emisiones" />
 
                 <TextView
+                    android:id="@+id/tvCalendarEmptyTitle"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="Sin emisiones programadas"
@@ -155,6 +156,7 @@
                     android:layout_marginTop="12dp" />
 
                 <TextView
+                    android:id="@+id/tvCalendarEmptyMessage"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="Selecciona otro día o desliza hacia arriba o abajo para cambiar de día."

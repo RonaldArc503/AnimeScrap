@@ -41,6 +41,12 @@ public final class HomeCarouselController {
     private CarouselBannerAdapter carouselAdapter;
     private ViewPager2.OnPageChangeCallback pageChangeCallback;
     private boolean resumed;
+    private boolean loadingData;
+    private final Runnable retryArtwork = () -> {
+        if (!requests.isOpen() || !resumed) return;
+        if (carouselItems.isEmpty() || HomeCarouselRepository.needsArtworkUpgrade(carouselItems)) load(false);
+        scheduleArtworkRetry();
+    };
 
     public HomeCarouselController(ViewPager2 pager, LinearLayout dots, ShimmerFrameLayout shimmer,
             HomeCarouselRepository repository, Executor executor,
@@ -73,11 +79,13 @@ public final class HomeCarouselController {
     }
 
     public void load(boolean forceRefresh) {
+        if (loadingData) return;
         final long request = requests.next();
         if (request < 0L) return;
         HomeCarouselRepository.CachedResult cached = repository.readCache(forceRefresh);
-        if (!cached.items.isEmpty()) renderItems(cached.items, false);
+        if (!cached.items.isEmpty()) renderItems(cached.items, !carouselItems.isEmpty());
         if (!cached.shouldRefresh) return;
+        loadingData = true;
         setCarouselLoading(carouselItems.isEmpty());
         try {
             executor.execute(() -> {
@@ -95,9 +103,12 @@ public final class HomeCarouselController {
                     mainHandler.post(() -> {
                         if (requests.isCurrent(request)) setCarouselLoading(false);
                     });
+                } finally {
+                    mainHandler.post(() -> loadingData = false);
                 }
             });
         } catch (RuntimeException e) {
+            loadingData = false;
             Log.e(TAG, "No se pudo iniciar la carga del carrusel", e);
             if (requests.isCurrent(request)) setCarouselLoading(false);
         }
@@ -161,11 +172,19 @@ public final class HomeCarouselController {
         if (!requests.isOpen()) return;
         resumed = true;
         startCarouselAutoScroll();
+        load(false);
+        scheduleArtworkRetry();
     }
 
     public void pause() {
         resumed = false;
         autoScroll.stop();
+        mainHandler.removeCallbacks(retryArtwork);
+    }
+
+    private void scheduleArtworkRetry() {
+        mainHandler.removeCallbacks(retryArtwork);
+        if (requests.isOpen() && resumed) mainHandler.postDelayed(retryArtwork, HomeCarouselRepository.FALLBACK_RETRY_MS);
     }
 
     public void destroyView() {

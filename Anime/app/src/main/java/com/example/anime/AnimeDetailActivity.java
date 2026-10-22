@@ -522,6 +522,8 @@ public class AnimeDetailActivity extends AppCompatActivity {
     }
 
     private void loadDetailForRequest(String url, String fuente, @Nullable String preferSource, long request) {
+        final String requestedTitle = parentAnimeItem != null && parentAnimeItem.getTitulo() != null
+                ? parentAnimeItem.getTitulo() : buildTitleFromDetailUrl(url);
         boolean hasBoundFromMem = false;
         if (preferSource == null || preferSource.isEmpty()) {
             final String cacheKey = buildDetailCacheKey(url, fuente);
@@ -546,8 +548,15 @@ public class AnimeDetailActivity extends AppCompatActivity {
                 String targetUrl = url;
                 String targetFuente = fuente;
 
+                AnimeItem savedFallback = com.example.anime.network.JKAnimeDetailFallback.cached(this, url, requestedTitle);
+                if (savedFallback != null) {
+                    targetUrl = savedFallback.getDetailUrl();
+                    targetFuente = "animeav1";
+                    android.util.Log.d("AnimeDetailActivity", "Using saved AnimeAV1 fallback: " + targetUrl);
+                }
+
                 // ── RESOLUCIÓN INTELIGENTE: Si se prefiere AnimeAV1 (ej. desde el Calendario) ──
-                if ("animeav1".equalsIgnoreCase(preferSource) && parentAnimeItem != null) {
+                if (savedFallback == null && "animeav1".equalsIgnoreCase(preferSource) && parentAnimeItem != null) {
                     String animeTitle = parentAnimeItem.getTitulo();
                     if (animeTitle != null && !animeTitle.trim().isEmpty()) {
                         try {
@@ -569,9 +578,10 @@ public class AnimeDetailActivity extends AppCompatActivity {
 
                 final String cacheKey = buildDetailCacheKey(targetUrl, targetFuente);
                 final String normalizedUrl = normalizeDetailUrlForCache(targetUrl);
+                final boolean targetBoundOnMain = alreadyBoundOnMain && targetUrl.equals(url);
 
                 // 1. Revisar caché en memoria
-                if (!alreadyBoundOnMain) {
+                if (!targetBoundOnMain) {
                     MemoryCachedAnimeDetail memCached = getMemoryCachedAnimeDetail(cacheKey);
                     if (memCached != null && memCached.detail != null) {
                         final String finalTargetUrl = targetUrl;
@@ -619,7 +629,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
                             if (diskDetail != null && diskDetail.getSeasons() != null && !diskDetail.getSeasons().isEmpty()) {
                                 long diskTimestamp = diskCached.cachedAt > 0 ? diskCached.cachedAt : System.currentTimeMillis();
                                 putCachedAnimeDetail(cacheKey, diskDetail, diskTimestamp);
-                                if (!alreadyBoundOnMain) {
+                                if (!targetBoundOnMain) {
                                     final String finalTargetUrl = targetUrl;
                                     final String finalTargetFuente = targetFuente;
                                     runOnUiThread(() -> {
@@ -654,7 +664,8 @@ public class AnimeDetailActivity extends AppCompatActivity {
                 String activeFuente = targetFuente;
                 String activeUrl = targetUrl;
 
-                if ("animeav1".equals(activeFuente)) {
+                if (com.example.anime.network.AnimeAV1ScheduleIdentity.isSeriesUrl(activeUrl)) {
+                    activeFuente = "animeav1";
                     try {
                         detail = AnimeAV1Scraper.getAnimeDetail(activeUrl);
                     } catch (Exception av1Error) {
@@ -671,7 +682,19 @@ public class AnimeDetailActivity extends AppCompatActivity {
                         detail = AnimeV1Scraper.getAnimeDetail(url);
                     } else {
                         activeFuente = "jkanime";
-                        detail = JKAnimeScraper.getAnimeDetail(url);
+                        if (com.example.anime.network.JKAnimeDetailFallback.isJkUrl(url)) {
+                            com.example.anime.network.JKAnimeDetailFallback.Result loaded =
+                                    com.example.anime.network.JKAnimeDetailFallback.load(url, requestedTitle);
+                            detail = loaded.detail;
+                            activeUrl = loaded.url;
+                            activeFuente = loaded.source;
+                            com.example.anime.network.JKAnimeDetailFallback.remember(this, url, loaded);
+                            if ("animeav1".equals(activeFuente)) {
+                                android.util.Log.d("AnimeDetailActivity", "JKAnime fallback loaded from AnimeAV1: " + activeUrl);
+                            }
+                        } else {
+                            throw new java.io.IOException("No se pudo cargar el detalle de la fuente");
+                        }
                     }
                 }
 
@@ -743,6 +766,11 @@ public class AnimeDetailActivity extends AppCompatActivity {
     }
 
     private void applyResolvedSource(String finalUrl, String finalFuente) {
+        if (com.example.anime.network.JKAnimeDetailFallback.isJkUrl(detailUrl)
+                && com.example.anime.network.AnimeAV1ScheduleIdentity.isSeriesUrl(finalUrl)) {
+            seasonUrls = new ArrayList<>();
+            if (parentAnimeItem != null) parentAnimeItem.setSeasonUrls(seasonUrls);
+        }
         detailUrl = finalUrl;
         currentAnimeFuente = finalFuente;
         if (parentAnimeItem != null) {
@@ -2123,7 +2151,8 @@ public class AnimeDetailActivity extends AppCompatActivity {
     private void resolveAniListMetadata(AnimeDetail detail) {
         if (detail == null) return;
         final long request = artworkState.requestId();
-        final boolean needsArtwork = artworkState.poster().isEmpty() || artworkState.banner().isEmpty();
+        final boolean needsArtwork = artworkState.poster().isEmpty() || artworkState.banner().isEmpty()
+                || com.example.anime.utils.ArtworkUrls.isProviderThumbnail(artworkState.poster());
         final String title = (detail.getTitle() != null && !detail.getTitle().trim().isEmpty())
                 ? detail.getTitle()
                 : currentAnimeTitle;
@@ -2190,7 +2219,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
                         }
                     }
 
-                    // Completar arte faltante sin sustituir el poster elegido durante esta visita.
+                    // Complete missing artwork and upgrade small source covers, keeping portrait and banner separate.
                     if (finalArtwork != null) {
                         String hdCover = finalArtwork.bannerImage != null ? finalArtwork.bannerImage.trim() : "";
                         String hdPoster = finalArtwork.coverExtraLarge != null ? finalArtwork.coverExtraLarge.trim() : "";

@@ -23,6 +23,27 @@ public class DetailArtworkStateTest {
         assertEquals(FIRST, state.offerPoster("https://cdn.test/hd.jpg"));
     }
 
+    @Test public void smallProviderCoverCanUpgradeButNeverDowngradesOrBecomesABanner() {
+        DetailArtworkState state = new DetailArtworkState();
+        String low = "https://cdn.animeav1.com/covers/4477.jpg";
+        String hd = "https://cdn.anilist.co/media/anime/cover/large/4477.jpg";
+        String banner = "https://cdn.anilist.co/media/anime/banner/4477.jpg";
+        assertEquals(low, state.offerPoster(low));
+        assertEquals(low, state.offerPoster(banner));
+        assertEquals(hd, state.offerPoster(hd));
+        assertEquals(hd, state.offerPoster(low));
+        assertEquals(banner, state.offerBanner(banner));
+        assertEquals(hd, state.poster()); assertEquals(banner, state.hero());
+    }
+
+    @Test public void rejectedHdCandidateCannotDisplaceAWorkingSourceCover() {
+        DetailArtworkState state = new DetailArtworkState();
+        state.offerPoster(FIRST); state.failPoster(FIRST);
+        String low = "https://cdn.animeav1.com/covers/4477.jpg";
+        assertEquals(low, state.offerPoster(low));
+        assertEquals(low, state.offerPoster(FIRST));
+    }
+
     @Test public void failedPosterCanUseTheNextCandidateButLateFailureCannotReplaceIt() {
         DetailArtworkState state = new DetailArtworkState();
         state.offerPoster(FIRST); state.offerPoster(SECOND);

@@ -12,6 +12,7 @@ import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -25,6 +26,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.example.anime.adapters.CalendarAnimeAdapter;
 import com.example.anime.calendar.CalendarDaySwipeLayout;
 import com.example.anime.calendar.ScheduleRepository;
+import com.example.anime.calendar.ScheduleCatalogResolver;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.models.AnimeSchedule;
 import com.example.anime.utils.BroadcastScheduleResolver;
@@ -37,6 +39,13 @@ import java.util.Calendar;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.IdentityHashMap;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.HashMap;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 
 /**
  * Fragmento de Calendario de Emisiones Semanal.
@@ -64,6 +73,12 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private ScheduleRepository scheduleRepository;
     private Map<String, List<AnimeSchedule>> fullScheduleMap;
+    private final Map<AnimeItem, AnimeSchedule> displayedSchedules = new IdentityHashMap<>();
+    private final Map<String, List<AnimeItem>> preparedDays = new HashMap<>();
+    private Set<Integer> favoriteAnimeIds = java.util.Collections.emptySet();
+    private int favoriteGeneration;
+    private final Set<String> resolvingCards = new HashSet<>();
+    private ScheduleRepository.State calendarState;
     private final Parcelable[] dayScrollStates = new Parcelable[7];
     private int currentDayIndex;
     private int labeledToday = -1;
@@ -110,10 +125,15 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
         selectDay(currentDayIndex, false);
         setCalendarLoading(true);
         scheduleRepository.state().observe(getViewLifecycleOwner(), state -> {
+            calendarState = state;
             if (state.schedule != null && fullScheduleMap != state.schedule) applySchedule(state.schedule, false);
             setCalendarLoading(state.loading && fullScheduleMap == null);
             daySwipeLayout.setAvailable(fullScheduleMap != null);
             if (!state.loading && fullScheduleMap == null) handleEmptyStateIfNeeded();
+            if (fullScheduleMap != null) {
+                updateSubtitle(DAYS[currentDayIndex], currentDayAnimeList.size());
+                if (!state.loading) refreshCalendarFavorites();
+            }
         });
         scheduleRepository.refreshIfNeeded(requireActivity());
     }
@@ -161,6 +181,9 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
         rvCalendarDays.setLayoutManager(dayLayoutManager);
         rvCalendarDays.setHasFixedSize(true);
         rvCalendarDays.setItemAnimator(null);
+        // The default pool holds five cards; this grid displays six (or more in landscape).
+        // Keep the visible batch reusable when notifyDataSetChanged invalidates the previous day.
+        rvCalendarDays.getRecycledViewPool().setMaxRecycledViews(0, 12);
 
         animeAdapter = new CalendarAnimeAdapter(requireContext(), currentDayAnimeList, this);
         rvCalendarDays.setAdapter(animeAdapter);
@@ -243,6 +266,10 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
             layoutEmptyState.setVisibility(View.VISIBLE);
             rvCalendarDays.setVisibility(View.GONE);
             tvCalendarSubtitle.setText("Sin datos de emisión. Se reintentará automáticamente.");
+            TextView title = getView().findViewById(R.id.tvCalendarEmptyTitle);
+            TextView message = getView().findViewById(R.id.tvCalendarEmptyMessage);
+            title.setText("Calendario temporalmente no disponible");
+            message.setText("No se pudo cargar el horario. Se reintentará automáticamente.");
         }
     }
 
@@ -273,6 +300,8 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
     private void applySchedule(Map<String, List<AnimeSchedule>> schedule, boolean animate) {
         Parcelable position = fullScheduleMap == null ? dayScrollStates[currentDayIndex] : dayLayoutManager.onSaveInstanceState();
         fullScheduleMap = schedule;
+        preparedDays.clear();
+        displayedSchedules.clear();
         BroadcastScheduleResolver.populateFromScheduleMap(schedule);
         switchToDay(currentDayIndex, animate);
         if (position != null) dayLayoutManager.onRestoreInstanceState(position);
@@ -283,7 +312,7 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
         rvCalendarDays.stopScroll();
         rvCalendarDays.animate().cancel();
         rvCalendarDays.setAlpha(1f);
-        rvCalendarDays.animate().translationY(0).setDuration(160).start();
+        rvCalendarDays.setTranslationY(0);
         currentDayIndex = normalizeDayIndex(dayIndex);
         String dayName = DAYS[currentDayIndex];
 
@@ -296,8 +325,11 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
             return;
         }
 
-        List<AnimeSchedule> schedules = getSchedulesForDay(dayName);
-        List<AnimeItem> items = toAnimeItems(schedules);
+        List<AnimeItem> items = preparedDays.get(dayName);
+        if (items == null) {
+            items = toAnimeItems(getSchedulesForDay(dayName));
+            preparedDays.put(dayName, items);
+        }
 
         currentDayAnimeList.clear();
         currentDayAnimeList.addAll(items);
@@ -305,14 +337,12 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
         if (items.isEmpty()) {
             layoutEmptyState.setVisibility(View.VISIBLE);
             rvCalendarDays.setVisibility(View.GONE);
+            ((TextView) getView().findViewById(R.id.tvCalendarEmptyTitle)).setText("Sin emisiones programadas");
+            ((TextView) getView().findViewById(R.id.tvCalendarEmptyMessage)).setText("Selecciona otro día o desliza para cambiar de día.");
         } else {
             layoutEmptyState.setVisibility(View.GONE);
             rvCalendarDays.setVisibility(View.VISIBLE);
 
-            if (animate) {
-                rvCalendarDays.setAlpha(0.2f);
-                rvCalendarDays.animate().translationY(0).alpha(1f).setDuration(160).start();
-            }
         }
 
         if (animeAdapter != null) {
@@ -328,7 +358,10 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
         if (tvCalendarSubtitle == null) return;
         boolean isToday = currentDayIndex == getTodayIndex();
         String daySuffix = isToday ? " (Hoy)" : "";
-        String text = dayName + daySuffix + " • " + count + " " + (count == 1 ? "anime" : "animes") + " en emisión";
+        String text = dayName + daySuffix + " • " + count + " " + (count == 1 ? "anime" : "animes");
+        if (calendarState != null && calendarState.saved) {
+            text += calendarState.previousWeek ? " • Semana sin actualizar" : " • Horario guardado";
+        }
         tvCalendarSubtitle.setText(text);
     }
 
@@ -371,6 +404,7 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
     private List<AnimeItem> toAnimeItems(List<AnimeSchedule> schedules) {
         List<AnimeItem> animeItems = new ArrayList<>();
         if (schedules == null) return animeItems;
+        DateTimeFormatter clock = DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault()).withZone(ZoneId.systemDefault());
 
         for (AnimeSchedule schedule : schedules) {
             if (schedule == null) continue;
@@ -379,7 +413,12 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
             item.setImagenUrl(schedule.imageUrl);
             item.setDetailUrl(schedule.detailUrl);
             item.setAnime(true);
-            item.setFuente("jkanime");
+            item.setFuente(schedule.anilistId > 0 ? "anilist" : "jkanime");
+            if (schedule.airingAt > 0) {
+                String time = clock.format(Instant.ofEpochSecond(schedule.airingAt));
+                item.setEpisodio("Emisión • " + time);
+            }
+            displayedSchedules.put(item, schedule);
             animeItems.add(item);
         }
 
@@ -432,13 +471,93 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
 
     @Override
     public void onAnimeClick(AnimeItem anime) {
+        resolveCalendarAction(anime, false);
+    }
+
+    @Override public void onCalendarFavoriteClick(AnimeItem anime) {
+        AnimeSchedule entry = displayedSchedules.get(anime);
+        AnimeItem existing = entry == null ? null : com.example.anime.calendar.ScheduleCatalogMatcher.find(
+                entry, FavoritesManager.getFavorites(requireContext()));
+        if (existing != null) {
+            // Remove the actual saved identity even if it uses an English title or another provider.
+            completeCalendarAction(existing, true, entry.day, false);
+            return;
+        }
+        resolveCalendarAction(anime, true);
+    }
+
+    @Override public boolean isCalendarFavorite(AnimeItem anime) {
+        AnimeSchedule entry = displayedSchedules.get(anime);
+        return entry != null && favoriteAnimeIds.contains(entry.anilistId);
+    }
+
+    private void refreshCalendarFavorites() {
+        if (!isAdded() || getView() == null || fullScheduleMap == null) return;
+        int request = ++favoriteGeneration;
+        Map<String, List<AnimeSchedule>> snapshot = fullScheduleMap;
+        Context appContext = requireContext().getApplicationContext();
+        androidx.lifecycle.LifecycleOwner owner = getViewLifecycleOwner();
+        AnimeApp.APP_IO.execute(() -> {
+            Set<Integer> ids = com.example.anime.calendar.ScheduleCatalogMatcher.favoriteIds(
+                    snapshot.values(), FavoritesManager.getFavorites(appContext),
+                    ScheduleCatalogResolver.cachedVerifiedLinks(appContext, snapshot.values()));
+            mainHandler.post(() -> {
+                if (!isAdded() || getView() == null || getViewLifecycleOwner() != owner || request != favoriteGeneration) return;
+                favoriteAnimeIds = ids;
+                animeAdapter.refreshFavoriteButtons();
+            });
+        });
+    }
+
+    private void resolveCalendarAction(AnimeItem anime, boolean favorite) {
+        AnimeSchedule entry = displayedSchedules.get(anime);
+        String day = entry != null ? entry.day : DAYS[currentDayIndex];
+        if (!"anilist".equals(anime.getFuente())) { completeCalendarAction(anime, favorite, day, true); return; }
+        if (entry == null) return;
+        String key = "anilist:" + entry.anilistId;
+        if (!resolvingCards.add(key)) return;
+        Context appContext = requireContext().getApplicationContext();
+        androidx.lifecycle.LifecycleOwner owner = getViewLifecycleOwner();
+        AnimeApp.APP_IO.execute(() -> {
+            AnimeItem resolved = null;
+            boolean lookupFailed = false;
+            try { resolved = ScheduleCatalogResolver.resolve(appContext, entry); }
+            catch (Exception error) {
+                lookupFailed = true;
+                android.util.Log.w("CalendarFragment", "Calendar catalog lookup failed", error);
+            }
+            AnimeItem result = resolved;
+            boolean unavailable = lookupFailed;
+            mainHandler.post(() -> {
+                if (!isAdded() || getView() == null || getViewLifecycleOwner() != owner) return;
+                resolvingCards.remove(key);
+                if (isHidden() || !isResumed()) return;
+                if (result == null) {
+                    Toast.makeText(requireContext(), unavailable ? "No se pudo comprobar la disponibilidad. Intenta más tarde."
+                            : "No se encontró una coincidencia segura en el catálogo.", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                completeCalendarAction(result, favorite, day, false);
+            });
+        });
+    }
+
+    private void completeCalendarAction(AnimeItem anime, boolean favorite, String dayName, boolean legacy) {
+        if (favorite) {
+            boolean wasFavorite = FavoritesManager.isFavorite(requireContext(), anime);
+            if (wasFavorite) FavoritesManager.removeFavorite(requireContext(), anime);
+            else FavoritesManager.addFavorite(requireContext(), anime);
+            Toast.makeText(requireContext(), wasFavorite ? "Quitado de favoritos" : "Agregado a favoritos", Toast.LENGTH_SHORT).show();
+            refreshCalendarFavorites();
+            return;
+        }
         Intent intent = new Intent(requireContext(), AnimeDetailActivity.class);
         intent.putExtra("detailUrl", anime.getDetailUrl());
         intent.putExtra("animeItem", anime);
-        intent.putExtra("fuente", "jkanime");
-        intent.putExtra("preferSource", "animeav1");
+        intent.putExtra("fuente", anime.getFuente());
+        if (legacy && "jkanime".equals(anime.getFuente())) intent.putExtra("preferSource", "animeav1");
         if (currentDayIndex >= 0 && currentDayIndex < DAYS.length) {
-            String day = BroadcastScheduleResolver.normalizeDayName(DAYS[currentDayIndex]);
+            String day = BroadcastScheduleResolver.normalizeDayName(dayName);
             if (day != null) {
                 intent.putExtra("broadcastDay", day);
                 BroadcastScheduleResolver.saveBroadcastDayToFirestore(requireContext(), anime.getDetailUrl(), anime.getTitulo(), day);
@@ -457,6 +576,7 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
         } else if (getView() != null) {
             jumpToToday();
             resetTodayOnEntry = false;
+            refreshCalendarFavorites();
             if (foreground) { mainHandler.removeCallbacks(checkFreshness); mainHandler.post(checkFreshness); }
         }
     }
@@ -470,7 +590,7 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
             mainHandler.removeCallbacks(checkFreshness);
             mainHandler.post(checkFreshness);
         }
-        if (animeAdapter != null) animeAdapter.notifyDataSetChanged();
+        refreshCalendarFavorites();
     }
 
     @Override public void onPause() {
@@ -496,6 +616,12 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
             rvCalendarDays.setAdapter(null);
         }
         fullScheduleMap = null;
+        calendarState = null;
+        displayedSchedules.clear();
+        preparedDays.clear();
+        favoriteAnimeIds = java.util.Collections.emptySet();
+        favoriteGeneration++;
+        resolvingCards.clear();
         currentDayAnimeList.clear();
         animeAdapter = null;
         dayLayoutManager = null;

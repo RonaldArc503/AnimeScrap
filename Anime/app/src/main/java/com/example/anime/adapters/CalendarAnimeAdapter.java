@@ -34,6 +34,7 @@ import java.util.Map;
  * y preloading proactivo de imágenes para eliminar pantallas de carga y parpadeos.
  */
 public class CalendarAnimeAdapter extends RecyclerView.Adapter<CalendarAnimeAdapter.CalendarViewHolder> {
+    private static final Object FAVORITE_PAYLOAD = new Object();
 
     private static final RequestOptions GLIDE_OPTIONS = new RequestOptions()
             .placeholder(R.drawable.bg_poster_placeholder)
@@ -43,6 +44,8 @@ public class CalendarAnimeAdapter extends RecyclerView.Adapter<CalendarAnimeAdap
 
     public interface OnCalendarAnimeClickListener {
         void onAnimeClick(AnimeItem anime);
+        void onCalendarFavoriteClick(AnimeItem anime);
+        boolean isCalendarFavorite(AnimeItem anime);
     }
 
     private final Context context;
@@ -83,7 +86,7 @@ public class CalendarAnimeAdapter extends RecyclerView.Adapter<CalendarAnimeAdap
             holder.tvStatusBadge.setText("FINALIZADO");
             holder.tvStatusBadge.setTextColor(Color.parseColor("#FFAB91"));
         } else {
-            holder.tvStatusBadge.setText("EN EMISIÓN");
+            holder.tvStatusBadge.setText("anilist".equals(item.getFuente()) ? "EMISIÓN PREVISTA" : "EN EMISIÓN");
             holder.tvStatusBadge.setTextColor(Color.parseColor("#A5D6A7"));
         }
 
@@ -91,10 +94,15 @@ public class CalendarAnimeAdapter extends RecyclerView.Adapter<CalendarAnimeAdap
         holder.btnFavorite.animate().cancel();
         holder.btnFavorite.setScaleX(1.0f);
         holder.btnFavorite.setScaleY(1.0f);
-        boolean isFav = FavoritesManager.isFavorite(context, item);
-        updateFavoriteButton(holder.btnFavorite, isFav);
+        boolean isFav = "anilist".equals(item.getFuente()) && listener != null
+                ? listener.isCalendarFavorite(item) : FavoritesManager.isFavorite(context, item);
+        bindFavorite(holder, isFav);
 
         holder.btnFavorite.setOnClickListener(v -> {
+            if ("anilist".equals(item.getFuente())) {
+                if (listener != null) listener.onCalendarFavoriteClick(item);
+                return;
+            }
             boolean wasFav = FavoritesManager.isFavorite(context, item);
             boolean newFavState = !wasFav;
             if (wasFav) {
@@ -110,7 +118,7 @@ public class CalendarAnimeAdapter extends RecyclerView.Adapter<CalendarAnimeAdap
                     .scaleX(0.7f).scaleY(0.7f)
                     .setDuration(90)
                     .withEndAction(() -> {
-                        updateFavoriteButton(holder.btnFavorite, newFavState);
+                        bindFavorite(holder, newFavState);
                         holder.btnFavorite.animate()
                                 .scaleX(1.3f).scaleY(1.3f)
                                 .setDuration(160)
@@ -142,6 +150,19 @@ public class CalendarAnimeAdapter extends RecyclerView.Adapter<CalendarAnimeAdap
                 listener.onAnimeClick(item);
             }
         });
+    }
+
+    @Override public void onBindViewHolder(@NonNull CalendarViewHolder holder, int position, @NonNull List<Object> payloads) {
+        if (payloads.contains(FAVORITE_PAYLOAD)) {
+            AnimeItem item = items.get(position);
+            boolean favorite = "anilist".equals(item.getFuente()) && listener != null
+                    ? listener.isCalendarFavorite(item) : FavoritesManager.isFavorite(context, item);
+            bindFavorite(holder, favorite);
+        } else onBindViewHolder(holder, position);
+    }
+
+    public void refreshFavoriteButtons() {
+        if (!items.isEmpty()) notifyItemRangeChanged(0, items.size(), FAVORITE_PAYLOAD);
     }
 
     @Override
@@ -178,8 +199,11 @@ public class CalendarAnimeAdapter extends RecyclerView.Adapter<CalendarAnimeAdap
         } catch (Exception ignored) {}
     }
 
-    private void updateFavoriteButton(ImageButton btn, boolean isFav) {
-        if (btn == null) return;
+    private void bindFavorite(CalendarViewHolder holder, boolean isFav) {
+        if (holder.favoriteBound && holder.favorite == isFav) return;
+        holder.favoriteBound = true;
+        holder.favorite = isFav;
+        ImageButton btn = holder.btnFavorite;
         btn.setImageResource(isFav ? R.drawable.ic_favorite : R.drawable.ic_favorite_border);
         int tint = isFav ? Color.parseColor("#FF6584") : Color.parseColor("#D0D0E2");
         btn.setImageTintList(android.content.res.ColorStateList.valueOf(tint));
@@ -191,6 +215,8 @@ public class CalendarAnimeAdapter extends RecyclerView.Adapter<CalendarAnimeAdap
         final TextView tvSubtitle;
         final TextView tvStatusBadge;
         final ImageButton btnFavorite;
+        boolean favoriteBound;
+        boolean favorite;
 
         CalendarViewHolder(@NonNull View itemView) {
             super(itemView);

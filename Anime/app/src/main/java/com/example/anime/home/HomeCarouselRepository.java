@@ -9,6 +9,7 @@ import com.example.anime.network.AnimeAV1Scraper;
 import com.example.anime.network.KitsuDiscoveryClient;
 import com.example.anime.utils.LocalJsonCacheManager;
 import com.example.anime.utils.DetailArtworkState;
+import com.example.anime.utils.ArtworkUrls;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -18,6 +19,7 @@ import java.util.function.LongSupplier;
 /** Datos y cache del carrusel. No conserva vistas ni referencias al Fragment. */
 public final class HomeCarouselRepository {
     static final long CACHE_TTL_MS = 60 * 60 * 1000L;
+    static final long FALLBACK_RETRY_MS = 60_000L;
     private static final MemoryCache SHARED_MEMORY = new MemoryCache();
 
     interface Sources {
@@ -110,7 +112,7 @@ public final class HomeCarouselRepository {
         }
         if (forceRefresh) return new CachedResult(new ArrayList<>(), true);
         if (!cached.items.isEmpty() && cached.savedAtMs > 0L
-                && clock.getAsLong() - cached.savedAtMs <= CACHE_TTL_MS) {
+                && clock.getAsLong() - cached.savedAtMs <= ttlFor(cached.items)) {
             return new CachedResult(cached.items, false);
         }
 
@@ -121,7 +123,8 @@ public final class HomeCarouselRepository {
                 memory.clear();
             } else if (stored.items != null && !stored.items.isEmpty()) {
                 memory.put(stored.items, stored.savedAtMs > 0L ? stored.savedAtMs : clock.getAsLong());
-                return new CachedResult(copyItems(stored.items), !stored.fresh);
+                return new CachedResult(copyItems(stored.items), !stored.fresh
+                        || clock.getAsLong() - stored.savedAtMs > ttlFor(stored.items));
             }
         }
         return new CachedResult(new ArrayList<>(), true);
@@ -144,12 +147,25 @@ public final class HomeCarouselRepository {
     public void saveFresh(List<AnimeItem> items) {
         if (items == null || items.isEmpty()) return;
         memory.put(items, clock.getAsLong());
-        disk.write(items, CACHE_TTL_MS);
+        disk.write(items, ttlFor(items));
     }
 
     public void clearCache() {
         memory.clear();
         disk.clear();
+    }
+
+    static boolean needsArtworkUpgrade(List<AnimeItem> items) {
+        if (items == null) return false;
+        for (AnimeItem item : items) {
+            if (item != null && (ArtworkUrls.isProviderThumbnail(item.getImagenUrl())
+                    || !ArtworkUrls.isUsable(item.getImagenUrl()))) return true;
+        }
+        return false;
+    }
+
+    private static long ttlFor(List<AnimeItem> items) {
+        return needsArtworkUpgrade(items) ? FALLBACK_RETRY_MS : CACHE_TTL_MS;
     }
 
     private static boolean hasValidImages(List<AnimeItem> items) {
@@ -203,7 +219,7 @@ public final class HomeCarouselRepository {
         }
 
         @Override public void appendTrending(List<AnimeItem> featured) {
-            // 1. Obtener animes populares directamente de AniList (Ultra HD 1000x1500 px garantizado)
+            // Prefer the largest official portrait supplied by AniList.
             try {
                 List<AniListApiClient.AniListMedia> trending = AniListApiClient.fetchTrending(12);
                 if (trending != null && !trending.isEmpty()) {

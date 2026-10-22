@@ -57,6 +57,7 @@ public class SettingsActivity extends AppCompatActivity {
     private SharedPreferences sharedPreferences;
     private boolean updatingNotificationsSwitch;
     private boolean awaitingSystemNotificationSettings;
+    private com.example.anime.updates.AppUpdateController appUpdates;
     private final ActivityResultLauncher<String> notificationPermissionLauncher =
             registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
                 if (granted && NotificationManagerCompat.from(this).areNotificationsEnabled()) {
@@ -92,6 +93,15 @@ public class SettingsActivity extends AppCompatActivity {
         autoQualityText = findViewById(R.id.auto_quality_text);
         findViewById(R.id.openTermsPrivacy).setOnClickListener(v -> startActivity(
                 new Intent(this, com.example.anime.activities.TermsPrivacyActivity.class)));
+        android.widget.Button checkUpdates = findViewById(R.id.checkAppUpdates);
+        TextView updateStatus = findViewById(R.id.appUpdateStatus);
+        appUpdates = new com.example.anime.updates.AppUpdateController(this, (checking, message) -> {
+            checkUpdates.setEnabled(!checking);
+            checkUpdates.setText(checking ? "Comprobando…" : "Buscar actualizaciones");
+            updateStatus.setText(message);
+        });
+        ((TextView) findViewById(R.id.installedAppVersion)).setText(appUpdates.installedLabel());
+        checkUpdates.setOnClickListener(v -> appUpdates.checkManually());
         
         loadSettings();
         setupListeners();
@@ -368,6 +378,7 @@ public class SettingsActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (appUpdates != null) appUpdates.onResume(false);
         updateConnectionInfo();
         if (awaitingSystemNotificationSettings) {
             awaitingSystemNotificationSettings = false;
@@ -376,5 +387,14 @@ public class SettingsActivity extends AppCompatActivity {
                 && !canPostNotifications()) {
             setNotificationsEnabled(false);
         }
+    }
+    @Override protected void onPause() {
+        if (appUpdates != null) appUpdates.onPause();
+        super.onPause();
+    }
+
+    @Override protected void onDestroy() {
+        if (appUpdates != null) appUpdates.destroy();
+        super.onDestroy();
     }
 }

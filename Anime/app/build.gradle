@@ -3,6 +3,16 @@ plugins {
     id 'com.google.gms.google-services' version '4.4.0'
 }
 
+// Local only. Android Studio can also supply signing via its signed APK wizard.
+def releaseSigningFile = rootProject.file('keystore.properties')
+def releaseSigning = new Properties()
+if (releaseSigningFile.exists()) {
+    releaseSigningFile.withInputStream { releaseSigning.load(it) }
+    ['storeFile', 'storePassword', 'keyAlias', 'keyPassword'].each {
+        if (!releaseSigning.getProperty(it)) throw new GradleException("Falta ${it} en keystore.properties")
+    }
+}
+
 android {
     namespace 'com.example.anime'
     compileSdk 36
@@ -11,15 +21,26 @@ android {
         applicationId "com.example.anime"
         minSdk 26
         targetSdk 36
-        versionCode 1
-        versionName "1.0"
+        versionCode 4
+        versionName "1.0.1"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        if (releaseSigningFile.exists()) {
+            officialRelease {
+                storeFile rootProject.file(releaseSigning.getProperty('storeFile'))
+                storePassword releaseSigning.getProperty('storePassword')
+                keyAlias releaseSigning.getProperty('keyAlias')
+                keyPassword releaseSigning.getProperty('keyPassword')
+            }
+        }
+    }
+
     buildTypes {
         release {
-            signingConfig signingConfigs.debug
+            if (releaseSigningFile.exists()) signingConfig signingConfigs.officialRelease
             minifyEnabled true  // FIX FASE 3: Minificar en release
             shrinkResources true  // FIX FASE 3: Eliminar recursos no usados
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
@@ -89,6 +110,7 @@ dependencies {
     implementation 'androidx.work:work-runtime:2.9.0'
 
     testImplementation libs.junit
+    testImplementation 'org.json:json:20240303'
     androidTestImplementation libs.ext.junit
     androidTestImplementation libs.espresso.core
 }

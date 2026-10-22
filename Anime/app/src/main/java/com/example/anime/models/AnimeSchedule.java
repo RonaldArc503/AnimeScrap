@@ -1,6 +1,11 @@
 package com.example.anime.models;
 
 public class AnimeSchedule {
+    public int anilistId;
+    public int malId;
+    public long airingAt;
+    public int episode;
+    public java.util.List<String> titles = new java.util.ArrayList<>();
     public String day;
     public String title;
     public String imageUrl;

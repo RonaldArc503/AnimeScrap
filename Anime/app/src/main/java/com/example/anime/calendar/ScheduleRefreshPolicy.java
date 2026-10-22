@@ -4,16 +4,27 @@ import java.util.Calendar;
 
 /** Request budget shared by calendar UI and broadcast-day lookup. */
 public final class ScheduleRefreshPolicy {
-    public static final long REFRESH_INTERVAL_MS = 56L * 60 * 60 * 1000;
+    public static final long REFRESH_INTERVAL_MS = 6L * 60 * 60 * 1000;
     public static final long FAILURE_BACKOFF_MS = 15L * 60 * 1000;
     public static final long CHANGE_COOLDOWN_MS = 6L * 60 * 60 * 1000;
 
     private ScheduleRefreshPolicy() { }
 
+    public static boolean connectionChangedAfterFailure(long lastAttempt, long cachedAt,
+                                                        String previousRoute, String currentRoute) {
+        return lastAttempt > cachedAt && currentRoute != null && !currentRoute.isEmpty()
+                && !currentRoute.equals(previousRoute);
+    }
+
     public static boolean shouldRefresh(long now, long cachedAt, long lastAttempt,
                                         long changedAt, boolean hasData) {
-        long backoff = hasData ? CHANGE_COOLDOWN_MS : FAILURE_BACKOFF_MS;
-        if (lastAttempt > 0 && now >= lastAttempt && now - lastAttempt < backoff) return false;
+        return shouldRefresh(now, cachedAt, lastAttempt, changedAt, hasData, true);
+    }
+
+    public static boolean shouldRefresh(long now, long cachedAt, long lastAttempt,
+                                        long changedAt, boolean hasData, boolean currentWeekAndZone) {
+        if (lastAttempt > cachedAt && now >= lastAttempt && now - lastAttempt < FAILURE_BACKOFF_MS) return false;
+        if (!currentWeekAndZone) return true;
         if (!hasData || cachedAt <= 0 || cachedAt > now) return true;
         if (now - cachedAt >= REFRESH_INTERVAL_MS) return true;
         // A known broadcast-day change or a new anime season may bypass the normal TTL.

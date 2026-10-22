@@ -66,6 +66,13 @@ public final class ArtworkUrls {
         return "";
     }
 
+    /** Small source covers are a temporary fallback, not completed catalog artwork. */
+    public static boolean isProviderThumbnail(String value) {
+        HttpUrl url = parse(value);
+        return url != null && (url.host().equals("cdn.animeav1.com") || url.host().equals("animeav1.com"))
+                && url.encodedPath().startsWith("/covers/");
+    }
+
     public static boolean needsPermanentReplacement(String existing, String incoming) {
         return permanentOrEmpty(existing).isEmpty() && !permanentOrEmpty(incoming).isEmpty();
     }

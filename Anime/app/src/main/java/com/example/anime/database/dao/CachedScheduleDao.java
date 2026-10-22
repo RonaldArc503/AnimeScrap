@@ -33,7 +33,7 @@ public interface CachedScheduleDao {
     void deleteAll();
     
     // The weekly calendar keeps its last successful snapshot for offline stale-while-revalidate.
-    @Query("DELETE FROM cached_schedules WHERE scheduleKey != 'schedule_week_jkanime' AND (strftime('%s', 'now') * 1000 - cachedAt) > (3 * 24 * 60 * 60 * 1000)")
+    @Query("DELETE FROM cached_schedules WHERE scheduleKey NOT IN ('schedule_week_jkanime', 'schedule_week_anilist_v1') AND (strftime('%s', 'now') * 1000 - cachedAt) > (3 * 24 * 60 * 60 * 1000)")
     void deleteExpired();
     
     @Query("SELECT COUNT(*) FROM cached_schedules")

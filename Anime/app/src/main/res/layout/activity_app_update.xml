@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@color/background_dark" android:fillViewport="true" android:fitsSystemWindows="true">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="vertical" android:padding="24dp">
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="Actualizar Otaku Verso" android:textSize="26sp" android:textStyle="bold"
+            android:textColor="@color/text_primary" android:layout_marginTop="24dp" />
+        <TextView android:id="@+id/updateRelease" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:textSize="16sp" android:textColor="@color/pink_accent" android:layout_marginTop="12dp" />
+        <TextView android:id="@+id/updateNotes" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:textSize="16sp" android:textColor="@color/text_secondary" android:layout_marginTop="24dp" />
+        <TextView android:id="@+id/updateStatus" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:textSize="16sp" android:textColor="@color/text_primary" android:layout_marginTop="32dp"
+            android:accessibilityLiveRegion="polite" />
+        <ProgressBar android:id="@+id/updateProgress" style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent" android:layout_height="wrap_content" android:max="100"
+            android:progressTint="@color/pink_accent" android:layout_marginTop="16dp" />
+        <Button android:id="@+id/updateAction" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="Instalar actualización" android:layout_marginTop="24dp" />
+        <Button android:id="@+id/updateClose" style="@style/Widget.MaterialComponents.Button.TextButton"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="Volver a la app" android:layout_marginTop="8dp" />
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="Android te pedirá confirmar la instalación. No desinstales la app para actualizar."
+            android:textColor="@color/text_secondary" android:textSize="14sp" android:layout_marginTop="24dp" />
+    </LinearLayout>
+</ScrollView>

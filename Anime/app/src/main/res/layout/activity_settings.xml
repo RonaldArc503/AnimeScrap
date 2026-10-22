@@ -410,6 +410,24 @@
 
         </LinearLayout>
 
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="vertical" android:padding="16dp" android:layout_marginBottom="16dp"
+            android:background="@drawable/bg_card_dark">
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="Actualizaciones de la app" android:textSize="16sp" android:textStyle="bold"
+                android:textColor="@color/text_primary" />
+            <TextView android:id="@+id/installedAppVersion" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:layout_marginTop="8dp"
+                android:textSize="14sp" android:textColor="@color/pink_accent" />
+            <TextView android:id="@+id/appUpdateStatus" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:layout_marginTop="8dp"
+                android:text="La app te avisará cuando haya una versión nueva. Tú decides cuándo instalarla."
+                android:textSize="13sp" android:textColor="@color/text_secondary" android:accessibilityLiveRegion="polite" />
+            <Button android:id="@+id/checkAppUpdates" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:text="Buscar actualizaciones"
+                android:textAllCaps="false" android:layout_marginTop="12dp" />
+        </LinearLayout>
+
         <Button
             android:id="@+id/openTermsPrivacy"
             android:layout_width="match_parent"

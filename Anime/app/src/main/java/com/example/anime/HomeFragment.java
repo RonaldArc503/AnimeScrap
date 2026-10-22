@@ -1047,6 +1047,10 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     @Override
     public void onHiddenChanged(boolean hidden) {
         super.onHiddenChanged(hidden);
+        if (carouselController != null) {
+            if (hidden) carouselController.pause();
+            else carouselController.resume();
+        }
         homeTrackingActive = !hidden;
         if (!hidden && isAdded()) {
             loadContinueWatching();
@@ -1077,7 +1081,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     @Override
     public void onResume() {
         super.onResume();
-        if (carouselController != null) carouselController.resume();
+        if (carouselController != null && !isHidden()) carouselController.resume();
         homeTrackingActive = true;
         com.example.anime.data.sync.SyncManager.getInstance(requireContext())
                 .addSyncCompleteListener(syncCompleteListener);

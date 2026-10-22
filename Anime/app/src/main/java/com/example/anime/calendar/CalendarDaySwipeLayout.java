@@ -101,17 +101,18 @@ public final class CalendarDaySwipeLayout extends FrameLayout {
         int direction = gesture.direction();
         list.setTranslationY(-direction * feedbackDistance * progress);
         FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) hint.getLayoutParams();
-        params.gravity = (direction < 0 ? Gravity.TOP : Gravity.BOTTOM) | Gravity.CENTER_HORIZONTAL;
-        hint.setLayoutParams(params);
-        hint.setText((progress >= 1 ? "Suelta para ir a " : "Desliza para ir a ")
-                + (direction < 0 ? previous : next));
+        int gravity = (direction < 0 ? Gravity.TOP : Gravity.BOTTOM) | Gravity.CENTER_HORIZONTAL;
+        if (params.gravity != gravity) { params.gravity = gravity; hint.setLayoutParams(params); }
+        String message = (progress >= 1 ? "Suelta para ir a " : "Desliza para ir a ")
+                + (direction < 0 ? previous : next);
+        if (!android.text.TextUtils.equals(hint.getText(), message)) hint.setText(message);
         hint.setAlpha(progress);
         hint.setVisibility(progress > 0 ? VISIBLE : GONE);
     }
 
     public void reset() {
         gesture.cancel();
-        if (list != null) list.animate().translationY(0).setDuration(150).start();
+        if (list != null && list.getTranslationY() != 0) list.animate().translationY(0).setDuration(150).start();
         if (hint != null) hint.setVisibility(GONE);
     }
 

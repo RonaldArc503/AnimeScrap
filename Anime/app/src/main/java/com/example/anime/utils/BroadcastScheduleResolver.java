@@ -219,6 +219,17 @@ public final class BroadcastScheduleResolver {
         // 4. Calendario semanal local (CachedSchedule Room L2)
         try {
             CacheRepository repo = CacheRepository.getInstance(ctx);
+            CachedSchedule weekly = repo.peekSchedule(com.example.anime.calendar.ScheduleRepository.CACHE_KEY);
+            if (weekly != null && weekly.jsonScheduleData != null) {
+                com.example.anime.models.AnimeScheduleWeek week = GsonInstance.getInstance().fromJson(
+                        weekly.jsonScheduleData, com.example.anime.models.AnimeScheduleWeek.class);
+                if (week != null && week.entries != null) {
+                    Map<String, List<AnimeSchedule>> days = com.example.anime.calendar.ScheduleWeek.group(week, java.time.ZoneId.systemDefault());
+                    populateFromScheduleMap(days);
+                    String day = matchDayFromMap(days, title, detailUrl);
+                    if (day != null) { onDayResolved(ctx, animeId, title, detailUrl, day); return day; }
+                }
+            }
             CachedSchedule sched = repo.peekSchedule("schedule_week_jkanime");
             if (sched == null || sched.jsonScheduleData == null || sched.jsonScheduleData.isEmpty()) {
                 sched = repo.peekSchedule("schedule_jkanime");
@@ -264,11 +275,12 @@ public final class BroadcastScheduleResolver {
                         RESOLVED_DAYS_CACHE.put("title_" + cleanTitle.toLowerCase(Locale.ROOT), normDay);
                     }
                 }
-                String canonId = CanonicalAnimeUtil.getCanonicalAnimeId(item.title, item.detailUrl);
+                String providerUrl = item.anilistId > 0 ? null : item.detailUrl;
+                String canonId = CanonicalAnimeUtil.getCanonicalAnimeId(item.title, providerUrl);
                 if (!canonId.isEmpty()) {
                     RESOLVED_DAYS_CACHE.put(canonId, normDay);
                 }
-                String slug = CanonicalAnimeUtil.extractSlugFromUrl(item.detailUrl);
+                String slug = CanonicalAnimeUtil.extractSlugFromUrl(providerUrl);
                 if (!slug.isEmpty()) {
                     RESOLVED_DAYS_CACHE.put(slug, normDay);
                 }
@@ -286,7 +298,9 @@ public final class BroadcastScheduleResolver {
 
             for (AnimeSchedule item : list) {
                 if (item == null) continue;
-                if (CanonicalAnimeUtil.isSameAnime(title, detailUrl, item.title, item.detailUrl)) {
+                if (item.anilistId > 0
+                        ? com.example.anime.calendar.ScheduleCatalogMatcher.matchesTitle(item, title)
+                        : CanonicalAnimeUtil.isSameAnime(title, detailUrl, item.title, item.detailUrl)) {
                     String norm = normalizeDayName(dayKey != null ? dayKey : item.day);
                     if (norm != null) {
                         return norm;

@@ -1,6 +1,7 @@
 *.iml
 .gradle
 .gradle-local/
+.gradle-user/
 /local.properties
 /.idea/caches
 /.idea/libraries
@@ -17,3 +18,8 @@ local.properties
 *.class
 scratch/
 scratch_*.html
+/keystore.properties
+*.jks
+*.keystore
+/key0
+/key-animerx

@@ -5,7 +5,7 @@ import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Set;
 
-/** Arte estable durante una visita; solo cambia una imagen ausente o fallida. */
+/** Stable artwork; a small source cover may be upgraded once catalog artwork arrives. */
 public final class DetailArtworkState {
     private final Set<String> posters = new LinkedHashSet<>();
     private final Set<String> failedPosters = new LinkedHashSet<>();
@@ -44,6 +44,8 @@ public final class DetailArtworkState {
         String url = clean(candidate);
         if (isPosterUrl(url) && ArtworkUrls.isUsable(url)) posters.add(url);
         if (!ArtworkUrls.isUsable(poster)) poster = firstAvailable(posters, failedPosters);
+        else if (ArtworkUrls.isProviderThumbnail(poster) && posters.contains(url)
+                && !ArtworkUrls.isProviderThumbnail(url) && !failedPosters.contains(url)) poster = url;
         return poster;
     }
 
