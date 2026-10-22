@@ -15,15 +15,30 @@ public final class DetailArtworkState {
     private long generation;
     private Object boundDetail;
     private boolean closed;
+    private boolean requestInFlight;
 
-    public synchronized long beginRequest() { return ++generation; }
+    /** Returns 0 while a load is pending, without invalidating its callbacks. */
+    public synchronized long beginRequest() {
+        if (closed || requestInFlight) return 0L;
+        requestInFlight = true;
+        return ++generation;
+    }
+    public synchronized boolean isRequestInFlight() { return requestInFlight; }
+    public synchronized void finishRequest(long request) {
+        if (request == generation) requestInFlight = false;
+    }
     public synchronized long requestId() { return generation; }
     public synchronized void bind(Object detail) { boundDetail = detail; }
     public synchronized boolean isCurrent(long request) { return !closed && request == generation; }
     public synchronized boolean isCurrent(long request, Object detail) {
         return isCurrent(request) && detail == boundDetail;
     }
-    public synchronized void close() { closed = true; generation++; boundDetail = null; }
+    public synchronized void close() {
+        closed = true;
+        generation++;
+        boundDetail = null;
+        requestInFlight = false;
+    }
 
     public synchronized String offerPoster(String candidate) {
         String url = clean(candidate);

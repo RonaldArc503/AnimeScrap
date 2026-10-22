@@ -11,6 +11,7 @@ import com.example.anime.HomeFragment;
 import com.example.anime.WatchedHistoryManager;
 import com.example.anime.WatchedManager;
 import com.example.anime.models.AnimeItem;
+import com.example.anime.data.ContinueWatchingHistoryManager;
 import com.example.anime.utils.NextEpisodeValidator;
 
 import java.util.concurrent.ExecutorService;
@@ -86,14 +87,14 @@ public final class EpisodeWatchedStateCoordinator {
         );
         // Remover de inmediato para que no siga apareciendo en "Continuar viendo".
         // Si el siguiente episodio existe, se vuelve a guardar en el callback.
-        HomeFragment.removeFromHistory(context, animeItem);
+        ContinueWatchingHistoryManager.removeEpisodeFromHistory(context, animeItem);
 
         // 2. Calcular URL del siguiente episodio
         String nextUrl = WatchedManager.buildNextEpisodeUrl(currentUrl);
 
         if (nextUrl == null || nextUrl.isEmpty()) {
             // Serie terminada: quitar del historial
-            HomeFragment.removeFromHistory(context, animeItem);
+            ContinueWatchingHistoryManager.removeEpisodeFromHistory(context, animeItem);
             // También limpiar cualquier pending registrado
             NextEpisodeValidator.removePendingForAnime(context, currentUrl);
             Log.d(TAG, "Continuar viendo -> serie terminada, removida del historial");
@@ -139,7 +140,7 @@ public final class EpisodeWatchedStateCoordinator {
                         //   mostrar contenido inaccesible
                         callback.setNextEpisodeAvailable(Boolean.FALSE, nextUrl);
                         callback.syncNextEpisodeUi();
-                        HomeFragment.removeFromHistory(context, animeItem);
+                        ContinueWatchingHistoryManager.removeEpisodeFromHistory(context, animeItem);
                         // Ocultar overlay si estaba visible (el siguiente episodio no existe)
                         if (callback.isNextEpisodeOverlayShown()) {
                             callback.hideNextEpisodeOverlay();

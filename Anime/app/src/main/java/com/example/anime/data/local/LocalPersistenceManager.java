@@ -1140,6 +1140,18 @@ public class LocalPersistenceManager {
 
     public void saveContinueWatching(ContinueWatchingEntity entity, boolean forceCloudSync) {
         if (entity == null) return;
+        String cleanEpisodeUrl = WatchedManager.cleanUrl(entity.getEpisodeUrl());
+        if (cleanEpisodeUrl.isEmpty()) {
+            cleanEpisodeUrl = WatchedManager.cleanUrl(entity.getDetailUrl());
+            if (!cleanEpisodeUrl.isEmpty()) entity.setEpisodeUrl(cleanEpisodeUrl);
+        }
+        // Reject a late save before it can overwrite the cached successor.
+        if (!cleanEpisodeUrl.isEmpty()
+                && (WatchedManager.isWatched(context, cleanEpisodeUrl) || isEpisodeWatched(cleanEpisodeUrl))) {
+            removeContinueWatchingForEpisode(entity.getAnimeId(), cleanEpisodeUrl);
+            Log.d(TAG, "Skip ContinueWatching save for watched episode: " + cleanEpisodeUrl);
+            return;
+        }
         if (entity.getAnimeId() != null) {
             continueWatchingCache.put(entity.getAnimeId(), entity);
             String ep = entity.getEpisodeUrl();
@@ -1156,28 +1168,6 @@ public class LocalPersistenceManager {
             executeAsync(() -> saveContinueWatching(entity, forceCloudSync));
             return;
         }
-        String cleanEpisodeUrl = WatchedManager.cleanUrl(entity.getEpisodeUrl());
-        if (cleanEpisodeUrl.isEmpty()) {
-            cleanEpisodeUrl = WatchedManager.cleanUrl(entity.getDetailUrl());
-            if (!cleanEpisodeUrl.isEmpty()) {
-                entity.setEpisodeUrl(cleanEpisodeUrl);
-            }
-        }
-
-        if (!cleanEpisodeUrl.isEmpty()
-                && (WatchedManager.isWatched(context, cleanEpisodeUrl) || isEpisodeWatched(cleanEpisodeUrl))) {
-            if (entity.getAnimeId() != null && !entity.getAnimeId().trim().isEmpty()) {
-                database.continueWatchingDao().deleteById(entity.getAnimeId());
-                clearContinueSyncState(entity.getAnimeId());
-                continueWatchingCache.remove(entity.getAnimeId());
-                getSyncEngine().enqueueOperation(new SyncOperation(
-                        SyncOperation.TYPE_CONTINUE, SyncOperation.ACTION_DELETE,
-                        entity.getAnimeId(), null, 0));
-            }
-            Log.d(TAG, "Skip ContinueWatching save for watched episode: " + cleanEpisodeUrl);
-            return;
-        }
-
         long now = System.currentTimeMillis();
         entity.setUpdatedAt(now);
 
@@ -1297,6 +1287,34 @@ public class LocalPersistenceManager {
                 Log.w(TAG, "Error updating lastWeeklyEpisodeDetectedAt in Room: " + e.getMessage());
             }
         });
+    }
+
+    /** Remove only the outgoing episode; a validated successor belongs to the same anime ID. */
+    public void removeContinueWatchingForEpisode(String animeId, String episodeUrl) {
+        if (animeId == null || animeId.trim().isEmpty()
+                || WatchedManager.cleanUrl(episodeUrl).isEmpty()) return;
+        if (isMainThread()) {
+            executeAsync(() -> removeContinueWatchingForEpisode(animeId, episodeUrl));
+            return;
+        }
+        database.runInTransaction(() -> {
+            ContinueWatchingEntity current = database.continueWatchingDao().getById(animeId);
+            if (!isContinueWatchingEpisode(current, episodeUrl)) return;
+            database.continueWatchingDao().deleteById(animeId);
+            continueWatchingCache.computeIfPresent(animeId,
+                    (id, cached) -> isContinueWatchingEpisode(cached, episodeUrl) ? null : cached);
+            clearContinueSyncState(animeId);
+            getSyncEngine().enqueueOperation(new SyncOperation(
+                    SyncOperation.TYPE_CONTINUE, SyncOperation.ACTION_DELETE, animeId, null, 0));
+        });
+    }
+
+    static boolean isContinueWatchingEpisode(ContinueWatchingEntity entry, String episodeUrl) {
+        if (entry == null || WatchedManager.cleanUrl(episodeUrl).isEmpty()) return false;
+        String currentUrl = WatchedManager.cleanUrl(entry.getEpisodeUrl());
+        if (currentUrl.isEmpty()) currentUrl = WatchedManager.cleanUrl(entry.getDetailUrl());
+        return !currentUrl.isEmpty()
+                && WatchedManager.normalize(currentUrl).equals(WatchedManager.normalize(episodeUrl));
     }
 
     public void removeContinueWatching(String animeId) {

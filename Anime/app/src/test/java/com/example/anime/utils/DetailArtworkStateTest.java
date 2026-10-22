@@ -58,12 +58,57 @@ public class DetailArtworkStateTest {
         state.bind(fresh);
         assertFalse(state.isCurrent(first, cached));
         assertTrue(state.isCurrent(first, fresh));
+        state.finishRequest(first);
         long second = state.beginRequest();
         assertFalse(state.isCurrent(first, fresh));
         assertTrue(state.isCurrent(second, fresh));
         assertEquals(FIRST, state.poster());
         state.close();
         assertFalse(state.isCurrent(second, fresh));
+    }
+
+    @Test public void resumeDuringInitialLoadDoesNotInvalidateThePendingResult() {
+        DetailArtworkState state = new DetailArtworkState();
+        long initial = state.beginRequest();
+        Object detail = new Object();
+        state.bind(detail);
+
+        assertTrue(initial > 0L);
+        assertTrue(state.isRequestInFlight());
+        assertEquals(0L, state.beginRequest());
+        assertTrue(state.isCurrent(initial, detail));
+        assertEquals(initial, state.requestId());
+
+        state.finishRequest(initial);
+        assertFalse(state.isRequestInFlight());
+        assertTrue(state.isCurrent(initial, detail));
+    }
+
+    @Test public void completedOrFailedLoadAllowsRetryButLateCompletionCannotReleaseIt() {
+        DetailArtworkState state = new DetailArtworkState();
+        long first = state.beginRequest();
+        state.finishRequest(first);
+
+        long retry = state.beginRequest();
+        assertTrue(retry > first);
+        assertFalse(state.isCurrent(first));
+        state.finishRequest(first);
+        assertTrue(state.isRequestInFlight());
+        assertEquals(0L, state.beginRequest());
+
+        state.finishRequest(retry);
+        assertFalse(state.isRequestInFlight());
+    }
+
+    @Test public void destroyedScreenRejectsFurtherLoadsAndLateResults() {
+        DetailArtworkState state = new DetailArtworkState();
+        long request = state.beginRequest();
+        state.close();
+        state.finishRequest(request);
+
+        assertFalse(state.isCurrent(request));
+        assertFalse(state.isRequestInFlight());
+        assertEquals(0L, state.beginRequest());
     }
 
     @Test public void bannerAndPosterHaveIndependentSelectionsAndFallbacks() {

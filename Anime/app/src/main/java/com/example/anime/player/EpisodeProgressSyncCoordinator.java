@@ -182,6 +182,7 @@ public class EpisodeProgressSyncCoordinator {
      * Determina si se debe persistir el episodio en el historial de HomeFragment como puente de ContinueWatching.
      */
     private boolean shouldBridgeContinueWatchingToHistory(@NonNull String cleanDetailUrl, long progressMs) {
+        if (callback.isEpisodeMarkedWatched()) return false;
         AnimeItem animeItem = callback.getAnimeItem();
         if (animeItem == null || cleanDetailUrl.isEmpty()) return false;
         String currentEpisodeUrl = WatchedManager.cleanUrl(animeItem.getDetailUrl());

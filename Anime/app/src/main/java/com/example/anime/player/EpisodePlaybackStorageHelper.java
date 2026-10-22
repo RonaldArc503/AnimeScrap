@@ -70,7 +70,7 @@ public class EpisodePlaybackStorageHelper {
                     local.saveProgress(records.history, forceCloudSync);
                     local.updateEpisodeHistoryProgress(cleanEpisodeUrl, progressMs);
                     if (alreadyWatched) {
-                        local.removeContinueWatching(animeId);
+                        local.removeContinueWatchingForEpisode(animeId, cleanEpisodeUrl);
                     } else {
                         local.saveContinueWatching(records.continuing, forceCloudSync);
                     }

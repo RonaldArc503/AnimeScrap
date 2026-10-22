@@ -172,6 +172,35 @@ public class EpisodeProgressSyncCoordinatorTest {
         progress.saveProgressMs(60_000); assertSame(host.item, host.bridged.get(0));
         progress.saveProgressMsForUrl(70_000, url(2)); assertEquals(1, host.bridged.size());
     }
+    @Test public void autosaveAfterWatchedThresholdKeepsProgressWithoutBridgingOutgoingEpisode() {
+        host.marked = 1; state.setPlaying(true);
+        source.duration = 1_200_000; source.position = 1_080_000; // 90%
+        progress.startProgressAutoSave(8_000); saves.runNext();
+        source.position += 8_000; saves.runNext();
+        assertTrue(host.bridged.isEmpty());
+        assertEquals(Long.valueOf(1_088_000), store.values.get(url(1)));
+        assertEquals(2, store.rows.size());
+    }
+    @Test public void nativeExitAfterWatchedThresholdDoesNotBridgeOutgoingEpisode() {
+        host.marked = 1; source.duration = 1_200_000; source.position = 1_080_000;
+        progress.persistProgressAndFinish();
+        progress.saveCurrentProgressSnapshot(); // onPause/onStop
+        assertTrue(host.bridged.isEmpty());
+        assertEquals(Long.valueOf(1_080_000), store.values.get(url(1)));
+        assertEquals(1, host.finished);
+        assertEquals(1, host.marked);
+        assertEquals(1, store.rows.size());
+    }
+    @Test public void webExitAfterWatchedThresholdDoesNotBridgeOutgoingEpisode() {
+        host.marked = 1; source.nativeActive = false; source.webActive = true;
+        source.webPosition = 1_080f; source.duration = 1_200_000;
+        progress.persistProgressAndFinish();
+        source.answer.onReceiveValue("\"1082000,1200000,0\"");
+        assertTrue(host.bridged.isEmpty());
+        assertEquals(Long.valueOf(1_082_000), store.values.get(url(1)));
+        assertEquals(1, host.finished);
+        assertEquals(1, host.marked);
+    }
     @Test public void missingEpisodeDoesNotWriteOrBlockWebExit() {
         host.item = null; source.nativeActive = false; source.webActive = true;
         progress.saveCurrentProgressSnapshot(); progress.persistProgressAndFinish();

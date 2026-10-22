@@ -121,6 +121,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
     private String lastLoadedPosterUrl = "";
     private String lastLoadedHeroUrl = "";
     private final DetailArtworkState artworkState = new DetailArtworkState();
+    private Runnable pendingCatalogDetailRefresh;
     private boolean artworkRecoveryRequested;
     private CacheRepository cacheRepository;
     private ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -510,6 +511,16 @@ public class AnimeDetailActivity extends AppCompatActivity {
 
     private void fetchDetailForUrl(String url, String fuente, @Nullable String preferSource) {
         final long request = artworkState.beginRequest();
+        if (request == 0L) return;
+        try {
+            loadDetailForRequest(url, fuente, preferSource, request);
+        } catch (RuntimeException e) {
+            artworkState.finishRequest(request);
+            throw e;
+        }
+    }
+
+    private void loadDetailForRequest(String url, String fuente, @Nullable String preferSource, long request) {
         boolean hasBoundFromMem = false;
         if (preferSource == null || preferSource.isEmpty()) {
             final String cacheKey = buildDetailCacheKey(url, fuente);
@@ -521,6 +532,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
                 if (!seasonUrls.isEmpty()) loadAdditionalSeasons(memEntry.detail);
                 android.util.Log.d("AnimeDetailActivity", "Detail cache hit (memory): " + cacheKey);
                 if (!shouldRevalidateFromNetwork(memEntry.detail, memEntry.savedAtMs, url)) {
+                    finishDetailRequest(request);
                     return;
                 }
             }
@@ -528,8 +540,8 @@ public class AnimeDetailActivity extends AppCompatActivity {
 
         final boolean alreadyBoundOnMain = hasBoundFromMem;
         executor.execute(() -> {
-            if (!isCurrentDetailRequest(request)) return;
             try {
+                if (!isCurrentDetailRequest(request)) return;
                 String targetUrl = url;
                 String targetFuente = fuente;
 
@@ -713,8 +725,20 @@ public class AnimeDetailActivity extends AppCompatActivity {
                     tvDetailError.setText("Error cargando detalle: " + e.getMessage());
                     tvDetailError.setVisibility(View.VISIBLE);
                 });
+            } finally {
+                // Keep the load pending until the queued UI result has been applied.
+                runOnUiThread(() -> finishDetailRequest(request));
             }
         });
+    }
+
+    private void finishDetailRequest(long request) {
+        artworkState.finishRequest(request);
+        if (!artworkState.isRequestInFlight() && pendingCatalogDetailRefresh != null) {
+            Runnable refresh = pendingCatalogDetailRefresh;
+            pendingCatalogDetailRefresh = null;
+            refresh.run();
+        }
     }
 
     private void applyResolvedSource(String finalUrl, String finalFuente) {
@@ -1781,6 +1805,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
             maybeMarkCompleted(currentDetail, currentAnimeTitle, currentAnimePoster, currentAnimeFuente);
         }
         if (detailUrl != null && !detailUrl.isEmpty()
+                && !artworkState.isRequestInFlight()
                 && (seasonAdapter == null || seasonAdapter.getItemCount() == 0)) {
             progress.setVisibility(View.VISIBLE);
             tvDetailError.setVisibility(View.GONE);
@@ -2241,11 +2266,16 @@ public class AnimeDetailActivity extends AppCompatActivity {
             if (cloudMaxEp > localMaxEp && localMaxEp > 0) {
                 // Catalog totals are refresh hints, not evidence of playable releases.
                 if (lastNetworkFetchAtMs == 0L) {
-                    lastNetworkFetchAtMs = -1L;
-                    String activeFuente = currentAnimeFuente != null ? currentAnimeFuente : detectFuente();
-                    android.util.Log.d("AnimeDetailActivity", "Firestore metadata reports newer episode ("
-                            + cloudMaxEp + " > " + localMaxEp + "). Revalidating from network: " + currentUrl);
-                    fetchDetailForUrl(currentUrl, activeFuente);
+                    Runnable refresh = () -> {
+                        if (!isCurrentDetailRequest(request, detail) || lastNetworkFetchAtMs != 0L) return;
+                        lastNetworkFetchAtMs = -1L;
+                        String activeFuente = currentAnimeFuente != null ? currentAnimeFuente : detectFuente();
+                        android.util.Log.d("AnimeDetailActivity", "Firestore metadata reports newer episode ("
+                                + cloudMaxEp + " > " + localMaxEp + "). Revalidating from network: " + currentUrl);
+                        fetchDetailForUrl(currentUrl, activeFuente);
+                    };
+                    if (artworkState.isRequestInFlight()) pendingCatalogDetailRefresh = refresh;
+                    else refresh.run();
                 }
             }
 
@@ -2432,6 +2462,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         artworkState.close();
+        pendingCatalogDetailRefresh = null;
         if (stickyHeader != null) stickyHeader.close();
         super.onDestroy();
         if (executor != null && !executor.isShutdown()) executor.shutdown();

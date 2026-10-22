@@ -126,12 +126,29 @@ public final class ContinueWatchingHistoryManager {
     }
 
     public static void removeFromHistory(Context context, AnimeItem item) {
+        removeFromHistory(context, item, false);
+    }
+
+    /** Automatic playback cleanup must not remove another episode of the same series. */
+    public static void removeEpisodeFromHistory(Context context, AnimeItem item) {
+        removeFromHistory(context, item, true);
+    }
+
+    private static void removeFromHistory(Context context, AnimeItem item, boolean episodeOnly) {
         if (item == null || item.getDetailUrl() == null || context == null) return;
         String cleanUrl = WatchedManager.cleanUrl(item.getDetailUrl());
         clearNewEpisodeFlag(context, cleanUrl);
 
         SharedPreferences prefs = context.getSharedPreferences(PREFS_HISTORY, Context.MODE_PRIVATE);
         String raw = prefs.getString(KEY_HISTORY, "");
+        List<String> entries = retainedHistoryEntries(raw, item, episodeOnly);
+        prefs.edit().putString(KEY_HISTORY, String.join("||", entries)).apply();
+
+        bridgeRemoveContinueWatchingFromRoom(context, cleanUrl, item.getTitulo(), episodeOnly);
+    }
+
+    static List<String> retainedHistoryEntries(String raw, AnimeItem item, boolean episodeOnly) {
+        String cleanUrl = WatchedManager.cleanUrl(item.getDetailUrl());
         List<String> entries = new ArrayList<>();
         if (!raw.isEmpty()) {
             for (String e : raw.split("\\|\\|")) {
@@ -143,16 +160,14 @@ public final class ContinueWatchingHistoryManager {
                             ? urlRaw.substring(0, urlRaw.indexOf("@@")) : urlRaw;
                     existingUrl = WatchedManager.cleanUrl(existingUrl);
                     String existingTitle = parts[0];
-                    if (!existingUrl.equals(cleanUrl)
-                            && !CanonicalAnimeUtil.isSameTrackedAnime(existingTitle, existingUrl, item.getTitulo(), cleanUrl))
+                    boolean sameEpisode = WatchedManager.normalize(existingUrl).equals(WatchedManager.normalize(cleanUrl));
+                    if (!sameEpisode && (episodeOnly
+                            || !CanonicalAnimeUtil.isSameTrackedAnime(existingTitle, existingUrl, item.getTitulo(), cleanUrl)))
                         entries.add(e);
                 }
             }
         }
-        prefs.edit().putString(KEY_HISTORY, String.join("||", entries)).apply();
-
-        // BRIDGE: Eliminar tambien de Room para evitar data drift
-        bridgeRemoveContinueWatchingFromRoom(context, cleanUrl, item.getTitulo());
+        return entries;
     }
 
     public static void saveToHistory(Context context, AnimeItem item) {
@@ -180,7 +195,7 @@ public final class ContinueWatchingHistoryManager {
         }
 
         if (WatchedManager.isWatched(context, cleanDetailUrl) && !hasNewEpisodeFlag) {
-            removeFromHistory(context, item);
+            removeEpisodeFromHistory(context, item);
             return;
         }
         int epNum = WatchedManager.extractEpisodeNumber(cleanDetailUrl);
@@ -406,12 +421,24 @@ public final class ContinueWatchingHistoryManager {
     }
 
     public static void bridgeRemoveContinueWatchingFromRoom(Context context, String cleanUrl, @Nullable String animeTitle) {
+        bridgeRemoveContinueWatchingFromRoom(context, cleanUrl, animeTitle, false);
+    }
+
+    private static void bridgeRemoveContinueWatchingFromRoom(Context context, String cleanUrl,
+                                                              @Nullable String animeTitle, boolean episodeOnly) {
         try {
             String animeBaseUrl = WatchedManager.getAnimeBaseUrl(cleanUrl);
             String canonicalId = CanonicalAnimeUtil.getCanonicalAnimeId(animeTitle, cleanUrl);
             String legacyId = animeBaseUrl.isEmpty() ? "" : LocalPersistenceManager.normalizeUrlToId(animeBaseUrl);
             LocalPersistenceManager lpm = LocalPersistenceManager.getInstance(context);
             lpm.executeAsync(() -> {
+                if (episodeOnly) {
+                    if (!canonicalId.isEmpty()) lpm.removeContinueWatchingForEpisode(canonicalId, cleanUrl);
+                    if (!legacyId.isEmpty() && !legacyId.equals(canonicalId)) {
+                        lpm.removeContinueWatchingForEpisode(legacyId, cleanUrl);
+                    }
+                    return;
+                }
                 if (!canonicalId.isEmpty()) lpm.removeContinueWatching(canonicalId);
                 if (!legacyId.isEmpty() && !legacyId.equals(canonicalId)) lpm.removeContinueWatching(legacyId);
             });
