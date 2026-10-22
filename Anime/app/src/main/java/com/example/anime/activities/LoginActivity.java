@@ -25,6 +25,7 @@ import androidx.appcompat.app.AppCompatActivity;
 
 import com.example.anime.R;
 import com.example.anime.auth.FirebaseAuthService;
+import com.example.anime.auth.RegistrationPolicyManager;
 import com.example.anime.models.User;
 
 public class LoginActivity extends AppCompatActivity {
@@ -56,6 +57,10 @@ public class LoginActivity extends AppCompatActivity {
     private Button btnLogin;
     private Button btnRegister;
 
+    private View bannerRegistrationClosed;
+    private TextView tvRegistrationClosedMessage;
+    private RegistrationPolicyManager policyManager;
+
     private FirebaseAuthService authService;
 
     private boolean loginPasswordVisible = false;
@@ -71,6 +76,7 @@ public class LoginActivity extends AppCompatActivity {
         setContentView(R.layout.activity_login);
 
         authService = FirebaseAuthService.getInstance(this);
+        policyManager = RegistrationPolicyManager.getInstance();
 
         initViews();
         setupTabs();
@@ -111,11 +117,19 @@ public class LoginActivity extends AppCompatActivity {
 
         btnLogin = findViewById(R.id.btnLogin);
         btnRegister = findViewById(R.id.btnRegister);
+
+        bannerRegistrationClosed = findViewById(R.id.bannerRegistrationClosed);
+        tvRegistrationClosedMessage = findViewById(R.id.tvRegistrationClosedMessage);
     }
 
     private void setupTabs() {
         tabLogin.setOnClickListener(v -> showLoginPanel());
-        tabRegister.setOnClickListener(v -> showRegisterPanel());
+        tabRegister.setOnClickListener(v -> {
+            showRegisterPanel();
+            if (!policyManager.isRegistrationAllowed()) {
+                Toast.makeText(LoginActivity.this, policyManager.getDisplayMessage(), Toast.LENGTH_SHORT).show();
+            }
+        });
     }
 
     private void setupListeners() {
@@ -333,6 +347,11 @@ public class LoginActivity extends AppCompatActivity {
     }
 
     private void handleRegister() {
+        if (!policyManager.isRegistrationAllowed()) {
+            Toast.makeText(this, policyManager.getDisplayMessage(), Toast.LENGTH_LONG).show();
+            return;
+        }
+
         String name = etRegUser.getText().toString().trim();
         String email = etRegEmail.getText().toString().trim();
         String password = etRegPassword.getText().toString().trim();
@@ -386,14 +405,69 @@ public class LoginActivity extends AppCompatActivity {
     }
 
     private void setRegisterLoading(boolean loading) {
-        btnRegister.setEnabled(!loading);
-        etRegUser.setEnabled(!loading);
-        etRegEmail.setEnabled(!loading);
-        etRegPassword.setEnabled(!loading);
-        etRegConfirm.setEnabled(!loading);
-        ivEyeReg.setEnabled(!loading);
-        cbTerms.setEnabled(!loading);
-        btnRegister.setText(loading ? "Creando..." : "Crear Cuenta");
+        boolean canRegister = policyManager.isRegistrationAllowed();
+        btnRegister.setEnabled(!loading && canRegister);
+        btnRegister.setAlpha((!loading && !canRegister) ? 0.45f : 1.0f);
+        etRegUser.setEnabled(!loading && canRegister);
+        etRegEmail.setEnabled(!loading && canRegister);
+        etRegPassword.setEnabled(!loading && canRegister);
+        etRegConfirm.setEnabled(!loading && canRegister);
+        ivEyeReg.setEnabled(!loading && canRegister);
+        cbTerms.setEnabled(!loading && canRegister);
+        if (loading) {
+            btnRegister.setText("Creando...");
+        } else if (!canRegister) {
+            btnRegister.setText(policyManager.isCapacityReached() ? "Cupos Llenos" : "Registro Cerrado");
+        } else {
+            btnRegister.setText("Crear Cuenta");
+        }
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        policyManager.startListening(this::applyRegistrationPolicy);
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        policyManager.stopListening();
+    }
+
+    private void applyRegistrationPolicy(boolean allowed, boolean capacityReached, boolean disabledByAdmin, String message) {
+        if (isFinishing() || isDestroyed()) return;
+
+        if (allowed) {
+            if (bannerRegistrationClosed != null) {
+                bannerRegistrationClosed.setVisibility(View.GONE);
+            }
+            btnRegister.setEnabled(true);
+            btnRegister.setAlpha(1.0f);
+            btnRegister.setText("Crear Cuenta");
+            setRegisterInputsEnabled(true);
+        } else {
+            if (bannerRegistrationClosed != null) {
+                bannerRegistrationClosed.setVisibility(View.VISIBLE);
+                if (tvRegistrationClosedMessage != null) {
+                    tvRegistrationClosedMessage.setText(message);
+                }
+            }
+            btnRegister.setEnabled(false);
+            btnRegister.setAlpha(0.45f);
+            btnRegister.setText(capacityReached ? "Cupos Llenos" : "Registro Cerrado");
+            setRegisterInputsEnabled(false);
+        }
+    }
+
+    private void setRegisterInputsEnabled(boolean enabled) {
+        etRegUser.setEnabled(enabled);
+        etRegEmail.setEnabled(enabled);
+        etRegPassword.setEnabled(enabled);
+        etRegConfirm.setEnabled(enabled);
+        ivEyeReg.setEnabled(enabled);
+        ivEyeRegConfirm.setEnabled(enabled);
+        cbTerms.setEnabled(enabled);
     }
 
     private void clearAuthErrors() {

@@ -209,6 +209,36 @@
                         android:orientation="vertical"
                         android:visibility="gone">
 
+                        <!-- Banner informativo de cupos llenos o registro cerrado -->
+                        <LinearLayout
+                            android:id="@+id/bannerRegistrationClosed"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal"
+                            android:background="@drawable/bg_registration_banner"
+                            android:padding="12dp"
+                            android:layout_marginBottom="18dp"
+                            android:gravity="center_vertical"
+                            android:visibility="gone">
+
+                            <ImageView
+                                android:layout_width="20dp"
+                                android:layout_height="20dp"
+                                android:src="@drawable/ic_lock"
+                                android:tint="#FFA726"
+                                android:layout_marginRight="10dp" />
+
+                            <TextView
+                                android:id="@+id/tvRegistrationClosedMessage"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:textColor="@color/auth_text_primary"
+                                android:textSize="12sp"
+                                android:lineSpacingExtra="2dp"
+                                android:text="El registro de nuevos usuarios no está disponible temporalmente." />
+                        </LinearLayout>
+
                         <TextView style="@style/LabelStyle" android:text="USUARIO" />
                         <FrameLayout
                             android:layout_width="match_parent"
