@@ -28,6 +28,7 @@ import androidx.lifecycle.OnLifecycleEvent;
 import androidx.lifecycle.ProcessLifecycleOwner;
 
 import com.example.anime.activities.BootstrapLoadingActivity;
+import com.example.anime.activities.AccountRestrictedActivity;
 import com.example.anime.activities.NoInternetActivity;
 import com.example.anime.activities.SplashActivity;
 import com.example.anime.data.sync.SyncEngine;
@@ -68,6 +69,7 @@ public class AnimeApp extends Application {
         super.onCreate();
         installHttpCache();
         configureFirestore();
+        com.example.anime.auth.AccountModerationMonitor.install(this);
         SyncEngine.getInstance(this).init();
         schedulePeriodicSync();
         observeAppLifecycle();
@@ -89,7 +91,8 @@ public class AnimeApp extends Application {
             @Override
             public void onActivityResumed(@NonNull Activity activity) {
                 currentActivityRef = new WeakReference<>(activity);
-                if (!(activity instanceof NoInternetActivity) && !NetworkUtils.isInternetAvailable(activity)) {
+                if (!(activity instanceof NoInternetActivity) && !(activity instanceof AccountRestrictedActivity)
+                        && !NetworkUtils.isInternetAvailable(activity)) {
                     showNoInternetIfOffline();
                 }
             }
@@ -130,6 +133,7 @@ public class AnimeApp extends Application {
                                 || caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED));
                     if (validated) {
                         mainHandler.removeCallbacks(checkOfflineRunnable);
+                        mainHandler.post(com.example.anime.auth.AccountModerationMonitor::onNetworkAvailable);
                     } else {
                         scheduleOfflineCheck();
                     }
@@ -164,7 +168,7 @@ public class AnimeApp extends Application {
 
         Activity activity = currentActivityRef.get();
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
-        if (activity instanceof NoInternetActivity) return;
+        if (activity instanceof NoInternetActivity || activity instanceof AccountRestrictedActivity) return;
 
         Intent intent = new Intent(activity, NoInternetActivity.class);
         if (activity instanceof SplashActivity || activity instanceof BootstrapLoadingActivity) {

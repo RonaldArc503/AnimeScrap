@@ -440,6 +440,9 @@ public class LoginActivity extends AppCompatActivity {
     }
 
     private void completeLogin(User user) {
+        // A moderation event can sign out while the profile request is still completing.
+        if (isFinishing() || isDestroyed() || !authService.isLoggedIn()
+                || com.example.anime.auth.AccountModerationMonitor.notice(this).getBoolean("pending", false)) return;
         String name = "Usuario";
         if (user != null && user.displayName != null && !user.displayName.trim().isEmpty()) {
             name = user.displayName.trim();

@@ -1,0 +1,9 @@
+<resources>
+    <string name="restriction_title">Cuenta baneada</string>
+    <string name="restriction_description">Tu sesión se ha cerrado. Si crees que se trata de un error, contacta con el administrador.</string>
+    <string name="restriction_reason_label">MOTIVO</string>
+    <string name="restriction_login">Ir al inicio de sesión</string>
+    <string name="restriction_deletion_description">Se borrarán los datos de Otaku Verso de este dispositivo: sesión, favoritos, historial, progreso, ajustes y caché. La app se cerrará al terminar.</string>
+    <string name="restriction_cleaning">Limpiando datos del dispositivo…</string>
+    <string name="restriction_retry_cleaning">Reintentar limpieza</string>
+</resources>

@@ -116,8 +116,7 @@ public class FirebaseAuthService {
                         if (firstException instanceof com.google.firebase.FirebaseTooManyRequestsException
                                 || firstException instanceof com.google.firebase.FirebaseNetworkException
                                 || firstException instanceof com.google.firebase.auth.FirebaseAuthInvalidUserException) {
-                            String errorMsg = firstException.getMessage() != null
-                                    ? firstException.getMessage() : "Login failed";
+                            String errorMsg = AccountModerationMonitor.signInError(context, firstException, email);
                             Log.e(TAG, "Login error (no fallback): " + errorMsg);
                             listener.onError(errorMsg);
                             return;
@@ -132,8 +131,8 @@ public class FirebaseAuthService {
                                             loadUserFromFirestore(fallbackUser.getUid(), listener);
                                         }
                                     } else {
-                                        Exception e = task.getException();
-                                        String errorMsg = e != null ? e.getMessage() : "Login failed";
+                                        Exception e = fallbackTask.getException();
+                                        String errorMsg = AccountModerationMonitor.signInError(context, e, email);
                                         Log.e(TAG, "Login error: " + errorMsg);
                                         listener.onError(errorMsg);
                                     }
@@ -235,8 +234,7 @@ public class FirebaseAuthService {
                             });
                             return;
                         }
-                        String errorMsg = e != null ? e.getMessage()
-                                : "Google sign-in failed";
+                        String errorMsg = AccountModerationMonitor.signInError(context, e, null);
                         Log.e(TAG, "Google sign-in error: " + errorMsg);
                         listener.onError(errorMsg);
                     }
@@ -455,6 +453,7 @@ public class FirebaseAuthService {
     }
 
     public void logout() {
+        AccountModerationMonitor.beforeSignOut();
         firebaseAuth.signOut();
         Log.d(TAG, "User logged out");
     }
