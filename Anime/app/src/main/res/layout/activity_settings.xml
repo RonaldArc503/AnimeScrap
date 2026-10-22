@@ -410,6 +410,14 @@
 
         </LinearLayout>
 
+        <Button
+            android:id="@+id/openTermsPrivacy"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:text="@string/legal_screen_title"
+            android:textAllCaps="false" />
+
     </LinearLayout>
 
 </ScrollView>

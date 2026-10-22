@@ -12,6 +12,19 @@ import static org.junit.Assert.*;
 public class HomeCarouselRepositoryTest {
     private static final long NOW = 10_000_000L;
 
+    @Test public void renewableSharedPosterDoesNotInvalidateTheOtherCarouselItems() {
+        Fixture f = new Fixture();
+        AnimeItem renewable = item("Kusuriya");
+        renewable.setImagenUrl("");
+        renewable.setKitsuAnimeId("50021");
+        f.diskItems(true, item("unaffected"), renewable);
+        HomeCarouselRepository.CachedResult cached = f.repository.readCache(false);
+        assertFalse(cached.shouldRefresh);
+        assertEquals(2, cached.items.size());
+        assertEquals("50021", cached.items.get(1).getKitsuAnimeId());
+        assertEquals(0, f.disk.clears);
+    }
+
     @Test public void legacyWideKitsuImageIsInvalidatedInsteadOfUsedAsPoster() {
         Fixture f = new Fixture();
         AnimeItem invalid = item("banner");

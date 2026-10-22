@@ -55,6 +55,11 @@
 
         <!-- Pantalla de preparación y pre-caching animado -->
         <activity
+            android:name=".activities.TermsPrivacyActivity"
+            android:exported="false"
+            android:label="@string/legal_screen_title" />
+
+        <activity
             android:name=".activities.BootstrapLoadingActivity"
             android:exported="false"
             android:theme="@style/Theme.SplashActivity" />

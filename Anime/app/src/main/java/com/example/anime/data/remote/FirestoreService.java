@@ -12,6 +12,7 @@ import com.example.anime.data.models.UserProfile;
 import com.example.anime.data.models.WatchedEpisode;
 import com.example.anime.data.models.WatchHistoryEntry;
 import com.example.anime.models.CatalogAnimeMetadata;
+import com.example.anime.utils.ArtworkUrls;
 import com.example.anime.models.CatalogAudioInfo;
 import com.google.android.gms.tasks.Task;
 import com.google.android.gms.tasks.Tasks;
@@ -1120,10 +1121,8 @@ public class FirestoreService {
         boolean becomingEnEmision = incoming.isEnEmision() && existingIsFinalizado;
         boolean hasMoreEpisodes = incoming.getTotalEpisodes() > existing.getTotalEpisodes()
                 || incoming.getLastEpisodeNumber() > existing.getLastEpisodeNumber();
-        boolean needsPoster = (existing.getPoster() == null || existing.getPoster().isEmpty())
-                && (incoming.getPoster() != null && !incoming.getPoster().isEmpty());
-        boolean needsCover = (existing.getCover() == null || existing.getCover().isEmpty())
-                && (incoming.getCover() != null && !incoming.getCover().isEmpty());
+        boolean needsPoster = ArtworkUrls.needsPermanentReplacement(existing.getPoster(), incoming.getPoster());
+        boolean needsCover = ArtworkUrls.needsPermanentReplacement(existing.getCover(), incoming.getCover());
         boolean needsPreviews = (existing.getEpisodePreviews() == null || existing.getEpisodePreviews().isEmpty())
                 && (incoming.getEpisodePreviews() != null && !incoming.getEpisodePreviews().isEmpty());
         boolean needsBroadcastDay = (existing.getBroadcastDay() == null || existing.getBroadcastDay().isEmpty())
@@ -1202,11 +1201,9 @@ public class FirestoreService {
                 boolean hasMoreEpisodes = info.getTotalEpisodes() > existingEps || info.getLastEpisodeNumber() > existingLastEp;
 
                 String existingPoster = snapshot.getString("poster");
-                boolean needsPoster = (existingPoster == null || existingPoster.isEmpty())
-                        && (info.getPoster() != null && !info.getPoster().isEmpty());
+                boolean needsPoster = ArtworkUrls.needsPermanentReplacement(existingPoster, info.getPoster());
                 String existingCover = snapshot.getString("cover");
-                boolean needsCover = (existingCover == null || existingCover.isEmpty())
-                        && (info.getCover() != null && !info.getCover().isEmpty());
+                boolean needsCover = ArtworkUrls.needsPermanentReplacement(existingCover, info.getCover());
                 boolean needsPreviews = !snapshot.contains("episodePreviews")
                         && (info.getEpisodePreviews() != null && !info.getEpisodePreviews().isEmpty());
                 String existingDay = snapshot.getString("broadcastDay");

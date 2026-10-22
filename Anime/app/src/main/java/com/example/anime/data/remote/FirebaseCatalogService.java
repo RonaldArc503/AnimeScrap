@@ -12,6 +12,8 @@ import com.bumptech.glide.load.engine.DiskCacheStrategy;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.utils.GsonInstance;
 import com.example.anime.utils.LocalJsonCacheManager;
+import com.example.anime.utils.ArtworkUrls;
+import com.example.anime.utils.CarouselCatalogArtwork;
 import com.google.firebase.firestore.DocumentReference;
 import com.google.firebase.firestore.DocumentSnapshot;
 import com.google.firebase.firestore.FirebaseFirestore;
@@ -239,7 +241,7 @@ public class FirebaseCatalogService {
             Map<String, Object> map = new HashMap<>();
             map.put("updatedAt", now);
             if (data.carousel != null && !data.carousel.isEmpty()) {
-                map.put("carousel_json", GsonInstance.getInstance().toJson(data.carousel));
+                map.put("carousel_json", GsonInstance.getInstance().toJson(CarouselCatalogArtwork.forSharing(data.carousel)));
             }
             if (data.recents != null && !data.recents.isEmpty()) {
                 map.put("recents_json", GsonInstance.getInstance().toJson(data.recents));
@@ -276,7 +278,9 @@ public class FirebaseCatalogService {
 
         String carouselJson = doc.getString("carousel_json");
         if (carouselJson != null && !carouselJson.isEmpty()) {
-            data.carousel = GsonInstance.getInstance().fromJson(carouselJson, ANIME_LIST_TYPE);
+            List<AnimeItem> carousel = GsonInstance.getInstance().fromJson(carouselJson, ANIME_LIST_TYPE);
+            // Also repair older shared catalogs that still contain expired download signatures.
+            data.carousel = CarouselCatalogArtwork.forSharing(carousel);
         }
 
         String recentsJson = doc.getString("recents_json");
@@ -313,7 +317,7 @@ public class FirebaseCatalogService {
         if (items == null || items.isEmpty()) return;
         int preloaded = 0;
         for (AnimeItem item : items) {
-            if (item == null || item.getImagenUrl() == null || item.getImagenUrl().trim().isEmpty()) {
+            if (item == null || !ArtworkUrls.isUsable(item.getImagenUrl())) {
                 continue;
             }
             try {

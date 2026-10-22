@@ -49,6 +49,7 @@ public class LoginActivity extends AppCompatActivity {
 
     private ImageView ivEyeLogin;
     private ImageView ivEyeReg;
+    private ImageView ivEyeRegConfirm;
     private TextView tvForgot;
 
     private CheckBox cbTerms;
@@ -59,6 +60,7 @@ public class LoginActivity extends AppCompatActivity {
 
     private boolean loginPasswordVisible = false;
     private boolean regPasswordVisible = false;
+    private boolean regConfirmVisible = false;
     private boolean isHeaderHidden = false;
 
     private ViewTreeObserver.OnGlobalLayoutListener keyboardLayoutListener;
@@ -74,7 +76,11 @@ public class LoginActivity extends AppCompatActivity {
         setupTabs();
         setupListeners();
         setupKeyboardFocusInteractions();
-        showLoginPanel();
+        if (savedInstanceState != null && savedInstanceState.getBoolean("register_panel", false)) {
+            showRegisterPanel();
+        } else {
+            showLoginPanel();
+        }
     }
 
     private void initViews() {
@@ -96,6 +102,9 @@ public class LoginActivity extends AppCompatActivity {
 
         ivEyeLogin = findViewById(R.id.ivEyeLogin);
         ivEyeReg = findViewById(R.id.ivEyeReg);
+        ivEyeRegConfirm = findViewById(R.id.ivEyeRegConfirm);
+        ivEyeLogin.setContentDescription(getString(R.string.show_password));
+        ivEyeReg.setContentDescription(getString(R.string.show_password));
         tvForgot = findViewById(R.id.tvForgot);
 
         cbTerms = findViewById(R.id.cbTerms);
@@ -114,6 +123,8 @@ public class LoginActivity extends AppCompatActivity {
         btnRegister.setOnClickListener(v -> handleRegister());
 
         tvForgot.setOnClickListener(v -> handleForgotPassword());
+        findViewById(R.id.tvTermsPrivacy).setOnClickListener(v ->
+                startActivity(new Intent(this, TermsPrivacyActivity.class)));
 
         ivEyeLogin.setOnClickListener(v -> {
             loginPasswordVisible = !loginPasswordVisible;
@@ -123,6 +134,11 @@ public class LoginActivity extends AppCompatActivity {
         ivEyeReg.setOnClickListener(v -> {
             regPasswordVisible = !regPasswordVisible;
             setPasswordVisibility(etRegPassword, ivEyeReg, regPasswordVisible);
+        });
+
+        ivEyeRegConfirm.setOnClickListener(v -> {
+            regConfirmVisible = !regConfirmVisible;
+            setPasswordVisibility(etRegConfirm, ivEyeRegConfirm, regConfirmVisible);
         });
 
         // Al presionar la acción "Done" en el teclado, enviar directamente
@@ -273,6 +289,8 @@ public class LoginActivity extends AppCompatActivity {
     }
 
     private void setPasswordVisibility(EditText editText, ImageView eye, boolean visible) {
+        int selectionStart = editText.getSelectionStart();
+        int selectionEnd = editText.getSelectionEnd();
         if (visible) {
             editText.setTransformationMethod(HideReturnsTransformationMethod.getInstance());
             eye.setAlpha(1f);
@@ -280,7 +298,14 @@ public class LoginActivity extends AppCompatActivity {
             editText.setTransformationMethod(PasswordTransformationMethod.getInstance());
             eye.setAlpha(0.4f);
         }
-        editText.setSelection(editText.getText() != null ? editText.getText().length() : 0);
+        int length = editText.length();
+        editText.setSelection(Math.max(0, Math.min(selectionStart, length)),
+                Math.max(0, Math.min(selectionEnd, length)));
+        eye.setContentDescription(getString(visible
+                ? R.string.hide_password : R.string.show_password));
+        if (eye == ivEyeRegConfirm) {
+            eye.setImageResource(visible ? R.drawable.ic_eye_off : R.drawable.ic_eye);
+        }
     }
 
     private void handleLogin() {
@@ -452,6 +477,12 @@ public class LoginActivity extends AppCompatActivity {
         startActivity(new Intent(this, BootstrapLoadingActivity.class));
         overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
         finish();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        outState.putBoolean("register_panel", panelRegister.getVisibility() == View.VISIBLE);
+        super.onSaveInstanceState(outState);
     }
 
     @Override

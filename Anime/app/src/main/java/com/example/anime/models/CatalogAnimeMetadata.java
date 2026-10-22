@@ -161,10 +161,10 @@ public class CatalogAnimeMetadata implements Serializable {
         map.put("status", status != null ? status : "");
         map.put("totalEpisodes", totalEpisodes);
         map.put("lastEpisodeNumber", lastEpisodeNumber);
-        map.put("poster", poster != null ? poster : "");
-        if (cover != null && !cover.isEmpty()) {
-            map.put("cover", cover);
-        }
+        String sharedPoster = com.example.anime.utils.ArtworkUrls.permanentOrEmpty(poster);
+        String sharedCover = com.example.anime.utils.ArtworkUrls.permanentOrEmpty(cover);
+        if (!sharedPoster.isEmpty()) map.put("poster", sharedPoster);
+        if (!sharedCover.isEmpty()) map.put("cover", sharedCover);
         if (episodeThumbTemplate != null && !episodeThumbTemplate.isEmpty()) {
             map.put("episodeThumbTemplate", episodeThumbTemplate);
         }

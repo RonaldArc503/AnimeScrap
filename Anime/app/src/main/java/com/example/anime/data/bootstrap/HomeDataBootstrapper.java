@@ -16,6 +16,7 @@ import com.example.anime.network.AniListApiClient;
 import com.example.anime.network.AnimeAV1Scraper;
 import com.example.anime.network.JKAnimeScraper;
 import com.example.anime.utils.LocalJsonCacheManager;
+import com.example.anime.utils.ArtworkUrls;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -298,7 +299,7 @@ public class HomeDataBootstrapper {
         if (items == null || items.isEmpty()) return;
         int preloaded = 0;
         for (AnimeItem item : items) {
-            if (item == null || item.getImagenUrl() == null || item.getImagenUrl().trim().isEmpty()) {
+            if (item == null || !ArtworkUrls.isUsable(item.getImagenUrl())) {
                 continue;
             }
             try {

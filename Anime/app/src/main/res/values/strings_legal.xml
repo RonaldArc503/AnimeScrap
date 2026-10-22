@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="show_password">Mostrar contraseña</string>
+    <string name="hide_password">Ocultar contraseña</string>
+    <string name="legal_screen_title">Términos y privacidad</string>
+    <string name="legal_terms_tab">Términos</string>
+    <string name="legal_privacy_tab">Privacidad</string>
+    <string name="legal_terms_title">Términos de uso</string>
+    <string name="legal_privacy_title">Política de privacidad</string>
+    <string name="legal_updated">Actualizado el 22 de octubre de 2026</string>
+    <string name="legal_back">Volver</string>
+    <string name="legal_accept_description">Aceptar los términos de uso y la política de privacidad de Otaku Verso</string>
+    <string name="legal_accept_link">He leído y acepto los <u>términos de uso y la política de privacidad de Otaku Verso</u></string>
+    <string name="legal_contact_email" translatable="false">animerc503@gmail.com</string>
+    <string name="legal_contact_button">Contactar con DEV Alex</string>
+    <string name="legal_contact_subject">Otaku Verso: consulta de privacidad o cuenta</string>
+    <string name="legal_no_email_app">No hay una app de correo disponible. Puedes escribir a %1$s.</string>
+
+    <string name="legal_terms_body"><b>1. Responsable y alcance</b>\n
+Otaku Verso es una aplicación administrada por DEV Alex. Permite consultar catálogos de anime y manga, acceder a reproducción y lectura de fuentes externas, organizar favoritos y continuar el progreso. Para consultas sobre estos términos, escribe a <a href="mailto:animerc503@gmail.com">animerc503@gmail.com</a>.\n\n
+<b>2. Aceptación y cuenta</b>\n
+Antes de crear una cuenta, lee estos términos y la política de privacidad y marca la casilla de aceptación del registro. Abrir o cerrar esta pantalla no equivale a aceptar. Usa un correo al que tengas acceso, facilita datos correctos y protege tus credenciales. No compartas tu contraseña ni utilices cuentas ajenas. Si no tienes capacidad legal para aceptar estos términos, necesitas la autorización de tu representante legal.\n\n
+<b>3. Uso permitido</b>\n
+Usa la app de forma personal y lícita, respetando los derechos de otras personas y las condiciones de cada fuente. No intentes acceder a datos ajenos, eludir restricciones de cuenta, abusar de los servicios ni alterar su funcionamiento. El acceso a un enlace o a una función no te concede derechos para copiar, redistribuir o explotar contenido protegido.\n\n
+<b>4. Contenido y servicios externos</b>\n
+Los títulos, imágenes, capítulos y vídeos consultados pueden proceder de proveedores externos. Sus titulares conservan los derechos correspondientes. La disponibilidad, el idioma, la clasificación y la calidad dependen de cada fuente y pueden cambiar. Algunos contenidos pueden no ser adecuados para menores; revisa su clasificación y utiliza supervisión cuando corresponda. Los sitios y reproductores externos tienen sus propias condiciones y políticas.\n\n
+<b>5. Conexión, reproducción y progreso</b>\n
+El catálogo, la autenticación y la sincronización necesitan conexión. La reproducción, las imágenes y la precarga consumen datos y almacenamiento; pueden generar cargos de tu operador. Puedes ajustar la calidad y la precarga en Ajustes. El progreso y los favoritos pueden tardar en sincronizarse, especialmente sin conexión. No se garantiza la disponibilidad continua de las fuentes ni la recuperación de cambios que no llegaron a sincronizarse.\n\n
+<b>6. Seguridad y moderación</b>\n
+La administración puede restringir cuentas por abuso, incidentes de seguridad o incumplimiento de estos términos. Cuando existe una restricción, la app puede cerrar la sesión e informar del estado o del motivo disponible. Si consideras que es un error, contacta con DEV Alex. Una suspensión no equivale a una eliminación de datos.\n\n
+<b>7. Cambios y responsabilidad</b>\n
+Las funciones y las fuentes pueden modificarse, interrumpirse o dejar de estar disponibles. Estos términos no excluyen los derechos que te reconozca la legislación aplicable ni las responsabilidades que no puedan limitarse legalmente. Consulta la fecha de actualización de esta pantalla; los cambios de finalidad o de tratamiento de datos que requieran información o consentimiento deberán comunicarse antes de aplicarse.\n\n
+<b>8. Consultas y solicitudes</b>\n
+Para comunicar un problema de cuenta, una incidencia de contenido o una solicitud sobre tus datos, escribe a <a href="mailto:animerc503@gmail.com">animerc503@gmail.com</a> indicando que se trata de Otaku Verso. No incluyas contraseñas, códigos de acceso ni otra información secreta.</string>
+
+    <string name="legal_privacy_body"><b>1. Quién trata tus datos</b>\n
+DEV Alex es responsable de Otaku Verso. Puedes enviar consultas de privacidad y solicitudes sobre tu cuenta a <a href="mailto:animerc503@gmail.com">animerc503@gmail.com</a>. Esta política describe el tratamiento asociado a las funciones de la aplicación.\n\n
+<b>2. Datos de cuenta y acceso</b>\n
+Al registrarte se tratan tu correo, nombre de usuario, identificador de cuenta y credenciales necesarias para autenticarte. El perfil puede incluir imagen, fecha de creación, último acceso y preferencias. Firebase Authentication gestiona la sesión. El servicio de registro alojado en Supabase recibe los datos de registro, una credencial derivada de la contraseña y un identificador de solicitud para tramitar el alta y controlar reintentos. No compartas esa credencial: sirve para acceder a tu cuenta.\n\n
+<b>3. Actividad y preferencias</b>\n
+La app guarda favoritos, historial de reproducción, episodios vistos, series terminadas, posición de reproducción y elementos de «Continuar viendo». Las funciones de manga guardan favoritos, capítulos leídos, página de lectura y preferencias del lector. Se utilizan para mostrar tu biblioteca y retomar tu actividad; los datos asociados a la cuenta se sincronizan con Cloud Firestore cuando la función y la conexión lo permiten.\n\n
+<b>4. Almacenamiento del dispositivo</b>\n
+Se conservan datos de sesión, ajustes, registros pendientes de sincronizar, catálogos e imágenes en bases de datos, preferencias y caché de la app. Android puede incluir datos locales en copias de seguridad o transferencias según sus ajustes. El reproductor integrado puede utilizar cookies y almacenamiento web de los sitios que carga. Borrar datos locales puede hacerte perder cambios aún no sincronizados.\n\n
+<b>5. Para qué se usan y con quién se comparten</b>\n
+Estos datos permiten crear y autenticar cuentas, guardar tu biblioteca, sincronizar dispositivos, recordar ajustes y aplicar controles de acceso y moderación. Google/Firebase presta los servicios de autenticación y almacenamiento; Supabase aloja el servicio de registro. Se envían los datos necesarios para esas operaciones. Los servicios de red también reciben información técnica como la dirección IP, datos de la solicitud y del cliente, y pueden conservar registros operativos y de seguridad según sus políticas. El procesamiento puede realizarse fuera de tu país, según la ubicación de esos servicios.\n\n
+<b>6. Fuentes externas y reproductores</b>\n
+Al buscar o abrir contenido, la app solicita información a catálogos, servidores de imágenes y proveedores de vídeo o manga. Esos terceros reciben tu dirección IP y los datos técnicos de conexión; los reproductores web también pueden utilizar cookies, ejecutar sus propios scripts y mostrar anuncios. Sus tratamientos se rigen por sus políticas. No introduzcas credenciales de Otaku Verso en páginas de proveedores externos.\n\n
+<b>7. Permisos y controles</b>\n
+La app utiliza Internet y comprueba la conexión para cargar y sincronizar información. Las notificaciones de episodios son opcionales y se controlan desde Ajustes y desde los permisos de Android; en Android 13 o superior se solicita permiso al activarlas. El manifiesto también declara almacenamiento para Android 9 o anterior, destinado a funciones de descarga cuando estén disponibles. La app no solicita permisos de cámara, micrófono, contactos ni ubicación.\n\n
+<b>8. Conservación, borrado y tus opciones</b>\n
+Los datos de cuenta y biblioteca permanecen en los servicios mientras se conserva la cuenta; esta versión no establece una caducidad automática general. Desde Perfil puedes borrar el historial de anime, los episodios vistos, el progreso y las series terminadas, conservando los favoritos. Ese control no elimina la cuenta ni todos los datos de lectura. Cerrar sesión, desinstalar o borrar el almacenamiento del teléfono tampoco elimina por sí solo la información remota.\n\n
+Para consultar, corregir o solicitar la eliminación de la cuenta y de sus datos asociados, escribe a <a href="mailto:animerc503@gmail.com">animerc503@gmail.com</a> desde el correo de tu cuenta. La eliminación completa se tramita con DEV Alex; esta versión no dispone de un botón de eliminación de cuenta. Puede ser necesario verificar tu identidad sin pedir tu contraseña. Los datos que deban conservarse por obligaciones aplicables o seguridad, y sus plazos, se comunicarán al atender la solicitud. Las copias de seguridad de los proveedores siguen sus ciclos de eliminación.\n\n
+<b>9. Seguridad</b>\n
+El registro y la autenticación se comunican mediante HTTPS y utilizan los controles de los proveedores de servicio. Los contenidos externos dependen de sus propios servidores y algunas fuentes pueden utilizar conexiones sin cifrar. Ningún sistema elimina todos los riesgos: protege tu dispositivo y avisa al contacto indicado si detectas un acceso no autorizado.\n\n
+<b>10. Información de los proveedores y cambios</b>\n
+Consulta <a href="https://firebase.google.com/support/privacy">Privacidad y seguridad de Firebase</a> y la <a href="https://supabase.com/privacy">Política de privacidad de Supabase</a> para conocer sus prácticas. Los enlaces abren sitios externos. Esta política se actualizará cuando cambien las funciones o los tratamientos descritos; la fecha figura en la cabecera.</string>
+</resources>

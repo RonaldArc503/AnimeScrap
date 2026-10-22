@@ -28,6 +28,7 @@ public class AnimeItem implements Serializable {
     /** Episode screenshot, kept separate from the anime poster in playback history. */
     private String episodeThumbnailUrl;
     private String animePosterUrl;
+    private String kitsuAnimeId;
     /** Banner panoramico independiente del poster y de la captura de episodio. */
     private String animeBannerUrl;
     private String detailUrl;
@@ -115,6 +116,8 @@ public class AnimeItem implements Serializable {
     public void setEpisodeThumbnailUrl(String value) { episodeThumbnailUrl = value; }
     public String getAnimePosterUrl() { return animePosterUrl; }
     public void setAnimePosterUrl(String value) { animePosterUrl = value; }
+    public String getKitsuAnimeId() { return kitsuAnimeId == null ? "" : kitsuAnimeId; }
+    public void setKitsuAnimeId(String value) { kitsuAnimeId = value; }
     public String getAnimeBannerUrl() { return animeBannerUrl; }
     public void setAnimeBannerUrl(String value) { animeBannerUrl = value; }
 

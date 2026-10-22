@@ -90,6 +90,8 @@ public class SettingsActivity extends AppCompatActivity {
         preloadSizeText = findViewById(R.id.preload_size_text);
         connectionTypeText = findViewById(R.id.connection_type_text);
         autoQualityText = findViewById(R.id.auto_quality_text);
+        findViewById(R.id.openTermsPrivacy).setOnClickListener(v -> startActivity(
+                new Intent(this, com.example.anime.activities.TermsPrivacyActivity.class)));
         
         loadSettings();
         setupListeners();

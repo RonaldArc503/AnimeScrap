@@ -3,6 +3,7 @@ package com.example.anime.network;
 import android.util.Log;
 
 import androidx.annotation.Nullable;
+import com.example.anime.utils.ArtworkUrls;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
@@ -279,8 +280,11 @@ public final class AniListApiClient {
     public static Artwork fetchArtwork(int malId, @Nullable String title) {
         String cleanTitle = cleanTitleForSearch(title);
         String cacheKey = (malId > 0 ? "id:" + malId : "") + "|" + cleanTitle.toLowerCase();
-        if (MEM_CACHE.containsKey(cacheKey)) {
-            return MEM_CACHE.get(cacheKey);
+        Artwork cached = MEM_CACHE.get(cacheKey);
+        if (cached != null) {
+            if ((cached.coverExtraLarge.isEmpty() || ArtworkUrls.isUsable(cached.coverExtraLarge))
+                    && (cached.bannerImage.isEmpty() || ArtworkUrls.isUsable(cached.bannerImage))) return cached;
+            MEM_CACHE.remove(cacheKey, cached);
         }
 
         Artwork art = null;
@@ -337,6 +341,12 @@ public final class AniListApiClient {
         }
 
         return art;
+    }
+
+    public static void rejectArtworkUrl(String failedUrl) {
+        if (failedUrl == null || failedUrl.isEmpty()) return;
+        MEM_CACHE.entrySet().removeIf(entry -> failedUrl.equals(entry.getValue().coverExtraLarge)
+                || failedUrl.equals(entry.getValue().bannerImage));
     }
 
     /**
@@ -494,15 +504,13 @@ public final class AniListApiClient {
                 String poster = "";
                 if (attr.has("posterImage") && attr.get("posterImage").isJsonObject()) {
                     JsonObject p = attr.getAsJsonObject("posterImage");
-                    if (p.has("original") && !p.get("original").isJsonNull()) poster = p.get("original").getAsString();
-                    else if (p.has("large") && !p.get("large").isJsonNull()) poster = p.get("large").getAsString();
+                    poster = usableKitsuImage(p);
                 }
 
                 String cover = "";
                 if (attr.has("coverImage") && attr.get("coverImage").isJsonObject()) {
                     JsonObject c = attr.getAsJsonObject("coverImage");
-                    if (c.has("original") && !c.get("original").isJsonNull()) cover = c.get("original").getAsString();
-                    else if (c.has("large") && !c.get("large").isJsonNull()) cover = c.get("large").getAsString();
+                    cover = usableKitsuImage(c);
                 }
 
                 if (!poster.isEmpty() || !cover.isEmpty()) {
@@ -512,6 +520,16 @@ public final class AniListApiClient {
         } catch (Exception ignored) {
         }
         return null;
+    }
+
+    private static String usableKitsuImage(JsonObject image) {
+        for (String size : new String[]{"original", "large", "medium", "small"}) {
+            if (image.has(size) && !image.get(size).isJsonNull()) {
+                String url = image.get(size).getAsString();
+                if (ArtworkUrls.isUsable(url)) return url;
+            }
+        }
+        return "";
     }
 
     @Nullable

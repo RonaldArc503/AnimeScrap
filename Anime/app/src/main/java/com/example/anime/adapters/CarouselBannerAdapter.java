@@ -15,9 +15,16 @@ import androidx.annotation.Nullable;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.bumptech.glide.Glide;
+import com.bumptech.glide.RequestManager;
 import com.bumptech.glide.load.resource.drawable.DrawableTransitionOptions;
 import com.example.anime.R;
 import com.example.anime.models.AnimeItem;
+import com.example.anime.utils.ArtworkUrls;
+import android.graphics.drawable.Drawable;
+import com.bumptech.glide.load.DataSource;
+import com.bumptech.glide.load.engine.GlideException;
+import com.bumptech.glide.request.RequestListener;
+import com.bumptech.glide.request.target.Target;
 
 import java.util.List;
 
@@ -39,6 +46,15 @@ public class CarouselBannerAdapter extends RecyclerView.Adapter<CarouselBannerAd
     private final Context  context;
     private final List<AnimeItem> animeList;
     private final OnBannerClickListener listener;
+    private final RequestManager imageRequests;
+    private ArtworkListener artworkListener;
+
+    public interface ArtworkListener {
+        void onFailed(AnimeItem item, String url);
+        void onReady(AnimeItem item, String url);
+    }
+
+    public void setArtworkListener(ArtworkListener listener) { artworkListener = listener; }
 
     public interface OnBannerClickListener {
         void onBannerClick(AnimeItem anime);
@@ -50,6 +66,7 @@ public class CarouselBannerAdapter extends RecyclerView.Adapter<CarouselBannerAd
         this.context   = context;
         this.animeList = animeList;
         this.listener  = listener;
+        this.imageRequests = Glide.with(context);
     }
 
     @NonNull
@@ -67,19 +84,40 @@ public class CarouselBannerAdapter extends RecyclerView.Adapter<CarouselBannerAd
         // Índice real usando módulo para el infinite scroll
         int realIndex = position % animeList.size();
         AnimeItem anime = animeList.get(realIndex);
+        final String imageUrl = anime.getImagenUrl() == null ? "" : anime.getImagenUrl();
+        holder.boundAnime = anime;
+        holder.boundUrl = imageUrl;
         // ── Imagen (HD 32 bits y cache) ─────────────────────────
         holder.ivBanner.setScaleType(ImageView.ScaleType.CENTER_CROP);
 
-        Glide.with(context)
-                .load(anime.getImagenUrl())
-                .format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888)
-                .diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL)
-                .priority(com.bumptech.glide.Priority.HIGH)
-                .centerCrop()
-                .transition(DrawableTransitionOptions.withCrossFade(250))
-                .placeholder(R.color.background_dark)
-                .error(R.color.background_dark)
-                .into(holder.ivBanner);
+        if (!ArtworkUrls.isUsable(imageUrl)) {
+            imageRequests.clear(holder.ivBanner);
+            holder.ivBanner.setImageResource(R.color.background_dark);
+            reportArtwork(holder, anime, imageUrl, false);
+        } else {
+            imageRequests
+                    .load(imageUrl)
+                    .format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888)
+                    .diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL)
+                    .priority(com.bumptech.glide.Priority.HIGH)
+                    .centerCrop()
+                    .transition(DrawableTransitionOptions.withCrossFade(250))
+                    .placeholder(R.color.background_dark)
+                    .error(R.color.background_dark)
+                    .listener(new RequestListener<Drawable>() {
+                        @Override public boolean onLoadFailed(@Nullable GlideException error, Object model,
+                                Target<Drawable> target, boolean first) {
+                            reportArtwork(holder, anime, imageUrl, false);
+                            return false;
+                        }
+                        @Override public boolean onResourceReady(Drawable image, Object model, Target<Drawable> target,
+                                DataSource source, boolean first) {
+                            reportArtwork(holder, anime, imageUrl, true);
+                            return false;
+                        }
+                    })
+                    .into(holder.ivBanner);
+        }
 
         // ── Título ──────────────────────────────────────────────
         String title = anime.getTitulo() != null ? anime.getTitulo() : "";
@@ -112,6 +150,23 @@ public class CarouselBannerAdapter extends RecyclerView.Adapter<CarouselBannerAd
         // ── Click en todo el banner ─────────────────────────────
         holder.itemView.setOnClickListener(v -> {
             if (listener != null) listener.onBannerClick(anime);
+        });
+    }
+
+    @Override
+    public void onViewRecycled(@NonNull BannerViewHolder holder) {
+        holder.boundAnime = null;
+        holder.boundUrl = "";
+        imageRequests.clear(holder.ivBanner);
+        super.onViewRecycled(holder);
+    }
+
+    private void reportArtwork(BannerViewHolder holder, AnimeItem item, String url, boolean ready) {
+        // Glide disallows starting another request from inside a completion listener.
+        holder.ivBanner.post(() -> {
+            if (artworkListener == null || holder.boundAnime != item || !url.equals(holder.boundUrl)) return;
+            if (ready) artworkListener.onReady(item, url);
+            else artworkListener.onFailed(item, url);
         });
     }
 
@@ -166,6 +221,8 @@ public class CarouselBannerAdapter extends RecyclerView.Adapter<CarouselBannerAd
     // ── ViewHolder ───────────────────────────────────────────────────────────
 
     public static class BannerViewHolder extends RecyclerView.ViewHolder {
+        AnimeItem boundAnime;
+        String boundUrl = "";
         ImageView   ivBanner;
         TextView    tvBannerTitle;
         TextView    tvBannerDesc;

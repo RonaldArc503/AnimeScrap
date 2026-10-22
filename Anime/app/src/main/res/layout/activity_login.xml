@@ -340,10 +340,23 @@
                                 android:textColor="@color/auth_text_primary"
                                 android:textSize="14sp"
                                 android:paddingLeft="40dp"
-                                android:paddingRight="14dp"
+                                android:paddingRight="52dp"
                                 android:inputType="textPassword"
                                 android:maxLines="1"
                                 android:imeOptions="actionDone" />
+                            <ImageView
+                                android:id="@+id/ivEyeRegConfirm"
+                                android:layout_width="48dp"
+                                android:layout_height="48dp"
+                                android:layout_gravity="center_vertical|end"
+                                android:padding="15dp"
+                                android:background="?attr/selectableItemBackgroundBorderless"
+                                android:src="@drawable/ic_eye"
+                                android:contentDescription="@string/show_password"
+                                android:tint="@color/auth_icon_color"
+                                android:alpha="0.4"
+                                android:clickable="true"
+                                android:focusable="true" />
                         </FrameLayout>
 
                         <LinearLayout
@@ -356,15 +369,22 @@
                                 android:id="@+id/cbTerms"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:buttonTint="@color/auth_accent_blue" />
+                                android:buttonTint="@color/auth_accent_blue"
+                                android:contentDescription="@string/legal_accept_description" />
                             <TextView
+                                android:id="@+id/tvTermsPrivacy"
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
                                 android:layout_weight="1"
                                 android:layout_marginLeft="6dp"
-                                android:text="Acepto los Terminos y Privacidad de Otaku Verso"
-                                android:textColor="@color/auth_text_muted"
-                                android:textSize="11sp" />
+                                android:text="@string/legal_accept_link"
+                                android:textColor="@color/auth_accent_blue_light"
+                                android:textSize="12sp"
+                                android:minHeight="48dp"
+                                android:gravity="center_vertical"
+                                android:background="?attr/selectableItemBackground"
+                                android:clickable="true"
+                                android:focusable="true" />
                         </LinearLayout>
 
                         <Button

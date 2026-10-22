@@ -31,6 +31,7 @@ import com.example.anime.activities.BootstrapLoadingActivity;
 import com.example.anime.activities.AccountRestrictedActivity;
 import com.example.anime.activities.NoInternetActivity;
 import com.example.anime.activities.SplashActivity;
+import com.example.anime.activities.TermsPrivacyActivity;
 import com.example.anime.data.sync.SyncEngine;
 import com.example.anime.data.sync.SyncWorker;
 import com.example.anime.repository.CacheRepository;
@@ -92,6 +93,7 @@ public class AnimeApp extends Application {
             public void onActivityResumed(@NonNull Activity activity) {
                 currentActivityRef = new WeakReference<>(activity);
                 if (!(activity instanceof NoInternetActivity) && !(activity instanceof AccountRestrictedActivity)
+                        && !(activity instanceof TermsPrivacyActivity)
                         && !NetworkUtils.isInternetAvailable(activity)) {
                     showNoInternetIfOffline();
                 }
@@ -168,7 +170,8 @@ public class AnimeApp extends Application {
 
         Activity activity = currentActivityRef.get();
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
-        if (activity instanceof NoInternetActivity || activity instanceof AccountRestrictedActivity) return;
+        if (activity instanceof NoInternetActivity || activity instanceof AccountRestrictedActivity
+                || activity instanceof TermsPrivacyActivity) return;
 
         Intent intent = new Intent(activity, NoInternetActivity.class);
         if (activity instanceof SplashActivity || activity instanceof BootstrapLoadingActivity) {

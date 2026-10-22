@@ -15,10 +15,13 @@ import androidx.viewpager2.widget.ViewPager2;
 
 import com.example.anime.adapters.CarouselBannerAdapter;
 import com.example.anime.models.AnimeItem;
+import com.example.anime.network.PosterRecovery;
 import com.facebook.shimmer.ShimmerFrameLayout;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.IdentityHashMap;
 import java.util.concurrent.Executor;
 import java.util.function.BooleanSupplier;
 
@@ -29,6 +32,7 @@ public final class HomeCarouselController {
     private final Executor executor;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final List<AnimeItem> carouselItems = new ArrayList<>();
+    private final Map<AnimeItem, CarouselPosterState> posterStates = new IdentityHashMap<>();
     private final RequestState requests = new RequestState();
     private final AutoScroll autoScroll;
     private ViewPager2 vpCarousel;
@@ -47,6 +51,14 @@ public final class HomeCarouselController {
         this.repository = repository;
         this.executor = executor;
         this.carouselAdapter = new CarouselBannerAdapter(pager.getContext(), carouselItems, onClick);
+        this.carouselAdapter.setArtworkListener(new CarouselBannerAdapter.ArtworkListener() {
+            @Override public void onFailed(AnimeItem item, String url) { recoverPoster(item, url); }
+            @Override public void onReady(AnimeItem item, String url) {
+                if (!requests.isOpen() || !carouselItems.contains(item) || !url.equals(item.getImagenUrl())) return;
+                CarouselPosterState state = posterStates.get(item);
+                if (state != null && state.confirm(url)) repository.saveFresh(carouselItems);
+            }
+        });
         pager.setAdapter(carouselAdapter);
         autoScroll = new AutoScroll(new AutoScroll.Scheduler() {
             @Override public void postDelayed(Runnable task, long delayMs) {
@@ -97,12 +109,52 @@ public final class HomeCarouselController {
                 ? vpCarousel.getCurrentItem() % carouselItems.size() : 0;
         // El adapter y su lista se modifican juntos, siempre en el hilo principal.
         carouselItems.clear();
+        posterStates.clear();
         carouselItems.addAll(incoming);
         carouselAdapter.notifyDataSetChanged();
         setCarouselLoading(false);
         vpCarousel.setCurrentItem(centeredPosition(incoming.size(), currentReal), false);
         setupDots(incoming.size(), currentReal % incoming.size());
         startCarouselAutoScroll();
+    }
+
+    private void recoverPoster(AnimeItem item, String failedUrl) {
+        if (!requests.isOpen() || !carouselItems.contains(item)
+                || !failedUrl.equals(item.getImagenUrl() == null ? "" : item.getImagenUrl())) return;
+        CarouselPosterState state = posterStates.get(item);
+        if (state == null) {
+            state = new CarouselPosterState();
+            state.offer(item.getImagenUrl());
+            state.offer(item.getAnimePosterUrl());
+            posterStates.put(item, state);
+        }
+        state.reject(failedUrl);
+        String next = state.next(System.currentTimeMillis());
+        if (!next.isEmpty()) { showRecoveredPoster(item, next); return; }
+        if (!state.beginRecovery()) return;
+        if (item.getKitsuAnimeId().isEmpty()) {
+            item.setKitsuAnimeId(com.example.anime.utils.ArtworkUrls.kitsuAnimeId(failedUrl));
+        }
+        final CarouselPosterState recovery = state;
+        try {
+            executor.execute(() -> {
+                List<String> alternatives = PosterRecovery.candidates(item, failedUrl);
+                mainHandler.post(() -> {
+                    if (!requests.isOpen() || posterStates.get(item) != recovery || !carouselItems.contains(item)) return;
+                    for (String url : alternatives) recovery.offer(url);
+                    String poster = recovery.next(System.currentTimeMillis());
+                    if (!poster.isEmpty()) showRecoveredPoster(item, poster);
+                });
+            });
+        } catch (RuntimeException unavailable) {
+            Log.w(TAG, "No se pudo renovar el poster del carrusel", unavailable);
+        }
+    }
+
+    private void showRecoveredPoster(AnimeItem item, String url) {
+        item.setImagenUrl(url);
+        item.setAnimePosterUrl(url);
+        carouselAdapter.notifyDataSetChanged();
     }
 
     public void resume() {
@@ -118,6 +170,7 @@ public final class HomeCarouselController {
 
     public void destroyView() {
         requests.close();
+        if (carouselAdapter != null) carouselAdapter.setArtworkListener(null);
         pause();
         mainHandler.removeCallbacksAndMessages(null);
         if (shimmerCarouselHero != null) shimmerCarouselHero.stopShimmer();
@@ -129,6 +182,7 @@ public final class HomeCarouselController {
             vpCarousel.setAdapter(null);
         }
         carouselItems.clear();
+        posterStates.clear();
         pageChangeCallback = null;
         carouselAdapter = null;
         vpCarousel = null;

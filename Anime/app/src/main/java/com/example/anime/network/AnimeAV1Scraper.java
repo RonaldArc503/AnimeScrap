@@ -263,6 +263,14 @@ public class AnimeAV1Scraper implements AnimeSource {
     // ================================================================
     //  2. Detalle del anime (con relacionados)
     // ================================================================
+    public static String fetchPoster(String animeUrl) throws IOException {
+        Document doc = connect(animeUrl).get();
+        Element image = doc.selectFirst("img.aspect-poster");
+        if (image == null) return "";
+        String poster = image.absUrl("src");
+        return poster.isEmpty() ? image.absUrl("data-src") : poster;
+    }
+
     public static AnimeDetail getAnimeDetail(String animeUrl) throws IOException {
         Log.d(TAG, "getAnimeDetail: " + animeUrl);
 

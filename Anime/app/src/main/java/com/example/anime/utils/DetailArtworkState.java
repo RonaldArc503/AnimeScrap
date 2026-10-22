@@ -42,8 +42,8 @@ public final class DetailArtworkState {
 
     public synchronized String offerPoster(String candidate) {
         String url = clean(candidate);
-        if (isPosterUrl(url)) posters.add(url);
-        if (poster.isEmpty()) poster = firstAvailable(posters, failedPosters);
+        if (isPosterUrl(url) && ArtworkUrls.isUsable(url)) posters.add(url);
+        if (!ArtworkUrls.isUsable(poster)) poster = firstAvailable(posters, failedPosters);
         return poster;
     }
 
@@ -57,8 +57,8 @@ public final class DetailArtworkState {
 
     public synchronized String offerBanner(String candidate) {
         String url = clean(candidate);
-        if (isImageUrl(url) && !url.equals(poster) && !isKnownPosterUrl(url)) banners.add(url);
-        if (banner.isEmpty()) banner = firstAvailable(banners, failedBanners);
+        if (ArtworkUrls.isUsable(url) && !url.equals(poster) && !isKnownPosterUrl(url)) banners.add(url);
+        if (!ArtworkUrls.isUsable(banner)) banner = firstAvailable(banners, failedBanners);
         return banner;
     }
 
@@ -70,9 +70,15 @@ public final class DetailArtworkState {
         return banner;
     }
 
-    public synchronized String poster() { return poster; }
-    public synchronized String banner() { return banner; }
-    public synchronized String hero() { return banner.isEmpty() ? poster : banner; }
+    public synchronized String poster() {
+        if (!ArtworkUrls.isUsable(poster)) poster = firstAvailable(posters, failedPosters);
+        return poster;
+    }
+    public synchronized String banner() {
+        if (!ArtworkUrls.isUsable(banner)) banner = firstAvailable(banners, failedBanners);
+        return banner;
+    }
+    public synchronized String hero() { return banner().isEmpty() ? poster() : banner; }
 
     public static String posterFor(AnimeItem item) {
         if (item == null) return "";
@@ -105,7 +111,9 @@ public final class DetailArtworkState {
 
     private static String clean(String value) { return value == null ? "" : value.trim(); }
     private static String firstAvailable(Set<String> choices, Set<String> rejected) {
-        for (String choice : choices) if (!rejected.contains(choice)) return choice;
+        for (String choice : choices) {
+            if (!rejected.contains(choice) && ArtworkUrls.isUsable(choice)) return choice;
+        }
         return "";
     }
 }

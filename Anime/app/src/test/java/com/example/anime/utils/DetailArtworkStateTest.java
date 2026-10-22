@@ -8,6 +8,14 @@ public class DetailArtworkStateTest {
     private static final String FIRST = "https://cdn.test/first.jpg";
     private static final String SECOND = "https://cdn.test/second.jpg";
 
+    @Test public void expiredPosterIsSkippedAndDoesNotDisplaceAUsableCandidate() {
+        DetailArtworkState state = new DetailArtworkState();
+        String expired = FIRST + "?X-Amz-Date=20261021T172108Z&X-Amz-Expires=900&X-Amz-Signature=a";
+        assertEquals("", state.offerPoster(expired));
+        assertEquals(SECOND, state.offerPoster(SECOND));
+        assertEquals(SECOND, state.offerPoster(expired));
+    }
+
     @Test public void intentPosterSurvivesCacheNetworkAndMetadataCandidates() {
         DetailArtworkState state = new DetailArtworkState();
         assertEquals(FIRST, state.offerPoster(FIRST));

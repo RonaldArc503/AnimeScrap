@@ -155,7 +155,11 @@ public final class HomeCarouselRepository {
     private static boolean hasValidImages(List<AnimeItem> items) {
         if (items == null) return true;
         for (AnimeItem item : items) {
-            if (item == null || !isUsableImageUrl(item.getImagenUrl())
+            if (item == null) return false;
+            // Shared catalogs can contain an exact renewable ID instead of a signed URL.
+            if ((item.getImagenUrl() == null || item.getImagenUrl().isEmpty())
+                    && item.getKitsuAnimeId().matches("[0-9]+")) continue;
+            if (!isUsableImageUrl(item.getImagenUrl())
                     || !DetailArtworkState.isPosterUrl(item.getImagenUrl())) return false;
         }
         return true;
@@ -183,6 +187,7 @@ public final class HomeCarouselRepository {
             copy.setFuente(item.getFuente());
             copy.setSinopsis(item.getSinopsis());
             copy.setAnimePosterUrl(item.getAnimePosterUrl());
+            copy.setKitsuAnimeId(item.getKitsuAnimeId());
             copy.setAnimeBannerUrl(item.getAnimeBannerUrl());
             copy.setSeasonUrls(item.getSeasonUrls());
             copies.add(copy);
