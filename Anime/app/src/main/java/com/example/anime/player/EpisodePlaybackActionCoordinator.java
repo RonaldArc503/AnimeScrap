@@ -205,19 +205,13 @@ public final class EpisodePlaybackActionCoordinator implements
         if (views.customControlsContainer == null) return;
         callback.runOnUiThread(() -> {
             if (destroyed) return;
-            views.customControlsContainer.setVisibility(View.VISIBLE);
-            views.customControlsContainer.bringToFront();
-            time.updateTimeDisplayForCurrentPlayer();
-            if (views.btnPlayerBack != null) {
-                views.btnPlayerBack.setVisibility(View.VISIBLE);
-            }
-            callback.updatePlayerNavControlsVisibility();
-            if (views.playerContainer != null) {
-                views.playerContainer.bringChildToFront(views.customControlsContainer);
-                views.playerContainer.requestLayout();
-                views.playerContainer.invalidate();
+            if (views.customControlsContainer.getVisibility() != View.VISIBLE) {
+                views.customControlsContainer.setVisibility(View.VISIBLE);
+                if (views.btnPlayerBack != null) views.btnPlayerBack.setVisibility(View.VISIBLE);
+                callback.updatePlayerNavControlsVisibility();
             }
             controlsVisible = true;
+            time.updateTimeDisplayForCurrentPlayer();
             controlsHandler.remove(hideControlsRunnable);
             controlsHandler.postDelayed(hideControlsRunnable, DEFAULT_CONTROLS_HIDE_DELAY_MS);
         });
@@ -229,10 +223,8 @@ public final class EpisodePlaybackActionCoordinator implements
         callback.runOnUiThread(() -> {
             if (destroyed) return;
             controlsHandler.remove(hideControlsRunnable);
-            views.customControlsContainer.setVisibility(View.GONE);
-            if (views.btnPlayerBack != null) views.btnPlayerBack.setVisibility(View.GONE);
-            if (views.btnPlayerPrevEpisode != null) views.btnPlayerPrevEpisode.setVisibility(View.GONE);
-            if (views.btnPlayerNextEpisode != null) views.btnPlayerNextEpisode.setVisibility(View.GONE);
+            // Conserva la geometría; el contenedor invisible tampoco recibe toques.
+            views.customControlsContainer.setVisibility(View.INVISIBLE);
             controlsVisible = false;
         });
     }

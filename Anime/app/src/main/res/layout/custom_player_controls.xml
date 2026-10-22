@@ -5,13 +5,13 @@
   [CENTRO]  skip-OP  ↺10  ▶▶  ↻10
   [ABAJO]   00:00 ──●────── 32:11  ⛶
 -->
-<androidx.constraintlayout.widget.ConstraintLayout
+<com.example.anime.player.EpisodePlayerControlsLayout
     xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/customControlsContainer"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:visibility="gone"
+    android:visibility="invisible"
     android:elevation="10dp">
 
     <!-- ── GRADIENTE SUPERIOR ── -->
@@ -284,4 +284,4 @@
 
     </LinearLayout>
 
-</androidx.constraintlayout.widget.ConstraintLayout>
+</com.example.anime.player.EpisodePlayerControlsLayout>

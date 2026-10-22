@@ -41,6 +41,7 @@ public class FirebaseAuthService {
     private final FirebaseAuth firebaseAuth;
     private final FirestoreService firestoreService;
     private final Context context;
+    private final SupabaseRegistrationGateway registrationGateway;
 
     public static final long USER_PROFILE_CACHE_TTL_MS = 15 * 60 * 1000L;
 
@@ -48,6 +49,7 @@ public class FirebaseAuthService {
         this.context = context.getApplicationContext();
         this.firebaseAuth = FirebaseAuth.getInstance();
         this.firestoreService = FirestoreService.getInstance();
+        this.registrationGateway = new SupabaseRegistrationGateway(this.context);
     }
 
     public static FirebaseAuthService getInstance(Context context) {
@@ -68,7 +70,9 @@ public class FirebaseAuthService {
     public void registerWithEmail(String email, String password, String displayName,
                                    OnAuthCompleteListener listener) {
         String securePassword = AuthSecurityUtils.hashPassword(email, password);
-        firebaseAuth.createUserWithEmailAndPassword(email, securePassword)
+        registrationGateway.registerEmail(email, securePassword, displayName, new SupabaseRegistrationGateway.Result() {
+            @Override public void onReady() {
+                firebaseAuth.signInWithEmailAndPassword(email, securePassword)
                 .addOnCompleteListener(task -> {
                     if (task.isSuccessful()) {
                         FirebaseUser firebaseUser = firebaseAuth.getCurrentUser();
@@ -76,6 +80,7 @@ public class FirebaseAuthService {
                             User user = new User(firebaseUser.getUid(), email, displayName);
                             saveUserToFirestore(user, success -> {
                                 if (success) {
+                                    registrationGateway.acknowledgeEmail(email);
                                     Log.d(TAG, "User registered successfully: " + email);
                                     listener.onSuccess(user);
                                 } else {
@@ -90,6 +95,9 @@ public class FirebaseAuthService {
                         listener.onError(errorMsg);
                     }
                 });
+            }
+            @Override public void onError(String message) { listener.onError(message); }
+        });
     }
 
     public void loginWithEmail(String email, String password,
@@ -159,9 +167,15 @@ public class FirebaseAuthService {
         }
 
         AuthCredential credential = GoogleAuthProvider.getCredential(idToken, null);
+        signInGoogleCredential(credential, idToken, listener, false);
+    }
+
+    private void signInGoogleCredential(AuthCredential credential, String idToken,
+                                       OnAuthCompleteListener listener, boolean gatewayRetried) {
         firebaseAuth.signInWithCredential(credential)
                 .addOnCompleteListener(task -> {
                     if (task.isSuccessful()) {
+                        registrationGateway.acknowledgeGoogle(idToken);
                         FirebaseUser firebaseUser = firebaseAuth.getCurrentUser();
                         if (firebaseUser != null) {
                             cacheFirebaseUserFallback(firebaseUser);
@@ -212,12 +226,30 @@ public class FirebaseAuthService {
                         }
                     } else {
                         Exception e = task.getException();
+                        if (!gatewayRetried && isSignupRestricted(e)) {
+                            registrationGateway.ensureGoogleAccount(idToken, new SupabaseRegistrationGateway.Result() {
+                                @Override public void onReady() {
+                                    signInGoogleCredential(credential, idToken, listener, true);
+                                }
+                                @Override public void onError(String message) { listener.onError(message); }
+                            });
+                            return;
+                        }
                         String errorMsg = e != null ? e.getMessage()
                                 : "Google sign-in failed";
                         Log.e(TAG, "Google sign-in error: " + errorMsg);
                         listener.onError(errorMsg);
                     }
                 });
+    }
+
+    private static boolean isSignupRestricted(Exception error) {
+        if (error instanceof com.google.firebase.auth.FirebaseAuthException) {
+            String code = ((com.google.firebase.auth.FirebaseAuthException) error).getErrorCode();
+            if ("ERROR_ADMIN_RESTRICTED_OPERATION".equals(code)) return true;
+        }
+        return error != null && error.getMessage() != null
+                && error.getMessage().contains("ADMIN_ONLY_OPERATION");
     }
 
     // ============================================================

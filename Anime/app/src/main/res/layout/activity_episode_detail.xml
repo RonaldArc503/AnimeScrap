@@ -69,7 +69,7 @@
             layout="@layout/custom_player_controls"
             android:layout_width="match_parent"
             android:layout_height="match_parent" 
-            android:visibility="gone"
+            android:visibility="invisible"
             android:elevation="10dp" />
 
         <!-- Overlay de carga -->

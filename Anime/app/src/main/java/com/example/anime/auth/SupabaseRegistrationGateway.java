@@ -1,0 +1,115 @@
+package com.example.anime.auth;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
+import androidx.annotation.NonNull;
+import org.json.JSONObject;
+import java.io.IOException;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import okhttp3.Call;
+import okhttp3.Callback;
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
+
+/** Admission is checked remotely before Admin creates a Firebase account. */
+public final class SupabaseRegistrationGateway {
+    private static final String BASE_URL = "https://xqschticrucpmzlydrbt.supabase.co/functions/v1/animerx-registration/";
+    // Supabase publishable key identifies the project; it grants no admin access.
+    private static final String PUBLISHABLE_KEY = "sb_publishable_jxIfOFQiOS2PqRZaVL2HFA_IuRg9HYE";
+    private static final MediaType JSON = MediaType.get("application/json; charset=utf-8");
+    // Do not reuse the scraper client: it intentionally bypasses TLS validation.
+    // Registration credentials require the platform's normal certificate checks.
+    private static final OkHttpClient CLIENT = new OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .callTimeout(40, TimeUnit.SECONDS)
+            .build();
+    private final SharedPreferences pending;
+    private final Handler main = new Handler(Looper.getMainLooper());
+
+    public SupabaseRegistrationGateway(Context context) {
+        pending = context.getApplicationContext().getSharedPreferences("registration_gateway", Context.MODE_PRIVATE);
+    }
+
+    public interface Result { void onReady(); void onError(String message); }
+
+    private String pendingKey(String email) {
+        return "email_" + AuthSecurityUtils.hashPassword(email, email.trim().toLowerCase(java.util.Locale.ROOT));
+    }
+
+    public void registerEmail(String email, String authPassword, String displayName, Result result) {
+        try {
+            String key = pendingKey(email);
+            String requestId = pending.getString(key, null);
+            if (requestId == null) {
+                requestId = UUID.randomUUID().toString();
+                pending.edit().putString(key, requestId).apply();
+            }
+            JSONObject body = new JSONObject();
+            body.put("email", email.trim());
+            body.put("authPassword", authPassword);
+            body.put("displayName", displayName);
+            body.put("requestId", requestId);
+            post("email", body, result);
+        } catch (Exception ignored) {
+            result.onError("No se pudo preparar el registro. Revisa tus datos.");
+        }
+    }
+
+    public void acknowledgeEmail(String email) {
+        pending.edit().remove(pendingKey(email)).apply();
+    }
+
+    public void ensureGoogleAccount(String idToken, Result result) {
+        try {
+            String key = "google_" + AuthSecurityUtils.hashPassword("google", idToken);
+            String requestId = pending.getString(key, null);
+            if (requestId == null) {
+                requestId = UUID.randomUUID().toString();
+                pending.edit().putString(key, requestId).apply();
+            }
+            JSONObject body = new JSONObject();
+            body.put("idToken", idToken);
+            body.put("requestId", requestId);
+            post("google", body, result);
+        } catch (Exception ignored) {
+            result.onError("No se pudo preparar el registro con Google.");
+        }
+    }
+
+    public void acknowledgeGoogle(String idToken) {
+        pending.edit().remove("google_" + AuthSecurityUtils.hashPassword("google", idToken)).apply();
+    }
+
+    private void post(String path, JSONObject body, Result result) {
+        Request request = new Request.Builder().url(BASE_URL + path)
+                .header("apikey", PUBLISHABLE_KEY)
+                .post(RequestBody.create(body.toString(), JSON)).build();
+        CLIENT.newCall(request).enqueue(new Callback() {
+            @Override public void onFailure(@NonNull Call call, @NonNull IOException error) {
+                main.post(() -> result.onError("No se pudo conectar con el registro. Reintenta con los mismos datos."));
+            }
+            @Override public void onResponse(@NonNull Call call, @NonNull Response response) {
+                try (Response safeResponse = response) {
+                    ResponseBody responseBody = safeResponse.body();
+                    JSONObject data = new JSONObject(responseBody != null ? responseBody.string() : "{}");
+                    if (safeResponse.isSuccessful() && data.optBoolean("ok", false)) {
+                        main.post(result::onReady);
+                    } else {
+                        String message = data.optString("error", "No se pudo completar el registro. Inténtalo más tarde.");
+                        main.post(() -> result.onError(message));
+                    }
+                } catch (Exception ignored) {
+                    main.post(() -> result.onError("El servicio de registro no está disponible. Inténtalo más tarde."));
+                }
+            }
+        });
+    }
+}

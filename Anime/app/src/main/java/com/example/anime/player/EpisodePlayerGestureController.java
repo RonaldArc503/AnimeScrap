@@ -10,7 +10,7 @@ import androidx.annotation.Nullable;
 
 /**
  * Controlador desacoplado de gestos táctiles del reproductor:
- * - Detección de tap simple con ventana de retraso para controles.
+ * - Tap central inmediato; tap lateral confirmado para no mostrar controles durante seek.
  * - Detección de doble tap en los tercios de la pantalla (retroceso 10s izquierda, avance 10s derecha, play/pause centro).
  * - Animación visual de feedback para adelantar/retroceder.
  * - Bloqueo de gestos multitáctiles (evita zoom accidental con 2 dedos en WebView y player).
@@ -18,6 +18,8 @@ import androidx.annotation.Nullable;
  * Extraído de EpisodeDetailActivity para modularización quirúrgica segura (Fase 6).
  */
 public class EpisodePlayerGestureController {
+
+    private static final long DOUBLE_TAP_TIMEOUT_MS = 300L;
 
     public interface GestureListener {
         void onSingleTapToggleControls();
@@ -34,6 +36,7 @@ public class EpisodePlayerGestureController {
     private final ImageView ivSeekFeedbackRight;
     private final GestureListener listener;
     private final EpisodePlayerScheduler mainHandler;
+    private Runnable pendingSingleTap;
     private boolean destroyed;
     private final float density;
 
@@ -41,11 +44,10 @@ public class EpisodePlayerGestureController {
     private float touchDownY = 0f;
     private long touchDownTime = 0L;
     private boolean isPotentialTap = false;
+    private boolean hasPreviousTap = false;
     private long lastTapTime = 0L;
     private float lastTapX = 0f;
     private float lastTapY = 0f;
-
-    private final Runnable singleTapRunnable;
 
     public EpisodePlayerGestureController(
             @Nullable View playerContainer,
@@ -71,13 +73,6 @@ public class EpisodePlayerGestureController {
         this.density = (playerContainer != null && playerContainer.getContext() != null)
                 ? playerContainer.getContext().getResources().getDisplayMetrics().density
                 : 1.0f;
-        this.singleTapRunnable = () -> {
-            if (destroyed) return;
-            lastTapTime = 0L;
-            if (this.listener != null) {
-                this.listener.onSingleTapToggleControls();
-            }
-        };
     }
 
     public void setupTouchListeners() {
@@ -93,7 +88,29 @@ public class EpisodePlayerGestureController {
             customControlsContainer.setOnTouchListener(touchListener);
             customControlsContainer.setClickable(true);
             customControlsContainer.setFocusable(true);
+            if (customControlsContainer instanceof EpisodePlayerControlsLayout) {
+                ((EpisodePlayerControlsLayout) customControlsContainer)
+                        .setDoubleTapInterceptor(this::shouldInterceptDoubleTap);
+            }
         }
+    }
+
+    private boolean shouldInterceptDoubleTap(MotionEvent event) {
+        return shouldInterceptDoubleTap(event.getActionMasked(), event.getPointerCount(),
+                event.getX(), event.getY(), SystemClock.uptimeMillis());
+    }
+
+    // El tap central puede revelar botones antes del segundo toque del gesto.
+    boolean shouldInterceptDoubleTap(int action, int pointerCount, float x, float y, long now) {
+        return !destroyed && action == MotionEvent.ACTION_DOWN && pointerCount == 1
+                && isDoubleTapCandidate(x, y, now);
+    }
+
+    private boolean isDoubleTapCandidate(float x, float y, long now) {
+        long elapsed = now - lastTapTime;
+        return hasPreviousTap && elapsed >= 0 && elapsed < DOUBLE_TAP_TIMEOUT_MS
+                && Math.abs(x - lastTapX) <= dpToPx(45)
+                && Math.abs(y - lastTapY) <= dpToPx(45);
     }
 
     public boolean handleTouch(View v, MotionEvent event) {
@@ -105,8 +122,7 @@ public class EpisodePlayerGestureController {
     boolean handleTouch(int action, int pointerCount, float x, float y, long now, int width) {
         if (destroyed) return true;
         if (pointerCount > 1) {
-            isPotentialTap = false;
-            mainHandler.remove(singleTapRunnable);
+            cancelPendingSingleTap();
             return true; // Bloqueo total de zoom con dos dedos en WebView y player
         }
 
@@ -116,12 +132,7 @@ public class EpisodePlayerGestureController {
                 touchDownY = y;
                 touchDownTime = now;
                 isPotentialTap = true;
-                long timeSinceLastTap = touchDownTime - lastTapTime;
-                if (timeSinceLastTap < 300
-                        && Math.abs(x - lastTapX) <= dpToPx(45)
-                        && Math.abs(y - lastTapY) <= dpToPx(45)) {
-                    mainHandler.remove(singleTapRunnable);
-                }
+                if (isDoubleTapCandidate(x, y, now)) cancelPendingControlsReveal();
                 return true;
 
             case MotionEvent.ACTION_MOVE:
@@ -129,7 +140,7 @@ public class EpisodePlayerGestureController {
                     float dx = Math.abs(x - touchDownX);
                     float dy = Math.abs(y - touchDownY);
                     if (dx > dpToPx(24) || dy > dpToPx(24)) {
-                        isPotentialTap = false;
+                        cancelPendingSingleTap();
                     }
                 }
                 return true;
@@ -141,13 +152,11 @@ public class EpisodePlayerGestureController {
                     float dy = Math.abs(y - touchDownY);
 
                     if (duration < 500 && dx <= dpToPx(24) && dy <= dpToPx(24)) {
-                        boolean isDoubleTap = (now - lastTapTime) < 300
-                                && Math.abs(x - lastTapX) <= dpToPx(45)
-                                && Math.abs(y - lastTapY) <= dpToPx(45);
+                        boolean isDoubleTap = isDoubleTapCandidate(x, y, now);
 
                         if (isDoubleTap) {
-                            mainHandler.remove(singleTapRunnable);
-                            lastTapTime = 0L;
+                            cancelPendingControlsReveal();
+                            hasPreviousTap = false;
                             if (width > 0 && x < width / 3f) {
                                 if (listener != null) {
                                     listener.onSingleTapHideControlsImmediate();
@@ -167,26 +176,31 @@ public class EpisodePlayerGestureController {
                                 }
                             }
                         } else {
+                            cancelPendingControlsReveal();
                             lastTapTime = now;
                             lastTapX = x;
                             lastTapY = y;
-                            mainHandler.remove(singleTapRunnable);
+                            hasPreviousTap = true;
 
                             boolean areControlsVisible = listener != null && listener.areControlsVisible();
 
                             if (areControlsVisible) {
                                 if (listener != null) listener.onSingleTapHideControlsImmediate();
+                            } else if (width > 0 && (x < width / 3f || x > 2 * width / 3f)) {
+                                scheduleControlsReveal();
                             } else {
-                                mainHandler.postDelayed(singleTapRunnable, 280);
+                                if (listener != null) listener.onSingleTapToggleControls();
                             }
                         }
+                    } else {
+                        cancelPendingSingleTap();
                     }
                 }
                 isPotentialTap = false;
                 return true;
 
             case MotionEvent.ACTION_CANCEL:
-                isPotentialTap = false;
+                cancelPendingSingleTap();
                 return true;
         }
         return true;
@@ -215,18 +229,44 @@ public class EpisodePlayerGestureController {
     }
 
     public void cancelPendingSingleTap() {
-        mainHandler.remove(singleTapRunnable);
+        cancelPendingControlsReveal();
         isPotentialTap = false;
+        hasPreviousTap = false;
         lastTapTime = 0L;
+    }
+
+    private void cancelPendingControlsReveal() {
+        if (pendingSingleTap != null) {
+            mainHandler.remove(pendingSingleTap);
+            pendingSingleTap = null;
+        }
+    }
+
+    private void scheduleControlsReveal() {
+        pendingSingleTap = new Runnable() {
+            @Override public void run() {
+                if (destroyed || pendingSingleTap != this) return;
+                pendingSingleTap = null;
+                hasPreviousTap = false;
+                if (listener != null && !listener.areControlsVisible()) {
+                    listener.onSingleTapToggleControls();
+                }
+            }
+        };
+        mainHandler.postDelayed(pendingSingleTap, DOUBLE_TAP_TIMEOUT_MS);
     }
 
     public void destroy() {
         destroyed = true;
-        isPotentialTap = false;
-        lastTapTime = 0L;
+        cancelPendingSingleTap();
         mainHandler.clear();
         if (playerTouchOverlay != null) playerTouchOverlay.setOnTouchListener(null);
-        if (customControlsContainer != null) customControlsContainer.setOnTouchListener(null);
+        if (customControlsContainer != null) {
+            customControlsContainer.setOnTouchListener(null);
+            if (customControlsContainer instanceof EpisodePlayerControlsLayout) {
+                ((EpisodePlayerControlsLayout) customControlsContainer).setDoubleTapInterceptor(null);
+            }
+        }
         if (ivSeekFeedbackLeft != null) ivSeekFeedbackLeft.animate().cancel();
         if (ivSeekFeedbackRight != null) ivSeekFeedbackRight.animate().cancel();
     }
