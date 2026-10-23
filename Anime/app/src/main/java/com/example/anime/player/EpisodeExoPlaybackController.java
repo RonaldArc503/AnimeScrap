@@ -35,6 +35,7 @@ public final class EpisodeExoPlaybackController {
         boolean isEpisodeMarkedWatched();
         void onMarkEpisodeWatched();
         boolean isAutoNextTriggered();
+        boolean isAutoNextAtEndEnabled();
         void onTriggerAutoNext();
         @Nullable Boolean getNextEpisodeAvailable();
         void onServerLoadSuccess();
@@ -163,7 +164,7 @@ public final class EpisodeExoPlaybackController {
             if (!callback.isEpisodeMarkedWatched()) {
                 callback.onMarkEpisodeWatched();
             }
-            if (!callback.isAutoNextTriggered()) {
+            if (callback.isAutoNextAtEndEnabled() && !callback.isAutoNextTriggered()) {
                 callback.onTriggerAutoNext();
             }
         }
@@ -267,7 +268,8 @@ public final class EpisodeExoPlaybackController {
 
             if (duration > 0 && duration != C.TIME_UNSET) {
                 Boolean nextAvailable = callback.getNextEpisodeAvailable();
-                if ((duration - current) <= 0L && !callback.isAutoNextTriggered() && !Boolean.FALSE.equals(nextAvailable)) {
+                if ((duration - current) <= 0L && callback.isAutoNextAtEndEnabled()
+                        && !callback.isAutoNextTriggered() && !Boolean.FALSE.equals(nextAvailable)) {
                     callback.onTriggerAutoNext();
                 }
             }

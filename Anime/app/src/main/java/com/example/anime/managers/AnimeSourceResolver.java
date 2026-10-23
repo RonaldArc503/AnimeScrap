@@ -8,6 +8,7 @@ import com.example.anime.network.JKAnimeScraper;
 import com.example.anime.network.JikanApiClient;
 import com.example.anime.utils.CanonicalAnimeUtil;
 import com.example.anime.utils.SearchFuzzyMatcher;
+import com.example.anime.utils.SourceResolutionCache;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -24,8 +25,7 @@ import java.util.Set;
 public class AnimeSourceResolver {
 
     private static final int SOURCE_SEARCH_RESULT_LIMIT = 8;
-    private static final Map<String, AnimeItem> queryCache = new java.util.concurrent.ConcurrentHashMap<>();
-    private static final AnimeItem NULL_SENTINEL = new AnimeItem("", "", "", "", 0);
+    private static final SourceResolutionCache<AnimeItem> queryCache = new SourceResolutionCache<>();
 
     public List<AnimeItem> resolvePreferAnimeAV1(List<String> titles, int limit) {
         List<AnimeItem> resolved = new ArrayList<>();
@@ -54,25 +54,31 @@ public class AnimeSourceResolver {
         if (query.isEmpty()) return null;
 
         String cacheKey = "pref_" + normalize(query);
-        if (queryCache.containsKey(cacheKey)) {
-            AnimeItem cached = queryCache.get(cacheKey);
-            return (cached == null || cached == NULL_SENTINEL) ? null : cloneItem(cached);
+        SourceResolutionCache.Entry<AnimeItem> entry = queryCache.get(cacheKey);
+        if (entry != null) {
+            return entry.value == null ? null : cloneItem(entry.value);
         }
 
         AnimeItem fromAv1 = resolveAnimeAV1Only(title);
         if (fromAv1 != null) {
-            queryCache.put(cacheKey, cloneItem(fromAv1));
+            queryCache.put(cacheKey, cloneItem(fromAv1), true);
             return fromAv1;
         }
 
         AnimeItem fromJk = findBestMatch(query, searchSafelyJk(query), "jkanime");
         if (fromJk != null) {
-            queryCache.put(cacheKey, cloneItem(fromJk));
+            queryCache.put(cacheKey, cloneItem(fromJk), false);
             return fromJk;
         }
 
-        queryCache.put(cacheKey, NULL_SENTINEL);
+        queryCache.put(cacheKey, null, false);
         return null;
+    }
+
+    @Nullable
+    public AnimeItem resolveJKAnimeOnly(String title) {
+        String query = title != null ? title.trim() : "";
+        return query.isEmpty() ? null : findBestMatch(query, searchSafelyJk(query), "jkanime");
     }
 
     /**
@@ -81,13 +87,20 @@ public class AnimeSourceResolver {
      */
     @Nullable
     public AnimeItem resolveAnimeAV1Only(String title) {
+        return resolveAnimeAV1Only(title, false);
+    }
+
+    /** A new playback may recheck a temporary search failure without discarding valid matches. */
+    @Nullable
+    public AnimeItem resolveAnimeAV1Only(String title, boolean retryTransient) {
         String query = title != null ? title.trim() : "";
         if (query.isEmpty()) return null;
 
         String cacheKey = "av1_" + normalize(query);
-        if (queryCache.containsKey(cacheKey)) {
-            AnimeItem cached = queryCache.get(cacheKey);
-            return (cached == null || cached == NULL_SENTINEL) ? null : cloneItem(cached);
+        if (retryTransient) queryCache.removeTransient(cacheKey);
+        SourceResolutionCache.Entry<AnimeItem> entry = queryCache.get(cacheKey);
+        if (entry != null) {
+            return entry.value == null ? null : cloneItem(entry.value);
         }
 
         List<String> queriesToTry = new ArrayList<>();
@@ -148,11 +161,11 @@ public class AnimeSourceResolver {
 
         if (matched != null && "animeav1".equalsIgnoreCase(matched.getFuente())
                 && matched.getDetailUrl() != null && matched.getDetailUrl().contains("animeav1.com")) {
-            queryCache.put(cacheKey, cloneItem(matched));
+            queryCache.put(cacheKey, cloneItem(matched), true);
             return matched;
         }
 
-        queryCache.put(cacheKey, NULL_SENTINEL);
+        queryCache.put(cacheKey, null, false);
         return null;
     }
 

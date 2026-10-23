@@ -6,7 +6,6 @@ import android.view.View;
 import android.widget.ImageView;
 import android.widget.ProgressBar;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -48,6 +47,7 @@ public class EpisodeDataPresenter {
         void prefetchNextEpisode();
         void parseEpisodeUrl();
         void setupEpisodeNavButtons();
+        void onSourcesUnavailable();
         @Nullable TextView getTvPlayerTitle();
         @Nullable TextView getTvPlayerEpisode();
         @Nullable TextView getTvSynopsis();
@@ -137,9 +137,7 @@ public class EpisodeDataPresenter {
         TextView tvServersLabel = views.tvServersLabel;
         TextView tvLoadingStatus = views.tvLoadingStatus;
         if (data.servers == null || data.servers.isEmpty()) {
-            if (tvServersLabel != null) tvServersLabel.setText(R.string.no_servers);
-            if (tvLoadingStatus != null) tvLoadingStatus.setText(R.string.no_servers);
-            Toast.makeText(context, "No se encontraron servidores para este episodio", Toast.LENGTH_LONG).show();
+            host.onSourcesUnavailable();
             return;
         }
 

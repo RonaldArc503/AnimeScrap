@@ -277,6 +277,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private final AnimeSourceResolver av1SourceResolver = new AnimeSourceResolver();
     private final EpisodeCrossSourceResolver crossSourceResolver = new EpisodeCrossSourceResolver();
     private boolean currentEpisodeUsesAv1Data = false;
+    private com.example.anime.player.SourceRecoveryController sourceRecovery;
+    private String recoveryEpisodeUrl;
     private EpisodeDataLoader dataLoader;
 
     private Handler nextEpisodeCountdownHandler = new Handler(Looper.getMainLooper());
@@ -350,6 +352,21 @@ public class EpisodeDetailActivity extends AppCompatActivity
         probeController = new WebPlaybackProbeController(createWebPlaybackProbeCallback(), webJsExecutionGate);
         navigationCoordinator = new EpisodeNavigationCoordinator(this, createNavigationCallback(), uiViews);
         dataLoader = new EpisodeDataLoader(this, createDataLoaderCallback(), crossSourceResolver, av1SourceResolver, executor);
+        sourceRecovery = new com.example.anime.player.SourceRecoveryController(new com.example.anime.player.SourceRecoveryController.Host() {
+            @Override public boolean canRetry() {
+                return !isFinishing() && !isDestroyed() && !playbackState.isPlaying() && !playbackState.isUserPaused();
+            }
+            @Override public void retry() {
+                if (animeItem != null) dataLoader.loadEpisodeData(animeItem.getDetailUrl(), animeItem, true);
+            }
+            @Override public void showWaiting(boolean prolonged) {
+                if (serverUiCoordinator != null) serverUiCoordinator.showAllServersFailedUi();
+                tvLoadingStatus.setText(prolonged ? R.string.sources_waiting : R.string.sources_loading);
+                findViewById(R.id.sourceRecoveryActions).setVisibility(prolonged ? View.VISIBLE : View.GONE);
+            }
+        });
+        findViewById(R.id.btnRetrySources).setOnClickListener(v -> sourceRecovery.retryNow());
+        findViewById(R.id.btnBackSources).setOnClickListener(v -> persistProgressAndFinish());
         webTimingCoordinator = new EpisodeWebTimingCoordinator(createWebTimingCallback(), webJsExecutionGate);
         webTimingCoordinator.setUltraStableWebViewMode(ultraStableWebViewMode);
         exoPlaybackController = new EpisodeExoPlaybackController(createExoPlaybackCallback(), playbackState);
@@ -725,7 +742,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private void showVideoSettingsDialog() {
         if (isFinishing() || isDestroyed()) return;
         VideoSettingsDialog dialog = VideoSettingsDialog.newInstance();
-        dialog.setOnSettingsChangeListener(enabled -> checkAutoNextAt90s());
+        dialog.setOnSettingsChangeListener(() -> checkAutoNextAt90s());
         dialog.show(getSupportFragmentManager(), "VideoSettings");
     }
 
@@ -905,12 +922,40 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private void loadEpisodeData() {
         if (dataLoader != null) {
             final String episodeUrl = animeItem != null ? animeItem.getDetailUrl() : null;
+            if (!java.util.Objects.equals(recoveryEpisodeUrl, episodeUrl)) {
+                recoveryEpisodeUrl = episodeUrl;
+                if (sourceRecovery != null) sourceRecovery.reset();
+            }
             dataLoader.loadEpisodeData(episodeUrl, animeItem);
         }
     }
 
     private boolean isCurrentEpisodeAv1Playback() {
-        return isAnimeAV1Source() || currentEpisodeUsesAv1Data;
+        return currentEpisodeUsesAv1Data;
+    }
+
+    private void waitForSources() {
+        cancelTimeout();
+        if (progressCoordinator != null) {
+            long positionMs = progressCoordinator.getSavedProgressMs();
+            if (positionMs > 0) playbackState.setRecoveryPositionMs(positionMs);
+        }
+        playbackState.setPlaying(false);
+        serverSelection.setCurrentServerIndex(-1);
+        webBootstrapGeneration++;
+        mainHandler.removeCallbacks(revealPlaybackRunnable);
+        if (playbackTimeCoordinator != null) playbackTimeCoordinator.invalidatePlaybackTiming();
+        playbackState.setPlayingBeforePause(false);
+        playbackState.setUserPaused(false);
+        pageLoadedSuccessfully = false;
+        if (probeController != null) probeController.cancelProbe();
+        releaseExoPlayerForFallback();
+        if (webViewPlayer != null) {
+            webViewPlayer.stopLoading();
+            webViewPlayer.loadUrl("about:blank");
+            webViewPlayer.setVisibility(View.GONE);
+        }
+        if (sourceRecovery != null) sourceRecovery.failed();
     }
 
     private void prefetchNextEpisode() {
@@ -993,6 +1038,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     @Override public void onServerClick(Server server, int position) {
+        if (sourceRecovery != null) sourceRecovery.reset();
+        findViewById(R.id.sourceRecoveryActions).setVisibility(View.GONE);
         if (playbackOrchestrator != null) playbackOrchestrator.selectManualServer(position);
     }
 
@@ -1116,6 +1163,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public List<Server> getServerList() { return serverList; }
             @Override public boolean isCurrentEpisodeAv1Playback() { return EpisodeDetailActivity.this.isCurrentEpisodeAv1Playback(); }
             @Override public void setCurrentEpisodeUsesAv1Data(boolean usesAv1) { currentEpisodeUsesAv1Data = usesAv1; }
+            @Override public void setCurrentEpisodeData(JKAnimeScraper.EpisodeData data) { currentEpisodeData = data; }
+            @Override public void onSourcesUnavailable() { waitForSources(); }
             @Override public boolean isLatinoYTSource() { return EpisodeDetailActivity.this.isLatinoYTSource(); }
             @Override public boolean isAnimeV1Source() { return EpisodeDetailActivity.this.isAnimeV1Source(); }
             @Override @Nullable public AnimeItem getAnimeItem() { return animeItem; }
@@ -1178,7 +1227,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 serverList.clear();
                 serverList.addAll(backupServers);
                 serverAdapter.notifyDataSetChanged();
-                tvServersLabel.setText("Servidores de respaldo (" + serverList.size() + ")");
+                tvServersLabel.setText(getString(R.string.servers_available) + " (" + serverList.size() + ")");
                 if (resumeMs > 0) {
                     playbackState.setRecoveryPositionMs(resumeMs);
                     if (webTimingCoordinator != null) {
@@ -1446,6 +1495,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private EpisodeDataPresenter.Host createDataPresenterHost() {
         return new EpisodeDataPresenter.Host() {
+            @Override public void onSourcesUnavailable() { waitForSources(); }
             @NonNull @Override public Context getContext() { return EpisodeDetailActivity.this; }
             @Override public boolean isHostFinishingOrDestroyed() { return EpisodeDetailActivity.this.isFinishing() || EpisodeDetailActivity.this.isDestroyed(); }
             @Nullable @Override public ActionBar getSupportActionBar() { return EpisodeDetailActivity.this.getSupportActionBar(); }
@@ -1544,6 +1594,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 mainHandler.post(EpisodeDetailActivity.this::markCurrentEpisodeWatched);
             }
             @Override public boolean isAutoNextTriggered() { return EpisodeDetailActivity.this.isAutoNextTriggered(); }
+            @Override public boolean isAutoNextAtEndEnabled() {
+                return videoSettingsManager != null && videoSettingsManager.isAutoNextAtEndEnabled();
+            }
             @Override public void onTriggerAutoNext() {
                 EpisodeDetailActivity.this.triggerAutoNext();
             }
@@ -1640,6 +1693,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         EpisodeWebEndActions webEnd = new EpisodeWebEndActions(
                 mainHandler::post, () -> navigationCoordinator, () -> watchedCoordinator, nextOverlayController);
         return new EpisodeWebTimingCallback(playbackState, this::isEpisodeMarkedWatched,
+                () -> videoSettingsManager != null && videoSettingsManager.isAutoNextAtEndEnabled(),
                 webProgress, webEnd, durationMs -> {
             if (animeItem != null) {
                 ContinueWatchingManager.saveDurationMs(EpisodeDetailActivity.this, animeItem.getDetailUrl(), durationMs);
@@ -1805,6 +1859,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override
             public void resetRuntimeFallback() {
                 serverSelection.setRuntimeFallbackAttempted(false);
+                serverSelection.setCurrentServerIndex(-1);
+                serverList.clear();
+                if (serverAdapter != null) serverAdapter.resetStates();
+                findViewById(R.id.sourceRecoveryActions).setVisibility(View.GONE);
             }
 
             @Override
@@ -1814,6 +1872,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 applyEpisodeData(data);
             }
 
+            @Override public void onSourcesUnavailable() { waitForSources(); }
+
             @Override
             public String buildEpisodeUrl(int episodeNumber) {
                 return EpisodeDetailActivity.this.buildEpisodeUrl(episodeNumber);
@@ -1822,6 +1882,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     @Override protected void onPause() {
+        if (playbackOrchestrator != null) playbackOrchestrator.setForeground(false);
+        if (sourceRecovery != null) sourceRecovery.setForeground(false);
+        if (dataLoader != null) dataLoader.setForeground(false);
         playbackState.setActivityPaused(true);
         if (playbackActionCoordinator != null) playbackActionCoordinator.pauseInteraction();
         if (gestureController != null) gestureController.cancelPendingSingleTap();
@@ -1836,6 +1899,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
         if (lifecycleCoordinator != null) {
             lifecycleCoordinator.onResume();
         }
+        if (dataLoader != null) dataLoader.setForeground(true);
+        if (playbackOrchestrator != null) playbackOrchestrator.setForeground(true);
+        if (sourceRecovery != null) sourceRecovery.setForeground(true);
     }
 
     @Override protected void onSaveInstanceState(Bundle outState) {
@@ -1898,6 +1964,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     @Override protected void onDestroy() {
+        if (sourceRecovery != null) sourceRecovery.release();
+        if (dataLoader != null) dataLoader.release();
         playbackState.setActivityPaused(true);
         playbackState.setSeeking(false);
         ContinueWatchingTracker.setPlaybackSessionActive(false);
@@ -1967,6 +2035,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     public void onServerLoadSuccess() {
+        if (serverSelection.getCurrentServerIndex() < 0) return;
+        if (sourceRecovery != null) sourceRecovery.reset();
+        findViewById(R.id.sourceRecoveryActions).setVisibility(View.GONE);
         if (serverUiCoordinator != null) {
             serverUiCoordinator.onServerLoadSuccess();
         }

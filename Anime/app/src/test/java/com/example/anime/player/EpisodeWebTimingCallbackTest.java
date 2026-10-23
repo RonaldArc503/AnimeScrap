@@ -9,8 +9,9 @@ public class EpisodeWebTimingCallbackTest {
     private final EpisodePlaybackState state = new EpisodePlaybackState();
     private final List<Long> durations = new ArrayList<>();
     private boolean watched;
+    private boolean autoNextAtEndEnabled = true;
     private final EpisodeWebTimingCallback callback = new EpisodeWebTimingCallback(
-            state, () -> watched,
+            state, () -> watched, () -> autoNextAtEndEnabled,
             new EpisodeWebProgressPresenter(new EpisodeUiInitializer.Views(), () -> null, Runnable::run, null),
             new EpisodeWebEndActions(Runnable::run, () -> null, () -> null, null), durations::add);
 
@@ -63,5 +64,13 @@ public class EpisodeWebTimingCallbackTest {
         callback.onSaveDuration(120_000);
         assertEquals(1, durations.size());
         assertEquals(Long.valueOf(120_000), durations.get(0));
+    }
+
+    @Test public void endAutoplayReadsSettingChangesWithoutRecreatingPlayer() {
+        assertTrue(callback.isAutoNextAtEndEnabled());
+        autoNextAtEndEnabled = false;
+        assertFalse(callback.isAutoNextAtEndEnabled());
+        autoNextAtEndEnabled = true;
+        assertTrue(callback.isAutoNextAtEndEnabled());
     }
 }

@@ -79,6 +79,7 @@ public class MangaFragment extends Fragment implements
     private MangaCardAdapter recentAdapter;
 
     private MangaDexRepository repository;
+    private com.example.anime.manga.network.LectorTmoRepository lectorTmoRepository;
 
     @Nullable
     @Override
@@ -114,6 +115,7 @@ public class MangaFragment extends Fragment implements
         }
 
         repository = MangaDexRepository.getInstance();
+        lectorTmoRepository = com.example.anime.manga.network.LectorTmoRepository.getInstance();
         progressManager = MangaProgressManager.getInstance(requireContext());
         favoritesManager = MangaFavoritesManager.getInstance(requireContext());
 
@@ -269,7 +271,83 @@ public class MangaFragment extends Fragment implements
             favoritesManager.syncFromFirestore(this::updateFavorites);
         }
 
-        // 1. Populares (también llena el banner con el top 5)
+        // 1. Populares (LectorTmo como fuente primaria + Banner destacado)
+        lectorTmoRepository.getPopularManga(new com.example.anime.manga.network.LectorTmoRepository.Callback<List<MangaItem>>() {
+            @Override
+            public void onSuccess(List<MangaItem> result) {
+                if (!isAdded()) return;
+                if (result != null && !result.isEmpty()) {
+                    popularAdapter.setItems(result);
+                    if (result.size() >= 3) {
+                        bannerAdapter.setItems(result.subList(0, Math.min(5, result.size())));
+                    }
+                    setCarouselSectionLoading(shimmerBanner, vpBanner, false);
+                    setCarouselSectionLoading(shimmerPopular, rvPopular, false);
+                    finishLoading();
+                } else {
+                    fallbackPopularToMangaDex();
+                }
+            }
+
+            @Override
+            public void onError(Exception error) {
+                fallbackPopularToMangaDex();
+            }
+        });
+
+        // 2. En emisión (MangaDex)
+        repository.getOngoingManga(15, 0, new MangaDexRepository.Callback<List<MangaItem>>() {
+            @Override
+            public void onSuccess(List<MangaItem> result) {
+                if (!isAdded()) return;
+                ongoingAdapter.setItems(result);
+                setCarouselSectionLoading(shimmerOngoing, rvOngoing, false);
+            }
+
+            @Override
+            public void onError(Exception error) {
+                if (!isAdded()) return;
+                setCarouselSectionLoading(shimmerOngoing, rvOngoing, false);
+            }
+        });
+
+        // 3. Mejor valorados (MangaDex)
+        repository.getTopRatedManga(15, 0, new MangaDexRepository.Callback<List<MangaItem>>() {
+            @Override
+            public void onSuccess(List<MangaItem> result) {
+                if (!isAdded()) return;
+                topRatedAdapter.setItems(result);
+                setCarouselSectionLoading(shimmerTopRated, rvTopRated, false);
+            }
+
+            @Override
+            public void onError(Exception error) {
+                if (!isAdded()) return;
+                setCarouselSectionLoading(shimmerTopRated, rvTopRated, false);
+            }
+        });
+
+        // 4. Recién añadidos / Capítulos recientes (LectorTmo)
+        lectorTmoRepository.getRecentManga(new com.example.anime.manga.network.LectorTmoRepository.Callback<List<MangaItem>>() {
+            @Override
+            public void onSuccess(List<MangaItem> result) {
+                if (!isAdded()) return;
+                if (result != null && !result.isEmpty()) {
+                    recentAdapter.setItems(result);
+                    setCarouselSectionLoading(shimmerRecent, rvRecent, false);
+                } else {
+                    fallbackRecentToMangaDex();
+                }
+            }
+
+            @Override
+            public void onError(Exception error) {
+                fallbackRecentToMangaDex();
+            }
+        });
+    }
+
+    private void fallbackPopularToMangaDex() {
         repository.getPopularManga(15, 0, new MangaDexRepository.Callback<List<MangaItem>>() {
             @Override
             public void onSuccess(List<MangaItem> result) {
@@ -291,40 +369,9 @@ public class MangaFragment extends Fragment implements
                 finishLoading();
             }
         });
+    }
 
-        // 2. En emisión
-        repository.getOngoingManga(15, 0, new MangaDexRepository.Callback<List<MangaItem>>() {
-            @Override
-            public void onSuccess(List<MangaItem> result) {
-                if (!isAdded()) return;
-                ongoingAdapter.setItems(result);
-                setCarouselSectionLoading(shimmerOngoing, rvOngoing, false);
-            }
-
-            @Override
-            public void onError(Exception error) {
-                if (!isAdded()) return;
-                setCarouselSectionLoading(shimmerOngoing, rvOngoing, false);
-            }
-        });
-
-        // 3. Mejor valorados
-        repository.getTopRatedManga(15, 0, new MangaDexRepository.Callback<List<MangaItem>>() {
-            @Override
-            public void onSuccess(List<MangaItem> result) {
-                if (!isAdded()) return;
-                topRatedAdapter.setItems(result);
-                setCarouselSectionLoading(shimmerTopRated, rvTopRated, false);
-            }
-
-            @Override
-            public void onError(Exception error) {
-                if (!isAdded()) return;
-                setCarouselSectionLoading(shimmerTopRated, rvTopRated, false);
-            }
-        });
-
-        // 4. Recién añadidos
+    private void fallbackRecentToMangaDex() {
         repository.getRecentManga(15, 0, new MangaDexRepository.Callback<List<MangaItem>>() {
             @Override
             public void onSuccess(List<MangaItem> result) {

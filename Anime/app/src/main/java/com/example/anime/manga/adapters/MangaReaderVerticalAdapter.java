@@ -57,6 +57,12 @@ public class MangaReaderVerticalAdapter extends RecyclerView.Adapter<MangaReader
     }
 
     private Object buildGlideModel(String url) {
+        if (url != null && (url.contains("repelishd.onl") || url.contains("lectortmo") || url.contains("zonatmo"))) {
+            return new com.bumptech.glide.load.model.GlideUrl(url, new com.bumptech.glide.load.model.LazyHeaders.Builder()
+                    .addHeader("Referer", "https://lectortmo.vip/")
+                    .addHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36")
+                    .build());
+        }
         if (url != null && (url.contains("manhuatop") || url.contains("manhuaplus") || url.contains("wp-content"))) {
             return new com.bumptech.glide.load.model.GlideUrl(url, new com.bumptech.glide.load.model.LazyHeaders.Builder()
                     .addHeader("Referer", "https://manhuatop.org/")

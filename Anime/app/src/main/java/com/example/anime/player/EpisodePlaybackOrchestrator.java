@@ -65,6 +65,8 @@ public final class EpisodePlaybackOrchestrator {
         void resetErrorRetryCount();
         @Nullable EpisodeDataLoader getDataLoader();
         void onBackupServersReady(@NonNull List<Server> backupServers, long resumeMs);
+        default void onSourcesUnavailable() { }
+        default void setCurrentEpisodeData(JKAnimeScraper.EpisodeData data) { }
     }
 
     private final Callback callback;
@@ -75,9 +77,13 @@ public final class EpisodePlaybackOrchestrator {
     private final Supplier<EpisodeServerUiCoordinator> serverUi;
     private final DirectUrlExtractor extractor;
     private final BackupSource backupSource;
+    private final BackupSource primarySource;
     private final BiConsumer<Integer, String> trace;
     private final EpisodeServerTimeoutController timeout;
     private boolean released;
+    private boolean foreground = true;
+    private Runnable foregroundCompletion;
+    private long sourceSwitchGeneration = Long.MIN_VALUE;
 
     public EpisodePlaybackOrchestrator(Callback callback, ExecutorService executor, EpisodePlaybackState playbackState,
             Selection selection, Supplier<EpisodeServerUiCoordinator> serverUi, EpisodeServerTimeoutController timeout) {
@@ -86,6 +92,9 @@ public final class EpisodePlaybackOrchestrator {
                 (url, item) -> {
                     EpisodeDataLoader loader = callback.getDataLoader();
                     return loader != null ? loader.fetchBackupJkEpisodeData(url, item) : null;
+                }, (url, item) -> {
+                    EpisodeDataLoader loader = callback.getDataLoader();
+                    return loader != null ? loader.fetchRecoveredAv1EpisodeData(url, item) : null;
                 }, (level, message) -> Log.println(level, TAG, message), timeout);
     }
 
@@ -93,6 +102,14 @@ public final class EpisodePlaybackOrchestrator {
             Selection selection, Supplier<EpisodeServerUiCoordinator> serverUi, EpisodePlayerScheduler scheduler,
             DirectUrlExtractor extractor, BackupSource backupSource, BiConsumer<Integer, String> trace,
             EpisodeServerTimeoutController timeout) {
+        this(callback, executor, playbackState, selection, serverUi, scheduler, extractor, backupSource,
+                (url, item) -> null, trace, timeout);
+    }
+
+    EpisodePlaybackOrchestrator(Callback callback, Executor executor, EpisodePlaybackState playbackState,
+            Selection selection, Supplier<EpisodeServerUiCoordinator> serverUi, EpisodePlayerScheduler scheduler,
+            DirectUrlExtractor extractor, BackupSource backupSource, BackupSource primarySource,
+            BiConsumer<Integer, String> trace, EpisodeServerTimeoutController timeout) {
         this.callback = callback;
         this.playbackState = playbackState;
         this.executor = executor;
@@ -101,6 +118,7 @@ public final class EpisodePlaybackOrchestrator {
         this.mainHandler = scheduler;
         this.extractor = extractor;
         this.backupSource = backupSource;
+        this.primarySource = primarySource;
         this.trace = trace;
         this.timeout = timeout;
     }
@@ -114,6 +132,7 @@ public final class EpisodePlaybackOrchestrator {
         private final Set<Integer> attempted = new LinkedHashSet<>();
         private int retryCount;
         private boolean runtimeFallbackAttempted;
+        private boolean primaryRecoveryAttempted;
         private long startedAtMs;
         private volatile long generation;
         public int getCurrentServerIndex() { return currentServerIndex; }
@@ -124,7 +143,10 @@ public final class EpisodePlaybackOrchestrator {
         public int getServerRetryCount() { return retryCount; }
         public void setServerRetryCount(int count) { retryCount = count; }
         public boolean isRuntimeFallbackAttempted() { return runtimeFallbackAttempted; }
-        public void setRuntimeFallbackAttempted(boolean attempted) { runtimeFallbackAttempted = attempted; }
+        public void setRuntimeFallbackAttempted(boolean attempted) {
+            runtimeFallbackAttempted = attempted;
+            if (!attempted) primaryRecoveryAttempted = false;
+        }
         public long getCurrentServerStartedAtMs() { return startedAtMs; }
         public void setCurrentServerStartedAtMs(long time) { startedAtMs = time; }
         public long getGeneration() { return generation; }
@@ -137,7 +159,24 @@ public final class EpisodePlaybackOrchestrator {
     }
 
     private void allServersFailed() {
+        timeout.cancelTimeout();
+        selection.invalidate();
         if (serverUi.get() != null) serverUi.get().showAllServersFailedUi();
+        callback.onSourcesUnavailable();
+    }
+
+    private void deliverWhenForeground(Runnable completion) {
+        if (foreground) completion.run();
+        else foregroundCompletion = completion;
+    }
+
+    public void setForeground(boolean active) {
+        foreground = active;
+        if (active && foregroundCompletion != null) {
+            Runnable completion = foregroundCompletion;
+            foregroundCompletion = null;
+            completion.run();
+        }
     }
 
     public void selectManualServer(int position) {
@@ -238,6 +277,12 @@ public final class EpisodePlaybackOrchestrator {
 
     public void tryNextServer() {
         if (released) return;
+        if (sourceSwitchGeneration == selection.getGeneration()) return;
+        if (!foreground) {
+            final long generation = selection.getGeneration();
+            foregroundCompletion = () -> { if (isCurrent(generation)) tryNextServer(); };
+            return;
+        }
         int retryCount = selection.getServerRetryCount() + 1;
         selection.setServerRetryCount(retryCount);
         callback.cancelWebPlaybackProbe();
@@ -247,6 +292,11 @@ public final class EpisodePlaybackOrchestrator {
         } else {
             if (callback.isCurrentEpisodeAv1Playback() && !selection.isRuntimeFallbackAttempted()) {
                 attemptRuntimeFallbackToJk();
+            } else if (!callback.isCurrentEpisodeAv1Playback() && !selection.primaryRecoveryAttempted
+                    && isRecoverableSource()) {
+                selection.primaryRecoveryAttempted = true;
+                selection.setRuntimeFallbackAttempted(true);
+                attemptRuntimeSource(true);
             } else {
                 allServersFailed();
             }
@@ -255,30 +305,45 @@ public final class EpisodePlaybackOrchestrator {
 
     public void attemptRuntimeFallbackToJk() {
         if (released) return;
-        final long generation = selection.getGeneration();
         if (selection.isRuntimeFallbackAttempted()) return;
         selection.setRuntimeFallbackAttempted(true);
+        selection.primaryRecoveryAttempted = true;
+        attemptRuntimeSource(false);
+    }
+
+    private boolean isRecoverableSource() {
+        AnimeItem item = callback.getAnimeItem();
+        String url = item != null ? item.getDetailUrl() : null;
+        return EpisodeUrlHelper.isAnimeAV1Source(item) || EpisodeUrlHelper.shouldTryAnimeAv1BeforeJk(url, item);
+    }
+
+    private void attemptRuntimeSource(boolean av1) {
+        if (released) return;
+        final long generation = selection.getGeneration();
+        sourceSwitchGeneration = generation;
 
         final long resumeMs = (playbackState.getRecoveryPositionMs() > 0)
                 ? playbackState.getRecoveryPositionMs() : (long)(callback.getLastKnownWebCurrentTimeSec() * 1000f);
         final AnimeItem animeItem = callback.getAnimeItem();
         final String currentEpUrl = animeItem != null ? animeItem.getDetailUrl() : "";
 
-        trace.accept(Log.INFO, "Todos los servidores de AnimeAV1 fallaron. Iniciando conmutacion en tiempo real a JKAnime...");
+        trace.accept(Log.INFO, "Switching episode source to " + (av1 ? "AnimeAV1" : "JKAnime"));
         if (serverUi.get() != null) serverUi.get().showConnectingBackupServerUi();
 
         executor.execute(() -> {
             try {
                 if (!isCurrent(generation)) return;
-                JKAnimeScraper.EpisodeData jkData = backupSource.fetch(currentEpUrl, animeItem);
+                JKAnimeScraper.EpisodeData jkData = (av1 ? primarySource : backupSource).fetch(currentEpUrl, animeItem);
                 if (jkData == null || jkData.servers == null || jkData.servers.isEmpty()) {
-                    throw new Exception("JKAnime no tiene servidores para este episodio");
+                    throw new Exception("Alternative source has no episode servers");
                 }
 
-                mainHandler.post(() -> {
+                mainHandler.post(() -> deliverWhenForeground(() -> {
                     if (!isCurrent(generation)) return;
-                    trace.accept(Log.INFO, "Respaldo JKAnime listo con " + jkData.servers.size() + " servidores. Reanudando en " + resumeMs + "ms");
-                    callback.setCurrentEpisodeUsesAv1Data(false);
+                    sourceSwitchGeneration = Long.MIN_VALUE;
+                    trace.accept(Log.INFO, "Episode source ready; servers=" + jkData.servers.size() + ", resumeMs=" + resumeMs);
+                    callback.setCurrentEpisodeUsesAv1Data(av1);
+                    callback.setCurrentEpisodeData(jkData);
                     selection.clearAttemptedAutoServerIndexes();
                     selection.setServerRetryCount(0);
                     List<Server> sorted = sortServersByPriority(jkData.servers);
@@ -289,13 +354,14 @@ public final class EpisodePlaybackOrchestrator {
                     } else {
                         allServersFailed();
                     }
-                });
+                }));
             } catch (Exception e) {
-                trace.accept(Log.WARN, "Fallo al conectar con servidor de respaldo JKAnime: " + e.getMessage());
-                mainHandler.post(() -> {
+                trace.accept(Log.WARN, "Alternative episode source failed: " + e.getMessage());
+                mainHandler.post(() -> deliverWhenForeground(() -> {
                     if (!isCurrent(generation)) return;
+                    sourceSwitchGeneration = Long.MIN_VALUE;
                     allServersFailed();
-                });
+                }));
             }
         });
     }
@@ -324,7 +390,7 @@ public final class EpisodePlaybackOrchestrator {
     }
 
     public void onServerTimeout(String serverName) {
-        if (released) return;
+        if (released || !foreground) return;
         if (!playbackState.isPlaying() && !playbackState.isUserPaused() && !callback.isPageLoadedSuccessfully()) {
             trace.accept(Log.WARN, "Timeout: " + serverName);
             if (callback.hasNativePlayer() && callback.isCurrentEpisodeAv1Playback()) {
@@ -415,6 +481,7 @@ public final class EpisodePlaybackOrchestrator {
 
     public void release() {
         released = true;
+        foregroundCompletion = null;
         selection.invalidate();
         mainHandler.clear();
     }

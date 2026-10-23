@@ -25,6 +25,7 @@ public class EpisodePlaybackOrchestratorTest {
     private int savedSuccessful = -1;
     private String extracted = "https://example.test/stream.mp4";
     private final JKAnimeScraper.EpisodeData backup = new JKAnimeScraper.EpisodeData();
+    private final JKAnimeScraper.EpisodeData recoveredPrimary = new JKAnimeScraper.EpisodeData();
     private final AnimeItem item = new AnimeItem("Serie", "Episodio 1", "poster", "https://example.test/serie/1/", 1);
     private EpisodePlaybackOrchestrator orchestrator;
     private final EpisodeServerTimeoutController timeout = new EpisodeServerTimeoutController(name -> events.add("timeout"), timeoutQueue, ignored -> {});
@@ -54,6 +55,7 @@ public class EpisodePlaybackOrchestratorTest {
                         case "getAnimeItem": return item;
                         case "getLanguageManager": return null;
                         case "isCurrentEpisodeAv1Playback": return av1;
+                        case "setCurrentEpisodeUsesAv1Data": av1 = (boolean) args[0]; return null;
                         case "isLatinoYTSource": return latino;
                         case "isAnimeV1Source": return false;
                         case "isHostFinishing": return finishing;
@@ -70,7 +72,8 @@ public class EpisodePlaybackOrchestratorTest {
                 });
         orchestrator = new EpisodePlaybackOrchestrator(host, work::add, state, selection, () -> ui, queue,
                 url -> { if (extractorFails) throw new Exception("offline"); return extracted; },
-                (url, anime) -> { if (backupFails) throw new Exception("offline"); return backup; }, (level, message) -> {}, timeout);
+                (url, anime) -> { if (backupFails) throw new Exception("offline"); return backup; },
+                (url, anime) -> recoveredPrimary, (level, message) -> {}, timeout);
     }
 
     @Test public void directVideoUsesNativeWithoutExtraction() {
@@ -215,6 +218,41 @@ public class EpisodePlaybackOrchestratorTest {
         orchestrator.playServer(0); orchestrator.tryNextServer();
         assertTrue(selection.isRuntimeFallbackAttempted());
         assertEquals(1, work.size());
+    }
+    @Test public void failedJkCanRecoverToAv1WithoutRestartingEpisodeOrLosingPosition() {
+        item.setDetailUrl("https://jkanime.net/serie/1/"); item.setFuente("jkanime");
+        servers.add(server("jk", "jk.mp4")); recoveredPrimary.servers.add(server("HLS", "recovered.m3u8"));
+        state.setRecoveryPositionMs(87_000);
+        orchestrator.playServer(0); orchestrator.tryNextServer(); runWork(); queue.runNext();
+        assertTrue(av1); assertTrue(events.contains("backup:87000"));
+        assertTrue(events.contains("exo:https://example.test/recovered.m3u8"));
+        assertEquals("https://jkanime.net/serie/1/", item.getDetailUrl());
+    }
+    @Test public void exhaustedRecoveredAv1DoesNotLoopBackIntoFailedJk() {
+        item.setDetailUrl("https://jkanime.net/serie/1/"); item.setFuente("jkanime");
+        servers.add(server("jk", "jk.mp4")); recoveredPrimary.servers.add(server("HLS", "recovered.m3u8"));
+        orchestrator.playServer(0); orchestrator.tryNextServer(); runWork(); queue.runNext();
+        orchestrator.tryNextServer();
+        assertTrue(events.contains("failed")); assertTrue(work.isEmpty());
+    }
+    @Test public void runtimeSourceResultWaitsForForeground() {
+        backup.servers.add(server("backup", "backup.mp4"));
+        orchestrator.attemptRuntimeFallbackToJk(); orchestrator.setForeground(false);
+        runWork(); queue.runNext();
+        assertFalse(events.stream().anyMatch(event -> event.startsWith("backup:")));
+        orchestrator.setForeground(true);
+        assertTrue(events.contains("backup:12000"));
+    }
+    @Test public void repeatedFailureCallbackCannotExhaustSourceWhileBackupIsLoading() {
+        av1 = true; servers.add(server("first", "first.mp4"));
+        orchestrator.playServer(0); orchestrator.tryNextServer(); orchestrator.tryNextServer();
+        assertEquals(1, work.size()); assertFalse(events.contains("failed"));
+    }
+    @Test public void terminalFailureRejectsLateNativeUpgrade() {
+        servers.add(server("web", "embed"));
+        orchestrator.playServer(0); queue.runNext(); runWork(); Runnable lateUpgrade = queue.onlyTask();
+        orchestrator.tryNextServer(); lateUpgrade.run();
+        assertTrue(events.contains("failed")); assertFalse(events.contains("exo:" + extracted));
     }
     @Test public void newAttemptCancelsPreviouslyDequeuedTimeout() {
         servers.add(server("first", "1.mp4")); servers.add(server("second", "2.mp4"));

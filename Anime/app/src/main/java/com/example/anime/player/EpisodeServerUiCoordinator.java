@@ -5,7 +5,6 @@ import android.view.View;
 import android.webkit.WebView;
 import android.widget.ImageButton;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -115,12 +114,12 @@ public class EpisodeServerUiCoordinator {
         Context context = callback.getContext();
         TextView tvLoadingStatus = views.tvLoadingStatus;
         if (tvLoadingStatus != null) {
-            tvLoadingStatus.setText("Servidores principales agotados. Conectando con servidor de respaldo...");
+            tvLoadingStatus.setText(R.string.sources_loading);
         }
 
         TextView tvCurrentServer = views.tvCurrentServer;
         if (tvCurrentServer != null && context != null) {
-            tvCurrentServer.setText("Conectando respaldo (JKAnime)...");
+            tvCurrentServer.setVisibility(View.GONE);
             tvCurrentServer.setTextColor(ContextCompat.getColor(context, R.color.white));
         }
 
@@ -130,9 +129,7 @@ public class EpisodeServerUiCoordinator {
         View progressPlayer = views.progressPlayer;
         if (progressPlayer != null) progressPlayer.setVisibility(View.VISIBLE);
 
-        if (context != null) {
-            Toast.makeText(context, "Conectando con respaldo (JKAnime)...", Toast.LENGTH_SHORT).show();
-        }
+        callback.startLoadingAnimation();
     }
 
     public void showAllServersFailedUi() {
@@ -141,24 +138,21 @@ public class EpisodeServerUiCoordinator {
         Context context = callback.getContext();
         TextView tvLoadingStatus = views.tvLoadingStatus;
         if (tvLoadingStatus != null && context != null) {
-            tvLoadingStatus.setText(R.string.all_servers_failed);
+            tvLoadingStatus.setText(R.string.sources_waiting);
         }
 
         TextView tvCurrentServer = views.tvCurrentServer;
         if (tvCurrentServer != null && context != null) {
-            tvCurrentServer.setText(R.string.all_servers_failed);
-            tvCurrentServer.setTextColor(ContextCompat.getColor(context, R.color.error));
+            tvCurrentServer.setVisibility(View.GONE);
         }
 
         View loadingOverlay = views.loadingOverlay;
         if (loadingOverlay != null) loadingOverlay.setVisibility(View.VISIBLE);
 
         View progressPlayer = views.progressPlayer;
-        if (progressPlayer != null) progressPlayer.setVisibility(View.GONE);
+        if (progressPlayer != null) progressPlayer.setVisibility(View.VISIBLE);
 
-        if (context != null) {
-            Toast.makeText(context, R.string.all_servers_failed, Toast.LENGTH_LONG).show();
-        }
+        callback.startLoadingAnimation();
     }
 
     public void onServerLoadSuccess() {
@@ -220,14 +214,10 @@ public class EpisodeServerUiCoordinator {
         timeout.cancelTimeout();
         ServerAdapter serverAdapter = callback.getServerAdapter();
         if (serverAdapter != null) {
-            serverAdapter.setError(currentServerIndex);
+            serverAdapter.resetStates();
         }
         if (getSavedSuccessfulServerIndex() == currentServerIndex) {
             clearSuccessfulServerPreference();
-        }
-        Context context = callback.getContext();
-        if (context != null) {
-            Toast.makeText(context, String.format(context.getString(R.string.server_failed), serverList.get(currentServerIndex).getNombre()), Toast.LENGTH_SHORT).show();
         }
         orchestrator.get().tryNextServer();
     }

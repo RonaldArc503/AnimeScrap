@@ -1,8 +1,6 @@
 package com.example.anime.player;
 
 import android.content.Context;
-import android.os.Handler;
-import android.os.Looper;
 import android.util.Log;
 
 import androidx.annotation.NonNull;
@@ -16,6 +14,7 @@ import com.example.anime.network.AnimeV1Scraper;
 import com.example.anime.network.JKAnimeScraper;
 
 import java.util.concurrent.ExecutorService;
+import java.util.Locale;
 
 /**
  * Gestor desacoplado de carga y obtención de datos de episodios (Fase 17):
@@ -48,10 +47,13 @@ public class EpisodeDataLoader {
 
     private final Context context;
     private final Callback callback;
-    private final EpisodeCrossSourceResolver crossSourceResolver;
-    private final AnimeSourceResolver av1SourceResolver;
     private final ExecutorService backgroundExecutor;
-    private final Handler mainHandler;
+    private final EpisodePlayerScheduler mainHandler;
+    private final EpisodeSourceSelector sourceSelector;
+    private volatile long generation;
+    private volatile boolean released;
+    private boolean foreground = true;
+    private Runnable pendingDelivery;
 
     public EpisodeDataLoader(
             @NonNull Context context,
@@ -59,12 +61,38 @@ public class EpisodeDataLoader {
             @NonNull EpisodeCrossSourceResolver crossSourceResolver,
             @NonNull AnimeSourceResolver av1SourceResolver,
             @NonNull ExecutorService backgroundExecutor) {
-        this.context = context.getApplicationContext();
+        this(context, callback, backgroundExecutor, createSourceSelector(crossSourceResolver, av1SourceResolver),
+                EpisodePlayerScheduler.mainThread());
+    }
+
+    EpisodeDataLoader(Context context, Callback callback, ExecutorService backgroundExecutor,
+            EpisodeSourceSelector sourceSelector, EpisodePlayerScheduler scheduler) {
+        this.context = context == null ? null : context.getApplicationContext();
         this.callback = callback;
-        this.crossSourceResolver = crossSourceResolver;
-        this.av1SourceResolver = av1SourceResolver;
         this.backgroundExecutor = backgroundExecutor;
-        this.mainHandler = new Handler(Looper.getMainLooper());
+        this.mainHandler = scheduler;
+        this.sourceSelector = sourceSelector;
+    }
+
+    private static EpisodeSourceSelector createSourceSelector(EpisodeCrossSourceResolver crossSourceResolver,
+            AnimeSourceResolver av1SourceResolver) {
+        return new EpisodeSourceSelector(new EpisodeSourceSelector.Backend() {
+            @Override public String resolveAv1(String url, AnimeItem item) {
+                if (url.toLowerCase(Locale.ROOT).contains("animeav1.com")) return url;
+                return crossSourceResolver.resolveAnimeAv1EpisodeUrlForJkEpisode(url, item, av1SourceResolver);
+            }
+            @Override public String resolveJk(String url, AnimeItem item) {
+                if (EpisodeUrlHelper.shouldTryAnimeAv1BeforeJk(url, item)) return url;
+                return crossSourceResolver.resolveJkEpisodeUrlForAv1Episode(url, item);
+            }
+            @Override public JKAnimeScraper.EpisodeData av1(String url) throws Exception {
+                return EpisodeCrossSourceResolver.mapAnimeAV1EpisodeData(AnimeAV1Scraper.getEpisodeData(url));
+            }
+            @Override public JKAnimeScraper.EpisodeData jk(String url, boolean fresh) throws Exception {
+                if (fresh) JKAnimeScraper.invalidateEpisodeCache(url);
+                return JKAnimeScraper.getEpisodeData(url);
+            }
+        });
     }
 
     public EpisodeDataLoader(
@@ -77,8 +105,11 @@ public class EpisodeDataLoader {
     @Nullable
     public EpisodeCacheManager.CachedEpisodeData getCachedEpisodeData(@Nullable String url, @Nullable AnimeItem animeItem) {
         if (url == null || url.trim().isEmpty()) return null;
-        boolean allowDisk = EpisodeUrlHelper.isAnimeAV1Source(animeItem) || EpisodeUrlHelper.shouldTryAnimeAv1BeforeJk(url, animeItem);
-        return EpisodeCacheManager.getCachedEpisodeData(context, url, allowDisk);
+        boolean allowDisk = url.toLowerCase(Locale.ROOT).contains("animeav1.com")
+                || EpisodeUrlHelper.isAnimeAV1Source(animeItem) || EpisodeUrlHelper.shouldTryAnimeAv1BeforeJk(url, animeItem);
+        EpisodeCacheManager.CachedEpisodeData cached = EpisodeCacheManager.getCachedEpisodeData(context, url, allowDisk);
+        // A backup is useful only for the active attempt. New playback must reconsider AV1.
+        return cached != null && allowDisk && !cached.fromAv1 ? null : cached;
     }
 
     public void cacheEpisodeData(String url, JKAnimeScraper.EpisodeData data, boolean fromAv1) {
@@ -99,110 +130,107 @@ public class EpisodeDataLoader {
     }
 
     public EpisodeFetchResult fetchEpisodeDataBySource(@Nullable String episodeUrl, @Nullable AnimeItem animeItem) throws Exception {
+        return fetchEpisodeDataBySource(episodeUrl, animeItem, false);
+    }
+
+    private EpisodeFetchResult fetchEpisodeDataBySource(String episodeUrl, AnimeItem animeItem, boolean fresh) throws Exception {
         if (episodeUrl == null || episodeUrl.trim().isEmpty()) {
             throw new IllegalArgumentException("Episode URL vacia");
         }
 
-        String lowerUrl = episodeUrl.toLowerCase();
+        String lowerUrl = episodeUrl.toLowerCase(Locale.ROOT);
 
         if (EpisodeUrlHelper.isAnimeV1Source(animeItem) || lowerUrl.contains("animev1.com")) {
             Log.d(TAG, "fetchEpisodeDataBySource -> AnimeV1Scraper: " + episodeUrl);
             return new EpisodeFetchResult(AnimeV1Scraper.getEpisodeData(episodeUrl), false);
         }
 
-        if (lowerUrl.contains("animeav1.com")) {
-            Log.d(TAG, "fetchEpisodeDataBySource -> AnimeAV1Scraper: " + episodeUrl);
-            try {
-                AnimeAV1Scraper.EpisodeData av1Data = AnimeAV1Scraper.getEpisodeData(episodeUrl);
-                if (av1Data != null && av1Data.servers != null && !av1Data.servers.isEmpty()) {
-                    return new EpisodeFetchResult(EpisodeCrossSourceResolver.mapAnimeAV1EpisodeData(av1Data), true);
-                }
-                Log.w(TAG, "AnimeAV1 sin servidores disponibles para: " + episodeUrl + ". Intentando fallback pasivo a JKAnime...");
-            } catch (Exception av1Error) {
-                Log.w(TAG, "AnimeAV1 no disponible (" + av1Error.getMessage() + "). Intentando fallback pasivo a JKAnime...");
-            }
-
-            // Fallback pasivo a JKAnime solo si AV1 falló o no tiene servidores
-            String jkEpisodeUrl = crossSourceResolver.resolveJkEpisodeUrlForAv1Episode(episodeUrl, animeItem);
-            if (jkEpisodeUrl != null && !jkEpisodeUrl.isEmpty()) {
-                try {
-                    JKAnimeScraper.EpisodeData jkData = JKAnimeScraper.getEpisodeData(jkEpisodeUrl);
-                    if (jkData != null && jkData.servers != null && !jkData.servers.isEmpty()) {
-                        Log.i(TAG, "fetchEpisodeDataBySource -> JKAnimeScraper (fallback pasivo desde AV1): " + jkEpisodeUrl);
-                        return new EpisodeFetchResult(jkData, false);
-                    }
-                    Log.w(TAG, "JKAnime sin servidores para fallback de: " + episodeUrl);
-                } catch (Exception jkError) {
-                    Log.w(TAG, "JKAnime fallback error: " + jkError.getMessage());
-                }
-            }
-
-            throw new Exception("No se encontraron servidores en AnimeAV1 ni en el respaldo de JKAnime");
+        if (lowerUrl.contains("animeav1.com") || EpisodeUrlHelper.shouldTryAnimeAv1BeforeJk(episodeUrl, animeItem)) {
+            return sourceSelector.fetch(episodeUrl, animeItem, fresh);
         }
 
-        if (EpisodeUrlHelper.shouldTryAnimeAv1BeforeJk(episodeUrl, animeItem)) {
-            String av1EpisodeUrl = crossSourceResolver.resolveAnimeAv1EpisodeUrlForJkEpisode(episodeUrl, animeItem, av1SourceResolver);
-            if (av1EpisodeUrl != null && !av1EpisodeUrl.isEmpty()) {
-                try {
-                    AnimeAV1Scraper.EpisodeData av1Data = AnimeAV1Scraper.getEpisodeData(av1EpisodeUrl);
-                    if (av1Data != null && av1Data.servers != null && !av1Data.servers.isEmpty()) {
-                        Log.d(TAG, "fetchEpisodeDataBySource -> AnimeAV1Scraper (prioridad sobre JK): " + av1EpisodeUrl);
-                        return new EpisodeFetchResult(EpisodeCrossSourceResolver.mapAnimeAV1EpisodeData(av1Data), true);
-                    }
-                    Log.w(TAG, "AV1 sin servidores, fallback a JKAnime: " + episodeUrl);
-                } catch (Exception av1Error) {
-                    Log.w(TAG, "AV1 no disponible para este episodio, fallback a JKAnime: " + av1Error.getMessage());
-                }
-            }
-        }
-
+        /* Other explicitly selected providers retain their own routing. */
         Log.d(TAG, "fetchEpisodeDataBySource -> JKAnimeScraper: " + episodeUrl);
         return new EpisodeFetchResult(JKAnimeScraper.getEpisodeData(episodeUrl), false);
     }
 
-    public JKAnimeScraper.EpisodeData fetchBackupJkEpisodeData(String av1EpisodeUrl, @Nullable AnimeItem animeItem) throws Exception {
-        String jkEpisodeUrl = crossSourceResolver.resolveJkEpisodeUrlForAv1Episode(av1EpisodeUrl, animeItem);
-        if (jkEpisodeUrl == null || jkEpisodeUrl.isEmpty()) {
-            throw new Exception("No se pudo resolver el episodio en JKAnime");
-        }
+    public JKAnimeScraper.EpisodeData fetchBackupJkEpisodeData(String url, @Nullable AnimeItem animeItem) throws Exception {
+        sourceSelector.playbackFailed(url, true);
+        EpisodeCacheManager.invalidate(context, url);
+        return sourceSelector.fetchSource(url, animeItem, false, true);
+    }
 
-        JKAnimeScraper.EpisodeData jkData = JKAnimeScraper.getEpisodeData(jkEpisodeUrl);
-        if (jkData == null || jkData.servers == null || jkData.servers.isEmpty()) {
-            throw new Exception("JKAnime no tiene servidores para este episodio");
-        }
-        return jkData;
+    public JKAnimeScraper.EpisodeData fetchRecoveredAv1EpisodeData(String url, @Nullable AnimeItem animeItem) throws Exception {
+        sourceSelector.playbackFailed(url, false);
+        EpisodeCacheManager.invalidate(context, url);
+        return sourceSelector.fetchSource(url, animeItem, true, true);
     }
 
     public void loadEpisodeData(@Nullable final String episodeUrl, @Nullable final AnimeItem animeItem) {
+        loadEpisodeData(episodeUrl, animeItem, false);
+    }
+
+    public void loadEpisodeData(@Nullable final String episodeUrl, @Nullable final AnimeItem animeItem, boolean fresh) {
+        if (released) return;
+        final long request = ++generation;
+        pendingDelivery = null;
+        if (fresh) EpisodeCacheManager.invalidate(context, episodeUrl);
         callback.onLoadStarted();
 
-        final EpisodeCacheManager.CachedEpisodeData cached = getCachedEpisodeData(episodeUrl, animeItem);
+        final EpisodeCacheManager.CachedEpisodeData cached = fresh ? null : getCachedEpisodeData(episodeUrl, animeItem);
         if (cached != null) {
             mainHandler.post(() -> {
-                if (callback.isHostFinishingOrDestroyed()) return;
-                callback.onEpisodeDataLoaded(cached.data, cached.fromAv1);
+                if (!isCurrent(request)) return;
+                deliver(request, () -> callback.onEpisodeDataLoaded(cached.data, cached.fromAv1));
             });
             return;
         }
 
         backgroundExecutor.execute(() -> {
             try {
-                EpisodeFetchResult fetchResult = fetchEpisodeDataBySource(episodeUrl, animeItem);
+                if (!isCurrent(request)) return;
+                EpisodeFetchResult fetchResult = fetchEpisodeDataBySource(episodeUrl, animeItem, fresh);
                 JKAnimeScraper.EpisodeData data = fetchResult.data;
                 cacheEpisodeData(episodeUrl, data, fetchResult.usedAnimeAv1);
 
                 mainHandler.post(() -> {
-                    if (callback.isHostFinishingOrDestroyed()) return;
-                    callback.onEpisodeDataLoaded(data, fetchResult.usedAnimeAv1);
+                    if (!isCurrent(request)) return;
+                    deliver(request, () -> callback.onEpisodeDataLoaded(data, fetchResult.usedAnimeAv1));
                 });
             } catch (Exception e) {
                 Log.e(TAG, "Error loading episode data", e);
                 mainHandler.post(() -> {
-                    if (callback.isHostFinishingOrDestroyed()) return;
-                    callback.onEpisodeDataError(e);
+                    if (!isCurrent(request)) return;
+                    deliver(request, () -> callback.onEpisodeDataError(e));
                 });
             }
         });
+    }
+
+    private boolean isCurrent(long request) {
+        return !released && generation == request && !callback.isHostFinishingOrDestroyed();
+    }
+
+    private void deliver(long request, Runnable result) {
+        if (!isCurrent(request)) return;
+        if (foreground) result.run();
+        else pendingDelivery = () -> { if (isCurrent(request)) result.run(); };
+    }
+
+    public void setForeground(boolean active) {
+        foreground = active;
+        if (active && pendingDelivery != null) {
+            Runnable result = pendingDelivery;
+            pendingDelivery = null;
+            result.run();
+        }
+    }
+
+    public void release() {
+        released = true;
+        generation++;
+        pendingDelivery = null;
+        mainHandler.clear();
     }
 
     public void prefetchNextEpisode(int currentEpisodeNumber, @Nullable String animeBaseUrl, @Nullable AnimeItem animeItem) {

@@ -91,7 +91,7 @@ public class EpisodeNextOverlayController {
                 }
             }
         });
-        startCountdownTicker();
+        if (secondsRemaining > 0) startCountdownTicker();
     }
 
     public void updateCountdown(int secondsRemaining) {
@@ -123,7 +123,7 @@ public class EpisodeNextOverlayController {
     public void syncOverlayForRemainingMs(long remainingMs, boolean shouldShowOverlay, int currentEpisodeNumber,
                                           @Nullable String animeBaseUrl, @Nullable Boolean nextEpisodeAvailable) {
         if (destroyed) return;
-        if (!shouldShowOverlay || remainingMs <= 0L) {
+        if (!shouldShowOverlay || remainingMs < 0L) {
             if (overlayShown) hide();
             return;
         }
@@ -135,16 +135,19 @@ public class EpisodeNextOverlayController {
         if (!overlayShown) {
             show(remainingSeconds, currentEpisodeNumber, animeBaseUrl, nextEpisodeAvailable);
         } else {
-            if (localCountdownRemaining <= 0 || Math.abs(localCountdownRemaining - remainingSeconds) > 2) {
+            if (remainingSeconds == 0 || localCountdownRemaining <= 0 || Math.abs(localCountdownRemaining - remainingSeconds) > 2) {
+                boolean countdownWasFinished = localCountdownRemaining <= 0;
                 localCountdownRemaining = remainingSeconds;
                 updateCountdown(remainingSeconds);
+                if (remainingSeconds == 0) stopCountdownTicker();
+                else if (countdownWasFinished) startCountdownTicker();
             }
         }
     }
 
     public void syncOverlayForRemainingMs(long remainingMs, int currentEpisodeNumber,
                                           @Nullable String animeBaseUrl, @Nullable Boolean nextEpisodeAvailable) {
-        syncOverlayForRemainingMs(remainingMs, remainingMs > 0L && remainingMs <= 100_000L,
+        syncOverlayForRemainingMs(remainingMs, remainingMs >= 0L && remainingMs <= 100_000L,
                 currentEpisodeNumber, animeBaseUrl, nextEpisodeAvailable);
     }
 

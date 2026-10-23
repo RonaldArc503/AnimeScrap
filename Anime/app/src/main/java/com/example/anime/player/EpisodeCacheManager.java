@@ -99,6 +99,14 @@ public final class EpisodeCacheManager {
         return null;
     }
 
+    public static void invalidate(Context context, String url) {
+        if (url == null) return;
+        String key = normalizeEpisodeCacheKey(url);
+        synchronized (EPISODE_DATA_CACHE) { EPISODE_DATA_CACHE.remove(key); }
+        if (context != null) context.getSharedPreferences(EPISODE_DISK_CACHE_PREFS, Context.MODE_PRIVATE)
+                .edit().remove(key).apply();
+    }
+
     public static void cacheEpisodeData(Context context, String url, JKAnimeScraper.EpisodeData data, boolean fromAv1) {
         if (url == null || url.isEmpty() || data == null) return;
         String cacheKey = normalizeEpisodeCacheKey(url);

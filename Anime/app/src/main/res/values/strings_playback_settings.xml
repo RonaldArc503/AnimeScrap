@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="player_auto_next_90s_title">Saltar cuando queden 90 segundos</string>
+    <string name="player_auto_next_90s_description">Pasa al siguiente capítulo aunque la reproducción automática al finalizar esté desactivada.</string>
+    <string name="player_auto_next_at_end_title">Reproducción automática al finalizar</string>
+    <string name="player_auto_next_at_end_description">Al llegar el contador a 0, pasa al siguiente capítulo. Desactivada, el botón permanece para avanzar manualmente.</string>
+</resources>

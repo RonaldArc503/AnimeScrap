@@ -65,13 +65,46 @@ public class EpisodeNextOverlayControllerTest {
         assertEquals(1, queue.tasks.values().stream().filter(delay -> delay == 1000L).count());
     }
 
-    @Test public void zeroRemainingHidesWithoutAutoNavigation() {
+    @Test public void zeroRemainingKeepsManualButtonWithoutAutoNavigation() {
         sync(1000, true);
         tick().run();
         assertEquals(0, overlay.getRemainingSeconds());
         assertFalse(hasTicker());
         sync(0, true);
+        assertTrue(overlay.isShown());
+        assertEquals(0, overlay.getRemainingSeconds());
+        assertFalse(hasTicker());
+        sync(0, true);
+        overlay.onResume(false);
+        assertTrue(overlay.isShown());
+        assertFalse(hasTicker());
+    }
+
+    @Test public void actualEndClearsLastSecondEvenInsideCorrectionTolerance() {
+        sync(1000, true);
+        sync(0, true);
+        assertTrue(overlay.isShown());
+        assertEquals(0, overlay.getRemainingSeconds());
+        assertFalse(hasTicker());
+    }
+
+    @Test public void endSnapshotCanShowButtonWithoutPriorTick() {
+        sync(0, true);
+        assertTrue(overlay.isShown());
+        assertEquals(0, overlay.getRemainingSeconds());
+        assertFalse(hasTicker());
+        sync(0, false);
         assertFalse(overlay.isShown());
+    }
+
+    @Test public void seekingBackAfterEndRestoresCountdownAndHidesOutsideWindow() {
+        sync(0, true);
+        sync(20_000, true);
+        tick().run();
+        assertEquals(19, overlay.getRemainingSeconds());
+        sync(101_000, true);
+        assertFalse(overlay.isShown());
+        assertFalse(hasTicker());
     }
 
     @Test public void destroyClearsAllTasksAndRejectsLateTickerAndShow() {

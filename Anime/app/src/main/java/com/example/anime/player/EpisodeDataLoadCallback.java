@@ -2,7 +2,6 @@ package com.example.anime.player;
 
 import android.content.Context;
 import android.view.View;
-import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 
@@ -16,6 +15,7 @@ public final class EpisodeDataLoadCallback implements EpisodeDataLoader.Callback
         void resetRuntimeFallback();
         void onEpisodeDataLoaded(@NonNull JKAnimeScraper.EpisodeData data, boolean fromAv1);
         String buildEpisodeUrl(int episodeNumber);
+        void onSourcesUnavailable();
     }
 
     private final Context context;
@@ -41,6 +41,8 @@ public final class EpisodeDataLoadCallback implements EpisodeDataLoader.Callback
         views.progressBar.setVisibility(View.VISIBLE);
         views.tvServersLabel.setText(R.string.loading_servers);
         views.tvLoadingStatus.setText(R.string.loading_servers);
+        views.loadingOverlay.setVisibility(View.VISIBLE);
+        views.progressPlayer.setVisibility(View.VISIBLE);
         host.resetRuntimeFallback();
     }
 
@@ -52,10 +54,8 @@ public final class EpisodeDataLoadCallback implements EpisodeDataLoader.Callback
     @Override
     public void onEpisodeDataError(@NonNull Exception error) {
         views.progressBar.setVisibility(View.GONE);
-        views.tvServersLabel.setText(R.string.no_servers);
-        String message = "Error: " + error.getMessage();
-        views.tvLoadingStatus.setText(message);
-        Toast.makeText(context, message, Toast.LENGTH_LONG).show();
+        views.tvServersLabel.setText(R.string.loading_servers);
+        host.onSourcesUnavailable();
     }
 
     @Override

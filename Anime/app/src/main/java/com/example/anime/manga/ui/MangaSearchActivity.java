@@ -42,6 +42,7 @@ public class MangaSearchActivity extends AppCompatActivity implements MangaGridA
     private MangaGridAdapter adapter;
 
     private MangaDexRepository repository;
+    private com.example.anime.manga.network.LectorTmoRepository lectorTmoRepository;
     private final Handler debounceHandler = new Handler(Looper.getMainLooper());
     private Runnable searchRunnable;
     private static final long DEBOUNCE_MS = 500;
@@ -52,6 +53,7 @@ public class MangaSearchActivity extends AppCompatActivity implements MangaGridA
         setContentView(R.layout.activity_manga_search);
 
         repository = MangaDexRepository.getInstance();
+        lectorTmoRepository = com.example.anime.manga.network.LectorTmoRepository.getInstance();
 
         ImageButton btnBack = findViewById(R.id.btnSearchBack);
         btnBack.setOnClickListener(v -> finish());
@@ -174,6 +176,29 @@ public class MangaSearchActivity extends AppCompatActivity implements MangaGridA
         setSearchLoading(true);
         tvMessage.setVisibility(View.GONE);
 
+        // Prioridad #1: Buscar en LectorTmo
+        lectorTmoRepository.searchManga(query, new com.example.anime.manga.network.LectorTmoRepository.Callback<List<MangaItem>>() {
+            @Override
+            public void onSuccess(List<MangaItem> tmoResults) {
+                if (tmoResults != null && !tmoResults.isEmpty()) {
+                    setSearchLoading(false);
+                    tvMessage.setVisibility(View.GONE);
+                    adapter.setItems(tmoResults);
+                } else {
+                    // Fallback a MangaDex si no hay resultados en LectorTmo
+                    searchMangaDexFallback(query);
+                }
+            }
+
+            @Override
+            public void onError(Exception error) {
+                // Fallback a MangaDex en caso de error de red con LectorTmo
+                searchMangaDexFallback(query);
+            }
+        });
+    }
+
+    private void searchMangaDexFallback(String query) {
         repository.searchManga(query, 30, 0, new MangaDexRepository.Callback<List<MangaItem>>() {
             @Override
             public void onSuccess(List<MangaItem> result) {

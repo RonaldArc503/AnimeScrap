@@ -4,6 +4,7 @@ import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ObjectAnimator;
 import android.content.Intent;
+import android.graphics.Rect;
 import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup;
@@ -23,6 +24,7 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.cardview.widget.CardView;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
+import androidx.core.view.OneShotPreDrawListener;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.widget.NestedScrollView;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -111,10 +113,13 @@ public class AnimeDetailActivity extends AppCompatActivity {
     // ─── State ────────────────────────────────────────────────────
     private String detailUrl;
     private SeasonAdapter seasonAdapter;
+    private Bundle episodePageState;
+    private int pendingEpisodeScrollY = -1;
     private List<String> seasonUrls = new ArrayList<>();
     private AnimeItem parentAnimeItem;
     private AnimeItem currentFavItem;
     private AnimeDetail currentDetail;
+    private com.example.anime.player.SourceRecoveryController detailRecovery;
     private String currentAnimeTitle = "";
     private String currentAnimePoster = "";
     private String currentAnimeFuente = "jkanime";
@@ -180,6 +185,10 @@ public class AnimeDetailActivity extends AppCompatActivity {
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (savedInstanceState != null) {
+            episodePageState = savedInstanceState.getBundle("episode_pages");
+            pendingEpisodeScrollY = savedInstanceState.getInt("episode_scroll_y", -1);
+        }
         setContentView(R.layout.activity_anime_detail);
         cacheRepository = CacheRepository.getInstance(this);
 
@@ -217,6 +226,20 @@ public class AnimeDetailActivity extends AppCompatActivity {
         tvDetailScore     = findViewById(R.id.tvDetailScore);
         llGenreTags       = findViewById(R.id.llGenreTags);
         tvDetailError     = findViewById(R.id.tvDetailError);
+        detailRecovery = new com.example.anime.player.SourceRecoveryController(new com.example.anime.player.SourceRecoveryController.Host() {
+            @Override public boolean canRetry() {
+                return !isFinishing() && !isDestroyed() && currentDetail == null && !artworkState.isRequestInFlight();
+            }
+            @Override public void retry() {
+                fetchDetailForUrl(detailUrl, detectFuente(), "animeav1");
+            }
+            @Override public void showWaiting(boolean prolonged) {
+                showDetailSourceLoading();
+                findViewById(R.id.detailSourceRecoveryActions).setVisibility(prolonged ? View.VISIBLE : View.GONE);
+            }
+        });
+        findViewById(R.id.btnRetrySources).setOnClickListener(v -> detailRecovery.retryNow());
+        findViewById(R.id.btnBackSources).setOnClickListener(v -> finish());
         tvLatinoBadge     = findViewById(R.id.tvLatinoBadge);
         tvAudioBadgeDetail = findViewById(R.id.tvAudioBadgeDetail);
         btnPrimaryAction  = findViewById(R.id.btnPrimaryAction);
@@ -513,6 +536,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
     private void fetchDetailForUrl(String url, String fuente, @Nullable String preferSource) {
         final long request = artworkState.beginRequest();
         if (request == 0L) return;
+        if (currentDetail == null) showDetailSourceLoading();
         try {
             loadDetailForRequest(url, fuente, preferSource, request);
         } catch (RuntimeException e) {
@@ -562,7 +586,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
                         try {
                             android.util.Log.d("AnimeDetailActivity", "Resolviendo AnimeAV1 para: " + animeTitle);
                             AnimeSourceResolver resolver = new AnimeSourceResolver();
-                            AnimeItem av1Match = resolver.resolveAnimeAV1Only(animeTitle);
+                            AnimeItem av1Match = resolver.resolveAnimeAV1Only(animeTitle, true);
                             if (av1Match != null && av1Match.getDetailUrl() != null && av1Match.getDetailUrl().contains("animeav1.com")) {
                                 targetUrl = av1Match.getDetailUrl();
                                 targetFuente = "animeav1";
@@ -693,7 +717,13 @@ public class AnimeDetailActivity extends AppCompatActivity {
                                 android.util.Log.d("AnimeDetailActivity", "JKAnime fallback loaded from AnimeAV1: " + activeUrl);
                             }
                         } else {
-                            throw new java.io.IOException("No se pudo cargar el detalle de la fuente");
+                            AnimeItem jkMatch = new AnimeSourceResolver().resolveJKAnimeOnly(requestedTitle);
+                            if (jkMatch == null || !com.example.anime.network.JKAnimeDetailFallback.isJkUrl(jkMatch.getDetailUrl())) {
+                                throw new java.io.IOException("No se pudo cargar el detalle de la fuente");
+                            }
+                            activeUrl = jkMatch.getDetailUrl();
+                            JKAnimeScraper.invalidateDetailCache(activeUrl);
+                            detail = JKAnimeScraper.getAnimeDetail(activeUrl);
                         }
                     }
                 }
@@ -733,8 +763,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
                         bindDetail(finalDetail);
                         if (!seasonUrls.isEmpty()) loadAdditionalSeasons(finalDetail);
                     } else if (currentDetail == null) {
-                        tvDetailError.setText("Error cargando detalle");
-                        tvDetailError.setVisibility(View.VISIBLE);
+                        detailRecovery.failed();
                     }
                 });
             } catch (Exception e) {
@@ -746,8 +775,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
                         android.util.Log.w("AnimeDetailActivity", "Detail refresh failed but cached UI is active");
                         return;
                     }
-                    tvDetailError.setText("Error cargando detalle: " + e.getMessage());
-                    tvDetailError.setVisibility(View.VISIBLE);
+                    detailRecovery.failed();
                 });
             } finally {
                 // Keep the load pending until the queued UI result has been applied.
@@ -763,6 +791,14 @@ public class AnimeDetailActivity extends AppCompatActivity {
             pendingCatalogDetailRefresh = null;
             refresh.run();
         }
+    }
+
+    private void showDetailSourceLoading() {
+        if (progress != null) progress.setVisibility(View.GONE);
+        tvDetailError.setVisibility(View.GONE);
+        com.facebook.shimmer.ShimmerFrameLayout skeleton = findViewById(R.id.detailSourcesSkeleton);
+        skeleton.setVisibility(View.VISIBLE);
+        if (getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) skeleton.startShimmer();
     }
 
     private void applyResolvedSource(String finalUrl, String finalFuente) {
@@ -1002,6 +1038,12 @@ public class AnimeDetailActivity extends AppCompatActivity {
     // ═══════════════════════════════════════════════════════════════
 
     private void bindDetail(AnimeDetail detail) {
+        detailRecovery.reset();
+        com.facebook.shimmer.ShimmerFrameLayout skeleton = findViewById(R.id.detailSourcesSkeleton);
+        skeleton.stopShimmer();
+        skeleton.setVisibility(View.GONE);
+        findViewById(R.id.detailSourceRecoveryActions).setVisibility(View.GONE);
+        tvDetailError.setVisibility(View.GONE);
         currentDetail = detail;
         artworkState.bind(detail);
         boolean migratedArtwork = false;
@@ -1109,8 +1151,8 @@ public class AnimeDetailActivity extends AppCompatActivity {
         if (layoutStats != null) layoutStats.setVisibility(View.VISIBLE);
 
         if (seasons == null || seasons.isEmpty()) {
-            tvDetailError.setText("No se encontraron episodios");
-            tvDetailError.setVisibility(View.VISIBLE);
+            currentDetail = null;
+            detailRecovery.failed();
             if (layoutPrimaryAction != null) layoutPrimaryAction.setVisibility(View.GONE);
             return;
         }
@@ -1131,6 +1173,10 @@ public class AnimeDetailActivity extends AppCompatActivity {
         }
 
         // ── Adapter episodios ─────────────────────────────────────
+        if (seasonAdapter != null) episodePageState = seasonAdapter.savePageState();
+        final int restoreEpisodeScrollY = pendingEpisodeScrollY >= 0 ? pendingEpisodeScrollY
+                : (seasonAdapter != null && nestedScroll != null ? nestedScroll.getScrollY() : -1);
+        pendingEpisodeScrollY = -1;
         seasonAdapter = new SeasonAdapter(this, seasons,
             // Click en episodio → abrir EpisodeDetailActivity
             episode -> {
@@ -1155,7 +1201,18 @@ public class AnimeDetailActivity extends AppCompatActivity {
             animePoster,
             (episode, markAsWatched) -> handleEpisodeWatchedToggle(episode, markAsWatched)
         );
+        seasonAdapter.restorePageState(episodePageState);
+        seasonAdapter.setOnPageChangedListener(anchor -> {
+            if (nestedScroll == null) return;
+            Rect bounds = new Rect(0, 0, anchor.getWidth(), anchor.getHeight());
+            nestedScroll.offsetDescendantRectToMyCoords(anchor, bounds);
+            nestedScroll.scrollTo(0, Math.max(0, bounds.top - dpToPx(12)));
+        });
         rvSeasons.setAdapter(seasonAdapter);
+        if (restoreEpisodeScrollY >= 0 && nestedScroll != null) {
+            OneShotPreDrawListener.add(rvSeasons,
+                    () -> nestedScroll.scrollTo(0, restoreEpisodeScrollY));
+        }
 
         // ── Relacionados (solo para AnimeAV1) ────────────────────
         if ("animeav1".equals(animeFuente)) {
@@ -1812,6 +1869,9 @@ public class AnimeDetailActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (detailRecovery != null) detailRecovery.setForeground(true);
+        com.facebook.shimmer.ShimmerFrameLayout skeleton = findViewById(R.id.detailSourcesSkeleton);
+        if (skeleton.getVisibility() == View.VISIBLE) skeleton.startShimmer();
 
         if (syncManager != null) {
             syncManager.addSyncCompleteListener(syncCompleteRefresh);
@@ -1839,7 +1899,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
             maybeMarkCompleted(currentDetail, currentAnimeTitle, currentAnimePoster, currentAnimeFuente);
         }
         if (detailUrl != null && !detailUrl.isEmpty()
-                && !artworkState.isRequestInFlight()
+                && !artworkState.isRequestInFlight() && !detailRecovery.isWaiting()
                 && (seasonAdapter == null || seasonAdapter.getItemCount() == 0)) {
             progress.setVisibility(View.VISIBLE);
             tvDetailError.setVisibility(View.GONE);
@@ -1851,7 +1911,18 @@ public class AnimeDetailActivity extends AppCompatActivity {
     }
 
     @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        if (seasonAdapter != null) episodePageState = seasonAdapter.savePageState();
+        if (episodePageState != null) outState.putBundle("episode_pages", episodePageState);
+        if (nestedScroll != null) outState.putInt("episode_scroll_y", nestedScroll.getScrollY());
+        super.onSaveInstanceState(outState);
+    }
+
+    @Override
     protected void onPause() {
+        if (detailRecovery != null) detailRecovery.setForeground(false);
+        com.facebook.shimmer.ShimmerFrameLayout skeleton = findViewById(R.id.detailSourcesSkeleton);
+        skeleton.stopShimmer();
         if (syncManager != null) {
             syncManager.removeSyncCompleteListener(syncCompleteRefresh);
         }
@@ -2497,6 +2568,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        if (detailRecovery != null) detailRecovery.release();
         artworkState.close();
         pendingCatalogDetailRefresh = null;
         if (stickyHeader != null) stickyHeader.close();

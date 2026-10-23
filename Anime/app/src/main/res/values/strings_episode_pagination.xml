@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="episode_range">Episodios %1$s–%2$s</string>
+    <string name="episode_range_title">Seleccionar bloque de episodios</string>
+    <string name="episode_page_summary">Mostrando %1$d–%2$d de %3$d episodios</string>
+    <string name="episode_page_number">Página %1$d de %2$d</string>
+    <string name="episode_page_previous">Anterior</string>
+    <string name="episode_page_next">Siguiente</string>
+    <string name="episode_jump">Ir al episodio</string>
+    <string name="episode_jump_hint">Número de episodio</string>
+    <string name="episode_jump_confirm">Ir</string>
+    <string name="episode_jump_invalid">Ingresa un número de episodio válido</string>
+    <string name="episode_jump_missing">Ese episodio no está disponible en esta temporada</string>
+</resources>

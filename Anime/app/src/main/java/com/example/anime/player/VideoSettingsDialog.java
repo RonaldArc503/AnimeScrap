@@ -24,7 +24,7 @@ import com.google.android.material.button.MaterialButton;
 public class VideoSettingsDialog extends DialogFragment {
 
     public interface OnSettingsChangeListener {
-        void onAutoNext90sChanged(boolean enabled);
+        void onSettingsChanged();
     }
 
     private VideoSettingsManager settingsManager;
@@ -60,7 +60,7 @@ public class VideoSettingsDialog extends DialogFragment {
             switchAutoNext.setOnCheckedChangeListener((buttonView, isChecked) -> {
                 settingsManager.setAutoNext90sEnabled(isChecked);
                 if (listener != null) {
-                    listener.onAutoNext90sChanged(isChecked);
+                    listener.onSettingsChanged();
                 }
                 String msg = isChecked
                         ? "Reproducción automática a los 90s activada"
@@ -72,6 +72,19 @@ public class VideoSettingsDialog extends DialogFragment {
 
             if (layoutAutoNextRow != null) {
                 layoutAutoNextRow.setOnClickListener(v -> switchAutoNext.toggle());
+            }
+        }
+
+        SwitchCompat switchAutoNextAtEnd = view.findViewById(R.id.switchAutoNextAtEnd);
+        View layoutAutoNextAtEndRow = view.findViewById(R.id.layoutAutoNextAtEndRow);
+        if (settingsManager != null && switchAutoNextAtEnd != null) {
+            switchAutoNextAtEnd.setChecked(settingsManager.isAutoNextAtEndEnabled());
+            switchAutoNextAtEnd.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                settingsManager.setAutoNextAtEndEnabled(isChecked);
+                if (listener != null) listener.onSettingsChanged();
+            });
+            if (layoutAutoNextAtEndRow != null) {
+                layoutAutoNextAtEndRow.setOnClickListener(v -> switchAutoNextAtEnd.toggle());
             }
         }
 

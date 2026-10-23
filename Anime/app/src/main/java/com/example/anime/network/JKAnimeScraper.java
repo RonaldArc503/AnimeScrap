@@ -1723,6 +1723,16 @@ public class JKAnimeScraper implements AnimeSource {
         }
     }
 
+    public static void invalidateEpisodeCache(String episodeUrl) {
+        cacheLock.writeLock().lock();
+        try {
+            episodeCache.remove(episodeUrl);
+            episodeCacheTime.remove(episodeUrl);
+        } finally {
+            cacheLock.writeLock().unlock();
+        }
+    }
+
     public static void invalidateDetailCache(String detailUrl) {
         if (detailUrl == null || detailUrl.isEmpty()) return;
         String normalized = ensureTrailingSlash(detailUrl);

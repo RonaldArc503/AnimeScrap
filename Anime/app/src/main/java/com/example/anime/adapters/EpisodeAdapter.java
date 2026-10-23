@@ -58,6 +58,7 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.VH> {
     private final Context ctx;
     private final LayoutInflater inflater;
     private List<Episode> episodes;
+    private int episodePositionOffset;
     private final OnEpisodeClick listener;
     private final EpisodeWatchedChecker watchedChecker;
     @Nullable private String animeTitle;
@@ -114,6 +115,10 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.VH> {
 
     public void setAnimeTitle(@Nullable String animeTitle) {
         this.animeTitle = animeTitle;
+    }
+
+    public void setEpisodePositionOffset(int offset) {
+        episodePositionOffset = Math.max(0, offset);
     }
 
     public void updateEpisodes(List<Episode> newEpisodes) {
@@ -325,7 +330,7 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.VH> {
             if (episode.getEpisodeNumberInt() > 0) {
                 return String.valueOf(episode.getEpisodeNumberInt());
             }
-            return String.valueOf(position + 1);
+            return String.valueOf(episodePositionOffset + position + 1);
         }
         return epNumber.trim();
     }

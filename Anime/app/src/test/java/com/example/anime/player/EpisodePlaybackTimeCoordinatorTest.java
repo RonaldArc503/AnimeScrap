@@ -107,4 +107,30 @@ public class EpisodePlaybackTimeCoordinatorTest {
         f.time.syncOverlayFromRealPosition(200_000, 115_000, true);
         assertEquals(0, f.host.autoNextTriggerCount);
     }
+
+    @Test public void earlySkipDoesNotNavigateWhilePaused() {
+        Fixture f = new Fixture();
+        f.host.autoNextEnabled = true;
+        f.time.syncOverlayFromRealPosition(1_200_000, 1_110_000, false);
+        assertEquals(0, f.host.autoNextTriggerCount);
+    }
+
+    @Test public void realPositionKeepsManualOverlayAtZeroAfterNinetyPercent() {
+        Fixture f = new Fixture();
+        Scheduler overlayQueue = new Scheduler();
+        EpisodeNextOverlayController overlay = new EpisodeNextOverlayController(
+                null, null, null, () -> f.host.playing, () -> fail("Manual button was not pressed"), overlayQueue);
+        EpisodePlaybackTimeCoordinator time = new EpisodePlaybackTimeCoordinator(
+                f.host, f.views, null, null, overlay, f.timeQueue, f.host.state);
+        time.syncOverlayFromRealPosition(1_200_000, 1_079_999, true);
+        assertFalse(overlay.isShown());
+        time.syncOverlayFromRealPosition(1_200_000, 1_080_000, true);
+        assertTrue(overlay.isShown());
+        assertEquals(120, overlay.getRemainingSeconds());
+        time.syncOverlayFromRealPosition(1_200_000, 1_200_000, false);
+        time.syncOverlayFromRealPosition(1_200_000, 1_200_000, false);
+        assertTrue(overlay.isShown());
+        assertEquals(0, overlay.getRemainingSeconds());
+        assertEquals(0, f.host.autoNextTriggerCount);
+    }
 }

@@ -10,6 +10,7 @@ import java.util.function.BooleanSupplier;
 public final class EpisodeWebTimingCallback implements EpisodeWebTimingCoordinator.Callback {
     private final EpisodePlaybackState playbackState;
     private final BooleanSupplier episodeMarkedWatched;
+    private final BooleanSupplier autoNextAtEndEnabled;
     private final EpisodeWebProgressPresenter progress;
     private final EpisodeWebEndActions endActions;
     private final LongConsumer saveDuration;
@@ -17,11 +18,13 @@ public final class EpisodeWebTimingCallback implements EpisodeWebTimingCoordinat
     public EpisodeWebTimingCallback(
             @NonNull EpisodePlaybackState playbackState,
             @NonNull BooleanSupplier episodeMarkedWatched,
+            @NonNull BooleanSupplier autoNextAtEndEnabled,
             @NonNull EpisodeWebProgressPresenter progress,
             @NonNull EpisodeWebEndActions endActions,
             @NonNull LongConsumer saveDuration) {
         this.playbackState = playbackState;
         this.episodeMarkedWatched = episodeMarkedWatched;
+        this.autoNextAtEndEnabled = autoNextAtEndEnabled;
         this.progress = progress;
         this.endActions = endActions;
         this.saveDuration = saveDuration;
@@ -32,6 +35,7 @@ public final class EpisodeWebTimingCallback implements EpisodeWebTimingCoordinat
     @Override public boolean isSeeking() { return playbackState.isSeeking(); }
     @Override public boolean isActivityPaused() { return playbackState.isActivityPaused(); }
     @Override public boolean isAutoNextTriggered() { return endActions.isAutoNextTriggered(); }
+    @Override public boolean isAutoNextAtEndEnabled() { return autoNextAtEndEnabled.getAsBoolean(); }
     @Nullable @Override public Boolean getNextEpisodeAvailable() { return endActions.getNextEpisodeAvailable(); }
     @Override public boolean isEpisodeMarkedWatched() { return episodeMarkedWatched.getAsBoolean(); }
 

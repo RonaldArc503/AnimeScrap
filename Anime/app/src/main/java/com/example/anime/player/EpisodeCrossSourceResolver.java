@@ -25,9 +25,16 @@ public class EpisodeCrossSourceResolver {
     private static final String TAG = "EpisodeCrossSourceResolver";
 
     private String resolvedAv1BaseUrlForCurrentJkAnime;
-    private boolean av1ResolutionAttemptedForCurrentJkAnime = false;
     private String resolvedJkBaseUrlForCurrentAv1Anime;
-    private boolean jkResolutionAttemptedForCurrentAv1Anime = false;
+    private String animeKey;
+
+    private void ensureAnime(String url) {
+        String key = WatchedManager.getAnimeBaseUrl(url);
+        if (!key.equals(animeKey)) {
+            reset();
+            animeKey = key;
+        }
+    }
 
     public EpisodeCrossSourceResolver() {}
 
@@ -36,8 +43,9 @@ public class EpisodeCrossSourceResolver {
      * Utiliza título canónico, búsqueda y slugs para encontrar el respaldo correcto.
      */
     @Nullable
-    public String resolveJkEpisodeUrlForAv1Episode(@Nullable String av1EpisodeUrl, @Nullable AnimeItem animeItem) {
+    public synchronized String resolveJkEpisodeUrlForAv1Episode(@Nullable String av1EpisodeUrl, @Nullable AnimeItem animeItem) {
         if (av1EpisodeUrl == null || av1EpisodeUrl.isEmpty()) return null;
+        ensureAnime(av1EpisodeUrl);
 
         int episodeNumber = WatchedManager.extractEpisodeNumber(av1EpisodeUrl);
         if (episodeNumber <= 0 && animeItem != null) {
@@ -48,12 +56,6 @@ public class EpisodeCrossSourceResolver {
         if (resolvedJkBaseUrlForCurrentAv1Anime != null && !resolvedJkBaseUrlForCurrentAv1Anime.isEmpty()) {
             return resolvedJkBaseUrlForCurrentAv1Anime + "/" + episodeNumber + "/";
         }
-
-        if (jkResolutionAttemptedForCurrentAv1Anime) {
-            String directSlug = CanonicalAnimeUtil.extractSlugFromUrl(av1EpisodeUrl);
-            return directSlug.isEmpty() ? null : "https://jkanime.net/" + directSlug + "/" + episodeNumber + "/";
-        }
-        jkResolutionAttemptedForCurrentAv1Anime = true;
 
         String animeTitle = animeItem != null ? animeItem.getTitulo() : null;
         if (animeTitle != null && !animeTitle.trim().isEmpty()) {
@@ -76,12 +78,6 @@ public class EpisodeCrossSourceResolver {
             }
         }
 
-        String directSlug = CanonicalAnimeUtil.extractSlugFromUrl(av1EpisodeUrl);
-        if (!directSlug.isEmpty()) {
-            resolvedJkBaseUrlForCurrentAv1Anime = "https://jkanime.net/" + directSlug;
-            return resolvedJkBaseUrlForCurrentAv1Anime + "/" + episodeNumber + "/";
-        }
-
         return null;
     }
 
@@ -89,11 +85,12 @@ public class EpisodeCrossSourceResolver {
      * Resuelve la URL equivalente en AnimeAV1 para un episodio proveniente de JKAnime.
      */
     @Nullable
-    public String resolveAnimeAv1EpisodeUrlForJkEpisode(
+    public synchronized String resolveAnimeAv1EpisodeUrlForJkEpisode(
             @Nullable String jkEpisodeUrl,
             @Nullable AnimeItem animeItem,
             @Nullable AnimeSourceResolver av1SourceResolver) {
         if (jkEpisodeUrl == null || jkEpisodeUrl.isEmpty() || av1SourceResolver == null) return null;
+        ensureAnime(jkEpisodeUrl);
 
         int episodeNumber = WatchedManager.extractEpisodeNumber(jkEpisodeUrl);
         if (episodeNumber <= 0 && animeItem != null) {
@@ -105,15 +102,10 @@ public class EpisodeCrossSourceResolver {
             return resolvedAv1BaseUrlForCurrentJkAnime + "/" + episodeNumber;
         }
 
-        if (av1ResolutionAttemptedForCurrentJkAnime) {
-            return null;
-        }
-        av1ResolutionAttemptedForCurrentJkAnime = true;
-
         String animeTitle = animeItem != null ? animeItem.getTitulo() : null;
         if (animeTitle == null || animeTitle.trim().isEmpty()) return null;
 
-        AnimeItem resolved = av1SourceResolver.resolvePreferAnimeAV1(animeTitle);
+        AnimeItem resolved = av1SourceResolver.resolveAnimeAV1Only(animeTitle, true);
         if (resolved == null || resolved.getDetailUrl() == null || resolved.getDetailUrl().trim().isEmpty()) {
             return null;
         }
@@ -151,10 +143,9 @@ public class EpisodeCrossSourceResolver {
     /**
      * Reinicia el estado de resolución en memoria cuando se cambia de anime.
      */
-    public void reset() {
+    public synchronized void reset() {
+        animeKey = null;
         resolvedAv1BaseUrlForCurrentJkAnime = null;
-        av1ResolutionAttemptedForCurrentJkAnime = false;
         resolvedJkBaseUrlForCurrentAv1Anime = null;
-        jkResolutionAttemptedForCurrentAv1Anime = false;
     }
 }

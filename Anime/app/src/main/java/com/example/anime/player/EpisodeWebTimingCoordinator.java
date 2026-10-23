@@ -48,6 +48,7 @@ public final class EpisodeWebTimingCoordinator {
         boolean isSeeking();
         boolean isActivityPaused();
         boolean isAutoNextTriggered();
+        boolean isAutoNextAtEndEnabled();
         @Nullable Boolean getNextEpisodeAvailable();
         boolean isEpisodeMarkedWatched();
         void onRealTimingUpdated(float currentSec, float durationSec, boolean paused, boolean updateOverlay);
@@ -299,6 +300,15 @@ public final class EpisodeWebTimingCoordinator {
         progressHandler.postDelayed(progressChecker[0], 2500);
     }
 
+    void onPlaybackEnded() {
+        if (!callback.isAutoNextAtEndEnabled() || callback.isAutoNextTriggered()) return;
+        if (Boolean.FALSE.equals(callback.getNextEpisodeAvailable())) {
+            callback.onReturnToOriginAfterFinalEpisode();
+        } else {
+            callback.onTriggerAutoNext();
+        }
+    }
+
     public void startWebViewEndDetector(@Nullable WebView webView) {
         endHandler.removeCallbacksAndMessages(null);
         if (webView == null) return;
@@ -351,13 +361,7 @@ public final class EpisodeWebTimingCoordinator {
                                 callback.onMarkEpisodeWatched();
                             }
 
-                            Boolean nextAvailable = callback.getNextEpisodeAvailable();
-
-                            if (state.equals("ended") && !callback.isAutoNextTriggered() && !Boolean.FALSE.equals(nextAvailable)) {
-                                callback.onTriggerAutoNext();
-                            } else if (state.equals("ended") && !callback.isAutoNextTriggered() && Boolean.FALSE.equals(nextAvailable)) {
-                                callback.onReturnToOriginAfterFinalEpisode();
-                            }
+                            if (state.equals("ended")) onPlaybackEnded();
                             if (generation == currentGeneration && !callback.isAutoNextTriggered()) {
                                 endHandler.postDelayed(checker[0], getWebOverlayProbeIntervalMs());
                             }

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sources_loading">Preparando tu episodio…</string>
+    <string name="sources_waiting">Seguimos preparando tu episodio…</string>
+    <string name="sources_retry">Reintentar</string>
+    <string name="sources_back">Volver</string>
+</resources>

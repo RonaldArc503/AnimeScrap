@@ -192,7 +192,7 @@ public class EpisodePlaybackTimeCoordinator {
     }
 
     public void syncOverlayForRemainingMs(long remainingMs) {
-        syncOverlayForRemainingMs(remainingMs, remainingMs > 0L && remainingMs <= 100_000L);
+        syncOverlayForRemainingMs(remainingMs, remainingMs >= 0L && remainingMs <= 100_000L);
     }
 
     public void syncOverlayFromRealPosition(long durationMs, long positionMs, boolean advancing) {

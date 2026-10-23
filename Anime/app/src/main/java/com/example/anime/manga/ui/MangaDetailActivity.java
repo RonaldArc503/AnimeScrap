@@ -68,6 +68,7 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
     private final List<MangaChapter> chapterList = new ArrayList<>();
 
     private MangaDexRepository repository;
+    private com.example.anime.manga.network.LectorTmoRepository lectorTmoRepository;
     private com.example.anime.manga.network.HybridMangaRepository hybridRepository;
     private MangaProgressManager progressManager;
     private MangaFavoritesManager favoritesManager;
@@ -79,6 +80,7 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
         setContentView(R.layout.activity_manga_detail);
 
         repository = MangaDexRepository.getInstance();
+        lectorTmoRepository = com.example.anime.manga.network.LectorTmoRepository.getInstance();
         hybridRepository = com.example.anime.manga.network.HybridMangaRepository.getInstance();
         progressManager = MangaProgressManager.getInstance(this);
         favoritesManager = MangaFavoritesManager.getInstance(this);
@@ -218,20 +220,39 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
     private void loadData() {
         setChaptersLoading(true);
 
-        // Cargar detalles completos y luego capítulos con todos los títulos alternativos disponibles
-        repository.getMangaDetail(mangaId, new MangaDexRepository.Callback<MangaDetail>() {
-            @Override
-            public void onSuccess(MangaDetail detail) {
-                bindDetail(detail);
-                List<String> altTitles = (detail != null) ? detail.getAllAltTitles() : null;
-                loadChapters(altTitles);
-            }
+        if (mangaId != null && mangaId.startsWith("tmo_")) {
+            // Origen nativo LectorTmo
+            lectorTmoRepository.getMangaDetail(mangaId, new com.example.anime.manga.network.LectorTmoRepository.Callback<MangaDetail>() {
+                @Override
+                public void onSuccess(MangaDetail detail) {
+                    if (detail != null) {
+                        bindDetail(detail);
+                    }
+                    loadChapters(null);
+                }
 
-            @Override
-            public void onError(Exception error) {
-                loadChapters(null);
-            }
-        });
+                @Override
+                public void onError(Exception error) {
+                    android.util.Log.w("MangaDetailActivity", "Error cargando detalle LectorTmo, intentando cargar capítulos directamente", error);
+                    loadChapters(null);
+                }
+            });
+        } else {
+            // Origen MangaDex
+            repository.getMangaDetail(mangaId, new MangaDexRepository.Callback<MangaDetail>() {
+                @Override
+                public void onSuccess(MangaDetail detail) {
+                    bindDetail(detail);
+                    List<String> altTitles = (detail != null) ? detail.getAllAltTitles() : null;
+                    loadChapters(altTitles);
+                }
+
+                @Override
+                public void onError(Exception error) {
+                    loadChapters(null);
+                }
+            });
+        }
     }
 
     private void loadChapters(List<String> altTitles) {
