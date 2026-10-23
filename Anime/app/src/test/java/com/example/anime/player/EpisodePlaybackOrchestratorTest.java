@@ -362,6 +362,33 @@ public class EpisodePlaybackOrchestratorTest {
         assertFalse(av1); assertEquals(3, orchestrator.resolveNextServerIndex());
     }
 
+    @Test public void additionalPriorityChangesOnlyJkTailAndPreservesActiveAv1() {
+        prepareAdditionalServers();
+        Server original = servers.get(0);
+        Server streamwish = server("Streamwish (Sub)", "sw");
+        Server voe = server("VOE (Sub)", "voe");
+        Server magi = server("Magi (Sub)", "magi");
+        Server desu = backup.servers.get(0);
+        backup.servers.clear(); backup.servers.addAll(Arrays.asList(streamwish, voe, magi, desu));
+        orchestrator.requestAdditionalJkServers((url, anime) -> backup);
+        runWork(); queue.runNext();
+        assertEquals(Arrays.asList(original, desu, magi, voe, streamwish), servers);
+        assertEquals(0, selection.getCurrentServerIndex());
+        assertTrue(av1); assertTrue(state.isPlaying()); assertTrue(events.isEmpty());
+        assertEquals(servers, orchestrator.includeAdditionalServers(Arrays.asList(original)));
+    }
+
+    @Test public void standaloneJkUsesPreferredOrderWhileAv1RetainsExistingPriority() {
+        item.setDetailUrl("https://jkanime.net/serie/1/"); item.setFuente("jkanime");
+        Server desu = server("Desu (Sub)", "desu");
+        Server voe = server("VOE (Sub)", "voe");
+        Server magi = server("Magi (Sub)", "magi");
+        Server hls = server("HLS", "hls.m3u8");
+        assertEquals(Arrays.asList(desu, magi, voe), orchestrator.sortServersByPriority(Arrays.asList(voe, magi, desu)));
+        av1 = true;
+        assertEquals(Arrays.asList(hls, voe, desu), orchestrator.sortServersByPriority(Arrays.asList(desu, voe, hls)));
+    }
+
     private void prepareAdditionalServers() {
         av1 = true;
         servers.add(server("HLS", "video.m3u8"));

@@ -5,7 +5,9 @@ import androidx.annotation.Nullable;
 import com.example.anime.models.Server;
 
 import java.util.Arrays;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 /**
@@ -36,6 +38,22 @@ public final class EpisodeServerPriorityManager {
 
     public static int getAv1ServerPriority(@Nullable Server server) {
         return EpisodeServerResolver.getAv1ServerPriority(server);
+    }
+
+    /** Only for a known JKAnime catalog; keep variants and the remaining entries stable. */
+    public static List<Server> sortJkServersByPriority(@Nullable List<Server> servers) {
+        List<Server> sorted = servers == null ? new ArrayList<>() : new ArrayList<>(servers);
+        sorted.sort((a, b) -> Integer.compare(jkPriority(a), jkPriority(b)));
+        return sorted;
+    }
+
+    private static int jkPriority(@Nullable Server server) {
+        String name = server == null || server.getNombre() == null ? "" : server.getNombre();
+        name = name.split("\\(", 2)[0].trim().toLowerCase(Locale.ROOT);
+        if ("desu".equals(name)) return 0;
+        if ("magi".equals(name)) return 1;
+        if ("voe".equals(name)) return 2;
+        return 3;
     }
 
     public static boolean isFastStartPreferredServer(@Nullable Server server, boolean isAv1Playback) {

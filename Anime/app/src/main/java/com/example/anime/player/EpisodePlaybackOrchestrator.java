@@ -266,7 +266,7 @@ public final class EpisodePlaybackOrchestrator {
                 List<Server> servers = callback.getServerList();
                 if (servers == null) return;
                 int start = servers.size();
-                for (Server server : extra) {
+                for (Server server : EpisodeServerPriorityManager.sortJkServersByPriority(extra)) {
                     if (serverSources.containsKey(server)) continue;
                     serverSources.put(server, false);
                     servers.add(server);
@@ -572,8 +572,10 @@ public final class EpisodePlaybackOrchestrator {
         PlayerLanguageManager languageManager = callback.getLanguageManager();
         String langCode = languageManager != null ? languageManager.getCurrentLanguage() : "es";
         Boolean originalSource = servers == null || servers.isEmpty() ? null : serverSources.get(servers.get(0));
-        return EpisodeServerPriorityManager.sortServersByPriority(servers,
-                originalSource != null ? originalSource : callback.isCurrentEpisodeAv1Playback(), langCode);
+        boolean av1 = originalSource != null ? originalSource : callback.isCurrentEpisodeAv1Playback();
+        List<Server> sorted = EpisodeServerPriorityManager.sortServersByPriority(servers, av1, langCode);
+        return !av1 && isRecoverableSource() && !callback.isLatinoYTSource() && !callback.isAnimeV1Source()
+                ? EpisodeServerPriorityManager.sortJkServersByPriority(sorted) : sorted;
     }
 
     public void release() {

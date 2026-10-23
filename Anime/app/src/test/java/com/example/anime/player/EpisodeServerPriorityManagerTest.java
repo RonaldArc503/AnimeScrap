@@ -33,5 +33,19 @@ public class EpisodeServerPriorityManagerTest {
         assertFalse(EpisodeServerPriorityManager.isDirectPlayableVideoUrl("https://player.zilla-networks.com/video.m3u8"));
         assertFalse(EpisodeServerPriorityManager.isDirectPlayableVideoUrl("https://example.test/style.css"));
     }
+    @Test public void jkPriorityKeepsVariantsAndOtherServersStableWithoutMutatingInput() {
+        Server streamwish = server("Streamwish (Sub)", "sw");
+        Server voe = server("VOE (Sub)", "voe");
+        Server magi = server("Magi (Sub)", "magi");
+        Server desu1 = server("Desu (Sub)", "desu1");
+        Server desu2 = server("Desu (Latino)", "desu2");
+        Server filemoon = server("Filemoon (Sub)", "fm");
+        List<Server> input = Arrays.asList(streamwish, voe, magi, desu1, filemoon, desu2);
+        assertEquals(Arrays.asList(desu1, desu2, magi, voe, streamwish, filemoon),
+                EpisodeServerPriorityManager.sortJkServersByPriority(input));
+        assertSame(streamwish, input.get(0));
+        assertTrue(EpisodeServerPriorityManager.sortJkServersByPriority(null).isEmpty());
+    }
+
     private static Server server(String name, String path) { return new Server(name, "https://example.test/" + path); }
 }

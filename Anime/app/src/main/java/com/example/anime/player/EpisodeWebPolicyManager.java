@@ -116,6 +116,10 @@ public final class EpisodeWebPolicyManager {
             return NavigationResult.block();
         }
 
+        if (JkExternalPlayerPolicy.isPlayerRedirect(currentPlaybackHost, url)) {
+            return NavigationResult.allowWithUpdatedHost(host.toLowerCase(java.util.Locale.ROOT));
+        }
+
         if (isDomainAllowed(host)) {
             return NavigationResult.allow();
         }
