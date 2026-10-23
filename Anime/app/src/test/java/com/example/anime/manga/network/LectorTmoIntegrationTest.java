@@ -43,7 +43,7 @@ public class LectorTmoIntegrationTest {
 
     @Test
     public void testHybridChapterFusionPrecedence() throws Exception {
-        Method fuseMethod = HybridMangaRepository.class.getDeclaredMethod("fuseChapters", List.class, List.class, List.class);
+        Method fuseMethod = HybridMangaRepository.class.getDeclaredMethod("fuseChapters", List.class, List.class, List.class, List.class);
         fuseMethod.setAccessible(true);
 
         HybridMangaRepository repo = HybridMangaRepository.getInstance();
@@ -99,7 +99,7 @@ public class LectorTmoIntegrationTest {
         enChapters.add(en4);
 
         @SuppressWarnings("unchecked")
-        List<MangaChapter> merged = (List<MangaChapter>) fuseMethod.invoke(repo, tmoChapters, dexChapters, enChapters);
+        List<MangaChapter> merged = (List<MangaChapter>) fuseMethod.invoke(repo, tmoChapters, null, dexChapters, enChapters);
 
         assertNotNull(merged);
         assertEquals(4, merged.size());

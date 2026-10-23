@@ -25,6 +25,8 @@ import java.util.List;
  */
 public class EpisodeServerUiCoordinator {
 
+    public enum AdditionalJkState { HIDDEN, AVAILABLE, LOADING, ADDED, RETRY }
+
     public interface Callback {
         @Nullable Context getContext();
         @Nullable ServerAdapter getServerAdapter();
@@ -73,6 +75,27 @@ public class EpisodeServerUiCoordinator {
 
     public void release() {
         mainHandler.clear();
+    }
+
+    public void setAdditionalJkState(AdditionalJkState state) {
+        if (views.btnAdditionalJkServers == null) return;
+        views.btnAdditionalJkServers.setVisibility(state == AdditionalJkState.HIDDEN ? View.GONE : View.VISIBLE);
+        views.btnAdditionalJkServers.setEnabled(state != AdditionalJkState.LOADING && state != AdditionalJkState.ADDED);
+        int label = state == AdditionalJkState.LOADING ? R.string.loading_jkanime_servers
+                : state == AdditionalJkState.ADDED ? R.string.added_jkanime_servers
+                : state == AdditionalJkState.RETRY ? R.string.retry_jkanime_servers : R.string.add_jkanime_servers;
+        views.btnAdditionalJkServers.setText(label);
+    }
+
+    public void onAdditionalServersAppended(int start, int count) {
+        ServerAdapter adapter = callback.getServerAdapter();
+        if (adapter != null) adapter.notifyItemRangeInserted(start, count);
+        List<Server> servers = callback.getServerList();
+        Context context = callback.getContext();
+        if (views.tvServersLabel != null && servers != null && context != null) {
+            views.tvServersLabel.setText(context.getString(R.string.servers_available) + " (" + servers.size() + ")");
+        }
+        setAdditionalJkState(AdditionalJkState.ADDED);
     }
 
     public void showTryingServerUi(int position, @NonNull String serverName) {
@@ -216,7 +239,8 @@ public class EpisodeServerUiCoordinator {
         if (serverAdapter != null) {
             serverAdapter.resetStates();
         }
-        if (getSavedSuccessfulServerIndex() == currentServerIndex) {
+        if (!orchestrator.get().isAdditionalJkServer(serverList.get(currentServerIndex))
+                && getSavedSuccessfulServerIndex() == currentServerIndex) {
             clearSuccessfulServerPreference();
         }
         orchestrator.get().tryNextServer();
@@ -228,6 +252,8 @@ public class EpisodeServerUiCoordinator {
         int currentServerIndex = selection.getCurrentServerIndex();
         List<Server> serverList = callback.getServerList();
         if (context == null || animeItem == null || serverList == null || currentServerIndex < 0 || currentServerIndex >= serverList.size()) return;
+        // Testing a manually added JK source must not replace the episode's AV1 preference.
+        if (orchestrator.get().isAdditionalJkServer(serverList.get(currentServerIndex))) return;
         EpisodePlaybackStorageHelper.saveSuccessfulServerPreference(context, animeItem.getDetailUrl(), serverList.get(currentServerIndex));
     }
 

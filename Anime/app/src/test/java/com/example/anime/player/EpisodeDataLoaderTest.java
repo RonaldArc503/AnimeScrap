@@ -16,7 +16,9 @@ public class EpisodeDataLoaderTest {
     private final Scheduler queue = new Scheduler();
     private final List<String> delivered = new ArrayList<>();
     private boolean av1Down;
+    private boolean jkDown;
     private int av1Requests;
+    private final SourceAvailabilityPolicy availability = new SourceAvailabilityPolicy(() -> 0L);
     private final EpisodeSourceSelector selector = new EpisodeSourceSelector(new EpisodeSourceSelector.Backend() {
         public String resolveAv1(String url, AnimeItem item) { return url; }
         public String resolveJk(String url, AnimeItem item) { return url; }
@@ -25,8 +27,11 @@ public class EpisodeDataLoaderTest {
             if (av1Down) throw new IOException("offline");
             return data("av1:" + url);
         }
-        public JKAnimeScraper.EpisodeData jk(String url, boolean fresh) { return data("jk:" + url); }
-    }, new SourceAvailabilityPolicy(() -> 0L));
+        public JKAnimeScraper.EpisodeData jk(String url, boolean fresh) throws Exception {
+            if (jkDown) throw new IOException("offline");
+            return data("jk:" + url);
+        }
+    }, availability);
     private final EpisodeDataLoader loader = new EpisodeDataLoader(null, new EpisodeDataLoader.Callback() {
         public boolean isHostFinishingOrDestroyed() { return false; }
         public void onLoadStarted() { }
@@ -69,6 +74,25 @@ public class EpisodeDataLoaderTest {
         AnimeItem item = item(706);
         loader.loadEpisodeData(item.getDetailUrl(), item); work.runNext(); Runnable old = queue.onlyTask();
         loader.release(); old.run(); assertTrue(delivered.isEmpty());
+    }
+    @Test public void manualJkDiscoveryPreservesAv1AvailabilityAndCache() throws Exception {
+        AnimeItem item = item(707);
+        EpisodeDataLoader.EpisodeFetchResult primary = loader.fetchEpisodeDataBySource(item.getDetailUrl(), item);
+        loader.cacheEpisodeData(item.getDetailUrl(), primary.data, true);
+        assertEquals("jk:" + item.getDetailUrl(), loader.fetchAdditionalJkEpisodeData(item.getDetailUrl(), item).titulo);
+        assertEquals(SourceAvailabilityPolicy.State.AVAILABLE, availability.state(item.getDetailUrl(), true));
+        assertSame(primary.data, loader.getCachedEpisodeData(item.getDetailUrl(), item).data);
+        assertEquals(1, av1Requests); assertTrue(delivered.isEmpty());
+    }
+    @Test public void failedManualJkDiscoveryDoesNotDisableAv1() throws Exception {
+        AnimeItem item = item(708);
+        EpisodeDataLoader.EpisodeFetchResult primary = loader.fetchEpisodeDataBySource(item.getDetailUrl(), item);
+        loader.cacheEpisodeData(item.getDetailUrl(), primary.data, true); jkDown = true;
+        try { loader.fetchAdditionalJkEpisodeData(item.getDetailUrl(), item); fail("Expected JK failure"); }
+        catch (IOException expected) { }
+        assertEquals(SourceAvailabilityPolicy.State.AVAILABLE, availability.state(item.getDetailUrl(), true));
+        assertSame(primary.data, loader.getCachedEpisodeData(item.getDetailUrl(), item).data);
+        assertTrue(delivered.isEmpty());
     }
     private static String url(int episode) { return "https://animeav1.com/media/source-recovery-test/" + episode; }
     private static AnimeItem item(int episode) {

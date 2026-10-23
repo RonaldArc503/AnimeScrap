@@ -42,6 +42,8 @@ public class MangaSearchActivity extends AppCompatActivity implements MangaGridA
     private MangaGridAdapter adapter;
 
     private MangaDexRepository repository;
+    private com.example.anime.manga.network.OnfMangasRepository onfMangasRepository;
+    private com.example.anime.manga.network.LectorMangasLatRepository lectorMangasLatRepository;
     private com.example.anime.manga.network.LectorTmoRepository lectorTmoRepository;
     private final Handler debounceHandler = new Handler(Looper.getMainLooper());
     private Runnable searchRunnable;
@@ -53,6 +55,8 @@ public class MangaSearchActivity extends AppCompatActivity implements MangaGridA
         setContentView(R.layout.activity_manga_search);
 
         repository = MangaDexRepository.getInstance();
+        onfMangasRepository = com.example.anime.manga.network.OnfMangasRepository.getInstance();
+        lectorMangasLatRepository = com.example.anime.manga.network.LectorMangasLatRepository.getInstance();
         lectorTmoRepository = com.example.anime.manga.network.LectorTmoRepository.getInstance();
 
         ImageButton btnBack = findViewById(R.id.btnSearchBack);
@@ -176,7 +180,47 @@ public class MangaSearchActivity extends AppCompatActivity implements MangaGridA
         setSearchLoading(true);
         tvMessage.setVisibility(View.GONE);
 
-        // Prioridad #1: Buscar en LectorTmo
+        // Prioridad #1: Buscar en ONF Mangas (fuente primaria en español con más capítulos)
+        onfMangasRepository.searchManga(query, new com.example.anime.manga.network.OnfMangasRepository.Callback<List<MangaItem>>() {
+            @Override
+            public void onSuccess(List<MangaItem> onfResults) {
+                if (onfResults != null && !onfResults.isEmpty()) {
+                    setSearchLoading(false);
+                    tvMessage.setVisibility(View.GONE);
+                    adapter.setItems(onfResults);
+                } else {
+                    searchLectorMangasLat(query);
+                }
+            }
+
+            @Override
+            public void onError(Exception error) {
+                searchLectorMangasLat(query);
+            }
+        });
+    }
+
+    private void searchLectorMangasLat(String query) {
+        lectorMangasLatRepository.searchManga(query, new com.example.anime.manga.network.LectorMangasLatRepository.Callback<List<MangaItem>>() {
+            @Override
+            public void onSuccess(List<MangaItem> latResults) {
+                if (latResults != null && !latResults.isEmpty()) {
+                    setSearchLoading(false);
+                    tvMessage.setVisibility(View.GONE);
+                    adapter.setItems(latResults);
+                } else {
+                    searchLectorTmo(query);
+                }
+            }
+
+            @Override
+            public void onError(Exception error) {
+                searchLectorTmo(query);
+            }
+        });
+    }
+
+    private void searchLectorTmo(String query) {
         lectorTmoRepository.searchManga(query, new com.example.anime.manga.network.LectorTmoRepository.Callback<List<MangaItem>>() {
             @Override
             public void onSuccess(List<MangaItem> tmoResults) {
@@ -185,14 +229,12 @@ public class MangaSearchActivity extends AppCompatActivity implements MangaGridA
                     tvMessage.setVisibility(View.GONE);
                     adapter.setItems(tmoResults);
                 } else {
-                    // Fallback a MangaDex si no hay resultados en LectorTmo
                     searchMangaDexFallback(query);
                 }
             }
 
             @Override
             public void onError(Exception error) {
-                // Fallback a MangaDex en caso de error de red con LectorTmo
                 searchMangaDexFallback(query);
             }
         });

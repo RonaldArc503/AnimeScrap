@@ -362,17 +362,13 @@ public class JKAnimeScraper implements AnimeSource {
 
         List<Server> servers = new ArrayList<>();
 
-        // ── Extraer nombres de botones de servidor del DOM ──
-        // jkanime tiene: <div class="tab-video">
-        //   <button data-server="0">Desu</button>
-        //   <button data-server="1">Magi</button>
-        // </div>
-        Map<Integer, String> serverIndexToName = extractServerNamesFromDom(doc);
+        Map<Integer, String> serverIndexToName = JKAnimeEpisodeServerParser.readNames(doc);
         Log.d(TAG, "Server names from DOM: " + serverIndexToName);
 
         // ── ESTRATEGIA PRINCIPAL: arrays JS video[N] = '...' ──
         // Esta es LA estrategia que funciona en jkanime. Las demás son fallback.
         extractVideoArrayServers(doc.html(), serverIndexToName, servers);
+        JKAnimeEpisodeServerParser.appendExternalServers(doc, servers);
         Log.d(TAG, "After Strategy MAIN (video array): " + servers.size() + " servers");
 
         // ── ESTRATEGIA AJAX: /ajax/servers/{id}/ ──
@@ -411,12 +407,16 @@ public class JKAnimeScraper implements AnimeSource {
             Log.d(TAG, "After Strategy AJAX DIRECT: " + servers.size() + " servers");
         }
 
+        JKAnimeEpisodeServerParser.removeExcludedServers(doc, servers);
         Log.d(TAG, "Total servers found: " + servers.size() + " for " + episodeUrl);
 
+        // JKAnime embeds are resolved only when selected, by DirectVideoStreamExtractor.
+        // Preserve the legacy eager extraction for the scraper's other sources.
+        boolean resolveEagerly = !JKAnimeEpisodeServerParser.isJkPage(doc);
         // Procesar URLs FileMoon /d/ para extraer video directo
         for (int i = 0; i < servers.size(); i++) {
             Server s = servers.get(i);
-            if (s.getEmbedUrl() != null && s.getEmbedUrl().contains("filemoon") && s.getEmbedUrl().contains("/d/")) {
+            if (resolveEagerly && s.getEmbedUrl() != null && s.getEmbedUrl().contains("filemoon") && s.getEmbedUrl().contains("/d/")) {
                 try {
                     String directUrl = FileMoonVideoExtractor.extractVideoUrl(s.getEmbedUrl());
                     if (directUrl != null && !directUrl.isEmpty()) {
@@ -432,7 +432,7 @@ public class JKAnimeScraper implements AnimeSource {
         // Procesar URLs mp4upload embed para extraer video directo
         for (int i = 0; i < servers.size(); i++) {
             Server s = servers.get(i);
-            if (s.getEmbedUrl() != null && s.getEmbedUrl().contains("mp4upload")) {
+            if (resolveEagerly && s.getEmbedUrl() != null && s.getEmbedUrl().contains("mp4upload")) {
                 try {
                     String directUrl = Mp4UploadVideoExtractor.extractVideoUrl(s.getEmbedUrl());
                     if (directUrl != null && !directUrl.isEmpty()) {
@@ -456,42 +456,6 @@ public class JKAnimeScraper implements AnimeSource {
         }
 
         return data;
-    }
-
-    // =========================================================
-    // FIX PRINCIPAL: Extraer nombres de servidores del DOM
-    // jkanime muestra botones con data-server="N" y texto = nombre
-    // =========================================================
-    private static Map<Integer, String> extractServerNamesFromDom(Document doc) {
-        Map<Integer, String> names = new HashMap<>();
-
-        // Selectores conocidos de jkanime para los botones de servidor
-        String[] selectors = {
-                "div.tab-video button[data-server]",
-                "div.tab-video a[data-server]",
-                "ul.tab-server li[data-server]",
-                "div.servers button[data-server]",
-                ".video-tab button[data-server]",
-                "[data-server]"
-        };
-
-        for (String sel : selectors) {
-            Elements buttons = doc.select(sel);
-            if (buttons.isEmpty()) continue;
-            for (Element btn : buttons) {
-                String idxStr = btn.attr("data-server").trim();
-                if (idxStr.isEmpty()) continue;
-                try {
-                    int idx = Integer.parseInt(idxStr);
-                    String name = btn.text().trim();
-                    if (name.isEmpty()) name = btn.attr("title").trim();
-                    if (!name.isEmpty()) names.put(idx, name);
-                } catch (NumberFormatException ignored) {}
-            }
-            if (!names.isEmpty()) break;
-        }
-
-        return names;
     }
 
     // =========================================================
@@ -598,6 +562,7 @@ public class JKAnimeScraper implements AnimeSource {
      */
     private static String enrichServerName(String domName, String embedUrl) {
         if (domName == null || domName.isEmpty()) return identifyServer(embedUrl);
+        if (domName.matches("(?i).*\\((?:sub|latino)\\)$")) return domName;
         String lower = embedUrl.toLowerCase();
 
         // Si la URL indica explícitamente latino
@@ -1892,6 +1857,12 @@ public class JKAnimeScraper implements AnimeSource {
         String urlBase = url.split("\\?")[0].toLowerCase();
         for (Server s : servers) {
             if (s.getEmbedUrl() == null) continue;
+            // JKAnime player queries identify distinct videos/versions, not just cache tokens.
+            if (JKAnimeEpisodeServerParser.isInternalPlayerUrl(url)
+                    || JKAnimeEpisodeServerParser.isInternalPlayerUrl(s.getEmbedUrl())) {
+                if (s.getEmbedUrl().equals(url)) return true;
+                continue;
+            }
             if (s.getEmbedUrl().equalsIgnoreCase(url)) return true;
             if (s.getEmbedUrl().split("\\?")[0].equalsIgnoreCase(urlBase)) return true;
         }

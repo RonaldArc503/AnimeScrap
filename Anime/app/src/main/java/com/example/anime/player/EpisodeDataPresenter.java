@@ -66,6 +66,9 @@ public class EpisodeDataPresenter {
         this.selection = selection;
         this.views = views;
         this.context = host.getContext();
+        if (views.btnAdditionalJkServers != null) {
+            views.btnAdditionalJkServers.setOnClickListener(v -> orchestrator.requestAdditionalJkServers());
+        }
     }
 
     public void displayAnimeInfo() {
@@ -141,6 +144,7 @@ public class EpisodeDataPresenter {
             return;
         }
 
+        orchestrator.onEpisodeDataApplied(data.servers);
         List<Server> sorted = orchestrator.sortServersByPriority(data.servers);
         Log.d(TAG, "Showing all servers in row: " + sorted.size() + " total");
 
@@ -151,7 +155,10 @@ public class EpisodeDataPresenter {
             serverList.addAll(sorted);
         }
         ServerAdapter serverAdapter = host.getServerAdapter();
-        if (serverAdapter != null) serverAdapter.notifyDataSetChanged();
+        if (serverAdapter != null) {
+            serverAdapter.setSourceLabelProvider(orchestrator::getServerSourceLabel);
+            serverAdapter.notifyDataSetChanged();
+        }
 
         if (tvServersLabel != null && serverList != null) {
             tvServersLabel.setText(context.getString(R.string.servers_available) + " (" + serverList.size() + ")");
@@ -176,6 +183,7 @@ public class EpisodeDataPresenter {
 
         List<Server> filtered = orchestrator.sortServersByPriority(languageManager.filterServers(sourceServers));
         if (filtered == null || filtered.isEmpty()) return;
+        filtered = orchestrator.includeAdditionalServers(filtered);
 
         if (filtered.equals(serverList) && filtered.size() == serverList.size()) {
             return;

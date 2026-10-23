@@ -54,6 +54,7 @@ public class LectorTmoClient {
             synchronized (LectorTmoClient.class) {
                 if (client == null) {
                     client = new OkHttpClient.Builder()
+                            .addInterceptor(new MangaRateLimitInterceptor(350))
                             .connectTimeout(15, TimeUnit.SECONDS)
                             .readTimeout(20, TimeUnit.SECONDS)
                             .followRedirects(true)

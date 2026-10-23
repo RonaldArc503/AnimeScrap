@@ -68,6 +68,8 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
     private final List<MangaChapter> chapterList = new ArrayList<>();
 
     private MangaDexRepository repository;
+    private com.example.anime.manga.network.OnfMangasRepository onfMangasRepository;
+    private com.example.anime.manga.network.LectorMangasLatRepository lectorMangasLatRepository;
     private com.example.anime.manga.network.LectorTmoRepository lectorTmoRepository;
     private com.example.anime.manga.network.HybridMangaRepository hybridRepository;
     private MangaProgressManager progressManager;
@@ -80,6 +82,8 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
         setContentView(R.layout.activity_manga_detail);
 
         repository = MangaDexRepository.getInstance();
+        onfMangasRepository = com.example.anime.manga.network.OnfMangasRepository.getInstance();
+        lectorMangasLatRepository = com.example.anime.manga.network.LectorMangasLatRepository.getInstance();
         lectorTmoRepository = com.example.anime.manga.network.LectorTmoRepository.getInstance();
         hybridRepository = com.example.anime.manga.network.HybridMangaRepository.getInstance();
         progressManager = MangaProgressManager.getInstance(this);
@@ -220,7 +224,41 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
     private void loadData() {
         setChaptersLoading(true);
 
-        if (mangaId != null && mangaId.startsWith("tmo_")) {
+        if (mangaId != null && mangaId.startsWith("onf_")) {
+            // Origen nativo OnfMangas
+            onfMangasRepository.getMangaDetail(mangaId, new com.example.anime.manga.network.OnfMangasRepository.Callback<MangaDetail>() {
+                @Override
+                public void onSuccess(MangaDetail detail) {
+                    if (detail != null) {
+                        bindDetail(detail);
+                    }
+                    loadChapters(null);
+                }
+
+                @Override
+                public void onError(Exception error) {
+                    android.util.Log.w("MangaDetailActivity", "Error cargando detalle OnfMangas, cargando capítulos", error);
+                    loadChapters(null);
+                }
+            });
+        } else if (mangaId != null && mangaId.startsWith("lat_")) {
+            // Origen nativo LectorMangasLat
+            lectorMangasLatRepository.getMangaDetail(mangaId, new com.example.anime.manga.network.LectorMangasLatRepository.Callback<MangaDetail>() {
+                @Override
+                public void onSuccess(MangaDetail detail) {
+                    if (detail != null) {
+                        bindDetail(detail);
+                    }
+                    loadChapters(null);
+                }
+
+                @Override
+                public void onError(Exception error) {
+                    android.util.Log.w("MangaDetailActivity", "Error cargando detalle LectorMangasLat, cargando capítulos", error);
+                    loadChapters(null);
+                }
+            });
+        } else if (mangaId != null && mangaId.startsWith("tmo_")) {
             // Origen nativo LectorTmo
             lectorTmoRepository.getMangaDetail(mangaId, new com.example.anime.manga.network.LectorTmoRepository.Callback<MangaDetail>() {
                 @Override
@@ -233,7 +271,7 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
 
                 @Override
                 public void onError(Exception error) {
-                    android.util.Log.w("MangaDetailActivity", "Error cargando detalle LectorTmo, intentando cargar capítulos directamente", error);
+                    android.util.Log.w("MangaDetailActivity", "Error cargando detalle LectorTmo, cargando capítulos", error);
                     loadChapters(null);
                 }
             });

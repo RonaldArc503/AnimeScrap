@@ -1,4 +1,8 @@
 <resources>
+    <string name="add_jkanime_servers">+ JKAnime</string>
+    <string name="loading_jkanime_servers">Buscando JKAnime…</string>
+    <string name="added_jkanime_servers">JKAnime añadido</string>
+    <string name="retry_jkanime_servers">Reintentar JKAnime</string>
     <string name="app_name">Otaku Verso</string>
     <string name="search_hint">Buscar anime…</string>
     <string name="btn_search">Buscar</string>

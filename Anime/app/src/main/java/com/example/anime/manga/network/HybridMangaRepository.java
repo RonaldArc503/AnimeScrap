@@ -17,8 +17,8 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Repositorio orquestador híbrido multi-fuente:
- * - LectorTmo como fuente primaria y prioritaria #1 (Español).
- * - MangaDex como fuente secundaria y respaldo #2 (Español).
+ * - OnfMangas (onfmangas.com), LectorMangasLat (lector-mangas.lat) y LectorTmo (lectortmo.vip) como fuentes primarias #1 (Español).
+ * - MangaDex como fuente secundaria de respaldo #2 (Español).
  * - ManhuaTop como fuente terciaria de complemento automático para capítulos no traducidos #3 (Inglés).
  * - Deduplicación estricta con precedencia absoluta del español.
  */
@@ -27,6 +27,8 @@ public class HybridMangaRepository {
     private static final String TAG = "HybridMangaRepository";
     private static volatile HybridMangaRepository instance;
 
+    private final OnfMangasRepository onfMangasRepository;
+    private final LectorMangasLatRepository lectorMangasLatRepository;
     private final LectorTmoRepository lectorTmoRepository;
     private final MangaDexRepository mangaDexRepository;
     private final ManhuaTopRepository manhuaTopRepository;
@@ -41,6 +43,8 @@ public class HybridMangaRepository {
     }
 
     private HybridMangaRepository() {
+        this.onfMangasRepository = OnfMangasRepository.getInstance();
+        this.lectorMangasLatRepository = LectorMangasLatRepository.getInstance();
         this.lectorTmoRepository = LectorTmoRepository.getInstance();
         this.mangaDexRepository = MangaDexRepository.getInstance();
         this.manhuaTopRepository = ManhuaTopRepository.getInstance();
@@ -59,10 +63,13 @@ public class HybridMangaRepository {
     }
 
     /**
-     * Obtiene la lista combinada y optimizada de capítulos:
-     * 1. Si el mangaId es de LectorTmo (tmo_...), consulta LectorTmo directamente.
-     * 2. Si es de MangaDex, busca simultáneamente coincidencia en LectorTmo para priorizar español completo.
-     * 3. Complementa con MangaDex y ManhuaTop para capítulos faltantes.
+     * Obtiene la lista combinada y optimizada de capítulos con prioridad máxima en español:
+     * 1. Si el mangaId es de OnfMangas (onf_...), consulta OnfMangas directamente.
+     * 2. Si el mangaId es de LectorMangasLat (lat_...), consulta LectorMangasLat directamente.
+     * 3. Si el mangaId es de LectorTmo (tmo_...), consulta LectorTmo directamente.
+     * 4. Si es de MangaDex (o búsqueda general), busca primero en OnfMangas, LectorMangasLat y LectorTmo
+     *    para garantizar que títulos como Koori no Jouheki traigan todos sus capítulos en español.
+     * 5. Complementa con MangaDex y ManhuaTop para capítulos faltantes.
      */
     public void getHybridChapters(String mangaId, String mangaTitle, List<String> altTitles, Callback<List<MangaChapter>> callback) {
         String cacheKey = "hybrid_" + mangaId;
@@ -71,100 +78,97 @@ public class HybridMangaRepository {
             return;
         }
 
+        boolean isOnf = (mangaId != null && mangaId.startsWith("onf_"));
+        boolean isLat = (mangaId != null && mangaId.startsWith("lat_"));
         boolean isTmo = (mangaId != null && mangaId.startsWith("tmo_"));
 
-        if (isTmo) {
-            // Caso 1: Origen nativo LectorTmo
+        if (isOnf) {
+            // Caso 1: Origen nativo OnfMangas (ej. koori-no-jouheki con 99+ caps hasta 106.00)
+            String onfSlug = mangaId.substring(4);
+            onfMangasRepository.getChapters(onfSlug, new OnfMangasRepository.Callback<List<MangaChapter>>() {
+                @Override
+                public void onSuccess(List<MangaChapter> onfChapters) {
+                    final List<MangaChapter> safeOnfList = (onfChapters != null) ? onfChapters : new ArrayList<>();
+                    completeWithEnglishFallback(mangaId, mangaTitle, altTitles, safeOnfList, cacheKey, callback);
+                }
+
+                @Override
+                public void onError(Exception error) {
+                    Log.w(TAG, "Error en OnfMangas nativo, probando LectorMangasLat", error);
+                    tryLectorMangasLatFallback(mangaId, mangaTitle, altTitles, cacheKey, callback);
+                }
+            });
+        } else if (isLat) {
+            // Caso 2: Origen nativo LectorMangasLat
+            String latSlug = mangaId.substring(4);
+            lectorMangasLatRepository.getChapters(latSlug, new LectorMangasLatRepository.Callback<List<MangaChapter>>() {
+                @Override
+                public void onSuccess(List<MangaChapter> latChapters) {
+                    final List<MangaChapter> safeLatList = (latChapters != null) ? latChapters : new ArrayList<>();
+                    completeWithEnglishFallback(mangaId, mangaTitle, altTitles, safeLatList, cacheKey, callback);
+                }
+
+                @Override
+                public void onError(Exception error) {
+                    Log.w(TAG, "Error en LectorMangasLat nativo, probando OnfMangas", error);
+                    tryOnfMangasFallback(mangaId, mangaTitle, altTitles, cacheKey, callback);
+                }
+            });
+        } else if (isTmo) {
+            // Caso 3: Origen nativo LectorTmo
             String tmoSlug = mangaId.substring(4);
             lectorTmoRepository.getChapters(tmoSlug, new LectorTmoRepository.Callback<List<MangaChapter>>() {
                 @Override
                 public void onSuccess(List<MangaChapter> tmoChapters) {
                     final List<MangaChapter> safeTmoList = (tmoChapters != null) ? tmoChapters : new ArrayList<>();
-
-                    // Si LectorTmo entregó capítulos, complementar con ManhuaTop (inglés) si faltan los últimos
-                    if (mangaTitle != null && !mangaTitle.trim().isEmpty()) {
-                        manhuaTopRepository.getSlugForManga(mangaId, mangaTitle, altTitles, new ManhuaTopRepository.Callback<String>() {
-                            @Override
-                            public void onSuccess(String enSlug) {
-                                if (enSlug == null || enSlug.trim().isEmpty()) {
-                                    hybridCache.put(cacheKey, safeTmoList);
-                                    postSuccess(callback, safeTmoList);
-                                    return;
-                                }
-
-                                manhuaTopRepository.getChapters(enSlug, new ManhuaTopRepository.Callback<List<MangaChapter>>() {
-                                    @Override
-                                    public void onSuccess(List<MangaChapter> enChapters) {
-                                        List<MangaChapter> merged = fuseChapters(safeTmoList, null, enChapters);
-                                        hybridCache.put(cacheKey, merged);
-                                        postSuccess(callback, merged);
-                                    }
-
-                                    @Override
-                                    public void onError(Exception error) {
-                                        hybridCache.put(cacheKey, safeTmoList);
-                                        postSuccess(callback, safeTmoList);
-                                    }
-                                });
-                            }
-
-                            @Override
-                            public void onError(Exception error) {
-                                hybridCache.put(cacheKey, safeTmoList);
-                                postSuccess(callback, safeTmoList);
-                            }
-                        });
-                    } else {
-                        hybridCache.put(cacheKey, safeTmoList);
-                        postSuccess(callback, safeTmoList);
-                    }
+                    completeWithEnglishFallback(mangaId, mangaTitle, altTitles, safeTmoList, cacheKey, callback);
                 }
 
                 @Override
                 public void onError(Exception error) {
-                    Log.w(TAG, "Error en LectorTmo nativo, intentando fallback MangaDex", error);
-                    fallbackToMangaDex(mangaId, mangaTitle, altTitles, cacheKey, callback);
+                    Log.w(TAG, "Error en LectorTmo nativo, probando OnfMangas", error);
+                    tryOnfMangasFallback(mangaId, mangaTitle, altTitles, cacheKey, callback);
                 }
             });
         } else {
-            // Caso 2: Origen MangaDex (favoritos antiguos o navegación externa)
-            // Primero intentamos buscar su slug en LectorTmo para conseguir los capítulos de LectorTmo
+            // Caso 4: Origen MangaDex u otra fuente
+            // Paso A: Buscar slug en OnfMangas primero (fuente más completa en español)
             if (mangaTitle != null && !mangaTitle.trim().isEmpty()) {
-                lectorTmoRepository.getSlugForManga(mangaId, mangaTitle, altTitles, new LectorTmoRepository.Callback<String>() {
+                onfMangasRepository.getSlugForManga(mangaId, mangaTitle, altTitles, new OnfMangasRepository.Callback<String>() {
                     @Override
-                    public void onSuccess(String tmoSlug) {
-                        if (tmoSlug != null && !tmoSlug.isEmpty()) {
-                            lectorTmoRepository.getChapters(tmoSlug, new LectorTmoRepository.Callback<List<MangaChapter>>() {
+                    public void onSuccess(String onfSlug) {
+                        if (onfSlug != null && !onfSlug.isEmpty()) {
+                            onfMangasRepository.getChapters(onfSlug, new OnfMangasRepository.Callback<List<MangaChapter>>() {
                                 @Override
-                                public void onSuccess(List<MangaChapter> tmoChapters) {
-                                    final List<MangaChapter> safeTmoList = (tmoChapters != null) ? tmoChapters : new ArrayList<>();
-                                    // Mezclar con MangaDex y ManhuaTop
+                                public void onSuccess(List<MangaChapter> onfChapters) {
+                                    final List<MangaChapter> safeOnfList = (onfChapters != null) ? onfChapters : new ArrayList<>();
                                     mangaDexRepository.getChapters(mangaId, new MangaDexRepository.Callback<List<MangaChapter>>() {
                                         @Override
                                         public void onSuccess(List<MangaChapter> dexChapters) {
-                                            completeWithManhuaTop(mangaId, mangaTitle, altTitles, safeTmoList, dexChapters, cacheKey, callback);
+                                            List<MangaChapter> merged = fuseChapters(safeOnfList, null, null, dexChapters, null);
+                                            completeWithEnglishFallback(mangaId, mangaTitle, altTitles, merged, cacheKey, callback);
                                         }
 
                                         @Override
                                         public void onError(Exception error) {
-                                            completeWithManhuaTop(mangaId, mangaTitle, altTitles, safeTmoList, null, cacheKey, callback);
+                                            completeWithEnglishFallback(mangaId, mangaTitle, altTitles, safeOnfList, cacheKey, callback);
                                         }
                                     });
                                 }
 
                                 @Override
                                 public void onError(Exception error) {
-                                    fallbackToMangaDex(mangaId, mangaTitle, altTitles, cacheKey, callback);
+                                    tryLectorMangasLatForExternal(mangaId, mangaTitle, altTitles, cacheKey, callback);
                                 }
                             });
                         } else {
-                            fallbackToMangaDex(mangaId, mangaTitle, altTitles, cacheKey, callback);
+                            tryLectorMangasLatForExternal(mangaId, mangaTitle, altTitles, cacheKey, callback);
                         }
                     }
 
                     @Override
                     public void onError(Exception error) {
-                        fallbackToMangaDex(mangaId, mangaTitle, altTitles, cacheKey, callback);
+                        tryLectorMangasLatForExternal(mangaId, mangaTitle, altTitles, cacheKey, callback);
                     }
                 });
             } else {
@@ -173,13 +177,195 @@ public class HybridMangaRepository {
         }
     }
 
-    private void completeWithManhuaTop(String mangaId, String mangaTitle, List<String> altTitles,
-                                       List<MangaChapter> tmoList, List<MangaChapter> dexList,
-                                       String cacheKey, Callback<List<MangaChapter>> callback) {
+    private void tryLectorMangasLatForExternal(String mangaId, String mangaTitle, List<String> altTitles,
+                                              String cacheKey, Callback<List<MangaChapter>> callback) {
+        lectorMangasLatRepository.getSlugForManga(mangaId, mangaTitle, altTitles, new LectorMangasLatRepository.Callback<String>() {
+            @Override
+            public void onSuccess(String latSlug) {
+                if (latSlug != null && !latSlug.isEmpty()) {
+                    lectorMangasLatRepository.getChapters(latSlug, new LectorMangasLatRepository.Callback<List<MangaChapter>>() {
+                        @Override
+                        public void onSuccess(List<MangaChapter> latChapters) {
+                            final List<MangaChapter> safeLatList = (latChapters != null) ? latChapters : new ArrayList<>();
+                            mangaDexRepository.getChapters(mangaId, new MangaDexRepository.Callback<List<MangaChapter>>() {
+                                @Override
+                                public void onSuccess(List<MangaChapter> dexChapters) {
+                                    List<MangaChapter> merged = fuseChapters(null, safeLatList, null, dexChapters, null);
+                                    completeWithEnglishFallback(mangaId, mangaTitle, altTitles, merged, cacheKey, callback);
+                                }
+
+                                @Override
+                                public void onError(Exception error) {
+                                    completeWithEnglishFallback(mangaId, mangaTitle, altTitles, safeLatList, cacheKey, callback);
+                                }
+                            });
+                        }
+
+                        @Override
+                        public void onError(Exception error) {
+                            tryLectorTmoForExternal(mangaId, mangaTitle, altTitles, cacheKey, callback);
+                        }
+                    });
+                } else {
+                    tryLectorTmoForExternal(mangaId, mangaTitle, altTitles, cacheKey, callback);
+                }
+            }
+
+            @Override
+            public void onError(Exception error) {
+                tryLectorTmoForExternal(mangaId, mangaTitle, altTitles, cacheKey, callback);
+            }
+        });
+    }
+
+    private void tryLectorTmoForExternal(String mangaId, String mangaTitle, List<String> altTitles,
+                                         String cacheKey, Callback<List<MangaChapter>> callback) {
+        lectorTmoRepository.getSlugForManga(mangaId, mangaTitle, altTitles, new LectorTmoRepository.Callback<String>() {
+            @Override
+            public void onSuccess(String tmoSlug) {
+                if (tmoSlug != null && !tmoSlug.isEmpty()) {
+                    lectorTmoRepository.getChapters(tmoSlug, new LectorTmoRepository.Callback<List<MangaChapter>>() {
+                        @Override
+                        public void onSuccess(List<MangaChapter> tmoChapters) {
+                            final List<MangaChapter> safeTmoList = (tmoChapters != null) ? tmoChapters : new ArrayList<>();
+                            mangaDexRepository.getChapters(mangaId, new MangaDexRepository.Callback<List<MangaChapter>>() {
+                                @Override
+                                public void onSuccess(List<MangaChapter> dexChapters) {
+                                    List<MangaChapter> merged = fuseChapters(safeTmoList, null, dexChapters, null);
+                                    completeWithEnglishFallback(mangaId, mangaTitle, altTitles, merged, cacheKey, callback);
+                                }
+
+                                @Override
+                                public void onError(Exception error) {
+                                    completeWithEnglishFallback(mangaId, mangaTitle, altTitles, safeTmoList, cacheKey, callback);
+                                }
+                            });
+                        }
+
+                        @Override
+                        public void onError(Exception error) {
+                            fallbackToMangaDex(mangaId, mangaTitle, altTitles, cacheKey, callback);
+                        }
+                    });
+                } else {
+                    fallbackToMangaDex(mangaId, mangaTitle, altTitles, cacheKey, callback);
+                }
+            }
+
+            @Override
+            public void onError(Exception error) {
+                fallbackToMangaDex(mangaId, mangaTitle, altTitles, cacheKey, callback);
+            }
+        });
+    }
+
+    private void tryOnfMangasFallback(String mangaId, String mangaTitle, List<String> altTitles,
+                                      String cacheKey, Callback<List<MangaChapter>> callback) {
+        if (mangaTitle != null && !mangaTitle.trim().isEmpty()) {
+            onfMangasRepository.getSlugForManga(mangaId, mangaTitle, altTitles, new OnfMangasRepository.Callback<String>() {
+                @Override
+                public void onSuccess(String onfSlug) {
+                    if (onfSlug != null && !onfSlug.isEmpty()) {
+                        onfMangasRepository.getChapters(onfSlug, new OnfMangasRepository.Callback<List<MangaChapter>>() {
+                            @Override
+                            public void onSuccess(List<MangaChapter> chapters) {
+                                completeWithEnglishFallback(mangaId, mangaTitle, altTitles, chapters, cacheKey, callback);
+                            }
+
+                            @Override
+                            public void onError(Exception error) {
+                                tryLectorMangasLatFallback(mangaId, mangaTitle, altTitles, cacheKey, callback);
+                            }
+                        });
+                    } else {
+                        tryLectorMangasLatFallback(mangaId, mangaTitle, altTitles, cacheKey, callback);
+                    }
+                }
+
+                @Override
+                public void onError(Exception error) {
+                    tryLectorMangasLatFallback(mangaId, mangaTitle, altTitles, cacheKey, callback);
+                }
+            });
+        } else {
+            fallbackToMangaDex(mangaId, mangaTitle, altTitles, cacheKey, callback);
+        }
+    }
+
+    private void tryLectorTmoFallback(String mangaId, String mangaTitle, List<String> altTitles,
+                                     String cacheKey, Callback<List<MangaChapter>> callback) {
+        if (mangaTitle != null && !mangaTitle.trim().isEmpty()) {
+            lectorTmoRepository.getSlugForManga(mangaId, mangaTitle, altTitles, new LectorTmoRepository.Callback<String>() {
+                @Override
+                public void onSuccess(String tmoSlug) {
+                    if (tmoSlug != null && !tmoSlug.isEmpty()) {
+                        lectorTmoRepository.getChapters(tmoSlug, new LectorTmoRepository.Callback<List<MangaChapter>>() {
+                            @Override
+                            public void onSuccess(List<MangaChapter> chapters) {
+                                completeWithEnglishFallback(mangaId, mangaTitle, altTitles, chapters, cacheKey, callback);
+                            }
+
+                            @Override
+                            public void onError(Exception error) {
+                                fallbackToMangaDex(mangaId, mangaTitle, altTitles, cacheKey, callback);
+                            }
+                        });
+                    } else {
+                        fallbackToMangaDex(mangaId, mangaTitle, altTitles, cacheKey, callback);
+                    }
+                }
+
+                @Override
+                public void onError(Exception error) {
+                    fallbackToMangaDex(mangaId, mangaTitle, altTitles, cacheKey, callback);
+                }
+            });
+        } else {
+            fallbackToMangaDex(mangaId, mangaTitle, altTitles, cacheKey, callback);
+        }
+    }
+
+    private void tryLectorMangasLatFallback(String mangaId, String mangaTitle, List<String> altTitles,
+                                           String cacheKey, Callback<List<MangaChapter>> callback) {
+        if (mangaTitle != null && !mangaTitle.trim().isEmpty()) {
+            lectorMangasLatRepository.getSlugForManga(mangaId, mangaTitle, altTitles, new LectorMangasLatRepository.Callback<String>() {
+                @Override
+                public void onSuccess(String latSlug) {
+                    if (latSlug != null && !latSlug.isEmpty()) {
+                        lectorMangasLatRepository.getChapters(latSlug, new LectorMangasLatRepository.Callback<List<MangaChapter>>() {
+                            @Override
+                            public void onSuccess(List<MangaChapter> chapters) {
+                                completeWithEnglishFallback(mangaId, mangaTitle, altTitles, chapters, cacheKey, callback);
+                            }
+
+                            @Override
+                            public void onError(Exception error) {
+                                tryLectorTmoFallback(mangaId, mangaTitle, altTitles, cacheKey, callback);
+                            }
+                        });
+                    } else {
+                        tryLectorTmoFallback(mangaId, mangaTitle, altTitles, cacheKey, callback);
+                    }
+                }
+
+                @Override
+                public void onError(Exception error) {
+                    tryLectorTmoFallback(mangaId, mangaTitle, altTitles, cacheKey, callback);
+                }
+            });
+        } else {
+            fallbackToMangaDex(mangaId, mangaTitle, altTitles, cacheKey, callback);
+        }
+    }
+
+    private void completeWithEnglishFallback(String mangaId, String mangaTitle, List<String> altTitles,
+                                             List<MangaChapter> currentList, String cacheKey,
+                                             Callback<List<MangaChapter>> callback) {
+        final List<MangaChapter> safeList = (currentList != null) ? currentList : new ArrayList<>();
+
         if (mangaTitle == null || mangaTitle.trim().isEmpty()) {
-            List<MangaChapter> merged = fuseChapters(tmoList, dexList, null);
-            hybridCache.put(cacheKey, merged);
-            postSuccess(callback, merged);
+            hybridCache.put(cacheKey, safeList);
+            postSuccess(callback, safeList);
             return;
         }
 
@@ -187,34 +373,31 @@ public class HybridMangaRepository {
             @Override
             public void onSuccess(String enSlug) {
                 if (enSlug == null || enSlug.trim().isEmpty()) {
-                    List<MangaChapter> merged = fuseChapters(tmoList, dexList, null);
-                    hybridCache.put(cacheKey, merged);
-                    postSuccess(callback, merged);
+                    hybridCache.put(cacheKey, safeList);
+                    postSuccess(callback, safeList);
                     return;
                 }
 
                 manhuaTopRepository.getChapters(enSlug, new ManhuaTopRepository.Callback<List<MangaChapter>>() {
                     @Override
                     public void onSuccess(List<MangaChapter> enChapters) {
-                        List<MangaChapter> merged = fuseChapters(tmoList, dexList, enChapters);
+                        List<MangaChapter> merged = fuseChapters(safeList, null, null, enChapters);
                         hybridCache.put(cacheKey, merged);
                         postSuccess(callback, merged);
                     }
 
                     @Override
                     public void onError(Exception error) {
-                        List<MangaChapter> merged = fuseChapters(tmoList, dexList, null);
-                        hybridCache.put(cacheKey, merged);
-                        postSuccess(callback, merged);
+                        hybridCache.put(cacheKey, safeList);
+                        postSuccess(callback, safeList);
                     }
                 });
             }
 
             @Override
             public void onError(Exception error) {
-                List<MangaChapter> merged = fuseChapters(tmoList, dexList, null);
-                hybridCache.put(cacheKey, merged);
-                postSuccess(callback, merged);
+                hybridCache.put(cacheKey, safeList);
+                postSuccess(callback, safeList);
             }
         });
     }
@@ -224,12 +407,11 @@ public class HybridMangaRepository {
         mangaDexRepository.getChapters(mangaId, new MangaDexRepository.Callback<List<MangaChapter>>() {
             @Override
             public void onSuccess(List<MangaChapter> dexChapters) {
-                completeWithManhuaTop(mangaId, mangaTitle, altTitles, null, dexChapters, cacheKey, callback);
+                completeWithEnglishFallback(mangaId, mangaTitle, altTitles, dexChapters, cacheKey, callback);
             }
 
             @Override
             public void onError(Exception error) {
-                // Último recurso: intentar ManhuaTop solo si hay título
                 if (mangaTitle != null && !mangaTitle.trim().isEmpty()) {
                     manhuaTopRepository.getSlugForManga(mangaId, mangaTitle, altTitles, new ManhuaTopRepository.Callback<String>() {
                         @Override
@@ -269,59 +451,33 @@ public class HybridMangaRepository {
     }
 
     /**
-     * Algoritmo de Fusión Tri-Fuente con Prioridad Estricta:
-     * 1. LectorTmo (Prioridad #1 Español): Prevalece siempre.
-     * 2. MangaDex (Prioridad #2 Español): Cubre capítulos en español faltantes en LectorTmo.
-     * 3. ManhuaTop (Prioridad #3 Inglés): Cubre capítulos no traducidos al español.
+     * Algoritmo de Fusión con Prioridad Estricta en Español:
+     * 1. OnfMangas, LectorMangasLat y LectorTmo: Prevalecen siempre.
+     * 2. MangaDex: Cubre capítulos faltantes en español.
+     * 3. ManhuaTop: Cubre capítulos aún no traducidos al español.
      */
-    private List<MangaChapter> fuseChapters(List<MangaChapter> tmoList, List<MangaChapter> dexList, List<MangaChapter> enList) {
+    private List<MangaChapter> fuseChapters(List<MangaChapter> onfEs, List<MangaChapter> latEs,
+                                            List<MangaChapter> tmoEs, List<MangaChapter> dexList,
+                                            List<MangaChapter> enList) {
         Map<String, MangaChapter> map = new LinkedHashMap<>();
         List<MangaChapter> unnumbered = new ArrayList<>();
 
-        // 1. Agregar capítulos de LectorTmo
-        if (tmoList != null) {
-            for (MangaChapter ch : tmoList) {
-                String num = ch.getChapterNumber();
-                if (num == null || num.trim().isEmpty() || "-".equals(num.trim())) {
-                    unnumbered.add(ch);
-                    continue;
-                }
-                String key = normalizeNumber(num);
-                map.put(key, ch);
-            }
-        }
+        // 1. OnfMangas (Español)
+        addChaptersToMap(onfEs, map, unnumbered, false);
 
-        // 2. Agregar capítulos de MangaDex solo si no existen en LectorTmo
-        if (dexList != null) {
-            for (MangaChapter ch : dexList) {
-                String num = ch.getChapterNumber();
-                if (num == null || num.trim().isEmpty() || "-".equals(num.trim())) {
-                    if (map.isEmpty()) unnumbered.add(ch);
-                    continue;
-                }
-                String key = normalizeNumber(num);
-                if (!map.containsKey(key)) {
-                    map.put(key, ch);
-                }
-            }
-        }
+        // 2. LectorMangasLat (Español)
+        addChaptersToMap(latEs, map, unnumbered, false);
 
-        // 3. Agregar capítulos de ManhuaTop solo si no existen en español
-        if (enList != null) {
-            for (MangaChapter ch : enList) {
-                String num = ch.getChapterNumber();
-                if (num == null || num.trim().isEmpty() || "-".equals(num.trim())) {
-                    continue;
-                }
-                String key = normalizeNumber(num);
-                if (!map.containsKey(key)) {
-                    ch.setFallbackEnglish(true);
-                    map.put(key, ch);
-                }
-            }
-        }
+        // 3. LectorTmo (Español)
+        addChaptersToMap(tmoEs, map, unnumbered, false);
 
-        // 4. Ordenar numéricamente ascendente (1, 2, 3...)
+        // 4. MangaDex (Español)
+        addChaptersToMap(dexList, map, unnumbered, false);
+
+        // 5. ManhuaTop (Inglés)
+        addChaptersToMap(enList, map, unnumbered, true);
+
+        // Ordenar numéricamente ascendente (1, 2, 3...)
         List<MangaChapter> result = new ArrayList<>(map.values());
         Collections.sort(result, (c1, c2) -> {
             try {
@@ -335,6 +491,30 @@ public class HybridMangaRepository {
 
         result.addAll(unnumbered);
         return result;
+    }
+
+    private void addChaptersToMap(List<MangaChapter> list, Map<String, MangaChapter> map,
+                                  List<MangaChapter> unnumbered, boolean isEnglishFallback) {
+        if (list == null) return;
+        for (MangaChapter ch : list) {
+            String num = ch.getChapterNumber();
+            if (num == null || num.trim().isEmpty() || "-".equals(num.trim())) {
+                if (!isEnglishFallback) unnumbered.add(ch);
+                continue;
+            }
+            String key = normalizeNumber(num);
+            if (!map.containsKey(key)) {
+                if (isEnglishFallback) {
+                    ch.setFallbackEnglish(true);
+                }
+                map.put(key, ch);
+            }
+        }
+    }
+
+    private List<MangaChapter> fuseChapters(List<MangaChapter> primaryEs, List<MangaChapter> secondaryEs,
+                                            List<MangaChapter> dexList, List<MangaChapter> enList) {
+        return fuseChapters(primaryEs, secondaryEs, null, dexList, enList);
     }
 
     private String normalizeNumber(String num) {

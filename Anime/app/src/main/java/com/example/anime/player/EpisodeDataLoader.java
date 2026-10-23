@@ -160,6 +160,11 @@ public class EpisodeDataLoader {
         return sourceSelector.fetchSource(url, animeItem, false, true);
     }
 
+    /** Manual discovery must not mark AV1 failed or invalidate its working episode cache. */
+    public JKAnimeScraper.EpisodeData fetchAdditionalJkEpisodeData(String url, @Nullable AnimeItem animeItem) throws Exception {
+        return sourceSelector.fetchSource(url, animeItem, false, true);
+    }
+
     public JKAnimeScraper.EpisodeData fetchRecoveredAv1EpisodeData(String url, @Nullable AnimeItem animeItem) throws Exception {
         sourceSelector.playbackFailed(url, false);
         EpisodeCacheManager.invalidate(context, url);

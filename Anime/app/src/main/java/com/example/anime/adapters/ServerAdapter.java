@@ -16,6 +16,7 @@ import com.example.anime.models.Server;
 import com.google.android.material.card.MaterialCardView;
 
 import java.util.List;
+import java.util.function.Function;
 
 /**
  * Adapter para chips horizontales de servidores de video.
@@ -34,6 +35,7 @@ public class ServerAdapter extends RecyclerView.Adapter<ServerAdapter.ServerView
     private final Context context;
     private final List<Server> serverList;
     private final OnServerClickListener listener;
+    private Function<Server, String> sourceLabelProvider = server -> "";
     private int selectedPosition = -1;
     private int activePosition = -1;
     private final java.util.Set<Integer> errorPositions = new java.util.HashSet<>();
@@ -57,6 +59,10 @@ public class ServerAdapter extends RecyclerView.Adapter<ServerAdapter.ServerView
         this.listener = listener;
     }
 
+    public void setSourceLabelProvider(Function<Server, String> provider) {
+        sourceLabelProvider = provider;
+    }
+
     // Backwards compatible constructor
     public ServerAdapter(Context context, List<Server> serverList, OnServerActionListener legacyListener) {
         this.context = context;
@@ -76,9 +82,9 @@ public class ServerAdapter extends RecyclerView.Adapter<ServerAdapter.ServerView
         Server server = serverList.get(position);
 
         // Nombre del servidor
-        holder.tvServerName.setText(
-                server.getNombre() != null ? server.getNombre() : "Servidor " + (position + 1)
-        );
+        String name = server.getNombre() != null ? server.getNombre() : "Servidor " + (position + 1);
+        String source = sourceLabelProvider.apply(server);
+        holder.tvServerName.setText(source.isEmpty() ? name : source + " · " + name);
 
         // FIX ERROR 4 & 5: Determinar estado visual - respeta prioridad: ERROR > ACTIVE > SELECTED > NORMAL
         ServerState state;

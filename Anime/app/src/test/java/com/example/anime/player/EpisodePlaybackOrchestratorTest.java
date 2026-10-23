@@ -275,6 +275,101 @@ public class EpisodePlaybackOrchestratorTest {
         state.setPlaying(false); state.setUserPaused(true); orchestrator.onServerTimeout("native");
         assertTrue(events.isEmpty());
     }
+    @Test public void additionalDiscoveryDoesNotStopOrReplaceAv1Playback() {
+        prepareAdditionalServers();
+        state.setRecoveryPositionMs(42_000);
+        orchestrator.requestAdditionalJkServers((url, anime) -> backup);
+        assertTrue(events.isEmpty());
+        runWork(); queue.runNext();
+        assertEquals(2, servers.size());
+        assertTrue(av1); assertTrue(state.isPlaying());
+        assertEquals(0, selection.getCurrentServerIndex());
+        assertEquals(42_000, state.getRecoveryPositionMs());
+        assertTrue(events.isEmpty());
+        assertEquals("AnimeAV1", orchestrator.getServerSourceLabel(servers.get(0)));
+        assertEquals("JKAnime", orchestrator.getServerSourceLabel(servers.get(1)));
+    }
+
+    @Test public void manualSelectionUsesEachEntrySourceAndCanReturnToAv1() {
+        prepareAdditionalServers();
+        orchestrator.requestAdditionalJkServers((url, anime) -> backup);
+        runWork(); queue.runNext();
+        orchestrator.selectManualServer(1);
+        assertFalse(av1); assertTrue(orchestrator.isAdditionalJkServer(servers.get(1)));
+        orchestrator.selectManualServer(0);
+        assertTrue(av1); assertFalse(orchestrator.isAdditionalJkServer(servers.get(0)));
+    }
+
+    @Test public void repeatedAdditionalRequestIsSingleFlightAndNotDuplicated() {
+        prepareAdditionalServers();
+        orchestrator.requestAdditionalJkServers((url, anime) -> backup);
+        orchestrator.requestAdditionalJkServers((url, anime) -> backup);
+        assertEquals(1, work.size());
+        runWork(); queue.runNext();
+        orchestrator.requestAdditionalJkServers((url, anime) -> backup);
+        assertTrue(work.isEmpty()); assertEquals(2, servers.size());
+    }
+
+    @Test public void failedAdditionalDiscoveryKeepsAv1AndCanBeRetried() {
+        prepareAdditionalServers();
+        orchestrator.requestAdditionalJkServers((url, anime) -> { throw new Exception("offline"); });
+        runWork(); queue.runNext();
+        assertEquals(1, servers.size()); assertTrue(av1); assertTrue(state.isPlaying());
+        assertTrue(events.isEmpty());
+        orchestrator.requestAdditionalJkServers((url, anime) -> backup);
+        runWork(); queue.runNext(); assertEquals(2, servers.size());
+    }
+
+    @Test public void additionalResultCannotAppendToAnotherEpisodeCatalog() {
+        prepareAdditionalServers();
+        orchestrator.requestAdditionalJkServers((url, anime) -> backup);
+        runWork();
+        Server nextEpisode = server("New HLS", "new.m3u8");
+        servers.clear(); servers.add(nextEpisode); orchestrator.onEpisodeDataApplied(servers);
+        queue.runNext();
+        assertEquals(Arrays.asList(nextEpisode), servers);
+        assertTrue(av1); assertTrue(events.isEmpty());
+    }
+
+    @Test public void additionalRequestIsDiscardedAfterSelectionChangesOrRelease() {
+        prepareAdditionalServers();
+        orchestrator.requestAdditionalJkServers((url, anime) -> backup);
+        runWork(); selection.invalidate(); queue.runNext();
+        assertEquals(1, servers.size());
+        orchestrator.requestAdditionalJkServers((url, anime) -> backup);
+        runWork(); Runnable late = queue.onlyTask(); orchestrator.release(); late.run();
+        assertEquals(1, servers.size()); assertTrue(events.isEmpty());
+    }
+
+    @Test public void additionalServersSurviveLanguageListRebuildWithoutReorderingPrimary() {
+        prepareAdditionalServers();
+        orchestrator.requestAdditionalJkServers((url, anime) -> backup);
+        runWork(); queue.runNext();
+        List<Server> rebuilt = orchestrator.includeAdditionalServers(Arrays.asList(servers.get(0)));
+        assertEquals(servers, rebuilt);
+        assertEquals(2, orchestrator.includeAdditionalServers(rebuilt).size());
+        orchestrator.selectManualServer(1);
+        assertEquals(Arrays.asList(servers.get(0)), orchestrator.sortServersByPriority(Arrays.asList(servers.get(0))));
+    }
+
+    @Test public void nextJkAttemptDoesNotJumpBackToUntestedAv1Entries() {
+        prepareAdditionalServers();
+        servers.add(server("Other AV1", "av1.mp4")); orchestrator.onEpisodeDataApplied(servers);
+        backup.servers.add(server("Magi", "second-jk.mp4"));
+        orchestrator.requestAdditionalJkServers((url, anime) -> backup);
+        runWork(); queue.runNext();
+        orchestrator.selectManualServer(2);
+        assertFalse(av1); assertEquals(3, orchestrator.resolveNextServerIndex());
+    }
+
+    private void prepareAdditionalServers() {
+        av1 = true;
+        servers.add(server("HLS", "video.m3u8"));
+        backup.servers.add(server("Desu", "jk.mp4"));
+        orchestrator.onEpisodeDataApplied(servers);
+        orchestrator.playServer(0); state.setPlaying(true); events.clear();
+    }
+
     private void runWork() { work.remove(0).run(); }
     private static Server server(String name, String path) { return new Server(name, "https://example.test/" + path); }
 }

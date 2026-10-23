@@ -57,6 +57,18 @@ public class MangaReaderVerticalAdapter extends RecyclerView.Adapter<MangaReader
     }
 
     private Object buildGlideModel(String url) {
+        if (url != null && (url.contains("cloudfront.net") || url.contains("onfmangas"))) {
+            return new com.bumptech.glide.load.model.GlideUrl(url, new com.bumptech.glide.load.model.LazyHeaders.Builder()
+                    .addHeader("Referer", "https://onfmangas.com/")
+                    .addHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36")
+                    .build());
+        }
+        if (url != null && (url.contains("ikigaicomics") || url.contains("zerocomics") || url.contains("lector-mangas"))) {
+            return new com.bumptech.glide.load.model.GlideUrl(url, new com.bumptech.glide.load.model.LazyHeaders.Builder()
+                    .addHeader("Referer", "https://lector-mangas.lat/")
+                    .addHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36")
+                    .build());
+        }
         if (url != null && (url.contains("repelishd.onl") || url.contains("lectortmo") || url.contains("zonatmo"))) {
             return new com.bumptech.glide.load.model.GlideUrl(url, new com.bumptech.glide.load.model.LazyHeaders.Builder()
                     .addHeader("Referer", "https://lectortmo.vip/")

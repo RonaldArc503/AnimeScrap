@@ -50,6 +50,7 @@ public class ManhuaTopClient {
             synchronized (ManhuaTopClient.class) {
                 if (client == null) {
                     client = new OkHttpClient.Builder()
+                            .addInterceptor(new MangaRateLimitInterceptor(350))
                             .connectTimeout(15, TimeUnit.SECONDS)
                             .readTimeout(20, TimeUnit.SECONDS)
                             .followRedirects(true)

@@ -10,6 +10,9 @@ import com.example.anime.models.Server;
 import com.example.anime.network.JKAnimeScraper;
 
 import java.util.List;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Set;
 import java.util.LinkedHashSet;
 import java.util.concurrent.Executor;
@@ -84,6 +87,10 @@ public final class EpisodePlaybackOrchestrator {
     private boolean foreground = true;
     private Runnable foregroundCompletion;
     private long sourceSwitchGeneration = Long.MIN_VALUE;
+    // Session-local provenance: original AV1 entries=true, manually added JK entries=false.
+    private final Map<Server, Boolean> serverSources = new LinkedHashMap<>();
+    private long catalogGeneration;
+    private boolean additionalJkLoading;
 
     public EpisodePlaybackOrchestrator(Callback callback, ExecutorService executor, EpisodePlaybackState playbackState,
             Selection selection, Supplier<EpisodeServerUiCoordinator> serverUi, EpisodeServerTimeoutController timeout) {
@@ -191,6 +198,84 @@ public final class EpisodePlaybackOrchestrator {
         playServer(position);
     }
 
+    public void onEpisodeDataApplied(List<Server> servers) {
+        catalogGeneration++;
+        additionalJkLoading = false;
+        serverSources.clear();
+        if (callback.isCurrentEpisodeAv1Playback()) {
+            for (Server server : servers) if (server != null) serverSources.put(server, true);
+        }
+        if (serverUi.get() != null) serverUi.get().setAdditionalJkState(serverSources.isEmpty()
+                ? EpisodeServerUiCoordinator.AdditionalJkState.HIDDEN : EpisodeServerUiCoordinator.AdditionalJkState.AVAILABLE);
+    }
+
+    public String getServerSourceLabel(Server server) {
+        Boolean av1 = serverSources.get(server);
+        return av1 == null ? "" : av1 ? "AnimeAV1" : "JKAnime";
+    }
+
+    public boolean isAdditionalJkServer(Server server) {
+        return Boolean.FALSE.equals(serverSources.get(server));
+    }
+
+    public List<Server> includeAdditionalServers(List<Server> primaryServers) {
+        List<Server> result = new ArrayList<>(primaryServers);
+        for (Map.Entry<Server, Boolean> entry : serverSources.entrySet()) {
+            if (!entry.getValue() && !result.contains(entry.getKey())) result.add(entry.getKey());
+        }
+        return result;
+    }
+
+    public void requestAdditionalJkServers() {
+        requestAdditionalJkServers((url, item) -> {
+            EpisodeDataLoader loader = callback.getDataLoader();
+            return loader != null ? loader.fetchAdditionalJkEpisodeData(url, item) : null;
+        });
+    }
+
+    void requestAdditionalJkServers(BackupSource source) {
+        if (released || additionalJkLoading || serverSources.isEmpty() || serverSources.containsValue(false)
+                || !callback.isCurrentEpisodeAv1Playback() || selection.getCurrentServerIndex() < 0) return;
+        final AnimeItem item = callback.getAnimeItem();
+        if (item == null) return;
+        final String url = item.getDetailUrl();
+        final long catalog = catalogGeneration;
+        final long generation = selection.getGeneration();
+        additionalJkLoading = true;
+        if (serverUi.get() != null) serverUi.get().setAdditionalJkState(EpisodeServerUiCoordinator.AdditionalJkState.LOADING);
+        executor.execute(() -> {
+            List<Server> extra = new ArrayList<>();
+            try {
+                JKAnimeScraper.EpisodeData data = catalog == catalogGeneration && isCurrent(generation)
+                        ? source.fetch(url, item) : null;
+                if (data != null && data.servers != null) {
+                    for (Server server : data.servers) {
+                        if (server != null && server.getEmbedUrl() != null && !server.getEmbedUrl().trim().isEmpty()) extra.add(server);
+                    }
+                }
+            } catch (Exception ignored) {
+                trace.accept(Log.WARN, "Additional JKAnime servers unavailable; current playback unchanged");
+            }
+            mainHandler.post(() -> {
+                if (released || catalog != catalogGeneration) return;
+                additionalJkLoading = false;
+                if (!isCurrent(generation) || callback.getAnimeItem() != item || extra.isEmpty()) {
+                    if (serverUi.get() != null) serverUi.get().setAdditionalJkState(EpisodeServerUiCoordinator.AdditionalJkState.RETRY);
+                    return;
+                }
+                List<Server> servers = callback.getServerList();
+                if (servers == null) return;
+                int start = servers.size();
+                for (Server server : extra) {
+                    if (serverSources.containsKey(server)) continue;
+                    serverSources.put(server, false);
+                    servers.add(server);
+                }
+                if (serverUi.get() != null) serverUi.get().onAdditionalServersAppended(start, servers.size() - start);
+            });
+        });
+    }
+
     public void playServer(int position) {
         if (released || callback.isHostFinishing() || callback.isHostDestroyed()) return;
         List<Server> servers = callback.getServerList();
@@ -202,6 +287,8 @@ public final class EpisodePlaybackOrchestrator {
         timeout.cancelTimeout();
 
         Server server = servers.get(position);
+        Boolean av1Source = serverSources.get(server);
+        if (av1Source != null) callback.setCurrentEpisodeUsesAv1Data(av1Source);
         final int requestedPosition = position;
         callback.invalidatePlaybackTiming();
         callback.incrementWebBootstrapGeneration();
@@ -344,6 +431,7 @@ public final class EpisodePlaybackOrchestrator {
                     trace.accept(Log.INFO, "Episode source ready; servers=" + jkData.servers.size() + ", resumeMs=" + resumeMs);
                     callback.setCurrentEpisodeUsesAv1Data(av1);
                     callback.setCurrentEpisodeData(jkData);
+                    onEpisodeDataApplied(jkData.servers);
                     selection.clearAttemptedAutoServerIndexes();
                     selection.setServerRetryCount(0);
                     List<Server> sorted = sortServersByPriority(jkData.servers);
@@ -465,9 +553,16 @@ public final class EpisodePlaybackOrchestrator {
     public int resolveNextServerIndex() {
         List<Server> serverList = callback.getServerList();
         if (serverList == null) return -1;
+        Set<Integer> excluded = new LinkedHashSet<>(selection.getAttemptedAutoServerIndexes());
+        int current = selection.getCurrentServerIndex();
+        if (current >= 0 && current < serverList.size() && isAdditionalJkServer(serverList.get(current))) {
+            for (int i = 0; i < serverList.size(); i++) {
+                if (Boolean.TRUE.equals(serverSources.get(serverList.get(i)))) excluded.add(i);
+            }
+        }
         return EpisodeServerPriorityManager.resolveNextServerIndex(
                 serverList,
-                selection.getAttemptedAutoServerIndexes(),
+                excluded,
                 callback.isCurrentEpisodeAv1Playback(),
                 callback.isLatinoYTSource()
         );
@@ -476,11 +571,15 @@ public final class EpisodePlaybackOrchestrator {
     public List<Server> sortServersByPriority(List<Server> servers) {
         PlayerLanguageManager languageManager = callback.getLanguageManager();
         String langCode = languageManager != null ? languageManager.getCurrentLanguage() : "es";
-        return EpisodeServerPriorityManager.sortServersByPriority(servers, callback.isCurrentEpisodeAv1Playback(), langCode);
+        Boolean originalSource = servers == null || servers.isEmpty() ? null : serverSources.get(servers.get(0));
+        return EpisodeServerPriorityManager.sortServersByPriority(servers,
+                originalSource != null ? originalSource : callback.isCurrentEpisodeAv1Playback(), langCode);
     }
 
     public void release() {
         released = true;
+        catalogGeneration++;
+        serverSources.clear();
         foregroundCompletion = null;
         selection.invalidate();
         mainHandler.clear();

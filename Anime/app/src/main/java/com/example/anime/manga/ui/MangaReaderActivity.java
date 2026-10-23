@@ -103,6 +103,8 @@ public class MangaReaderActivity extends AppCompatActivity {
     private MangaDexRepository repository;
     private HybridMangaRepository hybridRepository;
     private ManhuaTopRepository manhuaTopRepository;
+    private com.example.anime.manga.network.OnfMangasRepository onfMangasRepository;
+    private com.example.anime.manga.network.LectorMangasLatRepository lectorMangasLatRepository;
     private com.example.anime.manga.network.LectorTmoRepository lectorTmoRepository;
     private MangaProgressManager progressManager;
     private final List<MangaChapter> chapterList = new ArrayList<>();
@@ -121,6 +123,8 @@ public class MangaReaderActivity extends AppCompatActivity {
         repository = MangaDexRepository.getInstance();
         hybridRepository = HybridMangaRepository.getInstance();
         manhuaTopRepository = ManhuaTopRepository.getInstance();
+        onfMangasRepository = com.example.anime.manga.network.OnfMangasRepository.getInstance();
+        lectorMangasLatRepository = com.example.anime.manga.network.LectorMangasLatRepository.getInstance();
         lectorTmoRepository = com.example.anime.manga.network.LectorTmoRepository.getInstance();
         progressManager = MangaProgressManager.getInstance(this);
 
@@ -132,7 +136,11 @@ public class MangaReaderActivity extends AppCompatActivity {
         chapterUrl = getIntent().getStringExtra("chapter_url");
         chapterSource = getIntent().getStringExtra("chapter_source");
         if (chapterSource == null || chapterSource.isEmpty()) {
-            if (chapterId != null && chapterId.startsWith("tmo_")) {
+            if (chapterId != null && chapterId.startsWith("onf_")) {
+                chapterSource = MangaChapter.SOURCE_ONFMANGAS;
+            } else if (chapterId != null && chapterId.startsWith("lat_")) {
+                chapterSource = MangaChapter.SOURCE_LECTORMANGAS_LAT;
+            } else if (chapterId != null && chapterId.startsWith("tmo_")) {
                 chapterSource = MangaChapter.SOURCE_LECTORTMO;
             } else if (chapterId != null && chapterId.startsWith("manhuatop_")) {
                 chapterSource = MangaChapter.SOURCE_MANHUATOP;
@@ -151,7 +159,45 @@ public class MangaReaderActivity extends AppCompatActivity {
         loadChapterPages();
 
         if ((mangaTitle == null || mangaTitle.isEmpty() || mangaCover == null || mangaCover.isEmpty()) && mangaId != null) {
-            if (mangaId.startsWith("tmo_")) {
+            if (mangaId.startsWith("onf_")) {
+                onfMangasRepository.getMangaDetail(mangaId, new com.example.anime.manga.network.OnfMangasRepository.Callback<com.example.anime.manga.models.MangaDetail>() {
+                    @Override
+                    public void onSuccess(com.example.anime.manga.models.MangaDetail detail) {
+                        if (detail != null) {
+                            if (mangaTitle == null || mangaTitle.isEmpty()) {
+                                mangaTitle = detail.getTitle();
+                                if (tvMangaTitle != null) tvMangaTitle.setText(mangaTitle);
+                            }
+                            if (mangaCover == null || mangaCover.isEmpty()) {
+                                mangaCover = detail.getCoverUrl();
+                            }
+                            saveCurrentProgress();
+                        }
+                    }
+
+                    @Override
+                    public void onError(Exception error) {}
+                });
+            } else if (mangaId.startsWith("lat_")) {
+                lectorMangasLatRepository.getMangaDetail(mangaId, new com.example.anime.manga.network.LectorMangasLatRepository.Callback<com.example.anime.manga.models.MangaDetail>() {
+                    @Override
+                    public void onSuccess(com.example.anime.manga.models.MangaDetail detail) {
+                        if (detail != null) {
+                            if (mangaTitle == null || mangaTitle.isEmpty()) {
+                                mangaTitle = detail.getTitle();
+                                if (tvMangaTitle != null) tvMangaTitle.setText(mangaTitle);
+                            }
+                            if (mangaCover == null || mangaCover.isEmpty()) {
+                                mangaCover = detail.getCoverUrl();
+                            }
+                            saveCurrentProgress();
+                        }
+                    }
+
+                    @Override
+                    public void onError(Exception error) {}
+                });
+            } else if (mangaId.startsWith("tmo_")) {
                 lectorTmoRepository.getMangaDetail(mangaId, new com.example.anime.manga.network.LectorTmoRepository.Callback<com.example.anime.manga.models.MangaDetail>() {
                     @Override
                     public void onSuccess(com.example.anime.manga.models.MangaDetail detail) {
@@ -496,6 +542,157 @@ public class MangaReaderActivity extends AppCompatActivity {
 
         pbLoading.setVisibility(View.VISIBLE);
         layoutError.setVisibility(View.GONE);
+
+        boolean isOnfMangas = MangaChapter.SOURCE_ONFMANGAS.equals(chapterSource)
+                || (chapterId != null && chapterId.startsWith("onf_"))
+                || (chapterUrl != null && chapterUrl.contains("onfmangas.com"));
+
+        // Resolver URL si es OnfMangas y no está presente
+        if (isOnfMangas && (chapterUrl == null || chapterUrl.isEmpty())) {
+            for (MangaChapter c : chapterList) {
+                if (c.getId() != null && c.getId().equals(chapterId)) {
+                    chapterUrl = c.getExternalUrl();
+                    break;
+                }
+            }
+            if (chapterUrl == null || chapterUrl.isEmpty()) {
+                try {
+                    String sub = chapterId.replaceAll("^.*_ch_", "");
+                    chapterUrl = com.example.anime.manga.network.OnfMangasClient.BASE_URL + "/lector/" + sub + "/capitulo";
+                } catch (Exception ignored) {}
+            }
+        }
+
+        if (isOnfMangas && chapterUrl != null && !chapterUrl.isEmpty()) {
+            onfMangasRepository.getChapterPages(chapterUrl, new com.example.anime.manga.network.OnfMangasRepository.Callback<List<String>>() {
+                @Override
+                public void onSuccess(List<String> pages) {
+                    pbLoading.setVisibility(View.GONE);
+                    pageUrls.clear();
+                    if (pages != null && !pages.isEmpty()) {
+                        for (String url : pages) {
+                            if (url != null && !url.trim().isEmpty() && !pageUrls.contains(url.trim())) {
+                                pageUrls.add(url.trim());
+                            }
+                        }
+                        totalPages = pageUrls.size();
+
+                        if (currentMode == MangaProgressManager.MODE_VERTICAL) {
+                            verticalAdapter.setPages(pageUrls);
+                        } else {
+                            horizontalAdapter.setPages(pageUrls);
+                        }
+
+                        sbPageSlider.setMax(Math.max(1, totalPages - 1));
+
+                        int targetPage;
+                        if (startAtLastPage) {
+                            targetPage = totalPages;
+                            startAtLastPage = false;
+                        } else {
+                            targetPage = Math.min(Math.max(1, currentPage), totalPages);
+                        }
+                        onPageSelected(targetPage, false);
+
+                        if (currentMode == MangaProgressManager.MODE_VERTICAL) {
+                            rvVertical.scrollToPosition(targetPage - 1);
+                        } else {
+                            vpHorizontal.setCurrentItem(targetPage - 1, false);
+                        }
+
+                        updateChapterControlsState();
+                        resetAutoHide();
+                    } else {
+                        showError("No se pudieron obtener las páginas de este capítulo");
+                    }
+                }
+
+                @Override
+                public void onError(Exception error) {
+                    pbLoading.setVisibility(View.GONE);
+                    showError("Error al cargar páginas de ONF Mangas");
+                }
+            });
+            return;
+        }
+
+        boolean isLectorMangasLat = MangaChapter.SOURCE_LECTORMANGAS_LAT.equals(chapterSource)
+                || (chapterId != null && chapterId.startsWith("lat_"))
+                || (chapterUrl != null && chapterUrl.contains("lector-mangas.lat"));
+
+        // Resolver URL si es LectorMangasLat y no está presente
+        if (isLectorMangasLat && (chapterUrl == null || chapterUrl.isEmpty())) {
+            for (MangaChapter c : chapterList) {
+                if (c.getId() != null && c.getId().equals(chapterId)) {
+                    chapterUrl = c.getExternalUrl();
+                    break;
+                }
+            }
+            if (chapterUrl == null || chapterUrl.isEmpty()) {
+                try {
+                    String sub = chapterId.substring("lat_".length());
+                    int idx = sub.indexOf("_ch_");
+                    if (idx != -1) {
+                        String slug = sub.substring(0, idx);
+                        String chNum = sub.substring(idx + 4);
+                        chapterUrl = com.example.anime.manga.network.LectorMangasLatClient.BASE_URL + "/comics/" + slug + "/capitulo-" + chNum;
+                    }
+                } catch (Exception ignored) {}
+            }
+        }
+
+        if (isLectorMangasLat && chapterUrl != null && !chapterUrl.isEmpty()) {
+            lectorMangasLatRepository.getChapterPages(chapterUrl, new com.example.anime.manga.network.LectorMangasLatRepository.Callback<List<String>>() {
+                @Override
+                public void onSuccess(List<String> pages) {
+                    pbLoading.setVisibility(View.GONE);
+                    pageUrls.clear();
+                    if (pages != null && !pages.isEmpty()) {
+                        for (String url : pages) {
+                            if (url != null && !url.trim().isEmpty() && !pageUrls.contains(url.trim())) {
+                                pageUrls.add(url.trim());
+                            }
+                        }
+                        totalPages = pageUrls.size();
+
+                        if (currentMode == MangaProgressManager.MODE_VERTICAL) {
+                            verticalAdapter.setPages(pageUrls);
+                        } else {
+                            horizontalAdapter.setPages(pageUrls);
+                        }
+
+                        sbPageSlider.setMax(Math.max(1, totalPages - 1));
+
+                        int targetPage;
+                        if (startAtLastPage) {
+                            targetPage = totalPages;
+                            startAtLastPage = false;
+                        } else {
+                            targetPage = Math.min(Math.max(1, currentPage), totalPages);
+                        }
+                        onPageSelected(targetPage, false);
+
+                        if (currentMode == MangaProgressManager.MODE_VERTICAL) {
+                            rvVertical.scrollToPosition(targetPage - 1);
+                        } else {
+                            vpHorizontal.setCurrentItem(targetPage - 1, false);
+                        }
+
+                        updateChapterControlsState();
+                        resetAutoHide();
+                    } else {
+                        showError("No se pudieron obtener las páginas de este capítulo");
+                    }
+                }
+
+                @Override
+                public void onError(Exception error) {
+                    pbLoading.setVisibility(View.GONE);
+                    showError("Error al cargar páginas de LectorManga");
+                }
+            });
+            return;
+        }
 
         boolean isLectorTmo = MangaChapter.SOURCE_LECTORTMO.equals(chapterSource)
                 || (chapterId != null && chapterId.startsWith("tmo_"))
