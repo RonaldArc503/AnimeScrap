@@ -37,6 +37,9 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.app.ActionBar;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.media3.common.util.UnstableApi;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -795,6 +798,26 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private void setupToolbar() {
         EpisodeUiInitializer.setupToolbar(this, toolbar);
+        if (toolbar != null) {
+            final int basePaddingTop = toolbar.getPaddingTop();
+            final int basePaddingStart = toolbar.getPaddingStart();
+            final int basePaddingEnd = toolbar.getPaddingEnd();
+            final int basePaddingBottom = toolbar.getPaddingBottom();
+
+            ViewCompat.setOnApplyWindowInsetsListener(toolbar, (v, windowInsets) -> {
+                Insets topInsets = windowInsets.getInsets(
+                        WindowInsetsCompat.Type.statusBars() | WindowInsetsCompat.Type.displayCutout()
+                );
+                v.setPaddingRelative(
+                        basePaddingStart,
+                        basePaddingTop + topInsets.top,
+                        basePaddingEnd,
+                        basePaddingBottom
+                );
+                return windowInsets;
+            });
+            ViewCompat.requestApplyInsets(toolbar);
+        }
     }
 
     private void setupServerRecyclerView() {
