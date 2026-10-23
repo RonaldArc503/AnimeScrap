@@ -32,6 +32,8 @@ public class WatchHistoryEntity {
     private long watchedAt;
     private long completedAt;
     private boolean completed;
+    private long completionUpdatedAt;
+    private String completionEvidenceJson;
     private long updatedAt;
     private int version;
 
@@ -92,6 +94,10 @@ public class WatchHistoryEntity {
 
     public boolean isCompleted() { return completed; }
     public void setCompleted(boolean completed) { this.completed = completed; }
+    public long getCompletionUpdatedAt() { return completionUpdatedAt; }
+    public void setCompletionUpdatedAt(long value) { completionUpdatedAt = value; }
+    public String getCompletionEvidenceJson() { return completionEvidenceJson; }
+    public void setCompletionEvidenceJson(String value) { completionEvidenceJson = value; }
 
     public void updateProgress(long currentMs, long totalDurationMs) {
         this.progressMs = currentMs;

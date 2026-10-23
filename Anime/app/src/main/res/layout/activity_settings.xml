@@ -434,7 +434,145 @@
             android:layout_height="wrap_content"
             android:minHeight="48dp"
             android:text="@string/legal_screen_title"
-            android:textAllCaps="false" />
+            android:textAllCaps="false"
+            android:layout_marginBottom="16dp" />
+
+        <!-- FOOTER: Donaciones -->
+        <LinearLayout
+            android:id="@+id/layout_donation_footer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="@drawable/bg_donation_card"
+            android:padding="16dp"
+            android:layout_marginBottom="24dp">
+
+            <!-- Title with Heart / Support Icon -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:src="@drawable/ic_favorite"
+                    android:contentDescription="@string/donation_footer_title" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:text="@string/donation_footer_title"
+                    android:textSize="16sp"
+                    android:textColor="@color/text_primary"
+                    android:textStyle="bold" />
+
+            </LinearLayout>
+
+            <!-- Message -->
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="@string/donation_footer_subtitle"
+                android:textSize="13sp"
+                android:textColor="@color/text_secondary"
+                android:lineSpacingExtra="2dp" />
+
+            <!-- Bitcoin Box Container -->
+            <LinearLayout
+                android:id="@+id/container_btc_donation"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:orientation="vertical"
+                android:background="@drawable/bg_btc_address_box"
+                android:padding="12dp"
+                android:clickable="true"
+                android:focusable="true">
+
+                <!-- Header inside box: BTC Icon + BTC Label + Copy Button -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical">
+
+                    <ImageView
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:src="@drawable/ic_bitcoin"
+                        android:contentDescription="Bitcoin" />
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:layout_marginStart="8dp"
+                        android:text="@string/donation_btc_label"
+                        android:textSize="13sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/text_primary" />
+
+                    <!-- Copy Button Pill -->
+                    <LinearLayout
+                        android:id="@+id/btn_copy_btc"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:gravity="center_vertical"
+                        android:background="@drawable/bg_copy_button"
+                        android:paddingHorizontal="10dp"
+                        android:paddingVertical="6dp"
+                        android:clickable="true"
+                        android:focusable="true">
+
+                        <ImageView
+                            android:id="@+id/icon_copy_btc"
+                            android:layout_width="14dp"
+                            android:layout_height="14dp"
+                            android:src="@drawable/ic_copy"
+                            android:contentDescription="@string/donation_btn_copy" />
+
+                        <TextView
+                            android:id="@+id/text_copy_btc"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="4dp"
+                            android:text="@string/donation_btn_copy"
+                            android:textSize="12sp"
+                            android:textStyle="bold"
+                            android:textColor="@color/white" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- BTC Address String -->
+                <TextView
+                    android:id="@+id/text_btc_address"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="@string/donation_btc_address"
+                    android:textSize="13sp"
+                    android:textIsSelectable="true"
+                    android:typeface="monospace"
+                    android:textColor="@color/pink_accent" />
+
+            </LinearLayout>
+
+            <!-- Thank you note -->
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:gravity="center"
+                android:text="@string/donation_thank_you"
+                android:textSize="12sp"
+                android:textColor="@color/text_tertiary" />
+
+        </LinearLayout>
 
     </LinearLayout>
 

@@ -70,6 +70,7 @@ public class AnimeApp extends Application {
         super.onCreate();
         installHttpCache();
         configureFirestore();
+        com.example.anime.maintenance.MaintenanceMonitor.install(this);
         com.example.anime.auth.AccountModerationMonitor.install(this);
         SyncEngine.getInstance(this).init();
         schedulePeriodicSync();
@@ -93,6 +94,7 @@ public class AnimeApp extends Application {
             public void onActivityResumed(@NonNull Activity activity) {
                 currentActivityRef = new WeakReference<>(activity);
                 if (!(activity instanceof NoInternetActivity) && !(activity instanceof AccountRestrictedActivity)
+                        && !(activity instanceof com.example.anime.maintenance.MaintenanceActivity)
                         && !(activity instanceof TermsPrivacyActivity)
                         && !(activity instanceof com.example.anime.updates.AppUpdateActivity)
                         && !NetworkUtils.isInternetAvailable(activity)) {
@@ -172,6 +174,7 @@ public class AnimeApp extends Application {
         Activity activity = currentActivityRef.get();
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         if (activity instanceof NoInternetActivity || activity instanceof AccountRestrictedActivity
+                || activity instanceof com.example.anime.maintenance.MaintenanceActivity
                 || activity instanceof TermsPrivacyActivity
                 || activity instanceof com.example.anime.updates.AppUpdateActivity) return;
 

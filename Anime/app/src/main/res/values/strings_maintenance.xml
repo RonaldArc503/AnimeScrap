@@ -1,0 +1,10 @@
+<resources>
+    <string name="maintenance_checking">Comprobando disponibilidad</string>
+    <string name="maintenance_checking_message">Un momento mientras verificamos el estado de AnimeRX.</string>
+    <string name="maintenance_unavailable_title">No pudimos verificar el servicio</string>
+    <string name="maintenance_unavailable_message">Comprueba tu conexión y vuelve a intentarlo para entrar a AnimeRX.</string>
+    <string name="maintenance_auto_resume">El acceso se restablecerá automáticamente cuando el servicio esté disponible.</string>
+    <string name="maintenance_connection_error">No se pudo actualizar el estado. Comprueba tu conexión y reintenta.</string>
+    <string name="maintenance_retry">Volver a comprobar</string>
+    <string name="maintenance_exit">Salir de la app</string>
+</resources>

@@ -29,6 +29,7 @@ import java.util.Map;
  * Adapter para la grilla de favoritos en ProfileFragment.
  */
 public class FavoritesAdapter extends RecyclerView.Adapter<FavoritesAdapter.VH> {
+    public enum Mode { FAVORITES, COMPLETED }
 
     private static final RequestOptions GLIDE_OPTS = new RequestOptions()
             .placeholder(R.drawable.ic_launcher_foreground)
@@ -44,12 +45,18 @@ public class FavoritesAdapter extends RecyclerView.Adapter<FavoritesAdapter.VH> 
     private final Context ctx;
     private final List<AnimeItem> list;
     private final OnFavoriteActionListener listener;
+    private final Mode mode;
     private Map<String, File> localPosters = Collections.emptyMap();
 
     public FavoritesAdapter(Context ctx, List<AnimeItem> list, OnFavoriteActionListener listener) {
+        this(ctx, list, listener, Mode.FAVORITES);
+    }
+
+    public FavoritesAdapter(Context ctx, List<AnimeItem> list, OnFavoriteActionListener listener, Mode mode) {
         this.ctx = ctx;
         this.list = list;
         this.listener = listener;
+        this.mode = mode;
     }
 
     public void setLocalPosters(Map<String, File> posters) {
@@ -84,9 +91,19 @@ public class FavoritesAdapter extends RecyclerView.Adapter<FavoritesAdapter.VH> 
             if (listener != null) listener.onItemClick(item);
         });
 
+        boolean favorite = mode == Mode.FAVORITES || FavoritesManager.isFavorite(ctx, item);
+        holder.btnRemove.setImageResource(favorite ? R.drawable.ic_favorite : R.drawable.ic_favorite_border);
+        holder.btnRemove.setContentDescription(favorite ? "Quitar de favoritos" : "Agregar a favoritos");
+
         holder.btnRemove.setOnClickListener(v -> {
             int pos = holder.getBindingAdapterPosition();
             if (pos == RecyclerView.NO_POSITION) return;
+            if (mode == Mode.COMPLETED) {
+                if (FavoritesManager.isFavorite(ctx, item)) FavoritesManager.removeFavorite(ctx, item);
+                else FavoritesManager.addFavorite(ctx, item);
+                notifyItemChanged(pos);
+                return;
+            }
             FavoritesManager.removeFavorite(ctx, item);
             list.remove(pos);
             notifyItemRemoved(pos);

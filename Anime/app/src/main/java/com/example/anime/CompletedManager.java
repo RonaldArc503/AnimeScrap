@@ -1,193 +1,244 @@
 package com.example.anime;
 
 import android.content.Context;
-
+import android.content.SharedPreferences;
+import com.example.anime.completion.CompletionEvidence;
+import com.example.anime.completion.CompletionMetadataResolver;
 import com.example.anime.data.local.LocalPersistenceManager;
 import com.example.anime.data.local.entity.WatchHistoryEntity;
+import com.example.anime.data.remote.FirestoreService;
+import com.example.anime.data.sync.PlaybackResetState;
+import com.example.anime.models.AnimeDetail;
 import com.example.anime.models.AnimeItem;
-
+import com.example.anime.utils.CanonicalAnimeUtil;
 import org.json.JSONArray;
 import org.json.JSONObject;
-
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
-/**
- * Gestiona la lista de animes terminados usando SharedPreferences con JSON.
- * Bridge: también actualiza WatchHistoryEntity en Room para que SyncManager lo sincronice a Firestore.
- */
-public class CompletedManager {
+/** Validated completed-series projection. Legacy flags are candidates, never proof of completion. */
+public final class CompletedManager {
+    private static final String PREFS = "anime_completed";
+    private static final String KEY = "completed_list";
+    private static final ExecutorService NETWORK = Executors.newSingleThreadExecutor();
+    private static final Set<String> IN_FLIGHT = ConcurrentHashMap.newKeySet();
+    private static final Map<String, Long> RETRY_AFTER = new ConcurrentHashMap<>();
+    private CompletedManager() { }
 
-    private static final String PREFS_NAME = "anime_completed";
-    private static final String KEY_COMPLETED = "completed_list";
-    private static final int CACHE_VERSION = 1;
-
-    private CompletedManager() {}
-
-    /** Agrega un anime a terminados (ignora duplicados por URL base). */
-    public static void addCompleted(Context ctx, AnimeItem item) {
-        if (ctx == null || item == null) return;
-        String baseUrl = getAnimeBaseUrl(item.getDetailUrl());
-        if (baseUrl.isEmpty()) return;
-
-        List<AnimeItem> list = getCompleted(ctx);
-        for (AnimeItem it : list) {
-            if (it == null) continue;
-            if (baseUrl.equals(getAnimeBaseUrl(it.getDetailUrl()))
-                    || com.example.anime.utils.CanonicalAnimeUtil.isSameAnime(it.getTitulo(), it.getDetailUrl(), item.getTitulo(), baseUrl)) return;
-        }
-
-        AnimeItem completed = new AnimeItem();
-        completed.setTitulo(item.getTitulo());
-        completed.setImagenUrl(item.getImagenUrl());
-        completed.setDetailUrl(baseUrl);
-        completed.setEpisodio("Completado");
-        completed.setAnime(true);
-        list.add(completed);
-        save(ctx, list);
-
-        // BRIDGE: Marcar como completado en Room para que SyncManager lo suba a Firestore
-        bridgeToRoom(ctx, item, baseUrl);
+    private static SharedPreferences prefs(Context ctx) { return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE); }
+    private static String id(AnimeItem item) { return CanonicalAnimeUtil.getCanonicalAnimeId(item.getTitulo(), item.getDetailUrl()); }
+    private static boolean same(AnimeItem a, AnimeItem b) {
+        return CanonicalAnimeUtil.isSameTrackedAnime(a.getTitulo(), a.getDetailUrl(), b.getTitulo(), b.getDetailUrl());
     }
 
-    /**
-     * Marca el anime como completado en Room (WatchHistoryEntity.completed = true).
-     */
-    private static void bridgeToRoom(Context ctx, AnimeItem item, String baseUrl) {
-        try {
-            String canonicalId = com.example.anime.utils.CanonicalAnimeUtil.getCanonicalAnimeId(item.getTitulo(), baseUrl);
-            String animeId = !canonicalId.isEmpty() ? canonicalId : LocalPersistenceManager.normalizeUrlToId(baseUrl);
-            WatchHistoryEntity entity = new WatchHistoryEntity(
-                    animeId,
-                    item.getTitulo(),
-                    item.getImagenUrl(),
-                    baseUrl,
-                    item.getFuente()
-            );
-            int episodeNumber = WatchedManager.extractEpisodeNumber(item.getDetailUrl());
-            if (episodeNumber > 0) {
-                entity.setEpisodeNumber(episodeNumber);
-                entity.setLastEpisodeNumber(episodeNumber);
+    /** Compatibility entry point: every caller goes through metadata/catalog validation. */
+    public static void addCompleted(Context ctx, AnimeItem item) { requestValidation(ctx, item, null); }
+
+    public static void requestValidation(Context ctx, AnimeItem item, AnimeDetail observed) {
+        if (ctx == null || item == null || id(item).isEmpty()) return;
+        Context context = ctx.getApplicationContext();
+        AnimeItem copy = new AnimeItem(item.getTitulo(), "Completado", item.getImagenUrl(),
+                WatchedManager.getAnimeBaseUrl(item.getDetailUrl()), 0);
+        copy.setFuente(item.getFuente());
+        copy.setAnime(true);
+        String uid = FirestoreService.getInstance().getCurrentUid();
+        String generation = PlaybackResetState.get(context, uid);
+        String key = uid + "|" + generation + "|" + id(copy);
+        if (!IN_FLIGHT.add(key)) return;
+        // Detach the catalog from the Activity's mutable list before leaving its thread.
+        AnimeDetail snapshot = observed == null ? null : com.example.anime.utils.GsonInstance.getInstance()
+                .fromJson(com.example.anime.utils.GsonInstance.getInstance().toJson(observed), AnimeDetail.class);
+        LocalPersistenceManager persistence = LocalPersistenceManager.getInstance(context);
+        persistence.executeAsync(() -> {
+            if (!current(context, uid, generation)) { IN_FLIGHT.remove(key); return; }
+            CompletionEvidence cached = CompletionEvidence.fromJson(prefs(context).getString("proof_" + id(copy), ""));
+            if (cached != null && (snapshot == null || snapshot.getCatalogFetchedAt() <= cached.checkedAt)) {
+                apply(context, persistence, copy, cached);
+                long ttl = "Finalizado".equals(cached.status) ? 86_400_000L : 300_000L;
+                if (System.currentTimeMillis() - cached.checkedAt < ttl
+                        && (snapshot == null || snapshot.getCatalogFetchedAt() <= cached.checkedAt)) {
+                    IN_FLIGHT.remove(key);
+                    return;
+                }
             }
-            entity.setLastEpisodeUrl(WatchedManager.cleanUrl(item.getDetailUrl()));
-            entity.setWatchedAt(System.currentTimeMillis());
-            LocalPersistenceManager persistence = LocalPersistenceManager.getInstance(ctx);
-            persistence.executeAsync(() -> persistence.markAnimeCompleted(entity));
-            android.util.Log.d("CompletedManager", "Bridge completed to Room: " + baseUrl);
-        } catch (Exception e) {
-            android.util.Log.w("CompletedManager", "Bridge to Room failed: " + e.getMessage());
+            if (RETRY_AFTER.getOrDefault(key, 0L) > System.currentTimeMillis()) { IN_FLIGHT.remove(key); return; }
+            NETWORK.execute(() -> {
+                if (!current(context, uid, generation)) { IN_FLIGHT.remove(key); return; }
+                CompletionEvidence evidence;
+                try { evidence = new CompletionMetadataResolver().resolve(copy, snapshot, System.currentTimeMillis()); }
+                catch (RuntimeException error) { evidence = null; android.util.Log.w("CompletedManager", "Completion validation failed", error); }
+                final CompletionEvidence result = evidence;
+                persistence.executeAsync(() -> {
+                    try {
+                        if (current(context, uid, generation) && result != null) apply(context, persistence, copy, result);
+                        RETRY_AFTER.put(key, System.currentTimeMillis() + 60_000L);
+                    } finally { IN_FLIGHT.remove(key); }
+                });
+            });
+        });
+    }
+
+    private static boolean current(Context context, String uid, String generation) {
+        return Objects.equals(uid, FirestoreService.getInstance().getCurrentUid())
+                && Objects.equals(generation, PlaybackResetState.get(context, uid));
+    }
+
+    private static void apply(Context context, LocalPersistenceManager persistence, AnimeItem item, CompletionEvidence evidence) {
+        CompletionEvidence.Verdict verdict = evidence.evaluate(url -> WatchedManager.isWatched(context, url, item.getTitulo()));
+        if (verdict == CompletionEvidence.Verdict.UNKNOWN) return; // Keep previously validated data on partial/network failures.
+        // Playback callbacks may supply no artwork; retain the series metadata already in Room.
+        for (WatchHistoryEntity row : persistence.getWatchHistory()) {
+            if (!CanonicalAnimeUtil.isSameTrackedAnime(row.getTitulo(), row.getDetailUrl(), item.getTitulo(), item.getDetailUrl())) continue;
+            if (item.getImagenUrl() == null || item.getImagenUrl().isEmpty()) item.setImagenUrl(row.getImagenUrl());
+            if (item.getFuente() == null || item.getFuente().isEmpty()) item.setFuente(row.getFuente());
+            break;
+        }
+        List<AnimeItem> candidates = getCandidates(context);
+        boolean wasCandidate = false;
+        for (AnimeItem candidate : candidates) if (same(candidate, item)) { wasCandidate = true; break; }
+        boolean completed = verdict == CompletionEvidence.Verdict.COMPLETE;
+        persistence.updateAnimeCompletion(item, evidence.toJson(), completed, wasCandidate);
+        synchronized (CompletedManager.class) {
+            prefs(context).edit().putString("proof_" + id(item), evidence.toJson()).apply();
+            candidates = getCandidates(context);
+            candidates.removeIf(candidate -> same(candidate, item));
+            if (completed) candidates.add(item);
+            save(context, candidates);
         }
     }
 
-    /** Quita un anime de terminados por URL base. */
-    public static void removeCompleted(Context ctx, String detailUrl) {
-        if (ctx == null) return;
-        String baseUrl = getAnimeBaseUrl(detailUrl);
-        if (baseUrl.isEmpty()) return;
-
-        List<AnimeItem> list = getCompleted(ctx);
-        list.removeIf(item -> baseUrl.equals(getAnimeBaseUrl(item.getDetailUrl())));
-        save(ctx, list);
+    /** Recheck stored flags off the UI thread; used on Profile entry, never from onBindViewHolder. */
+    public static void refreshCandidates(Context ctx) {
+        Context context = ctx.getApplicationContext();
+        LocalPersistenceManager persistence = LocalPersistenceManager.getInstance(context);
+        persistence.executeAsync(() -> {
+            List<AnimeItem> candidates = getCandidates(context);
+            for (WatchHistoryEntity row : persistence.getCompletedHistory()) {
+                AnimeItem item = new AnimeItem(row.getTitulo(), "Completado", row.getImagenUrl(), row.getDetailUrl(), 0);
+                item.setFuente(row.getFuente());
+                if (row.getCompletionEvidenceJson() != null) prefs(context).edit()
+                        .putString("proof_" + id(item), row.getCompletionEvidenceJson()).apply();
+                boolean found = false;
+                for (AnimeItem candidate : candidates) if (same(candidate, item)) { found = true; break; }
+                if (!found) candidates.add(item);
+            }
+            for (AnimeItem item : candidates) requestValidation(context, item, null);
+        });
     }
 
-    public static boolean isCompleted(Context ctx, String detailUrl) {
-        if (ctx == null || detailUrl == null || detailUrl.isEmpty()) return false;
-        String baseUrl = getAnimeBaseUrl(detailUrl);
-        if (baseUrl.isEmpty()) return false;
-        for (AnimeItem it : getCompleted(ctx)) {
-            if (it != null && (baseUrl.equals(getAnimeBaseUrl(it.getDetailUrl()))
-                    || com.example.anime.utils.CanonicalAnimeUtil.isSameAnime(it.getTitulo(), it.getDetailUrl(), null, baseUrl))) return true;
+    public static void removeCompleted(Context ctx, String detailUrl) { removeCompleted(ctx, detailUrl, null); }
+
+    /** A revocation is persisted and synced even when its local card was already removed. */
+    public static void removeCompleted(Context ctx, String detailUrl, String title) {
+        if (ctx == null || detailUrl == null) return;
+        Context context = ctx.getApplicationContext();
+        AnimeItem target = new AnimeItem(title, "", null, WatchedManager.getAnimeBaseUrl(detailUrl), 0);
+        boolean existed = false;
+        synchronized (CompletedManager.class) {
+            List<AnimeItem> candidates = getCandidates(context);
+            for (AnimeItem candidate : candidates) if (same(candidate, target)) { target = candidate; existed = true; break; }
+            AnimeItem selected = target;
+            candidates.removeIf(candidate -> same(candidate, selected));
+            prefs(context).edit().remove("proof_" + id(selected)).apply();
+            save(context, candidates);
         }
+        LocalPersistenceManager.getInstance(context).updateAnimeCompletion(target, null, false, existed);
+    }
+
+    public static boolean isCompleted(Context ctx, String url) {
+        AnimeItem target = new AnimeItem(null, "", null, WatchedManager.getAnimeBaseUrl(url), 0);
+        for (AnimeItem item : getCompleted(ctx)) if (same(item, target)) return true;
         return false;
     }
 
-    /** Devuelve la lista completa de terminados. */
     public static List<AnimeItem> getCompleted(Context ctx) {
-        String json = getCompletedJson(ctx);
-        List<AnimeItem> list = new ArrayList<>();
+        List<AnimeItem> result = new ArrayList<>();
+        for (AnimeItem item : getCandidates(ctx)) {
+            CompletionEvidence proof = CompletionEvidence.fromJson(prefs(ctx).getString("proof_" + id(item), ""));
+            if (proof != null && proof.evaluate(url -> WatchedManager.isWatched(ctx, url, item.getTitulo()))
+                    == CompletionEvidence.Verdict.COMPLETE) result.add(item);
+        }
+        return result;
+    }
+
+    public static boolean hasValidatedCompletion(Context context, WatchHistoryEntity row) {
+        if (row == null || !row.isCompleted()) return false;
+        CompletionEvidence proof = CompletionEvidence.fromJson(row.getCompletionEvidenceJson());
+        return proof != null && proof.evaluate(url -> WatchedManager.isWatched(context, url, row.getTitulo()))
+                == CompletionEvidence.Verdict.COMPLETE;
+    }
+
+    private static List<AnimeItem> getCandidates(Context ctx) {
+        List<AnimeItem> result = new ArrayList<>();
         try {
-            JSONObject wrapper = new JSONObject(json);
-            if (wrapper.has("_cacheVersion")) {
-                int version = wrapper.optInt("_cacheVersion", 0);
-                if (version != CACHE_VERSION) return list;
-                json = wrapper.getJSONArray("data").toString();
-            }
-        } catch (Exception ignored) {}
-        try {
-            JSONArray arr = new JSONArray(json);
+            JSONArray arr = new JSONArray(getCompletedJson(ctx));
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject obj = arr.getJSONObject(i);
-                AnimeItem a = new AnimeItem();
-                a.setTitulo(obj.optString("titulo", ""));
-                a.setImagenUrl(obj.optString("imagenUrl", ""));
-                a.setDetailUrl(obj.optString("detailUrl", ""));
-                a.setEpisodio(obj.optString("episodio", ""));
-                a.setAnime(true);
-                list.add(a);
+                AnimeItem item = new AnimeItem(obj.optString("titulo"), "Completado", obj.optString("imagenUrl"), obj.optString("detailUrl"), 0);
+                item.setFuente(obj.optString("fuente"));
+                item.setAnime(true);
+                result.add(item);
             }
-        } catch (Exception ignored) {}
-        return list;
+        } catch (Exception invalid) { android.util.Log.w("CompletedManager", "Invalid completed cache", invalid); }
+        return result;
     }
 
-    /** Obtiene el JSON crudo de terminados para sincronizacion cloud. */
     public static String getCompletedJson(Context ctx) {
-        String raw = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getString(KEY_COMPLETED, "[]");
-        try {
-            JSONObject wrapper = new JSONObject(raw);
-            if (wrapper.has("_cacheVersion")) {
-                return wrapper.getJSONArray("data").toString();
-            }
-        } catch (Exception ignored) {}
-        return raw;
+        String raw = prefs(ctx).getString(KEY, "[]");
+        try { return new JSONObject(raw).getJSONArray("data").toString(); }
+        catch (Exception arrayFormat) { return raw; }
     }
 
-    /** Reemplaza terminados con un JSON externo (ej. Firebase). */
-    public static void replaceCompletedFromJson(Context ctx, String completedJson) {
-        String safeJson = "[]";
-        if (completedJson != null && !completedJson.trim().isEmpty()) {
-            try {
-                JSONArray arr = new JSONArray(completedJson);
-                JSONObject wrapper = new JSONObject();
-                wrapper.put("_cacheVersion", CACHE_VERSION);
-                wrapper.put("data", arr);
-                safeJson = wrapper.toString();
-            } catch (Exception ignored) {
-                safeJson = "[]";
-            }
+    public static synchronized void replaceCompletedFromJson(Context ctx, String json) {
+        try { prefs(ctx).edit().putString(KEY, new JSONArray(json).toString()).apply(); }
+        catch (Exception invalid) { prefs(ctx).edit().putString(KEY, "[]").apply(); }
+    }
+
+    public static void restoreFromRoom(Context ctx) {
+        Context context = ctx.getApplicationContext();
+        String uid = FirestoreService.getInstance().getCurrentUid();
+        String generation = PlaybackResetState.get(context, uid);
+        LocalPersistenceManager persistence = LocalPersistenceManager.getInstance(context);
+        persistence.executeAsync(() -> {
+            if (!current(context, uid, generation)) return;
+            restoreProjection(context, persistence.getWatchHistory());
+        });
+    }
+
+    /** Reads and projection writes run on the same serial queue as local revocations. */
+    private static synchronized void restoreProjection(Context ctx, List<WatchHistoryEntity> history) {
+        List<AnimeItem> completed = new ArrayList<>();
+        for (WatchHistoryEntity row : history) {
+            AnimeItem item = new AnimeItem(row.getTitulo(), "Completado", row.getImagenUrl(), row.getDetailUrl(), 0);
+            item.setFuente(row.getFuente());
+            if (row.getCompletionEvidenceJson() != null) prefs(ctx).edit().putString("proof_" + id(item), row.getCompletionEvidenceJson()).apply();
+            else prefs(ctx).edit().remove("proof_" + id(item)).apply();
+            if (row.isCompleted()) completed.add(item);
         }
-
-        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
-                .putString(KEY_COMPLETED, safeJson)
-                .apply();
+        save(ctx, completed);
     }
 
-    private static void save(Context ctx, List<AnimeItem> list) {
+    public static void onEpisodeWatched(Context ctx, String episodeUrl, String title) {
+        if (title == null || title.trim().isEmpty()) return;
+        requestValidation(ctx, new AnimeItem(title, "", "", WatchedManager.getAnimeBaseUrl(episodeUrl), 0), null);
+    }
+
+    private static void save(Context ctx, List<AnimeItem> items) {
         JSONArray arr = new JSONArray();
-        for (AnimeItem item : list) {
+        for (AnimeItem item : items) {
+            JSONObject obj = new JSONObject();
             try {
-                JSONObject obj = new JSONObject();
-                obj.put("titulo", item.getTitulo() != null ? item.getTitulo() : "");
-                obj.put("imagenUrl", item.getImagenUrl() != null ? item.getImagenUrl() : "");
-                obj.put("detailUrl", item.getDetailUrl() != null ? item.getDetailUrl() : "");
-                obj.put("episodio", item.getEpisodio() != null ? item.getEpisodio() : "");
-                arr.put(obj);
-            } catch (Exception ignored) {}
+                obj.put("titulo", item.getTitulo()); obj.put("imagenUrl", item.getImagenUrl());
+                obj.put("detailUrl", item.getDetailUrl()); obj.put("fuente", item.getFuente());
+                obj.put("episodio", "Completado"); arr.put(obj);
+            } catch (Exception invalid) { /* Skip invalid legacy entry. */ }
         }
-        try {
-            JSONObject wrapper = new JSONObject();
-            wrapper.put("_cacheVersion", CACHE_VERSION);
-            wrapper.put("data", arr);
-            ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                    .edit().putString(KEY_COMPLETED, wrapper.toString()).apply();
-        } catch (Exception ignored) {
-            ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                    .edit().putString(KEY_COMPLETED, arr.toString()).apply();
-        }
-    }
-
-    private static String getAnimeBaseUrl(String url) {
-        return WatchedManager.getAnimeBaseUrl(url);
+        prefs(ctx).edit().putString(KEY, arr.toString()).apply();
     }
 }

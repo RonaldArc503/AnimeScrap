@@ -1369,9 +1369,6 @@ public class AnimeDetailActivity extends AppCompatActivity {
         } else {
             // 1. Desmarcar como visto
             WatchedManager.unmarkWatched(this, epUrl, currentAnimeTitle);
-            if (detailUrl != null && !detailUrl.isEmpty()) {
-                CompletedManager.removeCompleted(this, detailUrl);
-            }
 
             // 2. Buscar el primer episodio no visto en orden para reanudar
             Episode firstUnwatched = null;
@@ -1477,37 +1474,11 @@ public class AnimeDetailActivity extends AppCompatActivity {
     }
 
     private void maybeMarkCompleted(AnimeDetail currentDetail, String animeTitle, String animePoster, String animeFuente) {
-        if (currentDetail == null || currentDetail.getSeasons() == null || currentDetail.getSeasons().isEmpty()) return;
-
-        String status = currentDetail.getStatusText() != null ? currentDetail.getStatusText().toLowerCase() : "";
-        boolean isFinished = status.contains("finalizado") || status.contains("terminado") || status.contains("concluido");
-
-        // Solo marcar como completado si sabemos con certeza que el anime está finalizado.
-        // Si el estado está vacío (desconocido) o dice "En emisión", NUNCA se marca como completado.
-        if (!isFinished) {
-            return;
-        }
-
-        boolean hasEpisodes = false;
-        for (Season season : currentDetail.getSeasons()) {
-            if (season == null || season.getEpisodes() == null) continue;
-            for (Episode episode : season.getEpisodes()) {
-                if (episode == null || episode.getDetailUrl() == null || episode.getDetailUrl().trim().isEmpty()) {
-                    continue;
-                }
-                hasEpisodes = true;
-                if (!WatchedManager.isWatched(this, episode.getDetailUrl(), animeTitle)) {
-                    return;
-                }
-            }
-        }
-
-        if (!hasEpisodes) return;
-
+        if (currentDetail == null) return;
         AnimeItem completed = new AnimeItem(animeTitle, "Completado", animePoster, detailUrl, 0);
         completed.setAnime(true);
         completed.setFuente(animeFuente);
-        CompletedManager.addCompleted(this, completed);
+        CompletedManager.requestValidation(this, completed, currentDetail);
     }
 
     private void checkAndAddNextEpisodeToContinueWatching() {
@@ -2271,7 +2242,8 @@ public class AnimeDetailActivity extends AppCompatActivity {
                         && !detail.getStatusText().trim().equals("--");
 
                 // Si Firestore tiene "En emisión" y localmente estaba erróneamente en "Finalizado" (o no tenía estado):
-                if (cloudMeta.isEnEmision() && (!hasValidLocalStatus || detail.isFinalizado())) {
+                boolean hasProviderStatus = !com.example.anime.completion.CompletionEvidence.normalizeStatus(detail.getProviderStatus()).isEmpty();
+                if (!hasProviderStatus && cloudMeta.isEnEmision() && (!hasValidLocalStatus || detail.isFinalizado())) {
                     detail.setStatusText("En emisión");
                     updated = true;
                 } else if (!hasValidLocalStatus) {

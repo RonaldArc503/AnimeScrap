@@ -36,10 +36,6 @@ public final class AniListApiClient {
     private static final String KITSU_API_URL = "https://kitsu.io/api/edge/anime";
     private static final MediaType JSON_MEDIA_TYPE = MediaType.parse("application/json; charset=utf-8");
 
-    private static final Pattern CLEAN_TAGS_PATTERN = Pattern.compile(
-            "(?i)\\[.*?\\]|\\(.*?\\)|\\s*-\\s*(?:audio\\s+)?(?:latino|castellano|español|espanol|sub).*|\\s+(?:temporada|season|parte|part)\\s*\\d+.*|\\s*\\d+(?:st|nd|rd|th)\\s+season.*|\\s*final\\s+season.*|\\s+(?:latino|castellano)"
-    );
-
     private static final OkHttpClient CLIENT = new OkHttpClient.Builder()
             .connectTimeout(6, TimeUnit.SECONDS)
             .readTimeout(8, TimeUnit.SECONDS)
@@ -87,6 +83,8 @@ public final class AniListApiClient {
     }
 
     public static class AniListAnimeMetadata implements java.io.Serializable {
+        public int id;
+        public int totalEpisodes;
         public float score = 0f;
         public String scoreText = "";
         public String studio = "";
@@ -156,14 +154,10 @@ public final class AniListApiClient {
     }
 
     /**
-     * Limpia un título de anime quitando sufijos de idioma o temporada para maximizar
-     * la tasa de acierto en las búsquedas de AniList / Kitsu.
+     * Quita etiquetas de idioma conservando temporadas, partes y años de remakes.
      */
     public static String cleanTitleForSearch(@Nullable String rawTitle) {
-        if (rawTitle == null) return "";
-        String clean = CLEAN_TAGS_PATTERN.matcher(rawTitle).replaceAll("").trim();
-        clean = clean.replaceAll("\\s+", " ").trim();
-        return clean;
+        return com.example.anime.completion.AnimeSeasonIdentity.searchTitle(rawTitle);
     }
 
     /**
@@ -564,45 +558,14 @@ public final class AniListApiClient {
     public static AniListAnimeMetadata fetchAnimeMetadata(@Nullable String title) {
         String cleanTitle = cleanTitleForSearch(title);
         if (cleanTitle.isEmpty()) return null;
-        String cacheKey = cleanTitle.toLowerCase();
+        String cacheKey = "season-v2|" + cleanTitle.toLowerCase(java.util.Locale.ROOT);
         if (METADATA_CACHE.containsKey(cacheKey)) {
             return METADATA_CACHE.get(cacheKey);
         }
 
         AniListAnimeMetadata meta = executeMetadataQuery(cleanTitle);
 
-        // Fallback si tiene subtítulos o comas ej. "Solo Leveling: Arise" o "Yowaki Max Reijou nanoni, Ratsuwan..."
-        if (meta == null && (cleanTitle.contains(":") || cleanTitle.contains("-") || cleanTitle.contains(","))) {
-            String prefix;
-            if (cleanTitle.contains(":")) {
-                prefix = cleanTitle.substring(0, cleanTitle.indexOf(':')).trim();
-            } else if (cleanTitle.contains(",")) {
-                prefix = cleanTitle.substring(0, cleanTitle.indexOf(',')).trim();
-            } else {
-                prefix = cleanTitle.substring(0, cleanTitle.indexOf('-')).trim();
-            }
-            if (prefix.length() >= 4) {
-                meta = executeMetadataQuery(prefix);
-            }
-        }
-
-        // Fallback adicional por palabras si el título largo aún no encuentra match
-        // (por ejemplo si AniList separa palabras compuestas como "Nano ni" vs "nanoni")
-        if (meta == null) {
-            String[] words = cleanTitle.split("\\s+");
-            if (words.length >= 3) {
-                String threeWords = (words[0] + " " + words[1] + " " + words[2]).replaceAll("[,:-]+$", "").trim();
-                if (threeWords.length() >= 6) {
-                    meta = executeMetadataQuery(threeWords);
-                }
-            }
-            if (meta == null && words.length >= 2) {
-                String twoWords = (words[0] + " " + words[1]).replaceAll("[,:-]+$", "").trim();
-                if (twoWords.length() >= 6) {
-                    meta = executeMetadataQuery(twoWords);
-                }
-            }
-        }
+        // A shortened search can resolve to a different season; unknown is safer than a false FINISHED.
 
         if (meta != null) {
             METADATA_CACHE.put(cacheKey, meta);
@@ -615,6 +578,7 @@ public final class AniListApiClient {
         String query =
                 "query ($search: String) {" +
                 "  Media (search: $search, type: ANIME) {" +
+                "    id title { romaji english native } synonyms episodes\n" +
                 "    averageScore\n" +
                 "    genres\n" +
                 "    studios(isMain: true) { nodes { name } }\n" +
@@ -650,7 +614,10 @@ public final class AniListApiClient {
             if (!data.has("Media") || data.get("Media").isJsonNull() || !data.get("Media").isJsonObject()) return null;
 
             JsonObject media = data.getAsJsonObject("Media");
+            if (!metadataMatchesSeason(searchTitle, media)) return null;
             AniListAnimeMetadata meta = new AniListAnimeMetadata();
+            meta.id = media.has("id") && !media.get("id").isJsonNull() ? media.get("id").getAsInt() : 0;
+            meta.totalEpisodes = media.has("episodes") && !media.get("episodes").isJsonNull() ? media.get("episodes").getAsInt() : 0;
 
             if (media.has("averageScore") && !media.get("averageScore").isJsonNull()) {
                 int avg = media.get("averageScore").getAsInt();
@@ -700,5 +667,19 @@ public final class AniListApiClient {
             Log.w(TAG, "Error consultando metadata de AniList para '" + searchTitle + "': " + e.getMessage());
         }
         return null;
+    }
+
+    static boolean metadataMatchesSeason(String requested, JsonObject media) {
+        if (media.has("title") && media.get("title").isJsonObject()) {
+            for (java.util.Map.Entry<String, com.google.gson.JsonElement> name : media.getAsJsonObject("title").entrySet()) {
+                if (!name.getValue().isJsonNull() && com.example.anime.completion.AnimeSeasonIdentity.matches(requested, name.getValue().getAsString())) return true;
+            }
+        }
+        if (media.has("synonyms") && media.get("synonyms").isJsonArray()) {
+            for (com.google.gson.JsonElement name : media.getAsJsonArray("synonyms")) {
+                if (!name.isJsonNull() && com.example.anime.completion.AnimeSeasonIdentity.matches(requested, name.getAsString())) return true;
+            }
+        }
+        return false;
     }
 }

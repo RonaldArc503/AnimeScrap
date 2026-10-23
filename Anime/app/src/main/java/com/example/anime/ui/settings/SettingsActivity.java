@@ -1,7 +1,11 @@
 package com.example.anime.ui.settings;
 
 import android.Manifest;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
+import android.view.View;
+import android.widget.ImageView;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -105,6 +109,7 @@ public class SettingsActivity extends AppCompatActivity {
         
         loadSettings();
         setupListeners();
+        setupDonationFooter();
         updateConnectionInfo();
     }
     
@@ -206,6 +211,42 @@ public class SettingsActivity extends AppCompatActivity {
                 Log.d(TAG, "Preload size: " + mb + " MB");
             }
         });
+    }
+
+    /**
+     * Configura el footer de donaciones con soporte para copiar la dirección BTC al portapapeles
+     */
+    private void setupDonationFooter() {
+        View btcContainer = findViewById(R.id.container_btc_donation);
+        View btnCopy = findViewById(R.id.btn_copy_btc);
+        ImageView iconCopy = findViewById(R.id.icon_copy_btc);
+        TextView textCopy = findViewById(R.id.text_copy_btc);
+
+        View.OnClickListener copyListener = v -> {
+            String btcAddress = getString(R.string.donation_btc_address);
+            ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (clipboard != null) {
+                ClipData clip = ClipData.newPlainText("BTC Address", btcAddress);
+                clipboard.setPrimaryClip(clip);
+                Toast.makeText(this, R.string.donation_btc_copied, Toast.LENGTH_SHORT).show();
+
+                if (iconCopy != null && textCopy != null) {
+                    iconCopy.setImageResource(R.drawable.ic_check);
+                    textCopy.setText(R.string.donation_copied);
+                    iconCopy.postDelayed(() -> {
+                        iconCopy.setImageResource(R.drawable.ic_copy);
+                        textCopy.setText(R.string.donation_btn_copy);
+                    }, 2000);
+                }
+            }
+        };
+
+        if (btcContainer != null) {
+            btcContainer.setOnClickListener(copyListener);
+        }
+        if (btnCopy != null) {
+            btnCopy.setOnClickListener(copyListener);
+        }
     }
 
     private boolean canPostNotifications() {

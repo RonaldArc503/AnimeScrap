@@ -157,7 +157,7 @@ public final class ContinueWatchingTracker {
         for (ContinueWatchingEntity cw : local.getContinueWatching())
             addCandidate(ctx, result, cw.getTitulo(), cw.getImagenUrl(), cw.getDetailUrl(), cw.getFuente(), cw.getLastWatchedAt());
         for (WatchHistoryEntity history : local.getWatchHistory()) {
-            if (!history.isCompleted()) addCandidate(ctx, result, history.getTitulo(), history.getImagenUrl(),
+            if (!CompletedManager.hasValidatedCompletion(ctx, history)) addCandidate(ctx, result, history.getTitulo(), history.getImagenUrl(),
                     history.getDetailUrl(), history.getFuente(), history.getWatchedAt());
         }
         for (FavoriteAnimeEntity favorite : local.getFavorites())

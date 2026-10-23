@@ -11,6 +11,55 @@ import static org.junit.Assert.*;
 
 public class ConflictResolverTest {
 
+    @Test public void newerRevocationSurvivesOldCompletedFlagAndKeepsHigherProgress() {
+        WatchHistoryEntity local = new WatchHistoryEntity("a", "Ao no Hako Season 2", "", "url", "animeav1");
+        local.setCompleted(false); local.setCompletionUpdatedAt(2000); local.setEpisodeNumber(3);
+        local.setCompletionEvidenceJson("revoked");
+        WatchHistoryEntity cloud = new WatchHistoryEntity("a", "Ao no Hako Season 2", "", "url", "animeav1");
+        cloud.setCompleted(true); cloud.setCompletionUpdatedAt(1000); cloud.setEpisodeNumber(4); cloud.setProgressMs(5000);
+        cloud.setUpdatedAt(9000); // A later progress upload is not a new completion decision.
+        ConflictResolver.MergeResult<WatchHistoryEntity> merged = ConflictResolver.resolveWatchHistory(local, cloud);
+        assertFalse(merged.resolved.isCompleted()); assertEquals(2000, merged.resolved.getCompletionUpdatedAt());
+        assertEquals("revoked", merged.resolved.getCompletionEvidenceJson());
+        assertEquals(4, merged.resolved.getEpisodeNumber()); assertEquals(5000, merged.resolved.getProgressMs());
+        assertTrue(merged.cloudWins); assertTrue(merged.localWins); // Apply composite locally and publish it.
+    }
+
+    @Test public void remoteRevocationBeatsLegacyLocalCompletionWithoutLosingLocalProgress() {
+        WatchHistoryEntity local = new WatchHistoryEntity("a", "t", "", "url", "s");
+        local.setCompleted(true); local.setEpisodeNumber(7); local.setProgressMs(8000);
+        WatchHistoryEntity cloud = new WatchHistoryEntity("a", "t", "", "url", "s");
+        cloud.setCompleted(false); cloud.setCompletionUpdatedAt(4000); cloud.setEpisodeNumber(3);
+        WatchHistoryEntity result = ConflictResolver.resolveWatchHistory(local, cloud).resolved;
+        assertFalse(result.isCompleted()); assertEquals(4000, result.getCompletionUpdatedAt());
+        assertEquals(7, result.getEpisodeNumber()); assertEquals(8000, result.getProgressMs());
+    }
+
+    @Test public void laterValidatedCompletionCanFollowARevocation() {
+        WatchHistoryEntity local = new WatchHistoryEntity("a", "t", "", "url", "s");
+        local.setCompleted(false); local.setCompletionUpdatedAt(1000);
+        WatchHistoryEntity cloud = new WatchHistoryEntity("a", "t", "", "url", "s");
+        cloud.setCompleted(true); cloud.setCompletionUpdatedAt(2000);
+        assertTrue(ConflictResolver.resolveWatchHistory(local, cloud).resolved.isCompleted());
+    }
+
+    @Test public void equalDecisionClockConservativelyKeepsRevocation() {
+        WatchHistoryEntity local = new WatchHistoryEntity("a", "t", "", "url", "s");
+        local.setCompleted(false); local.setCompletionUpdatedAt(2000);
+        WatchHistoryEntity cloud = new WatchHistoryEntity("a", "t", "", "url", "s");
+        cloud.setCompleted(true); cloud.setCompletionUpdatedAt(2000);
+        assertFalse(ConflictResolver.resolveWatchHistory(local, cloud).resolved.isCompleted());
+        assertFalse(ConflictResolver.resolveWatchHistory(cloud, local).resolved.isCompleted());
+    }
+
+    @Test public void remoteModelRetainsRevocationClockAndCatalogProof() {
+        com.example.anime.data.models.WatchHistoryEntry remote = new com.example.anime.data.models.WatchHistoryEntry("a", "t", "", "url", "s");
+        remote.setCompleted(false); remote.setCompletionUpdatedAt(3500); remote.setCompletionEvidenceJson("catalog");
+        WatchHistoryEntity local = remote.toEntity();
+        assertEquals(3500, local.getCompletionUpdatedAt()); assertEquals("catalog", local.getCompletionEvidenceJson());
+        assertFalse(local.isCompleted());
+    }
+
     @Test
     public void resolveWatchHistory_bothNull_returnsNull() {
         assertNull(ConflictResolver.resolveWatchHistory(null, null));

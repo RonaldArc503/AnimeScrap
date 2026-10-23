@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.lifecycle.Lifecycle;
@@ -21,8 +22,11 @@ public final class AppUpdateController {
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Listener listener;
-    private final Runnable automatic = () -> check(false);
-    private boolean checking;
+    private final UpdateCheckState state;
+    private final Runnable automatic = this::runAutomatic;
+    private boolean resumed;
+    private boolean autoCheck;
+    private boolean allowPrompt;
     private boolean destroyed;
     private String lastMessage;
     private androidx.appcompat.app.AlertDialog dialog;
@@ -32,22 +36,40 @@ public final class AppUpdateController {
         this.listener = listener;
         repository = new UpdateRepository(activity);
         preferences = activity.getSharedPreferences("app_updates", 0);
+        state = new UpdateCheckState(repository.installedCode());
     }
 
     public String installedLabel() { return "Versión " + repository.installedVersion() + " · compilación " + repository.installedCode(); }
 
     public void onResume(boolean autoCheck) {
-        if (listener != null && lastMessage != null) listener.onState(checking, lastMessage);
-        if (autoCheck && !destroyed) main.postDelayed(automatic, 2500);
+        if (destroyed) return;
+        resumed = true;
+        this.autoCheck = autoCheck;
+        if (autoCheck) {
+            allowPrompt = true;
+            state.startVisit();
+            // Also picks up releases found manually in Settings or by a previous Activity.
+            String cached = preferences.getString("latest_release", null);
+            if (cached != null) {
+                try { state.setLatest(UpdateRelease.fromJson(cached)); }
+                catch (RuntimeException invalid) { preferences.edit().remove("latest_release").apply(); }
+            }
+        }
+        if (listener != null && lastMessage != null) listener.onState(state.isChecking(), lastMessage);
+        main.removeCallbacks(automatic);
+        // Activity.onResume runs before Lifecycle reaches RESUMED; present on the next tick.
+        main.postDelayed(automatic, 500);
     }
 
     public void onPause() {
+        resumed = false;
         main.removeCallbacks(automatic);
         if (dialog != null) { dialog.dismiss(); dialog = null; }
     }
 
     public void destroy() {
         destroyed = true;
+        resumed = false;
         main.removeCallbacksAndMessages(null);
         repository.cancel();
         executor.shutdownNow();
@@ -55,47 +77,64 @@ public final class AppUpdateController {
     }
 
     private boolean canPresent() {
-        return !destroyed && !activity.isFinishing() && !activity.isDestroyed()
+        return resumed && !destroyed && !activity.isFinishing() && !activity.isDestroyed()
                 && activity.getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED)
                 && !activity.getSupportFragmentManager().isStateSaved();
     }
 
-    public void checkManually() { check(true); }
+    public void checkManually() {
+        allowPrompt = true;
+        state.startVisit();
+        check(true);
+    }
+
+    private void runAutomatic() {
+        if (!resumed || destroyed) return;
+        presentPending();
+        if (autoCheck) check(false);
+    }
+
+    private void presentPending() {
+        UpdateRelease release = state.pendingRelease();
+        if (allowPrompt && release != null && canPresent()) showAvailable(release);
+    }
+
+    private void scheduleNextCheck() {
+        main.removeCallbacks(automatic);
+        if (resumed && autoCheck && !destroyed && !state.isChecking()) {
+            main.postDelayed(automatic, Math.max(500, state.nextCheckDelay(SystemClock.elapsedRealtime())));
+        }
+    }
 
     private void check(boolean manual) {
-        if (checking || destroyed) return;
-        long now = System.currentTimeMillis();
-        if (!manual && now >= preferences.getLong("last_auto_attempt", 0)
-                && now - preferences.getLong("last_auto_attempt", 0) < 15 * 60 * 1000L) return;
-        if (!manual && now >= preferences.getLong("last_success", 0)
-                && now - preferences.getLong("last_success", 0) < 6 * 60 * 60 * 1000L) return;
-        checking = true;
-        if (!manual) preferences.edit().putLong("last_auto_attempt", now).apply();
+        if (destroyed || (!manual && !resumed)) return;
+        if (!state.beginCheck(manual, SystemClock.elapsedRealtime())) {
+            scheduleNextCheck();
+            return;
+        }
+        main.removeCallbacks(automatic);
         lastMessage = "Comprobando actualizaciones…";
         if (listener != null) listener.onState(true, lastMessage);
         executor.execute(() -> {
             try {
                 UpdateRelease release = repository.fetchLatest();
-                preferences.edit().putLong("last_success", System.currentTimeMillis()).apply();
                 main.post(() -> {
-                    checking = false;
+                    if (destroyed) return;
+                    state.succeed(release);
+                    preferences.edit().putString("latest_release", release.toJson()).apply();
                     lastMessage = release.isNewerThan(repository.installedCode())
                             ? "Hay una actualización disponible: " + release.version : "No hay actualizaciones disponibles.";
-                    if (!canPresent()) return;
-                    if (release.isNewerThan(repository.installedCode())) {
-                        if (listener != null) listener.onState(false, "Hay una actualización disponible: " + release.version);
-                        long dismissed = preferences.getLong("dismissed_at", 0);
-                        boolean snoozed = release.versionCode == preferences.getLong("dismissed_code", 0)
-                                && System.currentTimeMillis() >= dismissed
-                                && System.currentTimeMillis() - dismissed < 24 * 60 * 60 * 1000L;
-                        if (manual || !snoozed) showAvailable(release);
-                    } else if (listener != null) listener.onState(false, "No hay actualizaciones disponibles.");
+                    if (canPresent() && listener != null) listener.onState(false, lastMessage);
+                    presentPending();
+                    scheduleNextCheck();
                 });
             } catch (Exception failure) {
                 Log.w("AppUpdate", "Version check failed: " + failure.getClass().getSimpleName());
                 main.post(() -> {
-                    checking = false;
+                    if (destroyed) return;
+                    state.fail();
                     lastMessage = "No se pudo comprobar. Revisa tu conexión e inténtalo de nuevo.";
+                    scheduleNextCheck();
                     if (!canPresent()) return;
                     if (listener != null) listener.onState(false, "No se pudo comprobar. Revisa tu conexión e inténtalo de nuevo.");
                     if (manual && listener == null) new MaterialAlertDialogBuilder(activity)
@@ -115,6 +154,7 @@ public final class AppUpdateController {
                 .setMessage("Otaku Verso " + release.version + " · compilación " + release.versionCode
                         + "\n\n" + release.releaseNotes + "\n\nLa actualización es opcional. Puedes seguir usando la app.")
                 .setPositiveButton("Actualizar", (d, w) -> {
+                    state.dismiss(release);
                     Intent intent = new Intent(activity, AppUpdateActivity.class);
                     intent.putExtra(AppUpdateActivity.EXTRA_RELEASE, release.toJson());
                     activity.startActivity(intent);
@@ -125,6 +165,6 @@ public final class AppUpdateController {
     }
 
     private void snooze(UpdateRelease release) {
-        preferences.edit().putLong("dismissed_code", release.versionCode).putLong("dismissed_at", System.currentTimeMillis()).apply();
+        state.dismiss(release);
     }
 }

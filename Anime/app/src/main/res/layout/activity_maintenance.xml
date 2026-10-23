@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@color/background_dark" android:fillViewport="true"
+    android:fitsSystemWindows="true" android:padding="32dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="vertical" android:gravity="center" android:paddingVertical="32dp">
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="@string/app_name" android:textColor="@color/purple_primary"
+            android:textSize="16sp" android:letterSpacing="0.2" android:layout_marginBottom="36dp" />
+        <TextView android:id="@+id/maintenanceTitle" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:text="@string/maintenance_checking"
+            android:textSize="28sp" android:textStyle="bold" android:gravity="center"
+            android:textColor="@color/text_primary" android:accessibilityHeading="true" />
+        <TextView android:id="@+id/maintenanceMessage" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:layout_marginTop="24dp"
+            android:text="@string/maintenance_checking_message" android:textSize="17sp"
+            android:gravity="center" android:textColor="@color/text_secondary" />
+        <ProgressBar android:id="@+id/maintenanceProgress" android:layout_width="40dp"
+            android:layout_height="40dp" android:layout_marginTop="28dp" />
+        <TextView android:id="@+id/maintenanceStatus" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:layout_marginTop="32dp"
+            android:text="@string/maintenance_auto_resume" android:textSize="13sp"
+            android:gravity="center" android:textColor="@color/text_secondary" />
+        <com.google.android.material.button.MaterialButton android:id="@+id/maintenanceRetry"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="28dp" android:minHeight="56dp" android:text="@string/maintenance_retry" />
+        <com.google.android.material.button.MaterialButton android:id="@+id/maintenanceExit"
+            style="@style/Widget.Material3.Button.TextButton" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/maintenance_exit" />
+    </LinearLayout>
+</ScrollView>

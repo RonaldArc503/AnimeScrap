@@ -72,6 +72,7 @@
                 android:textSize="13sp"
                 android:textStyle="bold"
                 android:maxLines="2"
+                android:minLines="2"
                 android:ellipsize="end"
                 android:lineSpacingMultiplier="1.1"
                 tools:text="Shingeki no Kyojin"/>

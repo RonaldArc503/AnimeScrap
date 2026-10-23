@@ -28,7 +28,6 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.example.anime.activities.LoginActivity;
-import com.example.anime.adapters.AnimeAdapter;
 import com.example.anime.adapters.FavoritesAdapter;
 import com.example.anime.adapters.WatchedHistoryAdapter;
 import com.example.anime.auth.FirebaseAuthService;
@@ -102,7 +101,7 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
     private String profileRequestUid;
     private FavoritesAdapter favoritesAdapter;
     private WatchedHistoryAdapter watchedHistoryAdapter;
-    private AnimeAdapter finishedAdapter;
+    private FavoritesAdapter finishedAdapter;
 
     @Nullable
     @Override
@@ -221,13 +220,16 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         profileItemsRecycler.setAdapter(watchedHistoryAdapter);
 
         // ─── Finished RecyclerView (grid 2 columnas) ───
-        finishedAdapter = new AnimeAdapter(requireContext(), finishedList, item -> {
+        finishedAdapter = new FavoritesAdapter(requireContext(), finishedList, new FavoritesAdapter.OnFavoriteActionListener() {
+            @Override public void onItemClick(AnimeItem item) {
             Intent intent = new Intent(requireContext(), AnimeDetailActivity.class);
             intent.putExtra("detailUrl", item.getDetailUrl());
             intent.putExtra("animeItem", item);
             if (item.getFuente() != null) intent.putExtra("fuente", item.getFuente());
             startActivity(intent);
-        });
+            }
+            @Override public void onRemove(AnimeItem item, int position) { }
+        }, FavoritesAdapter.Mode.COMPLETED);
 
         // Limpiar historial
         tvClearHistory.setOnClickListener(v -> clearHistory());
@@ -674,6 +676,7 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         emptyFinished.setVisibility(finishedList.isEmpty() ? View.VISIBLE : View.GONE);
         updateActiveListVisibility();
         snapshot.posterStore.prefetch(requireContext(), snapshot.posterUrls);
+        CompletedManager.refreshCandidates(requireContext());
     }
 
     private void resetProfileDataViews() {

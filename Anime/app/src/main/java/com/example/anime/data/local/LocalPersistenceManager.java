@@ -590,10 +590,7 @@ public class LocalPersistenceManager {
                     if (h != null && !h.getAnimeId().equals(entity.getAnimeId())) {
                         if (com.example.anime.utils.CanonicalAnimeUtil.isSameTrackedAnime(
                                 h.getTitulo(), h.getDetailUrl(), entity.getTitulo(), entity.getDetailUrl())) {
-                            if (h.isCompleted() && !entity.isCompleted()) {
-                                entity.setCompleted(true);
-                                entity.setCompletedAt(h.getCompletedAt());
-                            }
+                            copyCompletion(entity, com.example.anime.data.sync.ConflictResolver.completionDecision(entity, h));
                             if (h.getEpisodeNumber() > entity.getEpisodeNumber()) {
                                 entity.setEpisodeNumber(h.getEpisodeNumber());
                                 entity.setLastEpisodeNumber(h.getLastEpisodeNumber());
@@ -618,11 +615,7 @@ public class LocalPersistenceManager {
 
         WatchHistoryEntity existing = database.watchHistoryDao().getById(entity.getAnimeId());
         if (existing != null) {
-            if (existing.isCompleted() && !entity.isCompleted()) {
-                entity.setCompleted(true);
-                entity.setCompletedAt(existing.getCompletedAt());
-                entity.setProgressPercent(Math.max(existing.getProgressPercent(), entity.getProgressPercent()));
-            }
+            copyCompletion(entity, com.example.anime.data.sync.ConflictResolver.completionDecision(entity, existing));
             if (existing.getEpisodeNumber() > entity.getEpisodeNumber()) {
                 entity.setEpisodeNumber(existing.getEpisodeNumber());
                 entity.setLastEpisodeNumber(existing.getLastEpisodeNumber());
@@ -1196,14 +1189,18 @@ public class LocalPersistenceManager {
         entity.setHasNewEpisode(com.example.anime.tracking.WatchTrackingRepository.get(context).isNew(entity.getTitulo(), cleanEpisodeUrl, entity.getProgressMs()));
         ContinueWatchingEntity existing = database.continueWatchingDao().getById(entity.getAnimeId());
         WatchHistoryEntity history = database.watchHistoryDao().getById(entity.getAnimeId());
-        if (history != null && history.isCompleted()) {
+        if (history != null && history.isCompleted() && !WatchedManager.isWatched(context, cleanEpisodeUrl, entity.getTitulo())) {
             history.setCompleted(false);
             history.setCompletedAt(0L);
+            history.setCompletionEvidenceJson(null);
+            history.setCompletionUpdatedAt(Math.max(System.currentTimeMillis(), history.getCompletionUpdatedAt() + 1));
+            history.setVersion(history.getVersion() + 1);
             history.setUpdatedAt(System.currentTimeMillis());
             database.watchHistoryDao().update(history);
             getSyncEngine().enqueueOperation(new SyncOperation(
                     SyncOperation.TYPE_HISTORY, SyncOperation.ACTION_SET,
                     entity.getAnimeId(), null, 0));
+            com.example.anime.CompletedManager.removeCompleted(context, entity.getDetailUrl(), entity.getTitulo());
         }
         if (existing != null) {
             if (entity.getLastWatchedAt() <= 0L) {
@@ -1437,6 +1434,8 @@ public class LocalPersistenceManager {
             return;
         }
         database.watchedEpisodeDao().deleteByUrl(episodeUrl);
+        String baseUrl = WatchedManager.getAnimeBaseUrl(episodeUrl);
+        updateAnimeCompletion(new AnimeItem(null, "", null, baseUrl, 0), null, false, false);
         getSyncEngine().enqueueOperation(new SyncOperation(
                 SyncOperation.TYPE_WATCHED, SyncOperation.ACTION_DELETE,
                 episodeUrl, null, 0));
@@ -1506,15 +1505,7 @@ public class LocalPersistenceManager {
             return;
         }
         WatchHistoryEntity entry = database.watchHistoryDao().getById(animeId);
-        if (entry != null) {
-            entry.markCompleted();
-            database.watchHistoryDao().update(entry);
-        }
-        // Quitar de "Continuar viendo"
-        database.continueWatchingDao().deleteById(animeId);
-        getSyncEngine().enqueueOperation(new SyncOperation(
-                SyncOperation.TYPE_HISTORY, SyncOperation.ACTION_SET,
-                animeId, null, 0));
+        if (entry != null) markAnimeCompleted(entry);
     }
 
     public void markAnimeCompleted(WatchHistoryEntity completedEntry) {
@@ -1523,31 +1514,15 @@ public class LocalPersistenceManager {
             executeAsync(() -> markAnimeCompleted(completedEntry));
             return;
         }
-        WatchHistoryEntity existing = database.watchHistoryDao().getById(completedEntry.getAnimeId());
-        if (existing != null) {
-            completedEntry.setVersion(existing.getVersion() + 1);
-            completedEntry.setProgressMs(Math.max(existing.getProgressMs(), completedEntry.getProgressMs()));
-            completedEntry.setDurationMs(Math.max(existing.getDurationMs(), completedEntry.getDurationMs()));
-            completedEntry.setEpisodeNumber(Math.max(existing.getEpisodeNumber(), completedEntry.getEpisodeNumber()));
-        } else {
-            completedEntry.setVersion(1);
-        }
-        completedEntry.markCompleted();
-        completedEntry.setUpdatedAt(System.currentTimeMillis());
-        database.watchHistoryDao().insert(completedEntry);
-        database.continueWatchingDao().deleteById(completedEntry.getAnimeId());
-        getSyncEngine().enqueueOperation(new SyncOperation(
-                SyncOperation.TYPE_HISTORY, SyncOperation.ACTION_SET,
-                completedEntry.getAnimeId(), null, 0));
-        getSyncEngine().enqueueOperation(new SyncOperation(
-                SyncOperation.TYPE_CONTINUE, SyncOperation.ACTION_DELETE,
-                completedEntry.getAnimeId(), null, 0));
+        AnimeItem item = new AnimeItem(completedEntry.getTitulo(), "Completado", completedEntry.getImagenUrl(), completedEntry.getDetailUrl(), 0);
+        item.setFuente(completedEntry.getFuente());
+        updateAnimeCompletion(item, completedEntry.getCompletionEvidenceJson(), true, false);
     }
 
     public boolean isAnimeCompleted(String animeId) {
         if (isMainThread()) return false;
         WatchHistoryEntity entry = database.watchHistoryDao().getById(animeId);
-        return entry != null && entry.isCompleted();
+        return com.example.anime.CompletedManager.hasValidatedCompletion(context, entry);
     }
 
     // ============================================================
@@ -1696,5 +1671,55 @@ public class LocalPersistenceManager {
         String a = WatchedManager.cleanUrl(left);
         String b = WatchedManager.cleanUrl(right);
         return a.equals(b);
+    }
+
+    private static void copyCompletion(WatchHistoryEntity target, WatchHistoryEntity source) {
+        target.setCompleted(source.isCompleted());
+        target.setCompletedAt(source.getCompletedAt());
+        target.setCompletionUpdatedAt(source.getCompletionUpdatedAt());
+        target.setCompletionEvidenceJson(source.getCompletionEvidenceJson());
+    }
+
+    /** Serial persistence operation: preserve playback data while publishing a validated decision/revocation. */
+    public void updateAnimeCompletion(AnimeItem item, String evidenceJson, boolean completed, boolean legacyCandidate) {
+        if (item == null) return;
+        if (isMainThread()) {
+            executeAsync(() -> updateAnimeCompletion(item, evidenceJson, completed, legacyCandidate));
+            return;
+        }
+        if (completed) {
+            com.example.anime.completion.CompletionEvidence proof = com.example.anime.completion.CompletionEvidence.fromJson(evidenceJson);
+            if (proof == null || proof.evaluate(url -> WatchedManager.isWatched(context, url, item.getTitulo()))
+                    != com.example.anime.completion.CompletionEvidence.Verdict.COMPLETE) return;
+        }
+        List<WatchHistoryEntity> matches = new ArrayList<>();
+        for (WatchHistoryEntity row : database.watchHistoryDao().getAll()) {
+            if (com.example.anime.utils.CanonicalAnimeUtil.isSameTrackedAnime(
+                    row.getTitulo(), row.getDetailUrl(), item.getTitulo(), item.getDetailUrl())) matches.add(row);
+        }
+        if (matches.isEmpty() && (completed || legacyCandidate)) {
+            String id = com.example.anime.utils.CanonicalAnimeUtil.getCanonicalAnimeId(item.getTitulo(), item.getDetailUrl());
+            if (id.isEmpty()) return;
+            matches.add(new WatchHistoryEntity(id, item.getTitulo(), item.getImagenUrl(), item.getDetailUrl(), item.getFuente()));
+        }
+        long now = System.currentTimeMillis();
+        for (WatchHistoryEntity row : matches) {
+            boolean changed = row.isCompleted() != completed || row.getCompletionUpdatedAt() == 0;
+            boolean evidenceChanged = !java.util.Objects.equals(evidenceJson, row.getCompletionEvidenceJson());
+            if (!changed && !evidenceChanged) continue;
+            row.setCompleted(completed);
+            row.setCompletedAt(completed ? (row.getCompletedAt() > 0 ? row.getCompletedAt() : now) : 0L);
+            if (changed) row.setCompletionUpdatedAt(Math.max(now, row.getCompletionUpdatedAt() + 1));
+            row.setCompletionEvidenceJson(evidenceJson);
+            row.setUpdatedAt(now);
+            row.setVersion(row.getVersion() + 1);
+            database.watchHistoryDao().insert(row);
+            getSyncEngine().enqueueOperation(new SyncOperation(SyncOperation.TYPE_HISTORY, SyncOperation.ACTION_SET, row.getAnimeId(), null, 0));
+            if (completed) {
+                database.continueWatchingDao().deleteById(row.getAnimeId());
+                continueWatchingCache.remove(row.getAnimeId());
+                getSyncEngine().enqueueOperation(new SyncOperation(SyncOperation.TYPE_CONTINUE, SyncOperation.ACTION_DELETE, row.getAnimeId(), null, 0));
+            }
+        }
     }
 }

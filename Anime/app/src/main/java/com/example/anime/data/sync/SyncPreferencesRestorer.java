@@ -34,9 +34,6 @@ public class SyncPreferencesRestorer {
     private static final String PREFS_WATCHED_HISTORY = "watched_history";
     private static final String KEY_WATCHED_HISTORY = "watched_history_json";
 
-    private static final String PREFS_COMPLETED = "anime_completed";
-    private static final String KEY_COMPLETED = "completed_list";
-
     private static final String PREFS_WATCHED_EPISODES = "watched_episodes";
     private static final String KEY_WATCHED_URLS = "watched_urls";
     private static final String KEY_WATCHED_CANONICAL = "watched_canonical_episodes";
@@ -60,7 +57,7 @@ public class SyncPreferencesRestorer {
             List<WatchedEpisodeEntity> watchedEpisodes = localPersistenceManager.getWatchedEpisodes();
             restoreFavorites(context, localPersistenceManager.getFavorites());
             restoreWatchHistory(context, localPersistenceManager.getWatchHistory(), watchedEpisodes);
-            restoreCompleted(context, localPersistenceManager.getCompletedHistory());
+            com.example.anime.CompletedManager.restoreFromRoom(context);
             restoreContinueWatching(context,
                     localPersistenceManager.getContinueWatching(),
                 localPersistenceManager.getWatchHistory(),
@@ -70,6 +67,7 @@ public class SyncPreferencesRestorer {
                     localPersistenceManager.getWatchHistory(),
                     localPersistenceManager.getContinueWatching(),
                 watchedEpisodes);
+            com.example.anime.CompletedManager.refreshCandidates(context);
             Log.d(TAG, "SharedPreferences restored from Room after cloud sync");
         } catch (Exception e) {
             Log.e(TAG, "Failed to restore SharedPreferences from Room", e);
@@ -196,25 +194,6 @@ public class SyncPreferencesRestorer {
                 .apply();
     }
 
-    private static void restoreCompleted(Context context, List<WatchHistoryEntity> completed) {
-        JSONArray arr = new JSONArray();
-        if (completed != null) {
-            for (WatchHistoryEntity item : completed) {
-                if (item == null || isEmpty(item.getDetailUrl())) continue;
-                JSONObject obj = new JSONObject();
-                put(obj, "titulo", item.getTitulo());
-                put(obj, "imagenUrl", item.getImagenUrl());
-                put(obj, "detailUrl", item.getDetailUrl());
-                put(obj, "episodio", "Completado");
-                arr.put(obj);
-            }
-        }
-        context.getSharedPreferences(PREFS_COMPLETED, Context.MODE_PRIVATE)
-                .edit()
-                .putString(KEY_COMPLETED, arr.toString())
-                .apply();
-    }
-
     private static void restoreContinueWatching(Context context,
                                                 List<ContinueWatchingEntity> entries,
                                                 List<WatchHistoryEntity> history,
@@ -222,7 +201,7 @@ public class SyncPreferencesRestorer {
         Set<String> completedAnimeIds = new HashSet<>();
         if (history != null) {
             for (WatchHistoryEntity item : history) {
-                if (item != null && item.isCompleted() && !isEmpty(item.getAnimeId())) {
+                if (item != null && com.example.anime.CompletedManager.hasValidatedCompletion(context, item) && !isEmpty(item.getAnimeId())) {
                     completedAnimeIds.add(item.getAnimeId());
                 }
             }

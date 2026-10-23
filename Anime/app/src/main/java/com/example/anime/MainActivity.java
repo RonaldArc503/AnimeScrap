@@ -49,6 +49,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (com.example.anime.maintenance.MaintenanceMonitor.guard(this)) return;
 
         authService = FirebaseAuthService.getInstance(this);
         if (!authService.isLoggedIn()) {

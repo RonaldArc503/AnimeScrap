@@ -275,6 +275,12 @@ public class AnimeAV1Scraper implements AnimeSource {
         Log.d(TAG, "getAnimeDetail: " + animeUrl);
 
         Document doc = connect(animeUrl).get();
+        return parseAnimeDetail(doc, animeUrl);
+    }
+
+    static AnimeDetail parseAnimeDetail(Document doc, String animeUrl) {
+        String mediaScript = "";
+        com.google.gson.JsonObject mediaPayload = null;
 
         AnimeDetail detail = new AnimeDetail();
 
@@ -284,6 +290,19 @@ public class AnimeAV1Scraper implements AnimeSource {
         } else {
             Element titleEl2 = doc.selectFirst(".text-lead.text-2xl.font-bold");
             if (titleEl2 != null) detail.setTitle(titleEl2.text().trim());
+        }
+
+        Matcher mediaStart = Pattern.compile("\\bmedia\\s*:\\s*\\{").matcher(doc.html());
+        while (mediaStart.find()) {
+            try {
+                String body = extractBalancedBraces(doc.html(), mediaStart.end() - 1);
+                com.google.gson.JsonObject payload = com.google.gson.JsonParser.parseString("{" + body + "}").getAsJsonObject();
+                if (!payload.has("title") || !com.example.anime.completion.AnimeSeasonIdentity.matches(detail.getTitle(), payload.get("title").getAsString())) continue;
+                if (payload.has("slug") && !animeUrl.replaceAll("/+$", "").endsWith("/" + payload.get("slug").getAsString())) continue;
+                mediaScript = body;
+                mediaPayload = payload;
+                break;
+            } catch (RuntimeException invalidPayload) { /* Ignore unrelated or unsupported script objects. */ }
         }
 
         Element synopsisEl = doc.selectFirst(".entry.text-lead");
@@ -302,9 +321,8 @@ public class AnimeAV1Scraper implements AnimeSource {
         try {
             String status = null;
             // 1. Del script de SvelteKit: "status": 2 (En emisión), 1 (Finalizado)
-            Matcher mStatus = PATTERN_STATUS.matcher(doc.html());
-            if (mStatus.find()) {
-                String code = mStatus.group(1);
+            if (mediaPayload != null && mediaPayload.has("status") && !mediaPayload.get("status").isJsonNull()) {
+                String code = mediaPayload.get("status").getAsString();
                 if ("2".equals(code)) {
                     status = "En emisión";
                 } else if ("1".equals(code)) {
@@ -325,6 +343,7 @@ public class AnimeAV1Scraper implements AnimeSource {
             }
             if (status != null) {
                 detail.setStatusText(status);
+                detail.setProviderStatus(status);
                 Log.d(TAG, "AnimeAV1 status extraído: " + status);
             }
         } catch (Exception e) {
@@ -381,7 +400,10 @@ public class AnimeAV1Scraper implements AnimeSource {
         Log.d(TAG, "Total related: " + relatedList.size());
 
         List<Episode> episodes = new ArrayList<>();
-        parseEpisodesFromSvelteKitScript(doc.html(), animeUrl, detail.getPoster(), episodes);
+        parseEpisodesFromSvelteKitScript(mediaScript, animeUrl, detail.getPoster(), episodes);
+        if (mediaPayload != null && mediaPayload.has("episodesCount") && !mediaPayload.get("episodesCount").isJsonNull()) {
+            detail.setDeclaredEpisodeCount(mediaPayload.get("episodesCount").getAsInt());
+        }
 
         if (episodes.isEmpty()) {
             Element episodesContainer = doc.selectFirst("#episodes-list");
@@ -441,6 +463,7 @@ public class AnimeAV1Scraper implements AnimeSource {
         List<Season> seasons = new ArrayList<>();
         seasons.add(season);
         detail.setSeasons(seasons);
+        detail.setCatalogFetchedAt(System.currentTimeMillis());
 
         boolean hasDub = doc.html().contains("ic-dub") || doc.html().contains("DUB");
         detail.setHasLatino(hasDub);

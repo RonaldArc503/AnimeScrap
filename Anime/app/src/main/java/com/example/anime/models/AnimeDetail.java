@@ -15,6 +15,10 @@ public class AnimeDetail implements Serializable {
     private String score = "";
     private String studio = "";
     private String statusText = "";
+    // Raw provider observation; enriched/legacy statusText is never completion evidence.
+    private String providerStatus = "";
+    private long catalogFetchedAt;
+    private int declaredEpisodeCount;
     private List<com.example.anime.network.AniListApiClient.GenreTag> genres = new ArrayList<>();
     private List<Season> seasons = new ArrayList<>();
     private List<String> seasonUrls = new ArrayList<>();  // URLs de temporadas adicionales detectadas
@@ -51,6 +55,12 @@ public class AnimeDetail implements Serializable {
 
     public String getStatusText() { return statusText != null ? statusText : ""; }
     public void setStatusText(String statusText) { this.statusText = statusText; }
+    public String getProviderStatus() { return providerStatus == null ? "" : providerStatus; }
+    public void setProviderStatus(String value) { providerStatus = value; }
+    public long getCatalogFetchedAt() { return catalogFetchedAt; }
+    public void setCatalogFetchedAt(long value) { catalogFetchedAt = value; }
+    public int getDeclaredEpisodeCount() { return declaredEpisodeCount; }
+    public void setDeclaredEpisodeCount(int value) { declaredEpisodeCount = Math.max(0, value); }
 
     public List<com.example.anime.network.AniListApiClient.GenreTag> getGenres() {
         return genres != null ? genres : new ArrayList<>();

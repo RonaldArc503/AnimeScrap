@@ -119,6 +119,7 @@ public class WatchedManager {
 
         // BRIDGE: Guardar también en Room como WatchedEpisodeEntity
         bridgeWatchedToRoom(ctx, clean, animeTitle);
+        CompletedManager.onEpisodeWatched(ctx, clean, animeTitle);
     }
 
     /**
@@ -250,6 +251,7 @@ public class WatchedManager {
 
         // BRIDGE: Eliminar también en Room para sincronizar con Firestore
         bridgeUnmarkToRoom(ctx, clean);
+        CompletedManager.removeCompleted(ctx, clean, animeTitle);
     }
 
     private static volatile boolean backfillDone = false;

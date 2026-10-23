@@ -505,6 +505,9 @@ public class SyncEngine {
                 entry.setProgressMs(entity.getProgressMs());
                 entry.setDurationMs(entity.getDurationMs());
                 entry.setCompleted(entity.isCompleted());
+                entry.setCompletionUpdatedAt(entity.getCompletionUpdatedAt());
+                entry.setCompletionEvidenceJson(entity.getCompletionEvidenceJson());
+                entry.setCompletedAt(entity.getCompletedAt());
                 entry.setWatchedAt(entity.getWatchedAt());
                 entry.setProgressPercent(entity.getProgressPercent());
                 entry.setTrackingStateJson(com.example.anime.tracking.WatchTrackingRepository.get(context).json(entity.getAnimeId()));
@@ -513,7 +516,6 @@ public class SyncEngine {
                 entry.setPlaybackGeneration(PlaybackResetState.get(context, firestoreService.getCurrentUid()));
                 entry.setVersion(entity.getVersion());
                 entry.setUpdatedAt(Math.max(entity.getUpdatedAt(), System.currentTimeMillis()));
-                if (entity.getCompletedAt() > 0) entry.markCompleted();
                 Tasks.await(firestoreService.saveWatchHistory(entry), TASK_TIMEOUT_SECONDS, TimeUnit.SECONDS);
                 return true;
             }
@@ -814,7 +816,8 @@ public class SyncEngine {
                                 appDatabase.watchHistoryDao().insert(result.resolved);
                             }
                             stats.roomApplied++;
-                        } else if (result.localWins && !isSameHistoryState(localEntry, cloudEntry.toEntity())) {
+                        }
+                        if (result.localWins && !isSameHistoryState(result.resolved, cloudEntry.toEntity())) {
                             if (enqueueIfNotExists(SyncOperation.TYPE_HISTORY,
                                     SyncOperation.ACTION_SET,
                                     result.resolved.getAnimeId())) stats.queuedFromMerge++;
@@ -879,7 +882,7 @@ public class SyncEngine {
                     continue;
                 }
 
-                if (localHistory != null && localHistory.isCompleted()) {
+                if (com.example.anime.CompletedManager.hasValidatedCompletion(context, localHistory)) {
                     appDatabase.continueWatchingDao().deleteById(cloudEntry.getAnimeId());
                     if (enqueueIfNotExists(SyncOperation.TYPE_CONTINUE,
                             SyncOperation.ACTION_DELETE,
@@ -993,6 +996,8 @@ public class SyncEngine {
     private static boolean isSameHistoryState(WatchHistoryEntity local, WatchHistoryEntity cloud) {
         return local != null && cloud != null
                 && local.isCompleted() == cloud.isCompleted()
+                && local.getCompletionUpdatedAt() == cloud.getCompletionUpdatedAt()
+                && java.util.Objects.equals(local.getCompletionEvidenceJson(), cloud.getCompletionEvidenceJson())
                 && local.getEpisodeNumber() == cloud.getEpisodeNumber()
                 && local.getProgressMs() == cloud.getProgressMs()
                 && local.getProgressPercent() == cloud.getProgressPercent()

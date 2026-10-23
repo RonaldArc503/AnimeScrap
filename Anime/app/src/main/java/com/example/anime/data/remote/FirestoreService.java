@@ -289,6 +289,15 @@ public class FirestoreService {
                     boolean sameGeneration = java.util.Objects.equals(
                             remote.getString("playbackGeneration"), entry.getPlaybackGeneration());
                     if (sameGeneration) {
+                        WatchHistoryEntry previous = remote.toObject(WatchHistoryEntry.class);
+                        if (previous != null) {
+                            com.example.anime.data.local.entity.WatchHistoryEntity decision =
+                                    com.example.anime.data.sync.ConflictResolver.completionDecision(entry.toEntity(), previous.toEntity());
+                            entry.setCompleted(decision.isCompleted());
+                            entry.setCompletedAt(decision.getCompletedAt());
+                            entry.setCompletionUpdatedAt(decision.getCompletionUpdatedAt());
+                            entry.setCompletionEvidenceJson(decision.getCompletionEvidenceJson());
+                        }
                         entry.setTrackingStateJson(mergeTrackingJson(remote.getString("trackingStateJson"), entry.getTrackingStateJson()));
                         entry.setEpisodeHistoryJson(EpisodeHistoryMerge.mergeJson(
                                 entry.getEpisodeHistoryJson(), remote.getString("episodeHistoryJson")));

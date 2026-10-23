@@ -29,45 +29,82 @@ public class ConflictResolver {
         if (local == null) return new MergeResult<>(cloud, false, true);
         if (cloud == null) return new MergeResult<>(local, true, false);
 
-        if (cloud.isCompleted() && !local.isCompleted()) {
-            return new MergeResult<>(cloud, false, true);
+        WatchHistoryEntity progress = resolveHistoryProgress(local, cloud);
+        WatchHistoryEntity decision = completionDecision(local, cloud);
+        WatchHistoryEntity merged = new WatchHistoryEntity(progress.getAnimeId(), progress.getTitulo(),
+                progress.getImagenUrl(), progress.getDetailUrl(), progress.getFuente());
+        merged.setLastEpisodeUrl(progress.getLastEpisodeUrl());
+        merged.setLastEpisodeNumber(progress.getLastEpisodeNumber());
+        merged.setEpisodeNumber(progress.getEpisodeNumber());
+        merged.setProgressMs(progress.getProgressMs());
+        merged.setDurationMs(progress.getDurationMs());
+        merged.setProgressPercent(progress.getProgressPercent());
+        merged.setWatchedAt(progress.getWatchedAt());
+        merged.setUpdatedAt(Math.max(local.getUpdatedAt(), cloud.getUpdatedAt()));
+        merged.setVersion(Math.max(local.getVersion(), cloud.getVersion()));
+        merged.setCompleted(decision.isCompleted());
+        merged.setCompletedAt(decision.getCompletedAt());
+        merged.setCompletionUpdatedAt(decision.getCompletionUpdatedAt());
+        merged.setCompletionEvidenceJson(decision.getCompletionEvidenceJson());
+        return new MergeResult<>(merged, !sameHistory(merged, cloud), !sameHistory(merged, local));
+    }
+
+    /** Completion has its own clock: a later progress write cannot resurrect an old completed flag. */
+    public static WatchHistoryEntity completionDecision(WatchHistoryEntity local, WatchHistoryEntity cloud) {
+        if (cloud.getCompletionUpdatedAt() > local.getCompletionUpdatedAt()) return cloud;
+        if (local.getCompletionUpdatedAt() > cloud.getCompletionUpdatedAt()) return local;
+        if (local.getCompletionUpdatedAt() > 0 && local.isCompleted() != cloud.isCompleted()) {
+            return local.isCompleted() ? cloud : local;
         }
-        if (local.isCompleted() && !cloud.isCompleted()) {
-            return new MergeResult<>(local, true, false);
+        if (local.getCompletionUpdatedAt() == 0 && cloud.isCompleted() != local.isCompleted()) {
+            return cloud.isCompleted() ? cloud : local; // Retain legacy candidates for revalidation, never as proof.
         }
+        return cloud.getUpdatedAt() > local.getUpdatedAt() ? cloud : local;
+    }
+
+    private static boolean sameHistory(WatchHistoryEntity a, WatchHistoryEntity b) {
+        return a.isCompleted() == b.isCompleted()
+                && a.getCompletionUpdatedAt() == b.getCompletionUpdatedAt()
+                && java.util.Objects.equals(a.getCompletionEvidenceJson(), b.getCompletionEvidenceJson())
+                && a.getEpisodeNumber() == b.getEpisodeNumber() && a.getProgressMs() == b.getProgressMs()
+                && a.getDurationMs() == b.getDurationMs() && a.getProgressPercent() == b.getProgressPercent()
+                && a.getWatchedAt() == b.getWatchedAt() && a.getVersion() == b.getVersion();
+    }
+
+    private static WatchHistoryEntity resolveHistoryProgress(WatchHistoryEntity local, WatchHistoryEntity cloud) {
 
         if (cloud.getEpisodeNumber() > local.getEpisodeNumber()) {
-            return new MergeResult<>(cloud, false, true);
+            return cloud;
         }
         if (local.getEpisodeNumber() > cloud.getEpisodeNumber()) {
-            return new MergeResult<>(local, true, false);
+            return local;
         }
 
         if (cloud.getProgressPercent() > local.getProgressPercent()) {
-            return new MergeResult<>(cloud, false, true);
+            return cloud;
         }
         if (local.getProgressPercent() > cloud.getProgressPercent()) {
-            return new MergeResult<>(local, true, false);
+            return local;
         }
 
         if (cloud.getProgressMs() > local.getProgressMs()) {
-            return new MergeResult<>(cloud, false, true);
+            return cloud;
         }
         if (local.getProgressMs() > cloud.getProgressMs()) {
-            return new MergeResult<>(local, true, false);
+            return local;
         }
 
         if (cloud.getWatchedAt() > local.getWatchedAt()) {
-            return new MergeResult<>(cloud, false, true);
+            return cloud;
         }
         if (local.getWatchedAt() > cloud.getWatchedAt()) {
-            return new MergeResult<>(local, true, false);
+            return local;
         }
 
         if (cloud.getVersion() > local.getVersion()) {
-            return new MergeResult<>(cloud, false, true);
+            return cloud;
         }
-        return new MergeResult<>(local, true, false);
+        return local;
     }
 
     public static MergeResult<WatchedEpisodeEntity> resolveWatchedEpisode(

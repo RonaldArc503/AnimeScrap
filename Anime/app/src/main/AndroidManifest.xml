@@ -33,6 +33,8 @@
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_paths" />
         </provider>
         <activity android:name=".updates.AppUpdateActivity" android:exported="false" />
+        <activity android:name=".maintenance.MaintenanceActivity" android:exported="false"
+            android:theme="@style/Theme.Anime" />
 
         <!-- Splash Screen: detección de sesión rápida -->
         <activity

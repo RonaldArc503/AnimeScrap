@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="donation_footer_title">Donaciones</string>
+    <string name="donation_footer_subtitle">Donaciones para seguir mejorando la app y agregando mejor experiencias de usuario</string>
+    <string name="donation_btc_label">BTC (Bitcoin)</string>
+    <string name="donation_btc_address">3QbR7NDYxVPPJrcVcugg2gzPxVNvsiEp5W</string>
+    <string name="donation_btc_display">BTC : 3QbR7NDYxVPPJrcVcugg2gzPxVNvsiEp5W</string>
+    <string name="donation_btn_copy">Copiar</string>
+    <string name="donation_copied">¡Copiado!</string>
+    <string name="donation_btc_copied">Dirección BTC copiada al portapapeles</string>
+    <string name="donation_thank_you">Tu apoyo ayuda a seguir mejorando Otaku Verso ✨</string>
+</resources>
