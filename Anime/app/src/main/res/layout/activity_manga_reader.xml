@@ -379,6 +379,19 @@
 
         </LinearLayout>
 
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnReaderDirection"
+            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="8dp"
+            android:text="@string/reader_direction_ltr"
+            android:textAllCaps="false"
+            android:textColor="@color/text_secondary"
+            android:textSize="12sp"
+            app:strokeColor="@color/divider"
+            app:cornerRadius="8dp" />
+
     </LinearLayout>
 
 </FrameLayout>

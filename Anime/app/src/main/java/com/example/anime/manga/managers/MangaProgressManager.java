@@ -479,4 +479,14 @@ public class MangaProgressManager {
     public void setReaderMode(int mode) {
         prefs.edit().putInt(KEY_READER_MODE, mode).apply();
     }
+
+    public boolean isRightToLeft(String mangaId) {
+        return mangaId != null && prefs.getBoolean("reader_rtl_" + mangaId, false);
+    }
+
+    public void setRightToLeft(String mangaId, boolean rightToLeft) {
+        if (mangaId != null) {
+            prefs.edit().putBoolean("reader_rtl_" + mangaId, rightToLeft).apply();
+        }
+    }
 }

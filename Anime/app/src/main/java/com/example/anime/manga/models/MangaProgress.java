@@ -37,6 +37,10 @@ public class MangaProgress implements Serializable {
     @SerializedName("totalPages")
     private int totalPages = 1;
 
+    // Fraction of the vertical image above the viewport, independent of screen width.
+    @SerializedName("verticalPageOffset")
+    private double verticalPageOffset;
+
     @SerializedName("lastReadTimestamp")
     private long lastReadTimestamp;
 
@@ -118,6 +122,14 @@ public class MangaProgress implements Serializable {
 
     public void setTotalPages(int totalPages) {
         this.totalPages = totalPages;
+    }
+
+    public double getVerticalPageOffset() {
+        return MangaReadingPosition.clampOffset(verticalPageOffset);
+    }
+
+    public void setVerticalPageOffset(double verticalPageOffset) {
+        this.verticalPageOffset = MangaReadingPosition.clampOffset(verticalPageOffset);
     }
 
     public long getLastReadTimestamp() {

@@ -407,29 +407,6 @@
 
             </LinearLayout>
 
-            <!-- Divider -->
-            <View
-                android:layout_width="match_parent"
-                android:layout_height="1dp"
-                android:background="@color/divider"
-                android:layout_marginStart="16dp"
-                android:layout_marginEnd="16dp"
-                android:layout_marginTop="4dp" />
-
-            <!-- Disclaimer -->
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/disclaimer"
-                android:textColor="@color/text_secondary"
-                android:textSize="11sp"
-                android:textStyle="italic"
-                android:paddingStart="16dp"
-                android:paddingEnd="16dp"
-                android:paddingBottom="24dp"
-                android:gravity="center"
-                android:alpha="0.5" />
-
         </LinearLayout>
 
     </ScrollView>

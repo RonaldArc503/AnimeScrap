@@ -3,13 +3,17 @@ package com.example.anime.manga.ui;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.content.res.Configuration;
+import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.ViewTreeObserver;
 import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.ImageButton;
 import android.widget.ImageView;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.SeekBar;
@@ -36,12 +40,14 @@ import com.example.anime.manga.managers.MangaProgressManager;
 import com.example.anime.manga.models.MangaChapter;
 import com.example.anime.manga.models.MangaPageList;
 import com.example.anime.manga.models.MangaProgress;
+import com.example.anime.manga.models.MangaReadingPosition;
 import com.example.anime.manga.network.HybridMangaRepository;
 import com.example.anime.manga.network.ManhuaTopClient;
 import com.example.anime.manga.network.ManhuaTopRepository;
 import com.example.anime.manga.network.MangaDexRepository;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.button.MaterialButton;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -58,6 +64,13 @@ public class MangaReaderActivity extends AppCompatActivity {
     private boolean isFallbackEnglish = false;
     private int currentPage = 1;
     private int totalPages = 1;
+    private double verticalPageOffset;
+    private boolean rightToLeft;
+    private boolean chapterPagesLoaded;
+    private boolean restoringVerticalPosition;
+    private boolean restoreOffsetApplied;
+    private int pageLoadGeneration;
+    private final ViewTreeObserver.OnPreDrawListener positionRestoreListener = this::restoreVerticalAnchor;
 
     // Vistas y Contenedores
     private RecyclerView rvVertical;
@@ -88,6 +101,7 @@ public class MangaReaderActivity extends AppCompatActivity {
     private LinearLayout layoutTopChapterInfo;
     private ImageButton btnReaderChaptersList;
     private MaterialButton btnToggleMode;
+    private MaterialButton btnReaderDirection;
     private SeekBar sbBrightness;
     private SeekBar sbPageSlider;
     private TextView tvPageIndicator;
@@ -150,8 +164,21 @@ public class MangaReaderActivity extends AppCompatActivity {
         }
         isFallbackEnglish = getIntent().getBooleanExtra("is_fallback_english", false);
         currentPage = getIntent().getIntExtra("initial_page", 1);
+        verticalPageOffset = MangaReadingPosition.clampOffset(getIntent().getDoubleExtra("initial_page_offset", 0d));
 
         currentMode = progressManager.getReaderMode();
+        rightToLeft = progressManager.isRightToLeft(mangaId);
+        if (savedInstanceState != null) {
+            chapterId = savedInstanceState.getString("reader_chapter_id", chapterId);
+            chapterNumber = savedInstanceState.getString("reader_chapter_number", chapterNumber);
+            chapterUrl = savedInstanceState.getString("reader_chapter_url", chapterUrl);
+            chapterSource = savedInstanceState.getString("reader_chapter_source", chapterSource);
+            isFallbackEnglish = savedInstanceState.getBoolean("reader_english", isFallbackEnglish);
+            currentPage = savedInstanceState.getInt("reader_page", currentPage);
+            verticalPageOffset = MangaReadingPosition.clampOffset(savedInstanceState.getDouble("reader_offset", verticalPageOffset));
+            currentMode = savedInstanceState.getInt("reader_mode", currentMode);
+            startAtLastPage = savedInstanceState.getBoolean("reader_start_at_last", false);
+        }
 
         initViews();
         setupImmersiveMode();
@@ -267,6 +294,7 @@ public class MangaReaderActivity extends AppCompatActivity {
         layoutTopChapterInfo = findViewById(R.id.layoutTopChapterInfo);
         btnReaderChaptersList = findViewById(R.id.btnReaderChaptersList);
         btnToggleMode = findViewById(R.id.btnToggleReaderMode);
+        btnReaderDirection = findViewById(R.id.btnReaderDirection);
         sbBrightness = findViewById(R.id.sbBrightness);
         sbPageSlider = findViewById(R.id.sbPageSlider);
         tvPageIndicator = findViewById(R.id.tvPageIndicator);
@@ -286,17 +314,16 @@ public class MangaReaderActivity extends AppCompatActivity {
         verticalLayoutManager = new LinearLayoutManager(this, LinearLayoutManager.VERTICAL, false);
         rvVertical.setLayoutManager(verticalLayoutManager);
         rvVertical.setAdapter(verticalAdapter);
+        // The reader restores its own chapter/page anchor after asynchronous image layout.
+        rvVertical.setSaveFromParentEnabled(false);
+        vpHorizontal.setSaveFromParentEnabled(false);
+        rvVertical.getViewTreeObserver().addOnPreDrawListener(positionRestoreListener);
 
         // Modo Paginado: toques laterales pasan página, toque central abre/cierra controles
         horizontalAdapter = new MangaReaderHorizontalAdapter(new MangaReaderHorizontalAdapter.OnHorizontalPageTapListener() {
             @Override
             public void onLeftTap() {
-                if (currentMode == MangaProgressManager.MODE_HORIZONTAL) {
-                    int current = vpHorizontal.getCurrentItem();
-                    if (current > 0) {
-                        vpHorizontal.setCurrentItem(current - 1, true);
-                    }
-                }
+                navigatePageByTap(true);
             }
 
             @Override
@@ -306,15 +333,12 @@ public class MangaReaderActivity extends AppCompatActivity {
 
             @Override
             public void onRightTap() {
-                if (currentMode == MangaProgressManager.MODE_HORIZONTAL) {
-                    int current = vpHorizontal.getCurrentItem();
-                    if (current < totalPages - 1) {
-                        vpHorizontal.setCurrentItem(current + 1, true);
-                    }
-                }
+                navigatePageByTap(false);
             }
         });
         vpHorizontal.setAdapter(horizontalAdapter);
+        applyReadingDirection();
+        btnReaderDirection.setOnClickListener(v -> showReadingDirectionDialog());
 
         setupWebtoonOverscroll();
         setupHorizontalOverscroll();
@@ -322,12 +346,14 @@ public class MangaReaderActivity extends AppCompatActivity {
         applyReaderMode(currentMode);
 
         btnToggleMode.setOnClickListener(v -> {
+            captureVerticalPosition();
             int newMode = (currentMode == MangaProgressManager.MODE_VERTICAL)
                     ? MangaProgressManager.MODE_HORIZONTAL
                     : MangaProgressManager.MODE_VERTICAL;
             currentMode = newMode;
             progressManager.setReaderMode(newMode);
             applyReaderMode(newMode);
+            saveCurrentProgress();
             resetAutoHide();
         });
 
@@ -374,11 +400,24 @@ public class MangaReaderActivity extends AppCompatActivity {
             @Override
             public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
                 super.onScrolled(recyclerView, dx, dy);
-                if (currentMode == MangaProgressManager.MODE_VERTICAL) {
+                if (currentMode == MangaProgressManager.MODE_VERTICAL && chapterPagesLoaded && !restoringVerticalPosition) {
                     int firstVisible = verticalLayoutManager.findFirstVisibleItemPosition();
-                    if (firstVisible >= 0 && firstVisible < totalPages && (firstVisible + 1) != currentPage) {
-                        onPageSelected(firstVisible + 1, true);
+                    int previousPage = currentPage;
+                    captureVerticalPosition();
+                    if (firstVisible >= 0 && firstVisible < totalPages && currentPage != previousPage) {
+                        onPageSelected(currentPage, true);
                     }
+                }
+            }
+
+            @Override
+            public void onScrollStateChanged(@NonNull RecyclerView recyclerView, int newState) {
+                if (newState == RecyclerView.SCROLL_STATE_DRAGGING) {
+                    // A deliberate drag takes precedence over a pending image restoration.
+                    restoringVerticalPosition = false;
+                    restoreOffsetApplied = false;
+                } else if (newState == RecyclerView.SCROLL_STATE_IDLE) {
+                    saveCurrentProgress();
                 }
             }
         });
@@ -388,7 +427,7 @@ public class MangaReaderActivity extends AppCompatActivity {
             @Override
             public void onPageSelected(int position) {
                 super.onPageSelected(position);
-                if (currentMode == MangaProgressManager.MODE_HORIZONTAL && (position + 1) != currentPage) {
+                if (chapterPagesLoaded && currentMode == MangaProgressManager.MODE_HORIZONTAL && (position + 1) != currentPage) {
                     MangaReaderActivity.this.onPageSelected(position + 1, true);
                 }
             }
@@ -413,25 +452,28 @@ public class MangaReaderActivity extends AppCompatActivity {
         hideWebtoonOverscrollIndicator();
         hideHorizontalOverscrollIndicator();
         hideHorizontalPrevOverscrollIndicator();
+        sbPageSlider.setLayoutDirection(mode == MangaProgressManager.MODE_HORIZONTAL && rightToLeft
+                ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
 
         if (mode == MangaProgressManager.MODE_VERTICAL) {
             btnToggleMode.setText("Webtoon");
             rvVertical.setVisibility(View.VISIBLE);
             vpHorizontal.setVisibility(View.GONE);
             if (!pageUrls.isEmpty()) {
-                if (verticalAdapter.getItemCount() != pageUrls.size()) {
+                if (!verticalAdapter.hasPages(pageUrls)) {
                     verticalAdapter.setPages(pageUrls);
                 }
                 if (currentPage <= pageUrls.size()) {
-                    rvVertical.scrollToPosition(currentPage - 1);
+                    beginVerticalRestore();
                 }
             }
         } else {
+            restoringVerticalPosition = false;
             btnToggleMode.setText("Paginado");
             rvVertical.setVisibility(View.GONE);
             vpHorizontal.setVisibility(View.VISIBLE);
             if (!pageUrls.isEmpty()) {
-                if (horizontalAdapter.getItemCount() != pageUrls.size()) {
+                if (!horizontalAdapter.hasPages(pageUrls)) {
                     horizontalAdapter.setPages(pageUrls);
                 }
                 if (currentPage <= pageUrls.size()) {
@@ -439,6 +481,92 @@ public class MangaReaderActivity extends AppCompatActivity {
                 }
             }
         }
+    }
+
+    private void navigatePageByTap(boolean leftSide) {
+        if (currentMode != MangaProgressManager.MODE_HORIZONTAL || !chapterPagesLoaded) return;
+        int target = vpHorizontal.getCurrentItem() + ReaderNavigation.pageDeltaForTap(rightToLeft, leftSide);
+        if (target >= 0 && target < totalPages) vpHorizontal.setCurrentItem(target, true);
+    }
+
+    private void showReadingDirectionDialog() {
+        autoHideHandler.removeCallbacks(autoHideRunnable);
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.reader_direction_title)
+                .setSingleChoiceItems(new String[] {getString(R.string.reader_direction_ltr),
+                        getString(R.string.reader_direction_rtl)}, rightToLeft ? 1 : 0, (dialog, which) -> {
+                    rightToLeft = which == 1;
+                    progressManager.setRightToLeft(mangaId, rightToLeft);
+                    applyReadingDirection();
+                    dialog.dismiss();
+                })
+                .setOnDismissListener(dialog -> resetAutoHide())
+                .show();
+    }
+
+    private void applyReadingDirection() {
+        int page = currentPage;
+        vpHorizontal.setLayoutDirection(rightToLeft ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
+        if (chapterPagesLoaded) vpHorizontal.setCurrentItem(Math.max(0, page - 1), false);
+        sbPageSlider.setLayoutDirection(currentMode == MangaProgressManager.MODE_HORIZONTAL && rightToLeft
+                ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
+        btnReaderDirection.setText(getString(R.string.reader_direction_button,
+                getString(rightToLeft ? R.string.reader_direction_rtl : R.string.reader_direction_ltr)));
+        btnPrevChapter.setText(rightToLeft ? R.string.reader_previous_rtl : R.string.reader_previous_ltr);
+        btnNextChapter.setText(rightToLeft ? R.string.reader_next_rtl : R.string.reader_next_ltr);
+        FrameLayout.LayoutParams nextParams = (FrameLayout.LayoutParams) layoutHorizontalOverscroll.getLayoutParams();
+        nextParams.gravity = (rightToLeft ? Gravity.LEFT : Gravity.RIGHT) | Gravity.CENTER_VERTICAL;
+        nextParams.leftMargin = nextParams.rightMargin = dpToPx(16);
+        layoutHorizontalOverscroll.setLayoutParams(nextParams);
+        FrameLayout.LayoutParams prevParams = (FrameLayout.LayoutParams) layoutHorizontalPrevOverscroll.getLayoutParams();
+        prevParams.gravity = (rightToLeft ? Gravity.RIGHT : Gravity.LEFT) | Gravity.CENTER_VERTICAL;
+        prevParams.leftMargin = prevParams.rightMargin = dpToPx(16);
+        layoutHorizontalPrevOverscroll.setLayoutParams(prevParams);
+        ivHorizontalOverscrollIcon.setRotation(rightToLeft ? 0f : 180f);
+        ivHorizontalPrevOverscrollIcon.setRotation(rightToLeft ? 180f : 0f);
+        hideHorizontalOverscrollIndicator();
+        hideHorizontalPrevOverscrollIndicator();
+    }
+
+    private void captureVerticalPosition() {
+        if (currentMode != MangaProgressManager.MODE_VERTICAL || !chapterPagesLoaded || restoringVerticalPosition) return;
+        int position = verticalLayoutManager.findFirstVisibleItemPosition();
+        View pageView = verticalLayoutManager.findViewByPosition(position);
+        if (position < 0 || position >= totalPages || pageView == null) return;
+        ImageView image = pageView.findViewById(R.id.ivReaderPage);
+        if (image == null || image.getDrawable() == null || image.isLayoutRequested()) return;
+        currentPage = position + 1;
+        verticalPageOffset = MangaReadingPosition.offsetFromTop(pageView.getTop() + image.getTop(),
+                image.getHeight(), rvVertical.getPaddingTop());
+        tvPageIndicator.setText(currentPage + " / " + totalPages);
+        sbPageSlider.setProgress(currentPage - 1);
+    }
+
+    private void beginVerticalRestore() {
+        restoringVerticalPosition = true;
+        restoreOffsetApplied = false;
+        verticalLayoutManager.scrollToPositionWithOffset(Math.max(0, currentPage - 1), 0);
+        rvVertical.requestLayout();
+    }
+
+    private boolean restoreVerticalAnchor() {
+        if (!restoringVerticalPosition || !chapterPagesLoaded || currentMode != MangaProgressManager.MODE_VERTICAL) return true;
+        if (restoreOffsetApplied) {
+            restoringVerticalPosition = false;
+            captureVerticalPosition();
+            saveCurrentProgress();
+            return true;
+        }
+        View pageView = verticalLayoutManager.findViewByPosition(currentPage - 1);
+        if (pageView == null) return true;
+        ImageView image = pageView.findViewById(R.id.ivReaderPage);
+        // Wait for Glide and the image's final measured height, not the loading placeholder.
+        if (verticalPageOffset > 0d && (image == null || image.getDrawable() == null || image.isLayoutRequested())) return true;
+        int offset = MangaReadingPosition.scrollOffset(verticalPageOffset, image != null ? image.getHeight() : 0);
+        verticalLayoutManager.scrollToPositionWithOffset(currentPage - 1, offset);
+        restoreOffsetApplied = true;
+        rvVertical.requestLayout();
+        return false;
     }
 
     private WindowInsetsControllerCompat insetsController;
@@ -539,6 +667,9 @@ public class MangaReaderActivity extends AppCompatActivity {
 
     private void loadChapterPages() {
         if (chapterId == null) return;
+        final int loadGeneration = ++pageLoadGeneration;
+        chapterPagesLoaded = false;
+        restoringVerticalPosition = false;
 
         pbLoading.setVisibility(View.VISIBLE);
         layoutError.setVisibility(View.GONE);
@@ -567,48 +698,13 @@ public class MangaReaderActivity extends AppCompatActivity {
             onfMangasRepository.getChapterPages(chapterUrl, new com.example.anime.manga.network.OnfMangasRepository.Callback<List<String>>() {
                 @Override
                 public void onSuccess(List<String> pages) {
-                    pbLoading.setVisibility(View.GONE);
-                    pageUrls.clear();
-                    if (pages != null && !pages.isEmpty()) {
-                        for (String url : pages) {
-                            if (url != null && !url.trim().isEmpty() && !pageUrls.contains(url.trim())) {
-                                pageUrls.add(url.trim());
-                            }
-                        }
-                        totalPages = pageUrls.size();
-
-                        if (currentMode == MangaProgressManager.MODE_VERTICAL) {
-                            verticalAdapter.setPages(pageUrls);
-                        } else {
-                            horizontalAdapter.setPages(pageUrls);
-                        }
-
-                        sbPageSlider.setMax(Math.max(1, totalPages - 1));
-
-                        int targetPage;
-                        if (startAtLastPage) {
-                            targetPage = totalPages;
-                            startAtLastPage = false;
-                        } else {
-                            targetPage = Math.min(Math.max(1, currentPage), totalPages);
-                        }
-                        onPageSelected(targetPage, false);
-
-                        if (currentMode == MangaProgressManager.MODE_VERTICAL) {
-                            rvVertical.scrollToPosition(targetPage - 1);
-                        } else {
-                            vpHorizontal.setCurrentItem(targetPage - 1, false);
-                        }
-
-                        updateChapterControlsState();
-                        resetAutoHide();
-                    } else {
-                        showError("No se pudieron obtener las páginas de este capítulo");
-                    }
+                    if (!isCurrentPageLoad(loadGeneration)) return;
+                    displayChapterPages(pages);
                 }
 
                 @Override
                 public void onError(Exception error) {
+                    if (!isCurrentPageLoad(loadGeneration)) return;
                     pbLoading.setVisibility(View.GONE);
                     showError("Error al cargar páginas de ONF Mangas");
                 }
@@ -645,48 +741,13 @@ public class MangaReaderActivity extends AppCompatActivity {
             lectorMangasLatRepository.getChapterPages(chapterUrl, new com.example.anime.manga.network.LectorMangasLatRepository.Callback<List<String>>() {
                 @Override
                 public void onSuccess(List<String> pages) {
-                    pbLoading.setVisibility(View.GONE);
-                    pageUrls.clear();
-                    if (pages != null && !pages.isEmpty()) {
-                        for (String url : pages) {
-                            if (url != null && !url.trim().isEmpty() && !pageUrls.contains(url.trim())) {
-                                pageUrls.add(url.trim());
-                            }
-                        }
-                        totalPages = pageUrls.size();
-
-                        if (currentMode == MangaProgressManager.MODE_VERTICAL) {
-                            verticalAdapter.setPages(pageUrls);
-                        } else {
-                            horizontalAdapter.setPages(pageUrls);
-                        }
-
-                        sbPageSlider.setMax(Math.max(1, totalPages - 1));
-
-                        int targetPage;
-                        if (startAtLastPage) {
-                            targetPage = totalPages;
-                            startAtLastPage = false;
-                        } else {
-                            targetPage = Math.min(Math.max(1, currentPage), totalPages);
-                        }
-                        onPageSelected(targetPage, false);
-
-                        if (currentMode == MangaProgressManager.MODE_VERTICAL) {
-                            rvVertical.scrollToPosition(targetPage - 1);
-                        } else {
-                            vpHorizontal.setCurrentItem(targetPage - 1, false);
-                        }
-
-                        updateChapterControlsState();
-                        resetAutoHide();
-                    } else {
-                        showError("No se pudieron obtener las páginas de este capítulo");
-                    }
+                    if (!isCurrentPageLoad(loadGeneration)) return;
+                    displayChapterPages(pages);
                 }
 
                 @Override
                 public void onError(Exception error) {
+                    if (!isCurrentPageLoad(loadGeneration)) return;
                     pbLoading.setVisibility(View.GONE);
                     showError("Error al cargar páginas de LectorManga");
                 }
@@ -723,48 +784,13 @@ public class MangaReaderActivity extends AppCompatActivity {
             lectorTmoRepository.getChapterPages(chapterUrl, new com.example.anime.manga.network.LectorTmoRepository.Callback<List<String>>() {
                 @Override
                 public void onSuccess(List<String> pages) {
-                    pbLoading.setVisibility(View.GONE);
-                    pageUrls.clear();
-                    if (pages != null && !pages.isEmpty()) {
-                        for (String url : pages) {
-                            if (url != null && !url.trim().isEmpty() && !pageUrls.contains(url.trim())) {
-                                pageUrls.add(url.trim());
-                            }
-                        }
-                        totalPages = pageUrls.size();
-
-                        if (currentMode == MangaProgressManager.MODE_VERTICAL) {
-                            verticalAdapter.setPages(pageUrls);
-                        } else {
-                            horizontalAdapter.setPages(pageUrls);
-                        }
-
-                        sbPageSlider.setMax(Math.max(1, totalPages - 1));
-
-                        int targetPage;
-                        if (startAtLastPage) {
-                            targetPage = totalPages;
-                            startAtLastPage = false;
-                        } else {
-                            targetPage = Math.min(Math.max(1, currentPage), totalPages);
-                        }
-                        onPageSelected(targetPage, false);
-
-                        if (currentMode == MangaProgressManager.MODE_VERTICAL) {
-                            rvVertical.scrollToPosition(targetPage - 1);
-                        } else {
-                            vpHorizontal.setCurrentItem(targetPage - 1, false);
-                        }
-
-                        updateChapterControlsState();
-                        resetAutoHide();
-                    } else {
-                        showError("No se pudieron obtener las páginas de este capítulo");
-                    }
+                    if (!isCurrentPageLoad(loadGeneration)) return;
+                    displayChapterPages(pages);
                 }
 
                 @Override
                 public void onError(Exception error) {
+                    if (!isCurrentPageLoad(loadGeneration)) return;
                     pbLoading.setVisibility(View.GONE);
                     showError("Error de conexión al cargar páginas de LectorTmo");
                 }
@@ -800,48 +826,13 @@ public class MangaReaderActivity extends AppCompatActivity {
             manhuaTopRepository.getChapterPages(chapterUrl, new ManhuaTopRepository.Callback<List<String>>() {
                 @Override
                 public void onSuccess(List<String> pages) {
-                    pbLoading.setVisibility(View.GONE);
-                    pageUrls.clear();
-                    if (pages != null && !pages.isEmpty()) {
-                        for (String url : pages) {
-                            if (url != null && !url.trim().isEmpty() && !pageUrls.contains(url.trim())) {
-                                pageUrls.add(url.trim());
-                            }
-                        }
-                        totalPages = pageUrls.size();
-
-                        if (currentMode == MangaProgressManager.MODE_VERTICAL) {
-                            verticalAdapter.setPages(pageUrls);
-                        } else {
-                            horizontalAdapter.setPages(pageUrls);
-                        }
-
-                        sbPageSlider.setMax(Math.max(1, totalPages - 1));
-
-                        int targetPage;
-                        if (startAtLastPage) {
-                            targetPage = totalPages;
-                            startAtLastPage = false;
-                        } else {
-                            targetPage = Math.min(Math.max(1, currentPage), totalPages);
-                        }
-                        onPageSelected(targetPage, false);
-
-                        if (currentMode == MangaProgressManager.MODE_VERTICAL) {
-                            rvVertical.scrollToPosition(targetPage - 1);
-                        } else {
-                            vpHorizontal.setCurrentItem(targetPage - 1, false);
-                        }
-
-                        updateChapterControlsState();
-                        resetAutoHide();
-                    } else {
-                        showError("No se pudieron obtener las páginas de este capítulo");
-                    }
+                    if (!isCurrentPageLoad(loadGeneration)) return;
+                    displayChapterPages(pages);
                 }
 
                 @Override
                 public void onError(Exception error) {
+                    if (!isCurrentPageLoad(loadGeneration)) return;
                     pbLoading.setVisibility(View.GONE);
                     showError("Error de conexión al cargar páginas");
                 }
@@ -852,52 +843,51 @@ public class MangaReaderActivity extends AppCompatActivity {
         repository.getChapterPages(chapterId, false, new MangaDexRepository.Callback<MangaPageList>() {
             @Override
             public void onSuccess(MangaPageList result) {
-                pbLoading.setVisibility(View.GONE);
-                pageUrls.clear();
-                if (result != null && !result.getPageUrls().isEmpty()) {
-                    for (String url : result.getPageUrls()) {
-                        if (url != null && !url.trim().isEmpty() && !pageUrls.contains(url.trim())) {
-                            pageUrls.add(url.trim());
-                        }
-                    }
-                    totalPages = pageUrls.size();
-
-                    if (currentMode == MangaProgressManager.MODE_VERTICAL) {
-                        verticalAdapter.setPages(pageUrls);
-                    } else {
-                        horizontalAdapter.setPages(pageUrls);
-                    }
-
-                    sbPageSlider.setMax(Math.max(1, totalPages - 1));
-
-                    int targetPage;
-                    if (startAtLastPage) {
-                        targetPage = totalPages;
-                        startAtLastPage = false;
-                    } else {
-                        targetPage = Math.min(Math.max(1, currentPage), totalPages);
-                    }
-                    onPageSelected(targetPage, false);
-
-                    if (currentMode == MangaProgressManager.MODE_VERTICAL) {
-                        rvVertical.scrollToPosition(targetPage - 1);
-                    } else {
-                        vpHorizontal.setCurrentItem(targetPage - 1, false);
-                    }
-
-                    updateChapterControlsState();
-                    resetAutoHide();
-                } else {
-                    showError("No se pudieron obtener las páginas de este capítulo");
-                }
+                if (!isCurrentPageLoad(loadGeneration)) return;
+                displayChapterPages(result != null ? result.getPageUrls() : null);
             }
 
             @Override
             public void onError(Exception error) {
+                if (!isCurrentPageLoad(loadGeneration)) return;
                 pbLoading.setVisibility(View.GONE);
                 showError("Error de conexión al cargar páginas");
             }
         });
+    }
+
+    private boolean isCurrentPageLoad(int generation) {
+        return generation == pageLoadGeneration && !isFinishing() && !isDestroyed();
+    }
+
+    private void displayChapterPages(List<String> pages) {
+        pbLoading.setVisibility(View.GONE);
+        pageUrls.clear();
+        if (pages != null) {
+            for (String url : pages) {
+                if (url != null && !url.trim().isEmpty() && !pageUrls.contains(url.trim())) {
+                    pageUrls.add(url.trim());
+                }
+            }
+        }
+        if (pageUrls.isEmpty()) {
+            showError("No se pudieron obtener las páginas de este capítulo");
+            return;
+        }
+        totalPages = pageUrls.size();
+        int targetPage = startAtLastPage ? totalPages : Math.min(Math.max(1, currentPage), totalPages);
+        if (startAtLastPage || targetPage != currentPage) verticalPageOffset = 0d;
+        startAtLastPage = false;
+        currentPage = targetPage;
+        sbPageSlider.setMax(Math.max(1, totalPages - 1));
+        // Keep both modes attached to this chapter, including equal-sized chapter lists.
+        verticalAdapter.setPages(pageUrls);
+        horizontalAdapter.setPages(pageUrls);
+        chapterPagesLoaded = true;
+        applyReaderMode(currentMode);
+        onPageSelected(targetPage, true);
+        updateChapterControlsState();
+        resetAutoHide();
     }
 
     private void showError(String msg) {
@@ -906,13 +896,14 @@ public class MangaReaderActivity extends AppCompatActivity {
     }
 
     private void onPageSelected(int page, boolean fromScroll) {
+        if (page != currentPage || !fromScroll) verticalPageOffset = 0d;
         this.currentPage = page;
         tvPageIndicator.setText(page + " / " + totalPages);
 
         if (!fromScroll) {
             sbPageSlider.setProgress(page - 1);
             if (currentMode == MangaProgressManager.MODE_VERTICAL) {
-                rvVertical.scrollToPosition(page - 1);
+                beginVerticalRestore();
             } else {
                 vpHorizontal.setCurrentItem(page - 1, false);
             }
@@ -935,7 +926,8 @@ public class MangaReaderActivity extends AppCompatActivity {
     }
 
     private void saveCurrentProgress(boolean forceCloudSync) {
-        if (mangaId == null || chapterId == null || progressManager == null) return;
+        if (mangaId == null || chapterId == null || progressManager == null || !chapterPagesLoaded) return;
+        captureVerticalPosition();
         MangaProgress progress = new MangaProgress(
                 mangaId,
                 mangaTitle != null ? mangaTitle : "Manga",
@@ -946,6 +938,7 @@ public class MangaReaderActivity extends AppCompatActivity {
                 currentPage,
                 totalPages
         );
+        progress.setVerticalPageOffset(verticalPageOffset);
         progressManager.saveProgress(progress, forceCloudSync);
     }
 
@@ -1054,12 +1047,14 @@ public class MangaReaderActivity extends AppCompatActivity {
                 progressManager.markChapterRead(mangaId, chapterId, chapterNumber);
             }
 
+            saveCurrentProgress(true);
             this.chapterId = chapter.getId();
             this.chapterNumber = chapter.getChapterNumber();
             this.chapterUrl = chapter.getExternalUrl();
             this.chapterSource = chapter.getSource();
             this.isFallbackEnglish = chapter.isFallbackEnglish();
             this.currentPage = 1;
+            this.verticalPageOffset = 0d;
             this.totalPages = 1;
             updateChapterControlsState();
             loadChapterPages();
@@ -1191,12 +1186,14 @@ public class MangaReaderActivity extends AppCompatActivity {
                     .setDuration(420)
                     .setInterpolator(interpolator)
                     .withEndAction(() -> {
+                        saveCurrentProgress(true);
                         this.chapterId = nextChapter.getId();
                         this.chapterNumber = nextChapter.getChapterNumber();
                         this.chapterUrl = nextChapter.getExternalUrl();
                         this.chapterSource = nextChapter.getSource();
                         this.isFallbackEnglish = nextChapter.isFallbackEnglish();
                         this.currentPage = delta < 0 ? 9999 : 1;
+                        this.verticalPageOffset = 0d;
                         this.totalPages = 1;
                         updateChapterControlsState();
                         loadChapterPages();
@@ -1213,8 +1210,9 @@ public class MangaReaderActivity extends AppCompatActivity {
                     })
                     .start();
         } else {
-            float exitDistance = delta > 0 ? -screenW * 0.40f : screenW * 0.40f;
-            float entryDistance = delta > 0 ? screenW * 0.40f : -screenW * 0.40f;
+            int direction = ReaderNavigation.forwardDirection(rightToLeft);
+            float exitDistance = (delta > 0 ? -screenW * 0.40f : screenW * 0.40f) * direction;
+            float entryDistance = -exitDistance;
 
             targetView.animate()
                     .translationX(exitDistance)
@@ -1222,12 +1220,14 @@ public class MangaReaderActivity extends AppCompatActivity {
                     .setDuration(420)
                     .setInterpolator(interpolator)
                     .withEndAction(() -> {
+                        saveCurrentProgress(true);
                         this.chapterId = nextChapter.getId();
                         this.chapterNumber = nextChapter.getChapterNumber();
                         this.chapterUrl = nextChapter.getExternalUrl();
                         this.chapterSource = nextChapter.getSource();
                         this.isFallbackEnglish = nextChapter.isFallbackEnglish();
                         this.currentPage = delta < 0 ? 9999 : 1;
+                        this.verticalPageOffset = 0d;
                         this.totalPages = 1;
                         updateChapterControlsState();
                         loadChapterPages();
@@ -1380,29 +1380,29 @@ public class MangaReaderActivity extends AppCompatActivity {
 
         rv.addOnItemTouchListener(new RecyclerView.SimpleOnItemTouchListener() {
             private float startX = 0f;
-            private int pullDirection = 0; // 1 = siguiente (izquierda), -1 = anterior (derecha)
+            private int pullDirection = 0; // 1 = siguiente, -1 = anterior, según la dirección elegida
 
             @Override
             public boolean onInterceptTouchEvent(@NonNull RecyclerView v, @NonNull MotionEvent e) {
-                if (currentMode != MangaProgressManager.MODE_HORIZONTAL || isTransitioningChapter) return false;
+                if (currentMode != MangaProgressManager.MODE_HORIZONTAL || isTransitioningChapter || !chapterPagesLoaded) return false;
 
                 int action = e.getActionMasked();
                 if (action == MotionEvent.ACTION_DOWN) {
                     startX = e.getRawX();
                     pullDirection = 0;
                 } else if (action == MotionEvent.ACTION_MOVE) {
-                    float diffX = startX - e.getRawX();
+                    float diffX = (startX - e.getRawX()) * ReaderNavigation.forwardDirection(rightToLeft);
                     float touchSlop = ViewConfiguration.get(v.getContext()).getScaledTouchSlop();
                     int lastPos = totalPages - 1;
                     int currentPos = vpHorizontal.getCurrentItem();
 
-                    // Deslizar de derecha a izquierda en la última página (Siguiente Capítulo)
-                    if (diffX > touchSlop && currentPos >= lastPos && !v.canScrollHorizontally(1)) {
+                    // Arrastrar en el sentido de avance desde la última página.
+                    if (diffX > touchSlop && currentPos >= lastPos && !v.canScrollHorizontally(ReaderNavigation.forwardDirection(rightToLeft))) {
                         pullDirection = 1;
                         return true;
                     }
-                    // Deslizar de izquierda a derecha en la primera página (Capítulo Anterior)
-                    else if (diffX < -touchSlop && currentPos <= 0 && !v.canScrollHorizontally(-1)) {
+                    // Arrastrar en sentido inverso desde la primera página.
+                    else if (diffX < -touchSlop && currentPos <= 0 && !v.canScrollHorizontally(-ReaderNavigation.forwardDirection(rightToLeft))) {
                         pullDirection = -1;
                         return true;
                     } else {
@@ -1416,7 +1416,7 @@ public class MangaReaderActivity extends AppCompatActivity {
 
             @Override
             public void onTouchEvent(@NonNull RecyclerView v, @NonNull MotionEvent e) {
-                if (currentMode != MangaProgressManager.MODE_HORIZONTAL || isTransitioningChapter) return;
+                if (currentMode != MangaProgressManager.MODE_HORIZONTAL || isTransitioningChapter || !chapterPagesLoaded) return;
 
                 int screenWidth = getResources().getDisplayMetrics().widthPixels;
                 // Sensibilidad calibrada: ~22% del ancho de pantalla para cambio con medio desliz
@@ -1424,12 +1424,12 @@ public class MangaReaderActivity extends AppCompatActivity {
 
                 int action = e.getActionMasked();
                 if (action == MotionEvent.ACTION_MOVE) {
-                    float diffX = startX - e.getRawX();
+                    float diffX = (startX - e.getRawX()) * ReaderNavigation.forwardDirection(rightToLeft);
                     if (pullDirection == 1) {
-                        // Siguiente capítulo (arrastrando a la izquierda)
+                        // Siguiente capítulo
                         if (diffX > 0) {
                             float visualOffset = diffX * DAMPING;
-                            vpHorizontal.setTranslationX(-visualOffset);
+                            vpHorizontal.setTranslationX(-visualOffset * ReaderNavigation.forwardDirection(rightToLeft));
                             updateHorizontalOverscrollIndicator(diffX, dragThreshold);
                         } else {
                             vpHorizontal.setTranslationX(0f);
@@ -1437,11 +1437,11 @@ public class MangaReaderActivity extends AppCompatActivity {
                             startX = e.getRawX();
                         }
                     } else if (pullDirection == -1) {
-                        // Capítulo anterior (arrastrando a la derecha)
+                        // Capítulo anterior
                         float pullRight = -diffX;
                         if (pullRight > 0) {
                             float visualOffset = pullRight * DAMPING;
-                            vpHorizontal.setTranslationX(visualOffset);
+                            vpHorizontal.setTranslationX(visualOffset * ReaderNavigation.forwardDirection(rightToLeft));
                             updateHorizontalPrevOverscrollIndicator(pullRight, dragThreshold);
                         } else {
                             vpHorizontal.setTranslationX(0f);
@@ -1450,7 +1450,7 @@ public class MangaReaderActivity extends AppCompatActivity {
                         }
                     }
                 } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                    float diffX = startX - e.getRawX();
+                    float diffX = (startX - e.getRawX()) * ReaderNavigation.forwardDirection(rightToLeft);
                     if (pullDirection == 1) {
                         if (diffX >= dragThreshold && hasNextChapter()) {
                             transitionToAdjacentChapter(1, false);
@@ -1479,7 +1479,7 @@ public class MangaReaderActivity extends AppCompatActivity {
         boolean hasNext = nextIdx < chapterList.size();
 
         layoutHorizontalOverscroll.setVisibility(View.VISIBLE);
-        layoutHorizontalOverscroll.setTranslationX(-pullDistance * 0.20f);
+        layoutHorizontalOverscroll.setTranslationX(-pullDistance * 0.20f * ReaderNavigation.forwardDirection(rightToLeft));
 
         if (!hasNext) {
             tvHorizontalOverscrollText.setText("Último capítulo alcanzado");
@@ -1494,7 +1494,7 @@ public class MangaReaderActivity extends AppCompatActivity {
                 tvHorizontalOverscrollText.setTextColor(getResources().getColor(R.color.purple_200));
                 layoutHorizontalOverscroll.setAlpha(1.0f);
             } else {
-                tvHorizontalOverscrollText.setText("Siguiente Cap. " + nextNum + " ◀");
+                tvHorizontalOverscrollText.setText("Siguiente Cap. " + nextNum + (rightToLeft ? " ▶" : " ◀"));
                 tvHorizontalOverscrollText.setTextColor(getResources().getColor(R.color.white));
                 layoutHorizontalOverscroll.setAlpha(Math.min(0.9f, 0.4f + (pullDistance / threshold) * 0.5f));
             }
@@ -1520,7 +1520,7 @@ public class MangaReaderActivity extends AppCompatActivity {
         boolean hasPrev = prevIdx >= 0 && prevIdx < chapterList.size();
 
         layoutHorizontalPrevOverscroll.setVisibility(View.VISIBLE);
-        layoutHorizontalPrevOverscroll.setTranslationX(pullDistance * 0.20f);
+        layoutHorizontalPrevOverscroll.setTranslationX(pullDistance * 0.20f * ReaderNavigation.forwardDirection(rightToLeft));
 
         if (!hasPrev) {
             tvHorizontalPrevOverscrollText.setText("Primer capítulo alcanzado");
@@ -1535,7 +1535,7 @@ public class MangaReaderActivity extends AppCompatActivity {
                 tvHorizontalPrevOverscrollText.setTextColor(getResources().getColor(R.color.purple_200));
                 layoutHorizontalPrevOverscroll.setAlpha(1.0f);
             } else {
-                tvHorizontalPrevOverscrollText.setText("Cap. " + prevNum + " anterior ▶");
+                tvHorizontalPrevOverscrollText.setText("Cap. " + prevNum + (rightToLeft ? " anterior ◀" : " anterior ▶"));
                 tvHorizontalPrevOverscrollText.setTextColor(getResources().getColor(R.color.white));
                 layoutHorizontalPrevOverscroll.setAlpha(Math.min(0.9f, 0.4f + (pullDistance / threshold) * 0.5f));
             }
@@ -1568,9 +1568,32 @@ public class MangaReaderActivity extends AppCompatActivity {
     }
 
     @Override
+    public void onConfigurationChanged(@NonNull Configuration newConfig) {
+        captureVerticalPosition();
+        super.onConfigurationChanged(newConfig);
+        if (chapterPagesLoaded && currentMode == MangaProgressManager.MODE_VERTICAL) beginVerticalRestore();
+    }
+
+    @Override
+    protected void onSaveInstanceState(@NonNull Bundle outState) {
+        captureVerticalPosition();
+        outState.putString("reader_chapter_id", chapterId);
+        outState.putString("reader_chapter_number", chapterNumber);
+        outState.putString("reader_chapter_url", chapterUrl);
+        outState.putString("reader_chapter_source", chapterSource);
+        outState.putBoolean("reader_english", isFallbackEnglish);
+        outState.putInt("reader_page", currentPage);
+        outState.putDouble("reader_offset", verticalPageOffset);
+        outState.putInt("reader_mode", currentMode);
+        outState.putBoolean("reader_start_at_last", startAtLastPage);
+        super.onSaveInstanceState(outState);
+    }
+
+    @Override
     protected void onPause() {
         super.onPause();
-        if (totalPages > 0 && (currentPage >= totalPages || (totalPages > 3 && currentPage >= (totalPages - 1)))) {
+        captureVerticalPosition();
+        if (chapterPagesLoaded && totalPages > 0 && (currentPage >= totalPages || (totalPages > 3 && currentPage >= (totalPages - 1)))) {
             if (progressManager != null && mangaId != null && chapterId != null) {
                 progressManager.markChapterRead(mangaId, chapterId, chapterNumber);
             }
@@ -1581,6 +1604,9 @@ public class MangaReaderActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (rvVertical != null && rvVertical.getViewTreeObserver().isAlive()) {
+            rvVertical.getViewTreeObserver().removeOnPreDrawListener(positionRestoreListener);
+        }
         autoHideHandler.removeCallbacks(autoHideRunnable);
     }
 }

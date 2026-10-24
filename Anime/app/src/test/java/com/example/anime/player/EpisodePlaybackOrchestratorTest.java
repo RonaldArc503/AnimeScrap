@@ -286,8 +286,8 @@ public class EpisodePlaybackOrchestratorTest {
         assertEquals(0, selection.getCurrentServerIndex());
         assertEquals(42_000, state.getRecoveryPositionMs());
         assertTrue(events.isEmpty());
-        assertEquals("AnimeAV1", orchestrator.getServerSourceLabel(servers.get(0)));
-        assertEquals("JKAnime", orchestrator.getServerSourceLabel(servers.get(1)));
+        assertEquals("Servidor F1", orchestrator.getServerSourceLabel(servers.get(0)));
+        assertEquals("Servidor F2", orchestrator.getServerSourceLabel(servers.get(1)));
     }
 
     @Test public void manualSelectionUsesEachEntrySourceAndCanReturnToAv1() {

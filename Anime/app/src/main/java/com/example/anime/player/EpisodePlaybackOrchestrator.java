@@ -211,7 +211,7 @@ public final class EpisodePlaybackOrchestrator {
 
     public String getServerSourceLabel(Server server) {
         Boolean av1 = serverSources.get(server);
-        return av1 == null ? "" : av1 ? "AnimeAV1" : "JKAnime";
+        return av1 == null ? "" : av1 ? "Servidor F1" : "Servidor F2";
     }
 
     public boolean isAdditionalJkServer(Server server) {

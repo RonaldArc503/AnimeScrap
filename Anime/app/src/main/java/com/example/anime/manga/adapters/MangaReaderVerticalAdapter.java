@@ -49,6 +49,10 @@ public class MangaReaderVerticalAdapter extends RecyclerView.Adapter<MangaReader
         notifyDataSetChanged();
     }
 
+    public boolean hasPages(List<String> pages) {
+        return pageUrls.equals(pages);
+    }
+
     @NonNull
     @Override
     public ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {

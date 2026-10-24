@@ -1,8 +1,8 @@
 <resources>
-    <string name="add_jkanime_servers">+ JKAnime</string>
-    <string name="loading_jkanime_servers">Buscando JKAnime…</string>
-    <string name="added_jkanime_servers">JKAnime añadido</string>
-    <string name="retry_jkanime_servers">Reintentar JKAnime</string>
+    <string name="add_jkanime_servers">+ Servidor F2</string>
+    <string name="loading_jkanime_servers">Buscando Servidor F2…</string>
+    <string name="added_jkanime_servers">Servidor F2 añadido</string>
+    <string name="retry_jkanime_servers">Reintentar Servidor F2</string>
     <string name="app_name">Otaku Verso</string>
     <string name="search_hint">Buscar anime…</string>
     <string name="btn_search">Buscar</string>
@@ -24,7 +24,6 @@
     <string name="error_cloudflare">Posible bloqueo de Cloudflare. Intenta más tarde.</string>
     <string name="no_results">No se encontraron resultados.</string>
     <string name="no_servers">No se encontraron servidores.</string>
-    <string name="disclaimer">Uso personal y educativo. No redistribuir. Respeta los términos de jkanime.net.</string>
     <string name="download_started">Descarga iniciada…</string>
     <string name="download_m3u8_warning">Archivo .m3u8 detectado. Usa yt-dlp en PC para descargar.</string>
     <string name="opening_webview">Abriendo en WebView…</string>

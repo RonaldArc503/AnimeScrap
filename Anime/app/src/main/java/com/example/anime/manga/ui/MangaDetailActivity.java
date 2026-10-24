@@ -398,7 +398,7 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
             openReader(chId, progress.getChapterNumber(), progress.getCurrentPage(),
                     targetCh != null ? targetCh.getExternalUrl() : null,
                     targetCh != null ? targetCh.getSource() : MangaChapter.SOURCE_MANGADEX,
-                    targetCh != null && targetCh.isFallbackEnglish());
+                    targetCh != null && targetCh.isFallbackEnglish(), progress.getVerticalPageOffset());
             return;
         }
 
@@ -483,6 +483,12 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
 
     private void openReader(String chapterId, String chapterNumber, int initialPage,
                             String chapterUrl, String chapterSource, boolean isFallbackEnglish) {
+        openReader(chapterId, chapterNumber, initialPage, chapterUrl, chapterSource, isFallbackEnglish, 0d);
+    }
+
+    private void openReader(String chapterId, String chapterNumber, int initialPage,
+                            String chapterUrl, String chapterSource, boolean isFallbackEnglish,
+                            double verticalPageOffset) {
         Intent intent = new Intent(this, MangaReaderActivity.class);
         intent.putExtra("manga_id", mangaId);
         intent.putExtra("manga_title", mangaTitle);
@@ -490,6 +496,7 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
         intent.putExtra("chapter_id", chapterId);
         intent.putExtra("chapter_number", chapterNumber);
         intent.putExtra("initial_page", initialPage);
+        intent.putExtra("initial_page_offset", verticalPageOffset);
         intent.putExtra("chapter_url", chapterUrl);
         intent.putExtra("chapter_source", chapterSource);
         intent.putExtra("is_fallback_english", isFallbackEnglish);

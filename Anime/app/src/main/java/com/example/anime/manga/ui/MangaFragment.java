@@ -428,6 +428,7 @@ public class MangaFragment extends Fragment implements
         intent.putExtra("chapter_id", progress.getChapterId());
         intent.putExtra("chapter_number", progress.getChapterNumber());
         intent.putExtra("initial_page", progress.getCurrentPage());
+        intent.putExtra("initial_page_offset", progress.getVerticalPageOffset());
         startActivity(intent);
     }
 }
