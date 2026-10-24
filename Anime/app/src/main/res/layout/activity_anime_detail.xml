@@ -103,6 +103,26 @@
         app:layout_anchor="@id/appBarLayout"
         app:layout_anchorGravity="bottom|end" />
 
+    <com.google.android.material.floatingactionbutton.FloatingActionButton
+        android:id="@+id/fabManga"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="88dp"
+        android:layout_marginBottom="20dp"
+        android:contentDescription="@string/anime_manga_open"
+        android:foreground="@drawable/bg_detail_favorite_outline"
+        app:shapeAppearanceOverlay="@style/ShapeAppearanceOverlay.Anime.DetailFavorite"
+        app:srcCompat="@drawable/ic_manga"
+        app:tint="@android:color/white"
+        app:backgroundTint="#B3101824"
+        app:fabSize="normal"
+        app:maxImageSize="24dp"
+        app:elevation="12dp"
+        app:pressedTranslationZ="8dp"
+        app:rippleColor="#38FFFFFF"
+        app:layout_anchor="@id/appBarLayout"
+        app:layout_anchorGravity="bottom|end" />
+
     <!-- ══════════════════════════════════════════
          SCROLL CONTENT
          ══════════════════════════════════════════ -->
@@ -691,6 +711,17 @@
                 app:iconSize="18dp"
                 app:iconTint="@android:color/white"
                 app:rippleColor="#40FFFFFF" />
+
+            <ImageButton
+                android:id="@+id/btnFloatingManga"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/bg_floating_fav_btn"
+                android:contentDescription="@string/anime_manga_open"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_manga"
+                app:tint="@android:color/white" />
 
             <ImageButton
                 android:id="@+id/btnFloatingFavorite"

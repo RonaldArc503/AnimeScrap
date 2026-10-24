@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="anime_manga_open">Ver manga</string>
+    <string name="anime_manga_tooltip">Ver manga. Mantén pulsado para elegir otro.</string>
+    <string name="anime_manga_wait_title">Espera a que cargue el título del anime</string>
+    <string name="anime_manga_searching">Buscando el manga de %1$s…</string>
+    <string name="anime_manga_choose">Selecciona el manga de %1$s. Puedes ajustar la búsqueda.</string>
+    <string name="anime_manga_not_found">No encontramos el manga. Prueba con otro nombre.</string>
+    <string name="manga_search_hint_message">Escribe el nombre de un manga para buscar</string>
+    <string name="manga_search_empty">No se encontraron mangas para «%1$s»</string>
+    <string name="manga_search_connection_error">No se pudo completar la búsqueda. Revisa tu conexión y vuelve a intentarlo.</string>
+</resources>

@@ -261,6 +261,9 @@ public class AnimeDetailActivity extends AppCompatActivity {
         btnFloatingPrimaryAction = findViewById(R.id.btnFloatingPrimaryAction);
         btnFloatingFavorite      = findViewById(R.id.btnFloatingFavorite);
 
+        setupMangaButton(findViewById(R.id.fabManga));
+        setupMangaButton(findViewById(R.id.btnFloatingManga));
+
         // Listener de scroll para alternar visibilidad de la barra flotante sin parpadeos
         if (nestedScroll != null) {
             nestedScroll.setOnScrollChangeListener((NestedScrollView.OnScrollChangeListener) (v, scrollX, scrollY, oldScrollX, oldScrollY) -> {
@@ -1707,6 +1710,17 @@ public class AnimeDetailActivity extends AppCompatActivity {
 
         String result = builder.toString().trim();
         return result.isEmpty() ? "Anime" : result;
+    }
+
+    private void setupMangaButton(View button) {
+        if (button == null) return;
+        button.setTooltipText(getString(R.string.anime_manga_tooltip));
+        button.setOnClickListener(v -> com.example.anime.manga.ui.AnimeMangaNavigator
+                .open(this, currentAnimeTitle, false));
+        button.setOnLongClickListener(v -> {
+            com.example.anime.manga.ui.AnimeMangaNavigator.open(this, currentAnimeTitle, true);
+            return true;
+        });
     }
 
     private void handleFavoriteToggle() {

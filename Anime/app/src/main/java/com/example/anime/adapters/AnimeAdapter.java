@@ -57,6 +57,22 @@ public class AnimeAdapter extends RecyclerView.Adapter<AnimeAdapter.AnimeViewHol
     private final OnAnimeClickListener listener;
     private OnWatchedListener watchedListener;
     private Map<String, File> localPosters = Collections.emptyMap();
+    private static final String FAVORITE_PAYLOAD = "favorite";
+
+    public void refreshVisibleFavorites(RecyclerView recycler) {
+        for (int i = 0; i < recycler.getChildCount(); i++) {
+            int position = recycler.getChildAdapterPosition(recycler.getChildAt(i));
+            if (position != RecyclerView.NO_POSITION) notifyItemChanged(position, FAVORITE_PAYLOAD);
+        }
+    }
+
+    @Override public void onBindViewHolder(@NonNull AnimeViewHolder holder, int position,
+            @NonNull List<Object> payloads) {
+        if (!payloads.isEmpty() && payloads.contains(FAVORITE_PAYLOAD)) {
+            if (holder.btnMore != null) updateMoreButton(holder.btnMore,
+                    FavoritesManager.isFavorite(context, getBaseAnimeItem(animeList.get(position))));
+        } else onBindViewHolder(holder, position);
+    }
 
     /**
      * Interface para manejar clicks en items de anime

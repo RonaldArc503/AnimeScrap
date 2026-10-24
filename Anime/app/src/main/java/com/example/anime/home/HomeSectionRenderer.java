@@ -1,12 +1,14 @@
 package com.example.anime.home;
 
-import android.content.Context;
 import android.graphics.Typeface;
+import android.os.Parcelable;
 import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import com.example.anime.R;
@@ -14,231 +16,166 @@ import com.example.anime.adapters.AnimeAdapter;
 import com.example.anime.models.AnimeItem;
 import com.facebook.shimmer.ShimmerFrameLayout;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.function.Consumer;
 
-/** Construccion visual de las secciones, sin consultas de red ni acceso a historial. */
-public final class HomeSectionRenderer implements HomeSectionsCoordinator.View {
-    private LinearLayout container;
-    private AnimeAdapter.OnAnimeClickListener onAnimeClick;
-    private Consumer<HomeSectionsRepository.Section> navigation;
-    private final RecyclerView.RecycledViewPool sharedSectionPool;
-    private Consumer<HomeSectionsRepository.Section> retryAction;
-    private final Map<String, Binding> bindings = new LinkedHashMap<>();
+/** Viewport-sized vertical rows. Models and horizontal scroll state survive holder recycling. */
+public final class HomeSectionRenderer extends RecyclerView.Adapter<HomeSectionRenderer.Binding>
+        implements HomeSectionsCoordinator.View {
+    private RecyclerView host;
+    private AnimeAdapter.OnAnimeClickListener click;
+    private Consumer<HomeSectionsRepository.Section> navigation, retry, load;
+    private final RecyclerView.RecycledViewPool pool;
+    private final List<Row> rows = new ArrayList<>();
+    private final List<Binding> attached = new ArrayList<>();
+    private boolean active;
 
-    public HomeSectionRenderer(LinearLayout container, AnimeAdapter.OnAnimeClickListener onAnimeClick,
+    public HomeSectionRenderer(RecyclerView host, AnimeAdapter.OnAnimeClickListener click,
             Consumer<HomeSectionsRepository.Section> navigation, RecyclerView.RecycledViewPool pool) {
-        this.container = container;
-        this.onAnimeClick = onAnimeClick;
-        this.navigation = navigation;
-        this.sharedSectionPool = pool;
+        this.host = host; this.click = click; this.navigation = navigation; this.pool = pool;
+        setStateRestorationPolicy(StateRestorationPolicy.PREVENT_WHEN_EMPTY);
     }
-
-    void setRetryAction(Consumer<HomeSectionsRepository.Section> action) { retryAction = action; }
-
-    @Override public boolean isAvailable() { return container != null; }
-
+    void setRetryAction(Consumer<HomeSectionsRepository.Section> action) { retry = action; }
+    void setLoadAction(Consumer<HomeSectionsRepository.Section> action) { load = action; }
+    public void setActive(boolean value) {
+        active = value;
+        for (Binding binding : attached) animate(binding);
+        if (active) for (Binding binding : new ArrayList<>(attached)) requestVisible(binding);
+    }
+    @Override public boolean loadsOnDemand() { return true; }
+    @Override public boolean isAvailable() { return host != null; }
+    @Override public int getItemCount() { return rows.size(); }
     @Override public void reset() {
-        for (Binding binding : bindings.values()) {
-            binding.shimmer.stopShimmer();
-            binding.recyclerView.setAdapter(null);
-        }
-        bindings.clear();
-        if (container != null) container.removeAllViews();
+        for (Binding binding : attached) { remember(binding); binding.shimmer.stopShimmer(); binding.row = null; }
+        int count = rows.size(); rows.clear(); if (count > 0) notifyItemRangeRemoved(0, count);
     }
-
     @Override public void create(HomeSectionsRepository.Section spec) {
-        if (container == null) return;
-        String title = spec.title;
-        int accentColor = spec.accentColor;
-        Runnable onSeeMore = spec.hasSeeMore() ? () -> {
-            if (navigation != null) navigation.accept(spec);
-        } : null;
-        Context ctx = container.getContext();
-
-        LinearLayout section = new LinearLayout(ctx);
-        section.setOrientation(LinearLayout.VERTICAL);
-        section.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-
-        LinearLayout header = new LinearLayout(ctx);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dpToPx(16), dpToPx(14), dpToPx(16), dpToPx(10));
-
-        View bar = new View(ctx);
-        LinearLayout.LayoutParams barP = new LinearLayout.LayoutParams(dpToPx(4), dpToPx(20));
-        barP.setMarginEnd(dpToPx(10));
-        bar.setLayoutParams(barP);
-        bar.setBackgroundColor(accentColor);
-        header.addView(bar);
-
-        TextView tvNombre = new TextView(ctx);
-        LinearLayout.LayoutParams tvP = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        tvNombre.setLayoutParams(tvP);
-        tvNombre.setText(title);
-        tvNombre.setTextColor(0xFFFFFFFF);
-        tvNombre.setTextSize(16);
-        tvNombre.setTypeface(tvNombre.getTypeface(), Typeface.BOLD);
-        header.addView(tvNombre);
-
-        if (onSeeMore != null) {
-            TextView tvVerMas = new TextView(ctx);
-            tvVerMas.setText("Ver más ▶");
-            tvVerMas.setTextColor(accentColor);
-            tvVerMas.setTextSize(13);
-            tvVerMas.setPadding(dpToPx(8), dpToPx(4), 0, dpToPx(4));
-            tvVerMas.setOnClickListener(v -> onSeeMore.run());
-            header.addView(tvVerMas);
+        rows.add(new Row(spec)); notifyItemInserted(rows.size() - 1);
+    }
+    @NonNull @Override public Binding onCreateViewHolder(@NonNull ViewGroup parent, int type) {
+        android.content.Context context = parent.getContext();
+        LinearLayout section = new LinearLayout(context); section.setOrientation(LinearLayout.VERTICAL);
+        section.setLayoutParams(new RecyclerView.LayoutParams(-1, -2));
+        LinearLayout header = new LinearLayout(context); header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(16), dp(14), dp(16), dp(10));
+        View bar = new View(context); LinearLayout.LayoutParams barParams = new LinearLayout.LayoutParams(dp(4), dp(20));
+        barParams.setMarginEnd(dp(10)); header.addView(bar, barParams);
+        TextView title = new TextView(context); title.setTextColor(0xFFFFFFFF); title.setTextSize(16);
+        title.setTypeface(title.getTypeface(), Typeface.BOLD); header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView more = new TextView(context); more.setText("Ver más ▶"); more.setTextSize(13);
+        more.setPadding(dp(8), dp(4), 0, dp(4)); header.addView(more); section.addView(header);
+        TextView status = new TextView(context); status.setTextColor(0xFFFFB74D); status.setTextSize(13);
+        status.setPadding(dp(16), 0, dp(16), dp(10)); section.addView(status);
+        ShimmerFrameLayout shimmer = (ShimmerFrameLayout) LayoutInflater.from(context).inflate(R.layout.shimmer_row, section, false);
+        shimmer.setShimmer(new com.facebook.shimmer.Shimmer.AlphaHighlightBuilder()
+                .setAutoStart(false).setBaseAlpha(0.55f).setHighlightAlpha(0.95f).setDuration(1100).build());
+        shimmer.stopShimmer(); section.addView(shimmer);
+        RecyclerView recycler = new RecyclerView(context);
+        recycler.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
+        recycler.setPadding(dp(12), 0, dp(12), 0); recycler.setClipToPadding(false); recycler.setItemAnimator(null);
+        recycler.setLayoutManager(new LinearLayoutManager(context, RecyclerView.HORIZONTAL, false));
+        recycler.setRecycledViewPool(pool); section.addView(recycler);
+        View divider = new View(context); divider.setBackgroundColor(0xFF2A2A45);
+        LinearLayout.LayoutParams dividerParams = new LinearLayout.LayoutParams(-1, dp(1));
+        dividerParams.setMargins(dp(16), dp(12), dp(16), 0); section.addView(divider, dividerParams);
+        return new Binding(section, bar, title, more, status, shimmer, recycler);
+    }
+    @Override public void onBindViewHolder(@NonNull Binding binding, int position) {
+        Row row = rows.get(position);
+        boolean changedRow = binding.row != row;
+        if (changedRow) { remember(binding); binding.row = row; }
+        binding.title.setText(row.spec.title); binding.bar.setBackgroundColor(row.spec.accentColor);
+        binding.more.setTextColor(row.spec.accentColor);
+        binding.more.setVisibility(row.spec.hasSeeMore() ? View.VISIBLE : View.GONE);
+        binding.more.setOnClickListener(v -> { if (navigation != null) navigation.accept(row.spec); });
+        binding.updates.apply(binding.items, binding.adapter, row.items);
+        binding.status.setVisibility(row.error || (!row.loading && row.items.isEmpty()) ? View.VISIBLE : View.GONE);
+        binding.status.setText(!row.error ? "Aún no hay contenido disponible" : row.items.isEmpty()
+                ? "No se pudo cargar. Toca para reintentar" : "No se pudo actualizar. Toca para reintentar");
+        binding.status.setOnClickListener(row.error ? v -> { if (retry != null) retry.accept(row.spec); } : null);
+        binding.shimmer.setVisibility(row.loading && row.items.isEmpty() ? View.VISIBLE : View.GONE);
+        binding.recycler.setVisibility(!row.items.isEmpty() ? View.VISIBLE : View.GONE);
+        // Keep a lightweight empty row so the viewport can reach subsequent sections.
+        binding.itemView.setVisibility(View.VISIBLE);
+        if (changedRow) {
+            if (row.scroll != null) binding.recycler.getLayoutManager().onRestoreInstanceState(row.scroll);
+            else binding.recycler.scrollToPosition(0);
         }
-
-        section.addView(header);
-        TextView status = new TextView(ctx);
-        status.setTextColor(0xFFFFB74D);
-        status.setTextSize(13);
-        status.setPadding(dpToPx(16), 0, dpToPx(16), dpToPx(10));
-        status.setVisibility(View.GONE);
-        section.addView(status);
-
-        ShimmerFrameLayout shimmer = (ShimmerFrameLayout) LayoutInflater.from(ctx)
-                .inflate(R.layout.shimmer_row, section, false);
-        section.addView(shimmer);
-
-        RecyclerView rv = new RecyclerView(ctx);
-        rv.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        rv.setPadding(dpToPx(12), 0, dpToPx(12), 0);
-        rv.setClipToPadding(false);
-        rv.setItemAnimator(null);
-        rv.setVisibility(View.GONE);
-
-        List<AnimeItem> sectionList = new ArrayList<>();
-        AnimeAdapter sectionAdapter = new AnimeAdapter(ctx, sectionList, onAnimeClick);
-        LinearLayoutManager llm = new LinearLayoutManager(ctx, LinearLayoutManager.HORIZONTAL, false);
-        rv.setLayoutManager(llm);
-        rv.setRecycledViewPool(sharedSectionPool);
-        rv.setAdapter(sectionAdapter);
-        section.addView(rv);
-
-        View divider = new View(ctx);
-        LinearLayout.LayoutParams divP = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(1));
-        divP.setMargins(dpToPx(16), dpToPx(12), dpToPx(16), 0);
-        divider.setLayoutParams(divP);
-        divider.setBackgroundColor(0xFF2A2A45);
-        section.addView(divider);
-
-        bindings.put(spec.cacheKey, new Binding(section, shimmer, rv, sectionList, sectionAdapter, status));
-        container.addView(section);
+        animate(binding);
+        if (attached.contains(binding)) requestVisible(binding);
     }
-
-    @Override public void showLoading(HomeSectionsRepository.Section section) {
-        Binding binding = bindings.get(section.cacheKey);
-        if (binding == null) return;
-        setSectionLoading(binding, true);
-        binding.section.setVisibility(View.VISIBLE);
-        hideStatus(section);
+    private void animate(Binding binding) {
+        if (active && attached.contains(binding) && binding.shimmer.getVisibility() == View.VISIBLE) binding.shimmer.startShimmer();
+        else binding.shimmer.stopShimmer();
     }
-
-    @Override public void showItems(HomeSectionsRepository.Section section, List<AnimeItem> items) {
-        Binding binding = bindings.get(section.cacheKey);
-        if (binding == null) return;
-        setSectionLoading(binding, false);
-        replaceAdapterItems(binding.sectionItems, binding.adapter, items);
-        binding.status.setVisibility(View.GONE);
-        binding.status.setOnClickListener(null);
-        binding.section.setVisibility(items.isEmpty() ? View.GONE : View.VISIBLE);
+    private void requestVisible(Binding binding) {
+        if (!active || host == null || binding.row == null) return;
+        Row row = binding.row;
+        // Posting avoids adapter notifications during RecyclerView's layout pass.
+        host.post(() -> {
+            if (!active || host == null || load == null || binding.row != row || !attached.contains(binding)) return;
+            load.accept(row.spec);
+            int index = rows.indexOf(row);
+            if (index >= 0 && index + 1 < rows.size()) load.accept(rows.get(index + 1).spec);
+        });
     }
-
-    @Override public void showRefreshing(HomeSectionsRepository.Section section) {
-        hideStatus(section);
+    @Override public void onViewAttachedToWindow(@NonNull Binding binding) {
+        if (!attached.contains(binding)) attached.add(binding); animate(binding); requestVisible(binding);
     }
-
-    @Override public void showNotice(HomeSectionsRepository.Section section, String notice) {
-        // La fuente se conserva en los datos, pero no se muestra como etiqueta.
-        hideStatus(section);
+    @Override public void onViewDetachedFromWindow(@NonNull Binding binding) {
+        remember(binding); attached.remove(binding); binding.shimmer.stopShimmer();
     }
-
-    private void hideStatus(HomeSectionsRepository.Section section) {
-        Binding binding = bindings.get(section.cacheKey);
-        if (binding == null) return;
-        binding.status.setText("");
-        binding.status.setVisibility(View.GONE);
-        binding.status.setOnClickListener(null);
+    @Override public void onViewRecycled(@NonNull Binding binding) {
+        remember(binding); attached.remove(binding); binding.row = null; binding.shimmer.stopShimmer();
     }
-
-    @Override public void showError(HomeSectionsRepository.Section section, boolean keepCached) {
-        // Mantener el skeleton existente sin mostrar errores tecnicos al usuario.
-        showLoading(section);
+    private void remember(Binding binding) {
+        if (binding.row != null) binding.row.scroll = binding.recycler.getLayoutManager().onSaveInstanceState();
     }
-
-    @Override public void refresh() {
-        for (Binding binding : bindings.values()) binding.adapter.notifyDataSetChanged();
+    private Row find(HomeSectionsRepository.Section spec) {
+        for (Row row : rows) if (row.spec.cacheKey.equals(spec.cacheKey)) return row;
+        return null;
     }
-
+    private void update(Row row) { if (row != null) notifyItemChanged(rows.indexOf(row)); }
+    @Override public void showLoading(HomeSectionsRepository.Section spec) {
+        Row row = find(spec); if (row == null) return; row.loading = true; row.error = false; update(row);
+    }
+    @Override public void showItems(HomeSectionsRepository.Section spec, List<AnimeItem> items) {
+        Row row = find(spec); if (row == null) return;
+        List<HomeItemSnapshot> next = HomeItemSnapshot.capture(items);
+        boolean changed = row.loading || row.error || !row.snapshot.equals(next);
+        row.items = new ArrayList<>(items); row.snapshot = next; row.loading = false; row.error = false;
+        if (changed) update(row);
+    }
+    @Override public void showRefreshing(HomeSectionsRepository.Section spec) { }
+    @Override public void showNotice(HomeSectionsRepository.Section spec, String notice) { }
+    @Override public void showError(HomeSectionsRepository.Section spec, boolean keepCached) {
+        Row row = find(spec); if (row == null) return;
+        row.loading = false; row.error = true; update(row);
+    }
+    @Override public void refresh() { for (Binding binding : attached) binding.adapter.refreshVisibleFavorites(binding.recycler); }
     @Override public void destroy() {
-        reset();
-        sharedSectionPool.clear();
-        container = null;
-        onAnimeClick = null;
-        navigation = null;
-        retryAction = null;
+        reset(); pool.clear(); host = null; click = null; navigation = null; retry = null; load = null;
     }
-
-    private int dpToPx(int dp) {
-        return (int) (dp * container.getResources().getDisplayMetrics().density + 0.5f);
+    private int dp(int value) { return Math.round(value * host.getResources().getDisplayMetrics().density); }
+    private static final class Row {
+        final HomeSectionsRepository.Section spec;
+        List<AnimeItem> items = new ArrayList<>();
+        List<HomeItemSnapshot> snapshot = new ArrayList<>();
+        boolean loading = true, error;
+        Parcelable scroll;
+        Row(HomeSectionsRepository.Section spec) { this.spec = spec; }
     }
-
-    private void setSectionLoading(Binding binding, boolean loading) {
-        if (binding == null) return;
-        if (binding.shimmer != null) {
-            if (loading) {
-                binding.shimmer.setVisibility(View.VISIBLE);
-                binding.shimmer.startShimmer();
-            } else {
-                binding.shimmer.stopShimmer();
-                binding.shimmer.setVisibility(View.GONE);
-            }
-        }
-        if (binding.recyclerView != null) {
-            binding.recyclerView.setVisibility(loading ? View.GONE : View.VISIBLE);
+    final class Binding extends RecyclerView.ViewHolder {
+        final View bar; final TextView title, more, status;
+        final ShimmerFrameLayout shimmer; final RecyclerView recycler;
+        final List<AnimeItem> items = new ArrayList<>(); final AnimeAdapter adapter;
+        final HomeListUpdates updates = new HomeListUpdates(); Row row;
+        Binding(View view, View bar, TextView title, TextView more, TextView status,
+                ShimmerFrameLayout shimmer, RecyclerView recycler) {
+            super(view); this.bar = bar; this.title = title; this.more = more; this.status = status;
+            this.shimmer = shimmer; this.recycler = recycler;
+            adapter = new AnimeAdapter(view.getContext(), items, item -> { if (click != null) click.onAnimeClick(item); });
+            recycler.setAdapter(adapter);
         }
     }
-
-    private void replaceAdapterItems(List<AnimeItem> target, RecyclerView.Adapter<?> adapter,
-                                     List<AnimeItem> incoming) {
-        int oldSize = target.size();
-        List<AnimeItem> safeIncoming = incoming == null ? java.util.Collections.emptyList() : incoming;
-        target.clear();
-        target.addAll(safeIncoming);
-        if (oldSize == 0) {
-            if (!safeIncoming.isEmpty()) adapter.notifyItemRangeInserted(0, safeIncoming.size());
-        } else if (safeIncoming.isEmpty()) {
-            adapter.notifyItemRangeRemoved(0, oldSize);
-        } else {
-            adapter.notifyDataSetChanged();
-        }
-    }
-
-    private static final class Binding {
-        final LinearLayout section;
-        final ShimmerFrameLayout shimmer;
-        final RecyclerView recyclerView;
-        final List<AnimeItem> sectionItems;
-        final AnimeAdapter adapter;
-        final TextView status;
-
-        Binding(LinearLayout section, ShimmerFrameLayout shimmer, RecyclerView recyclerView,
-                           List<AnimeItem> sectionItems, AnimeAdapter adapter, TextView status) {
-            this.section = section;
-            this.shimmer = shimmer;
-            this.recyclerView = recyclerView;
-            this.sectionItems = sectionItems;
-            this.adapter = adapter;
-            this.status = status;
-        }
-    }
-
 }

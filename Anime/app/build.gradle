@@ -45,6 +45,12 @@ android {
             shrinkResources true  // FIX FASE 3: Eliminar recursos no usados
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
+        benchmark {
+            initWith release
+            signingConfig signingConfigs.debug
+            debuggable false
+            matchingFallbacks = ['release']
+        }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_11
@@ -56,6 +62,7 @@ android {
 }
 
 dependencies {
+    implementation 'androidx.profileinstaller:profileinstaller:1.4.1'
 
     implementation libs.appcompat
     implementation libs.material

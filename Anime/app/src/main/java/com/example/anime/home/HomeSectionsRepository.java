@@ -292,7 +292,7 @@ public final class HomeSectionsRepository {
         copy.setDublado(false);
         copy.setFuente(source.getFuente());
         copy.setSinopsis(source.getSinopsis());
-        copy.setSeasonUrls(source.getSeasonUrls());
+        copy.setSeasonUrls(source.getSeasonUrls() == null ? new ArrayList<>() : new ArrayList<>(source.getSeasonUrls()));
         return copy;
     }
 
@@ -313,7 +313,7 @@ public final class HomeSectionsRepository {
             clone.setDublado(false);
             clone.setFuente(item.getFuente());
             clone.setSinopsis(item.getSinopsis());
-            clone.setSeasonUrls(item.getSeasonUrls());
+            clone.setSeasonUrls(item.getSeasonUrls() == null ? new ArrayList<>() : new ArrayList<>(item.getSeasonUrls()));
             copy.add(clone);
         }
         return copy;

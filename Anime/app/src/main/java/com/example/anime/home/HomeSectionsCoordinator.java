@@ -5,8 +5,8 @@ import android.os.Looper;
 import android.util.Log;
 import com.example.anime.models.AnimeItem;
 import java.util.List;
-import java.util.Set;
-import java.util.HashSet;
+import java.util.Map;
+import java.util.HashMap;
 import java.util.concurrent.Executor;
 import java.util.function.BiConsumer;
 
@@ -16,6 +16,7 @@ public final class HomeSectionsCoordinator {
         boolean isAvailable();
         void reset();
         void create(HomeSectionsRepository.Section section);
+        default boolean loadsOnDemand() { return false; }
         void showLoading(HomeSectionsRepository.Section section);
         void showItems(HomeSectionsRepository.Section section, List<AnimeItem> items);
         default void showRefreshing(HomeSectionsRepository.Section section) { }
@@ -32,23 +33,33 @@ public final class HomeSectionsCoordinator {
 
     private final HomeSectionsRepository repository;
     private final Executor executor;
+    private final Executor cacheIo;
     private final Dispatcher dispatcher;
     private final BiConsumer<HomeSectionsRepository.Section, Exception> onError;
     private final LoadGeneration generation = new LoadGeneration();
+    private boolean forceRefresh;
     private View view;
-    private final Set<String> inFlight = new HashSet<>();
+    private final Map<String, HomeDataLoader<HomeSectionsRepository.CachedResult,
+            HomeSectionsRepository.Result>> loads = new HashMap<>();
 
     public HomeSectionsCoordinator(HomeSectionsRepository repository, HomeSectionRenderer renderer,
             Executor executor) {
-        this(repository, renderer, executor, new MainThreadDispatcher(),
+        this(repository, renderer, HomeIo.cache(), executor, new MainThreadDispatcher(),
                 (section, error) -> Log.e("HomeSections", "Error loading " + section.title, error));
         renderer.setRetryAction(this::retry);
+        renderer.setLoadAction(this::ensureLoaded);
     }
 
     HomeSectionsCoordinator(HomeSectionsRepository repository, View view, Executor executor,
             Dispatcher dispatcher, BiConsumer<HomeSectionsRepository.Section, Exception> onError) {
+        this(repository, view, executor, executor, dispatcher, onError);
+    }
+
+    HomeSectionsCoordinator(HomeSectionsRepository repository, View view, Executor cacheIo, Executor executor,
+            Dispatcher dispatcher, BiConsumer<HomeSectionsRepository.Section, Exception> onError) {
         this.repository = repository;
         this.view = view;
+        this.cacheIo = cacheIo;
         this.executor = executor;
         this.dispatcher = dispatcher;
         this.onError = onError;
@@ -58,7 +69,8 @@ public final class HomeSectionsCoordinator {
         long request = generation.next();
         if (request < 0L || view == null || !view.isAvailable()) return;
         dispatcher.clear();
-        inFlight.clear();
+        this.forceRefresh = forceRefresh;
+        closeLoads();
         view.reset();
         renderNext(HomeSectionsRepository.activeSections(), 0, request, forceRefresh);
     }
@@ -69,69 +81,67 @@ public final class HomeSectionsCoordinator {
                 || index >= sections.size()) return;
         HomeSectionsRepository.Section section = sections.get(index);
         view.create(section);
-        loadSection(section, request, forceRefresh);
+        if (!view.loadsOnDemand()) loadSection(section, request, forceRefresh);
         dispatcher.post(() -> renderNext(sections, index + 1, request, forceRefresh));
     }
 
     private void loadSection(HomeSectionsRepository.Section section, long request, boolean forceRefresh) {
-        if (!inFlight.add(section.cacheKey)) return;
-        HomeSectionsRepository.CachedResult cached = repository.readCache(section, false, true);
-        boolean hasCached = cached != null && !cached.items.isEmpty();
-        if (hasCached) {
-            view.showItems(section, cached.items);
-            view.showNotice(section, cached.notice);
-        } else view.showLoading(section);
-
-        if (!forceRefresh && cached != null && cached.fresh) {
-            // Una cache fresca vacia tampoco debe dejar un shimmer sin terminar.
-            if (!hasCached) view.showItems(section, cached.items);
-            inFlight.remove(section.cacheKey);
-            return;
-        }
-
-        if (hasCached) view.showRefreshing(section);
-        try {
-            executor.execute(() -> {
-                if (!generation.isCurrent(request)) return;
-                try {
-                    HomeSectionsRepository.Result result = repository.fetchResult(section, forceRefresh);
-                    List<AnimeItem> items = result.items;
-                    if (!generation.isCurrent(request)) return;
-                    repository.saveFresh(section, result);
-                    dispatcher.post(() -> {
-                        if (generation.isCurrent(request) && view != null) {
-                            inFlight.remove(section.cacheKey);
-                            if (items.isEmpty() && hasCached) {
-                                view.showError(section, true);
-                            } else {
-                                view.showItems(section, items);
-                                view.showNotice(section, result.notice);
-                            }
-                        }
-                    });
-                } catch (Exception e) {
-                    reportFailure(section, request, hasCached, e);
+        HomeDataLoader<HomeSectionsRepository.CachedResult, HomeSectionsRepository.Result> loader =
+                loads.computeIfAbsent(section.cacheKey, key -> new HomeDataLoader<>(cacheIo, executor, dispatcher::post));
+        if (loader.isRunning()) return;
+        final boolean[] hasCached = {false};
+        loader.load(forceRefresh, new HomeDataLoader.Source<HomeSectionsRepository.CachedResult, HomeSectionsRepository.Result>() {
+            @Override public HomeSectionsRepository.CachedResult readCache() {
+                return repository.readCache(section, false, true);
+            }
+            @Override public boolean shouldRefresh(HomeSectionsRepository.CachedResult cached) {
+                return cached == null || !cached.fresh;
+            }
+            @Override public HomeSectionsRepository.Result fetch(boolean force) throws Exception {
+                return repository.fetchResult(section, force);
+            }
+            @Override public void save(HomeSectionsRepository.Result value) { repository.saveFresh(section, value); }
+        }, new HomeDataLoader.View<HomeSectionsRepository.CachedResult, HomeSectionsRepository.Result>() {
+            private boolean alive() { return generation.isCurrent(request) && view != null && view.isAvailable(); }
+            @Override public void cached(HomeSectionsRepository.CachedResult cached) {
+                if (!alive()) return;
+                hasCached[0] = cached != null && !cached.items.isEmpty();
+                if (hasCached[0]) {
+                    view.showItems(section, cached.items);
+                    view.showNotice(section, cached.notice);
+                    if (forceRefresh || !cached.fresh) view.showRefreshing(section);
+                } else if (cached != null && cached.fresh && !forceRefresh) view.showItems(section, cached.items);
+                else view.showLoading(section);
+            }
+            @Override public void fresh(HomeSectionsRepository.Result result) {
+                if (!alive()) return;
+                if (result.items.isEmpty() && hasCached[0]) view.showError(section, true);
+                else {
+                    view.showItems(section, result.items);
+                    view.showNotice(section, result.notice);
                 }
-            });
-        } catch (RuntimeException e) {
-            reportFailure(section, request, hasCached, e);
-        }
-    }
-
-    private void reportFailure(HomeSectionsRepository.Section section, long request,
-            boolean hasCached, Exception error) {
-        onError.accept(section, error);
-        dispatcher.post(() -> {
-            if (generation.isCurrent(request) && view != null) {
-                inFlight.remove(section.cacheKey);
-                view.showError(section, hasCached);
+            }
+            @Override public void failed(Exception error) {
+                if (!alive()) return;
+                onError.accept(section, error);
+                view.showError(section, hasCached[0]);
             }
         });
+    }
+    private void closeLoads() {
+        for (HomeDataLoader<?, ?> loader : loads.values()) loader.close();
+        loads.clear();
     }
 
     public void retry(HomeSectionsRepository.Section section) {
         long request = generation.current();
         if (generation.isCurrent(request) && view != null && view.isAvailable()) loadSection(section, request, true);
+    }
+
+    public void ensureLoaded(HomeSectionsRepository.Section section) {
+        long request = generation.current();
+        if (!loads.containsKey(section.cacheKey) && generation.isCurrent(request)
+                && view != null && view.isAvailable()) loadSection(section, request, forceRefresh);
     }
 
     public void refreshAdapters() {
@@ -140,7 +150,7 @@ public final class HomeSectionsCoordinator {
 
     public void destroyView() {
         generation.close();
-        inFlight.clear();
+        closeLoads();
         dispatcher.clear();
         if (view != null) view.destroy();
         view = null;

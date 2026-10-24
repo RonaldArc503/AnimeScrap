@@ -18,10 +18,10 @@ import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.core.widget.NestedScrollView;
 import androidx.fragment.app.Fragment;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
+import androidx.recyclerview.widget.ConcatAdapter;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
 import com.google.android.material.floatingactionbutton.FloatingActionButton;
@@ -34,6 +34,12 @@ import com.example.anime.home.HomeCarouselRepository;
 import com.example.anime.home.HomeSectionsRepository;
 import com.example.anime.home.HomeSectionsCoordinator;
 import com.example.anime.home.HomeSectionRenderer;
+import com.example.anime.home.HomeDataLoader;
+import com.example.anime.home.HomeIo;
+import com.example.anime.home.HomeRecentsRepository;
+import com.example.anime.home.HomeListUpdates;
+import com.example.anime.home.HomeRefreshGate;
+import com.example.anime.home.HomePrimaryRowsAdapter;
 import com.example.anime.adapters.ContinueWatchingAdapter;
 import com.example.anime.data.ContinueWatchingHistoryManager;
 import com.example.anime.data.local.LocalPersistenceManager;
@@ -57,7 +63,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.Timer;
 import java.util.TimerTask;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -67,19 +72,13 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     private static final String KEY_HISTORY = ContinueWatchingHistoryManager.KEY_HISTORY;
     private static final String PREFS_NEW_EPISODES = ContinueWatchingHistoryManager.PREFS_NEW_EPISODES;
     private static final String KEY_NEW_EPISODE_URLS = ContinueWatchingHistoryManager.KEY_NEW_EPISODE_URLS;
-    private static final String KEY_RECENT_CACHE = "home_cache_recent";
-    private static final String KEY_RECENT_CACHE_TS = "home_cache_recent_ts";
     private static final int MAX_HISTORY = ContinueWatchingHistoryManager.MAX_HISTORY;
     private static final long CONTINUE_NOOP_PROGRESS_DELTA_MS = ContinueWatchingHistoryManager.CONTINUE_NOOP_PROGRESS_DELTA_MS;
 
-    private static final long HOME_RECENT_CACHE_TTL_MS = 20 * 60 * 1000L;
     private static final int CONTINUE_PREWARM_MAX_ITEMS = 6;
     private static final long PENDING_CHECK_INTERVAL_MS = 60_000L; // 60s
     private static final long WATCHED_SCAN_COOLDOWN_MS = 60_000L; // 1 min
 
-    // Cache en memoria thread-safe para evitar requests cada vez que se recrea HomeFragment.
-    private static final List<AnimeItem> HOME_RECENT_MEM_CACHE = new CopyOnWriteArrayList<>();
-    private static volatile long HOME_RECENT_MEM_CACHE_AT = 0L;
 
     private static final String[][] GENRES = {
             {"Acción", "accion"}, {"Romance", "romance"}, {"Aventura", "aventura"},
@@ -110,7 +109,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     private ProgressBar progressBar;
     private SwipeRefreshLayout swipeRefresh;
     private FloatingActionButton fabScrollTop;
-    private NestedScrollView nestedScrollView;
+    private RecyclerView homeRows;
     private LinearLayout errorView;
     private TextView tvErrorMessage;
     private MaterialButton btnRetry;
@@ -136,10 +135,17 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     private LocalJsonCacheManager localJsonCache;
     private HomeSectionsRepository sectionsRepository;
     private HomeSectionsCoordinator sectionsCoordinator;
+    private HomeRecentsRepository recentsRepository;
+    private HomeDataLoader<HomeRecentsRepository.Cached, List<AnimeItem>> recentsLoader;
+    private boolean startupReported;
+    private HomeRefreshGate continueRefresh;
+    private HomeRefreshGate roomRefresh;
+    private HomeSectionRenderer sectionRenderer;
+    private HomeListUpdates recentUpdates;
+    private List<AnimeItem> deferredRecents;
 
     private List<AnimeItem> listContinue          = new ArrayList<>();
     private List<AnimeItem> listRecent            = new ArrayList<>();
-    private List<AnimeItem> allRecentItems        = new ArrayList<>();
     private final Set<String> newEpisodeUrls      = new HashSet<>();
     private final Set<String> prewarmQueuedUrls   = new HashSet<>();
     private boolean continueWatchingEntranceAnimated = false;
@@ -168,6 +174,14 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
         localJsonCache = LocalJsonCacheManager.getInstance(requireContext());
+        recentsRepository = new HomeRecentsRepository(requireContext(), localJsonCache);
+        recentsLoader = new HomeDataLoader<>(HomeIo.cache(), executor, mainHandler::post);
+        startupReported = false;
+        recentUpdates = new HomeListUpdates();
+        continueRefresh = new HomeRefreshGate(task -> mainHandler.postDelayed(task, 32), this::renderContinueWatching);
+        roomRefresh = new HomeRefreshGate(task -> mainHandler.postDelayed(task, 32), () ->
+                LocalPersistenceManager.getInstance(requireContext()).getContinueWatchingAsync(snapshot ->
+                        mainHandler.post(() -> { if (isAdded() && getView() != null) loadContinueWatching(); })));
         RecommendationManager recommendationManager = new RecommendationManager(requireContext());
         AnimeSourceResolver animeSourceResolver = new AnimeSourceResolver();
         carouselRepository = new HomeCarouselRepository(localJsonCache, animeSourceResolver);
@@ -181,35 +195,45 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     }
 
     private void bindViews(View view) {
-        progressBar             = view.findViewById(R.id.progressBar);
+        homeRows = view.findViewById(R.id.rvHomeRows);
+        homeRows.setLayoutManager(new LinearLayoutManager(requireContext()));
+        homeRows.setItemAnimator(null);
+        ViewGroup primary = (ViewGroup) getLayoutInflater().inflate(R.layout.home_primary_rows, homeRows, false);
+        progressBar             = primary.findViewById(R.id.progressBar);
         swipeRefresh            = view.findViewById(R.id.swipeRefresh);
         fabScrollTop            = view.findViewById(R.id.fabScrollTop);
-        nestedScrollView        = view.findViewById(R.id.nestedScrollView);
-        errorView               = view.findViewById(R.id.errorView);
-        tvErrorMessage          = view.findViewById(R.id.tvErrorMessage);
-        btnRetry                = view.findViewById(R.id.btnRetry);
-        shimmerRecent           = view.findViewById(R.id.shimmerRecent);
+        errorView               = primary.findViewById(R.id.errorView);
+        tvErrorMessage          = primary.findViewById(R.id.tvErrorMessage);
+        btnRetry                = primary.findViewById(R.id.btnRetry);
+        shimmerRecent           = primary.findViewById(R.id.shimmerRecent);
 
-        sectionContinueWatching = view.findViewById(R.id.sectionContinueWatching);
-        sectionRecent           = view.findViewById(R.id.sectionRecent);
+        sectionContinueWatching = primary.findViewById(R.id.sectionContinueWatching);
+        sectionRecent           = primary.findViewById(R.id.sectionRecent);
 
-        rvContinueWatching = view.findViewById(R.id.rvContinueWatching);
-        rvRecent           = view.findViewById(R.id.rvRecent);
+        rvContinueWatching = primary.findViewById(R.id.rvContinueWatching);
+        rvRecent           = primary.findViewById(R.id.rvRecent);
 
-        tvClearHistory = view.findViewById(R.id.tvClearHistory);
+        tvClearHistory = primary.findViewById(R.id.tvClearHistory);
         tvClearHistory.setVisibility(View.GONE);
 
         carouselController = new HomeCarouselController(
-                view.findViewById(R.id.vpCarousel),
-                view.findViewById(R.id.dotsIndicator),
-                view.findViewById(R.id.shimmerCarouselHero),
+                primary.findViewById(R.id.vpCarousel),
+                primary.findViewById(R.id.dotsIndicator),
+                primary.findViewById(R.id.shimmerCarouselHero),
                 carouselRepository,
                 executor,
                 this::openAnimeDetail);
 
-        sectionsCoordinator = new HomeSectionsCoordinator(sectionsRepository,
-                new HomeSectionRenderer(view.findViewById(R.id.genreContainer),
-                        this, this::openSectionMore, sharedSectionPool), executor);
+        sectionRenderer = new HomeSectionRenderer(homeRows,
+                        this, this::openSectionMore, sharedSectionPool);
+        sectionsCoordinator = new HomeSectionsCoordinator(sectionsRepository, sectionRenderer, executor);
+        homeRows.setAdapter(new ConcatAdapter(new HomePrimaryRowsAdapter(primary, (row, visible) -> {
+            if (row.findViewById(R.id.vpCarousel) != null && carouselController != null) carouselController.setInViewport(visible);
+            if (row == sectionRecent && shimmerRecent != null) {
+                if (visible && homeTrackingActive && shimmerRecent.getVisibility() == View.VISIBLE) shimmerRecent.startShimmer();
+                else shimmerRecent.stopShimmer();
+            }
+        }), sectionRenderer));
     }
 
     private void setupAdapters() {
@@ -267,10 +291,13 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         // con el carrusel y prevenir llamadas masivas a APIs y scrapers web.
         swipeRefresh.setEnabled(false);
 
-        nestedScrollView.setOnScrollChangeListener(
-                (NestedScrollView.OnScrollChangeListener) (v, scrollX, scrollY, oldX, oldY) ->
-                        fabScrollTop.setVisibility(scrollY > 600 ? View.VISIBLE : View.GONE));
-        fabScrollTop.setOnClickListener(v -> nestedScrollView.smoothScrollTo(0, 0));
+        homeRows.addOnScrollListener(new RecyclerView.OnScrollListener() {
+            @Override public void onScrolled(@NonNull RecyclerView recycler, int dx, int dy) {
+                fabScrollTop.setVisibility(((LinearLayoutManager) recycler.getLayoutManager())
+                        .findFirstVisibleItemPosition() > 2 ? View.VISIBLE : View.GONE);
+            }
+        });
+        fabScrollTop.setOnClickListener(v -> homeRows.scrollToPosition(0));
         btnRetry.setOnClickListener(v -> { errorView.setVisibility(View.GONE); loadContent(true); });
     }
 
@@ -279,10 +306,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
             com.example.anime.data.local.LocalPersistenceManager.getInstance(requireContext())
                     .getContinueWatchingLive()
                     .observe(getViewLifecycleOwner(), entities -> {
-                        if (isAdded()) {
-                            LocalPersistenceManager.getInstance(requireContext()).getContinueWatchingAsync(snapshot ->
-                                    mainHandler.post(() -> { if (isAdded() && getView() != null) loadContinueWatching(); }));
-                        }
+                        if (roomRefresh != null) roomRefresh.request();
                     });
         } catch (Exception e) {
             Log.w("HomeFragment", "Failed to observe Room ContinueWatching: " + e.getMessage());
@@ -300,8 +324,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
             lastWatchedScanMs = 0L;
         }
         checkPendingEpisodesAvailability();
-        boolean freshRecentCache = !forceRefresh && loadCachedRecents();
-        loadRecentEpisodes(forceRefresh, freshRecentCache);
+        loadRecentEpisodes(forceRefresh);
         if (sectionsCoordinator != null) sectionsCoordinator.load(forceRefresh);
     }
 
@@ -318,6 +341,11 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     }
 
     private void loadContinueWatching() {
+        if (continueRefresh != null) continueRefresh.request();
+    }
+
+    private void renderContinueWatching() {
+        if (!isAdded() || getView() == null || !homeTrackingActive) return;
         hydrateNewEpisodeUrlsFromStorage();
         java.util.LinkedHashMap<String, AnimeItem> pendingByAnime = new java.util.LinkedHashMap<>();
 
@@ -721,77 +749,58 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         return WatchedManager.getAnimeBaseUrl(url);
     }
 
-    private boolean loadCachedRecents() {
-        if (isCacheFresh(HOME_RECENT_MEM_CACHE_AT, HOME_RECENT_CACHE_TTL_MS)
-                && !HOME_RECENT_MEM_CACHE.isEmpty()) {
-            listRecent.clear();
-            listRecent.addAll(copyAnimeItems(HOME_RECENT_MEM_CACHE.subList(0, Math.min(30, HOME_RECENT_MEM_CACHE.size()))));
-            adapterRecent.notifyDataSetChanged();
-            sectionRecent.setVisibility(View.VISIBLE);
-            setRecentLoading(false);
-            Log.d("HomeFragment", "Recent cache hit (memory): " + listRecent.size());
-            return true;
-        }
-
-        if (localJsonCache != null) {
-            LocalJsonCacheManager.CacheEntry recentEntry = localJsonCache.getEntry(LocalJsonCacheManager.KEY_HOME_RECENTS);
-            if (recentEntry != null) {
-                List<AnimeItem> cachedItems = localJsonCache.parseAnimeItemList(recentEntry);
-                if (cachedItems != null && !cachedItems.isEmpty()) {
-                    HOME_RECENT_MEM_CACHE.clear();
-                    HOME_RECENT_MEM_CACHE.addAll(copyAnimeItems(cachedItems));
-                    HOME_RECENT_MEM_CACHE_AT = recentEntry.savedAtMs > 0L
-                            ? recentEntry.savedAtMs
-                            : System.currentTimeMillis();
-
-                    listRecent.clear();
-                    listRecent.addAll(copyAnimeItems(cachedItems.subList(0, Math.min(30, cachedItems.size()))));
-                    adapterRecent.notifyDataSetChanged();
-                    sectionRecent.setVisibility(View.VISIBLE);
-                    setRecentLoading(false);
-                    boolean fresh = recentEntry.isFresh();
-                    Log.d("HomeFragment", "Recent cache hit (disk-json): " + listRecent.size() + " fresh=" + fresh);
-                    return fresh;
+    private void loadRecentEpisodes(boolean forceRefresh) {
+        if (recentsLoader == null || recentsRepository == null) return;
+        HomeRecentsRepository repository = recentsRepository;
+        recentsLoader.load(forceRefresh, new HomeDataLoader.Source<HomeRecentsRepository.Cached, List<AnimeItem>>() {
+            @Override public HomeRecentsRepository.Cached readCache() { return repository.readCache(); }
+            @Override public boolean shouldRefresh(HomeRecentsRepository.Cached cached) { return !cached.fresh(); }
+            @Override public List<AnimeItem> fetch(boolean force) throws Exception { return repository.fetch(); }
+            @Override public void save(List<AnimeItem> value) { repository.save(value); }
+        }, new HomeDataLoader.View<HomeRecentsRepository.Cached, List<AnimeItem>>() {
+            @Override public void cached(HomeRecentsRepository.Cached cached) {
+                if (!isAdded() || getView() == null) return;
+                if (!cached.items.isEmpty()) applyRecents(cached.items);
+                else if (cached.fresh()) applyRecents(cached.items);
+                else setRecentLoading(true);
+            }
+            @Override public void fresh(List<AnimeItem> items) {
+                if (!isAdded() || getView() == null) return;
+                if (!items.isEmpty() || listRecent.isEmpty()) applyRecents(items);
+                else setRecentLoading(false);
+                if (!items.isEmpty()) {
+                    preloadRecentImages(items);
+                    lastWatchedScanMs = 0L;
+                    if (homeTrackingActive) ContinueWatchingTracker.runTracking(requireContext(), () -> {
+                        if (isAdded()) refreshContinueWatchingSection();
+                    });
                 }
             }
-        }
-
-        SharedPreferences prefs = requireContext().getSharedPreferences(PREFS_HISTORY, Context.MODE_PRIVATE);
-        String raw = prefs.getString(KEY_RECENT_CACHE, "");
-        long savedAt = prefs.getLong(KEY_RECENT_CACHE_TS, 0L);
-        if (raw.isEmpty()) return false;
-
-        List<AnimeItem> cached = new ArrayList<>();
-        for (String entry : raw.split("\\|\\|")) {
-            String[] p = entry.split("\\|");
-            if (p.length >= 4) {
-                AnimeItem ai = new AnimeItem(p[0], p[1], p[2], p[3], 0);
-                // Parse fuente from @@ suffix in URL
-                String urlRaw = p[3];
-                if (urlRaw.contains("@@")) {
-                    int sep = urlRaw.indexOf("@@");
-                    ai.setDetailUrl(urlRaw.substring(0, sep));
-                    ai.setFuente(urlRaw.substring(sep + 2));
-                }
-                cached.add(ai);
+            @Override public void failed(Exception error) {
+                if (!isAdded() || getView() == null) return;
+                setRecentLoading(false);
+                if (listRecent.isEmpty()) handleError(error);
+                reportHomeReady();
             }
-        }
-        if (!cached.isEmpty()) {
-            HOME_RECENT_MEM_CACHE.clear();
-            HOME_RECENT_MEM_CACHE.addAll(copyAnimeItems(cached));
-            HOME_RECENT_MEM_CACHE_AT = savedAt > 0L ? savedAt : System.currentTimeMillis();
+        });
+    }
 
-            listRecent.clear();
-            listRecent.addAll(cached.subList(0, Math.min(30, cached.size())));
-            adapterRecent.notifyDataSetChanged();
-            sectionRecent.setVisibility(View.VISIBLE);
-            setRecentLoading(false);
-            preloadRecentImages(cached);
-            boolean fresh = isCacheFresh(savedAt, HOME_RECENT_CACHE_TTL_MS);
-            Log.d("HomeFragment", "Recent cache hit (disk): " + listRecent.size() + " fresh=" + fresh);
-            return fresh;
+    private void applyRecents(List<AnimeItem> items) {
+        if (!homeTrackingActive) { deferredRecents = new ArrayList<>(items); return; }
+        setRecentLoading(false);
+        boolean changed = recentUpdates.apply(listRecent, adapterRecent, items);
+        sectionRecent.setVisibility(items.isEmpty() ? View.GONE : View.VISIBLE);
+        if (changed && !items.isEmpty()) syncRecentEpisodesToContinueWatching(items);
+        reportHomeReady();
+    }
+
+    private void reportHomeReady() {
+        if (!startupReported && getView() != null && homeTrackingActive) {
+            startupReported = true;
+            getView().postOnAnimation(() -> {
+                if (isAdded() && getActivity() != null && !isHidden()) getActivity().reportFullyDrawn();
+            });
         }
-        return false;
     }
 
     private void preloadRecentImages(List<AnimeItem> items) {
@@ -807,106 +816,8 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
                             .diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL)
                             .preload(180, 260);
                     preloaded++;
-                    if (preloaded >= 20) break;
+                    if (preloaded >= 6) break;
                 } catch (Exception ignored) {}
-            }
-        });
-    }
-
-    private void saveRecentCache(List<AnimeItem> items) {
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < Math.min(30, items.size()); i++) {
-            AnimeItem it = items.get(i);
-            if (i > 0) sb.append("||");
-            sb.append(it.getTitulo()    != null ? it.getTitulo()    : "").append("|");
-            sb.append(it.getEpisodio()  != null ? it.getEpisodio()  : "").append("|");
-            sb.append(it.getImagenUrl() != null ? it.getImagenUrl() : "").append("|");
-            String detailUrl = it.getDetailUrl() != null ? it.getDetailUrl() : "";
-            String fuente = it.getFuente();
-            if (fuente != null && !fuente.isEmpty()) {
-                detailUrl = detailUrl + "@@" + fuente;
-            }
-            sb.append(detailUrl);
-        }
-        List<AnimeItem> toCache = copyAnimeItems(items.subList(0, Math.min(30, items.size())));
-        if (localJsonCache != null) {
-            localJsonCache.putAnimeItemList(
-                    LocalJsonCacheManager.KEY_HOME_RECENTS,
-                    toCache,
-                    HOME_RECENT_CACHE_TTL_MS
-            );
-        }
-        requireContext().getSharedPreferences(PREFS_HISTORY, Context.MODE_PRIVATE)
-                .edit()
-                .putString(KEY_RECENT_CACHE, sb.toString())
-                .putLong(KEY_RECENT_CACHE_TS, System.currentTimeMillis())
-                .apply();
-
-        bgExecutor.execute(() -> {
-            try {
-                Context ctx = getContext();
-                if (ctx == null) return;
-                com.example.anime.data.remote.FirebaseCatalogService.HomeCatalogData cat =
-                        new com.example.anime.data.remote.FirebaseCatalogService.HomeCatalogData();
-                cat.recents = toCache;
-                if (localJsonCache != null) {
-                    cat.carousel = localJsonCache.getAnimeItemList(LocalJsonCacheManager.KEY_HOME_CAROUSEL);
-                    cat.popular = localJsonCache.getAnimeItemList("home:popular");
-                }
-                com.example.anime.data.remote.FirebaseCatalogService.getInstance().saveHomeCatalogIfEligible(ctx, cat);
-            } catch (Exception ignored) {}
-        });
-    }
-
-    private void loadRecentEpisodes(boolean forceRefresh, boolean hasFreshCachedUi) {
-        if (!forceRefresh && hasFreshCachedUi) {
-            Log.d("HomeFragment", "Skipping recent network fetch: cache is fresh");
-            setRecentLoading(false);
-            if (!listRecent.isEmpty() && isAdded()) {
-                syncRecentEpisodesToContinueWatching(new ArrayList<>(listRecent));
-            }
-            return;
-        }
-
-        boolean hasUiData = !listRecent.isEmpty();
-        if (!hasUiData) {
-            setRecentLoading(true);
-        } else {
-            setRecentLoading(false);
-        }
-
-        executor.execute(() -> {
-            try {
-                List<AnimeItem> items = JKAnimeScraper.fetchLatestEpisodes();
-                mainHandler.post(() -> {
-                    setRecentLoading(false);
-                    HOME_RECENT_MEM_CACHE.clear();
-                    HOME_RECENT_MEM_CACHE.addAll(copyAnimeItems(items));
-                    HOME_RECENT_MEM_CACHE_AT = System.currentTimeMillis();
-
-                    allRecentItems.clear(); allRecentItems.addAll(items);
-                    if (isAdded()) saveRecentCache(items);
-                    listRecent.clear();
-                    int count = Math.min(30, items.size());
-                    if (count > 0) listRecent.addAll(items.subList(0, count));
-                    adapterRecent.notifyDataSetChanged();
-                    sectionRecent.setVisibility(items.isEmpty() ? View.GONE : View.VISIBLE);
-                    preloadRecentImages(items);
-
-                    if (!items.isEmpty() && isAdded()) {
-                        syncRecentEpisodesToContinueWatching(items);
-                        lastWatchedScanMs = 0L;
-                        // Background tracker handles watched-scan, pending checks, and monitoring
-                        ContinueWatchingTracker.runTracking(requireContext(), () -> {
-                            if (isAdded()) refreshContinueWatchingSection();
-                        });
-                    }
-                });
-            } catch (Exception e) {
-                mainHandler.post(() -> {
-                    setRecentLoading(false);
-                    handleError(e);
-                });
             }
         });
     }
@@ -916,7 +827,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         if (shimmerRecent != null) {
             if (loading) {
                 shimmerRecent.setVisibility(View.VISIBLE);
-                shimmerRecent.startShimmer();
+                if (homeTrackingActive) shimmerRecent.startShimmer();
             } else {
                 shimmerRecent.stopShimmer();
                 shimmerRecent.setVisibility(View.GONE);
@@ -928,50 +839,14 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     }
 
     private void clearHomeCaches() {
-        HOME_RECENT_MEM_CACHE.clear();
-        HOME_RECENT_MEM_CACHE_AT = 0L;
-        if (localJsonCache != null) {
-            localJsonCache.invalidate(LocalJsonCacheManager.KEY_HOME_RECENTS);
-        }
-
-        if (carouselRepository != null) carouselRepository.clearCache();
-
-        if (sectionsRepository != null) sectionsRepository.clearCache();
-
-        if (isAdded()) {
-            requireContext().getSharedPreferences(PREFS_HISTORY, Context.MODE_PRIVATE)
-                    .edit()
-                    .remove(KEY_RECENT_CACHE)
-                    .remove(KEY_RECENT_CACHE_TS)
-                    .apply();
-        }
-    }
-
-    private static boolean isCacheFresh(long savedAt, long ttlMs) {
-        return savedAt > 0L && (System.currentTimeMillis() - savedAt) <= ttlMs;
-    }
-
-    private List<AnimeItem> copyAnimeItems(List<AnimeItem> source) {
-        List<AnimeItem> copy = new ArrayList<>();
-        if (source == null) return copy;
-        for (AnimeItem item : source) {
-            if (item == null) continue;
-            AnimeItem clone = new AnimeItem(
-                    item.getTitulo(),
-                    item.getEpisodio(),
-                    item.getImagenUrl(),
-                    item.getDetailUrl(),
-                    item.getDayOfWeek()
-            );
-            clone.setAnime(item.isAnime());
-            clone.setHasLatino(false);
-            clone.setDublado(false);
-            clone.setFuente(item.getFuente());
-            clone.setSinopsis(item.getSinopsis());
-            clone.setSeasonUrls(item.getSeasonUrls());
-            copy.add(clone);
-        }
-        return copy;
+        HomeRecentsRepository recents = recentsRepository;
+        HomeCarouselRepository carousel = carouselRepository;
+        HomeSectionsRepository sections = sectionsRepository;
+        HomeIo.cache().execute(() -> {
+            if (recents != null) recents.clear();
+            if (carousel != null) carousel.clearCache();
+            if (sections != null) sections.clearCache();
+        });
     }
 
     @Override
@@ -1047,12 +922,8 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     @Override
     public void onHiddenChanged(boolean hidden) {
         super.onHiddenChanged(hidden);
-        if (carouselController != null) {
-            if (hidden) carouselController.pause();
-            else carouselController.resume();
-        }
-        homeTrackingActive = !hidden;
-        if (!hidden && isAdded()) {
+        updateHomeVisibility();
+        if (homeTrackingActive) {
             loadContinueWatching();
             if (ContinueWatchingTracker.isSyncExpired()) {
                 ContinueWatchingTracker.runTracking(requireContext(), false, () -> {
@@ -1081,19 +952,8 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     @Override
     public void onResume() {
         super.onResume();
-        if (carouselController != null && !isHidden()) carouselController.resume();
-        homeTrackingActive = true;
-        com.example.anime.data.sync.SyncManager.getInstance(requireContext())
-                .addSyncCompleteListener(syncCompleteListener);
-        com.example.anime.data.sync.SyncEngine.getInstance(requireContext())
-                .addSyncCompleteListener(syncEngineCompleteListener);
-        try {
-            com.example.anime.data.sync.SyncEngine.getInstance(requireContext())
-                    .syncContinueWatchingFromCloud(() -> {
-                        if (isAdded()) mainHandler.post(this::loadContinueWatching);
-                    });
-        } catch (Exception ignored) {}
-
+        updateHomeVisibility();
+        if (!homeTrackingActive) return;
         if (initialLoadJustTriggered) {
             initialLoadJustTriggered = false;
             return;
@@ -1109,12 +969,11 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         checkPendingEpisodesAvailability();
 
         // Si la caché de recientes expiró (TTL > 20 min), refrescar silenciosamente en background
-        if (!isCacheFresh(HOME_RECENT_MEM_CACHE_AT, HOME_RECENT_CACHE_TTL_MS)) {
+        if (recentsRepository != null && !recentsRepository.hasFreshMemory()) {
             Log.d("HomeFragment", "Recent cache expired on resume, triggering silent background refresh...");
-            loadRecentEpisodes(false, false);
-        } else if (adapterRecent != null) {
-            adapterRecent.notifyDataSetChanged();
+            loadRecentEpisodes(false);
         }
+        if (adapterRecent != null) adapterRecent.refreshVisibleFavorites(rvRecent);
         if (sectionsCoordinator != null) sectionsCoordinator.refreshAdapters();
     }
 
@@ -1123,6 +982,10 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         super.onPause();
         if (carouselController != null) carouselController.pause();
         homeTrackingActive = false;
+        if (continueRefresh != null) continueRefresh.setVisible(false);
+        if (roomRefresh != null) roomRefresh.setVisible(false);
+        if (sectionRenderer != null) sectionRenderer.setActive(false);
+        if (shimmerRecent != null) shimmerRecent.stopShimmer();
         com.example.anime.data.sync.SyncManager.getInstance(requireContext())
                 .removeSyncCompleteListener(syncCompleteListener);
         com.example.anime.data.sync.SyncEngine.getInstance(requireContext())
@@ -1132,6 +995,11 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
 
     @Override public void onDestroyView() {
         super.onDestroyView();
+        homeTrackingActive = false;
+        if (continueRefresh != null) continueRefresh.close();
+        if (roomRefresh != null) roomRefresh.close();
+        deferredRecents = null;
+        if (recentsLoader != null) recentsLoader.close();
         if (carouselController != null) {
             carouselController.destroyView();
             carouselController = null;
@@ -1142,6 +1010,43 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         if (sectionsCoordinator != null) {
             sectionsCoordinator.destroyView();
             sectionsCoordinator = null;
+        }
+        if (homeRows != null) homeRows.setAdapter(null);
+    }
+
+    private void updateHomeVisibility() {
+        boolean wasActive = homeTrackingActive;
+        homeTrackingActive = isResumed() && !isHidden() && getView() != null;
+        if (wasActive != homeTrackingActive && isAdded()) {
+            if (homeTrackingActive) {
+                com.example.anime.data.sync.SyncManager.getInstance(requireContext()).addSyncCompleteListener(syncCompleteListener);
+                com.example.anime.data.sync.SyncEngine.getInstance(requireContext()).addSyncCompleteListener(syncEngineCompleteListener);
+                com.example.anime.data.sync.SyncEngine.getInstance(requireContext()).syncContinueWatchingFromCloud(() -> {
+                    if (isAdded()) mainHandler.post(this::loadContinueWatching);
+                });
+                loadContinueWatching();
+                if (adapterRecent != null) adapterRecent.refreshVisibleFavorites(rvRecent);
+                if (sectionsCoordinator != null) sectionsCoordinator.refreshAdapters();
+            } else {
+                com.example.anime.data.sync.SyncManager.getInstance(requireContext()).removeSyncCompleteListener(syncCompleteListener);
+                com.example.anime.data.sync.SyncEngine.getInstance(requireContext()).removeSyncCompleteListener(syncEngineCompleteListener);
+            }
+        }
+        if (continueRefresh != null) continueRefresh.setVisible(homeTrackingActive);
+        if (roomRefresh != null) roomRefresh.setVisible(homeTrackingActive);
+        if (sectionRenderer != null) sectionRenderer.setActive(homeTrackingActive);
+        if (carouselController != null) {
+            if (homeTrackingActive) carouselController.resume(); else carouselController.pause();
+        }
+        if (homeTrackingActive && deferredRecents != null) {
+            List<AnimeItem> snapshot = deferredRecents; deferredRecents = null; applyRecents(snapshot);
+        }
+        if (!homeTrackingActive) {
+            pendingCheckHandler.removeCallbacksAndMessages(null);
+            if (shimmerRecent != null) shimmerRecent.stopShimmer();
+        } else {
+            if (shimmerRecent != null && shimmerRecent.getVisibility() == View.VISIBLE) shimmerRecent.startShimmer();
+            checkPendingEpisodesAvailability();
         }
     }
 

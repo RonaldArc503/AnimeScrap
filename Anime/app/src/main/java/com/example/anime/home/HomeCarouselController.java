@@ -30,8 +30,10 @@ public final class HomeCarouselController {
     private static final String TAG = "HomeCarousel";
     private final HomeCarouselRepository repository;
     private final Executor executor;
+    private final HomeDataLoader<HomeCarouselRepository.CachedResult, List<AnimeItem>> loader;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final List<AnimeItem> carouselItems = new ArrayList<>();
+    private List<HomeItemSnapshot> presented = new ArrayList<>();
     private final Map<AnimeItem, CarouselPosterState> posterStates = new IdentityHashMap<>();
     private final RequestState requests = new RequestState();
     private final AutoScroll autoScroll;
@@ -41,7 +43,7 @@ public final class HomeCarouselController {
     private CarouselBannerAdapter carouselAdapter;
     private ViewPager2.OnPageChangeCallback pageChangeCallback;
     private boolean resumed;
-    private boolean loadingData;
+    private boolean inViewport;
     private final Runnable retryArtwork = () -> {
         if (!requests.isOpen() || !resumed) return;
         if (carouselItems.isEmpty() || HomeCarouselRepository.needsArtworkUpgrade(carouselItems)) load(false);
@@ -56,13 +58,19 @@ public final class HomeCarouselController {
         this.shimmerCarouselHero = shimmer;
         this.repository = repository;
         this.executor = executor;
+        this.loader = new HomeDataLoader<>(HomeIo.cache(), executor, mainHandler::post);
         this.carouselAdapter = new CarouselBannerAdapter(pager.getContext(), carouselItems, onClick);
         this.carouselAdapter.setArtworkListener(new CarouselBannerAdapter.ArtworkListener() {
             @Override public void onFailed(AnimeItem item, String url) { recoverPoster(item, url); }
             @Override public void onReady(AnimeItem item, String url) {
                 if (!requests.isOpen() || !carouselItems.contains(item) || !url.equals(item.getImagenUrl())) return;
                 CarouselPosterState state = posterStates.get(item);
-                if (state != null && state.confirm(url)) repository.saveFresh(carouselItems);
+                if (state != null && state.confirm(url)) {
+                    List<AnimeItem> snapshot = HomeCarouselRepository.copyItems(carouselItems);
+                    HomeIo.cache().execute(() -> {
+                        if (requests.isOpen()) repository.saveFresh(snapshot);
+                    });
+                }
             }
         });
         pager.setAdapter(carouselAdapter);
@@ -73,55 +81,51 @@ public final class HomeCarouselController {
             @Override public void remove(Runnable task) {
                 mainHandler.removeCallbacks(task);
             }
-        }, () -> requests.isOpen() && resumed && vpCarousel != null && !carouselItems.isEmpty(),
+        }, () -> requests.isOpen() && resumed && inViewport && vpCarousel != null && !carouselItems.isEmpty(),
                 () -> vpCarousel.setCurrentItem(vpCarousel.getCurrentItem() + 1, true));
         setupCarouselInteractions();
     }
 
     public void load(boolean forceRefresh) {
-        if (loadingData) return;
-        final long request = requests.next();
-        if (request < 0L) return;
-        HomeCarouselRepository.CachedResult cached = repository.readCache(forceRefresh);
-        if (!cached.items.isEmpty()) renderItems(cached.items, !carouselItems.isEmpty());
-        if (!cached.shouldRefresh) return;
-        loadingData = true;
-        setCarouselLoading(carouselItems.isEmpty());
-        try {
-            executor.execute(() -> {
-                try {
-                    List<AnimeItem> featured = repository.fetchFresh();
-                    if (!requests.isCurrent(request)) return;
-                    repository.saveFresh(featured);
-                    mainHandler.post(() -> {
-                        if (!requests.isCurrent(request)) return;
-                        if (!featured.isEmpty()) renderItems(featured, true);
-                        else setCarouselLoading(false);
-                    });
-                } catch (Exception e) {
-                    Log.e(TAG, "Error general cargando carrusel", e);
-                    mainHandler.post(() -> {
-                        if (requests.isCurrent(request)) setCarouselLoading(false);
-                    });
-                } finally {
-                    mainHandler.post(() -> loadingData = false);
-                }
-            });
-        } catch (RuntimeException e) {
-            loadingData = false;
-            Log.e(TAG, "No se pudo iniciar la carga del carrusel", e);
-            if (requests.isCurrent(request)) setCarouselLoading(false);
-        }
+        if (!requests.isOpen()) return;
+        loader.load(forceRefresh, new HomeDataLoader.Source<HomeCarouselRepository.CachedResult, List<AnimeItem>>() {
+            @Override public HomeCarouselRepository.CachedResult readCache() { return repository.readCache(false); }
+            @Override public boolean shouldRefresh(HomeCarouselRepository.CachedResult cached) { return cached.shouldRefresh; }
+            @Override public List<AnimeItem> fetch(boolean force) { return repository.fetchFresh(); }
+            @Override public void save(List<AnimeItem> value) { repository.saveFresh(value); }
+        }, new HomeDataLoader.View<HomeCarouselRepository.CachedResult, List<AnimeItem>>() {
+            @Override public void cached(HomeCarouselRepository.CachedResult cached) {
+                if (!cached.items.isEmpty()) renderItems(cached.items, !carouselItems.isEmpty());
+                else setCarouselLoading(true);
+            }
+            @Override public void fresh(List<AnimeItem> featured) {
+                if (!featured.isEmpty()) renderItems(featured, true);
+                else setCarouselLoading(false);
+            }
+            @Override public void failed(Exception error) {
+                Log.e(TAG, "Error cargando carrusel", error);
+                setCarouselLoading(false);
+            }
+        });
     }
 
     private void renderItems(List<AnimeItem> incoming, boolean preservePosition) {
         if (!requests.isOpen() || vpCarousel == null || incoming.isEmpty()) return;
+        List<HomeItemSnapshot> next = HomeItemSnapshot.capture(incoming);
+        if (presented.equals(next)) { setCarouselLoading(false); return; }
         int currentReal = preservePosition && !carouselItems.isEmpty()
                 ? vpCarousel.getCurrentItem() % carouselItems.size() : 0;
+        if (preservePosition && !carouselItems.isEmpty()) {
+            String identity = HomeItemSnapshot.capture(carouselItems).get(currentReal).identity;
+            for (int i = 0; i < next.size(); i++) {
+                if (identity.equals(next.get(i).identity)) { currentReal = i; break; }
+            }
+        }
         // El adapter y su lista se modifican juntos, siempre en el hilo principal.
         carouselItems.clear();
         posterStates.clear();
         carouselItems.addAll(incoming);
+        presented = next;
         carouselAdapter.notifyDataSetChanged();
         setCarouselLoading(false);
         vpCarousel.setCurrentItem(centeredPosition(incoming.size(), currentReal), false);
@@ -165,6 +169,7 @@ public final class HomeCarouselController {
     private void showRecoveredPoster(AnimeItem item, String url) {
         item.setImagenUrl(url);
         item.setAnimePosterUrl(url);
+        presented = HomeItemSnapshot.capture(carouselItems);
         carouselAdapter.notifyDataSetChanged();
     }
 
@@ -180,6 +185,18 @@ public final class HomeCarouselController {
         resumed = false;
         autoScroll.stop();
         mainHandler.removeCallbacks(retryArtwork);
+        if (shimmerCarouselHero != null) shimmerCarouselHero.stopShimmer();
+    }
+
+    public void setInViewport(boolean visible) {
+        inViewport = visible;
+        if (resumed && inViewport) {
+            startCarouselAutoScroll();
+            if (shimmerCarouselHero != null && shimmerCarouselHero.getVisibility() == View.VISIBLE) shimmerCarouselHero.startShimmer();
+        } else {
+            autoScroll.stop();
+            if (shimmerCarouselHero != null) shimmerCarouselHero.stopShimmer();
+        }
     }
 
     private void scheduleArtworkRetry() {
@@ -188,6 +205,7 @@ public final class HomeCarouselController {
     }
 
     public void destroyView() {
+        loader.close();
         requests.close();
         if (carouselAdapter != null) carouselAdapter.setArtworkListener(null);
         pause();
@@ -218,7 +236,8 @@ public final class HomeCarouselController {
         if (shimmerCarouselHero != null) {
             if (loading) {
                 shimmerCarouselHero.setVisibility(View.VISIBLE);
-                shimmerCarouselHero.startShimmer();
+                if (resumed && inViewport) shimmerCarouselHero.startShimmer();
+                else shimmerCarouselHero.stopShimmer();
             } else {
                 shimmerCarouselHero.stopShimmer();
                 shimmerCarouselHero.setVisibility(View.GONE);

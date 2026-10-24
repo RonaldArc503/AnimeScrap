@@ -187,7 +187,7 @@ public final class HomeCarouselRepository {
         return url.startsWith("http://") || url.startsWith("https://");
     }
 
-    private static List<AnimeItem> copyItems(List<AnimeItem> source) {
+    static List<AnimeItem> copyItems(List<AnimeItem> source) {
         List<AnimeItem> copies = new ArrayList<>();
         if (source == null) return copies;
         for (AnimeItem item : source) {
@@ -205,7 +205,7 @@ public final class HomeCarouselRepository {
             copy.setAnimePosterUrl(item.getAnimePosterUrl());
             copy.setKitsuAnimeId(item.getKitsuAnimeId());
             copy.setAnimeBannerUrl(item.getAnimeBannerUrl());
-            copy.setSeasonUrls(item.getSeasonUrls());
+            copy.setSeasonUrls(item.getSeasonUrls() == null ? new ArrayList<>() : new ArrayList<>(item.getSeasonUrls()));
             copies.add(copy);
         }
         return copies;
