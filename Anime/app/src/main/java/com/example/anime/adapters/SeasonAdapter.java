@@ -6,359 +6,181 @@ import android.text.InputType;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.TextView;
-import android.view.inputmethod.EditorInfo;
 import android.view.WindowManager;
-
+import android.view.inputmethod.EditorInfo;
+import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
-import androidx.core.view.OneShotPreDrawListener;
-import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.ConcatAdapter;
 import androidx.recyclerview.widget.RecyclerView;
-
 import com.example.anime.R;
-import com.example.anime.models.Episode;
 import com.example.anime.models.Season;
+import com.example.anime.ui.DetailEpisodeRows;
 import com.example.anime.ui.EpisodePagination;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
-
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
-public class SeasonAdapter extends RecyclerView.Adapter<SeasonAdapter.VH> {
+/** Controls season windows; all headers, episodes and footers share the detail's single viewport. */
+public final class SeasonAdapter {
+    public interface OnPageChangedListener { void onPageChanged(String rowKey); }
+    private final Context context;
+    private DetailEpisodeRows rows;
+    private final java.util.function.Function<List<com.example.anime.models.Episode>, EpisodeAdapter> episodeFactory;
+    private final List<Group> groups = new ArrayList<>();
+    private final ConcatAdapter adapter;
+    private OnPageChangedListener pageChanged;
+    private boolean closed;
 
-    private static final Object PAYLOAD_EPISODE_STATUS = "payload_episode_status";
-    private static final Object PAYLOAD_PAGE = "payload_page";
-
-    private final Context ctx;
-    private final List<Season> seasons;
-    private final EpisodeAdapter.OnEpisodeClick episodeClick;
-    private final EpisodeAdapter.EpisodeWatchedChecker watchedChecker;
-    private final RecyclerView.RecycledViewPool episodePool;
-    private final List<Integer> selectedPages;
-    @Nullable private OnPageChangedListener pageChangedListener;
-    @Nullable private final String animeTitle;
-    @Nullable private final String animePoster;
-    @Nullable private EpisodeAdapter.OnEpisodeWatchedToggleListener watchedToggleListener;
-
-    public interface OnPageChangedListener {
-        void onPageChanged(View anchor);
+    public SeasonAdapter(Context context, List<Season> seasons, EpisodeAdapter.OnEpisodeClick click,
+            EpisodeAdapter.EpisodeWatchedChecker watched, @Nullable String title, @Nullable String poster,
+            @Nullable EpisodeAdapter.OnEpisodeWatchedToggleListener toggle) {
+        this.context = context;
+        episodeFactory = episodes -> {
+            EpisodeAdapter result = new EpisodeAdapter(context, episodes, click, watched, title, poster, toggle);
+            result.setHorizontalInsetDp(12); return result;
+        };
+        adapter = new ConcatAdapter(new ConcatAdapter.Config.Builder().setIsolateViewTypes(false)
+                .setStableIdMode(ConcatAdapter.Config.StableIdMode.ISOLATED_STABLE_IDS).build());
+        updateCatalog(seasons);
     }
-
-    public void setOnPageChangedListener(OnPageChangedListener listener) {
-        pageChangedListener = listener;
-    }
-
+    public RecyclerView.Adapter<RecyclerView.ViewHolder> asAdapter() { return adapter; }
+    public int getItemCount() { return rows.seasonCount(); }
+    public void setOnPageChangedListener(OnPageChangedListener listener) { pageChanged = listener; }
+    public void close() { closed = true; pageChanged = null; }
+    public String rowKey(int position) { return rows.keyAt(position); }
+    public int positionOf(String key) { return rows.positionOf(key); }
     public Bundle savePageState() {
-        Bundle state = new Bundle();
-        for (int i = 0; i < selectedPages.size(); i++) state.putInt(String.valueOf(i), selectedPages.get(i));
-        return state;
+        Bundle state = new Bundle(); state.putInt("version", 2);
+        Bundle pages = new Bundle(); for (Map.Entry<String,Integer> entry : rows.savePages().entrySet()) pages.putInt(entry.getKey(), entry.getValue());
+        state.putBundle("pages", pages); return state;
     }
-
     public void restorePageState(@Nullable Bundle state) {
         if (state == null) return;
-        for (String key : state.keySet()) {
-            try {
-                int index = Integer.parseInt(key);
-                if (index < 0 || index >= getItemCount()) continue;
-                ensurePageCapacity(index);
-                selectedPages.set(index, paginationAt(index).clampPage(state.getInt(key)));
-            } catch (NumberFormatException ignored) {
-                // Ignore state from an incompatible version.
-            }
-        }
-    }
-
-    public SeasonAdapter(Context ctx, List<Season> seasons, EpisodeAdapter.OnEpisodeClick listener) {
-        this(ctx, seasons, listener, null, null, null, null);
-    }
-
-    public SeasonAdapter(Context ctx,
-                         List<Season> seasons,
-                         EpisodeAdapter.OnEpisodeClick listener,
-                         EpisodeAdapter.EpisodeWatchedChecker watchedChecker) {
-        this(ctx, seasons, listener, watchedChecker, null, null, null);
-    }
-
-    public SeasonAdapter(Context ctx,
-                         List<Season> seasons,
-                         EpisodeAdapter.OnEpisodeClick listener,
-                         EpisodeAdapter.EpisodeWatchedChecker watchedChecker,
-                         @Nullable String animeTitle,
-                         @Nullable String animePoster) {
-        this(ctx, seasons, listener, watchedChecker, animeTitle, animePoster, null);
-    }
-
-    public SeasonAdapter(Context ctx,
-                         List<Season> seasons,
-                         EpisodeAdapter.OnEpisodeClick listener,
-                         EpisodeAdapter.EpisodeWatchedChecker watchedChecker,
-                         @Nullable String animeTitle,
-                         @Nullable String animePoster,
-                         @Nullable EpisodeAdapter.OnEpisodeWatchedToggleListener watchedToggleListener) {
-        this.ctx = ctx;
-        this.seasons = seasons;
-        this.episodeClick = listener;
-        this.watchedChecker = watchedChecker;
-        this.episodePool = new RecyclerView.RecycledViewPool();
-        this.selectedPages = new ArrayList<>();
-        this.animeTitle = animeTitle;
-        this.animePoster = animePoster;
-        this.watchedToggleListener = watchedToggleListener;
-        ensurePageCapacity(seasons != null ? seasons.size() - 1 : -1);
-    }
-
-    public void setWatchedToggleListener(@Nullable EpisodeAdapter.OnEpisodeWatchedToggleListener listener) {
-        this.watchedToggleListener = listener;
-    }
-
-    public void refreshEpisodeStatuses() {
-        if (getItemCount() > 0) {
-            notifyItemRangeChanged(0, getItemCount(), PAYLOAD_EPISODE_STATUS);
-        }
-    }
-
-    @NonNull
-    @Override
-    public VH onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-        View v = LayoutInflater.from(ctx).inflate(R.layout.item_season, parent, false);
-        VH holder = new VH(v);
-
-        LinearLayoutManager manager = new LinearLayoutManager(ctx, LinearLayoutManager.VERTICAL, false);
-        manager.setInitialPrefetchItemCount(8);
-        holder.rvEpisodes.setLayoutManager(manager);
-        holder.rvEpisodes.setHasFixedSize(false);
-        holder.rvEpisodes.setRecycledViewPool(episodePool);
-        holder.rvEpisodes.setItemViewCacheSize(6);
-        holder.rvEpisodes.setNestedScrollingEnabled(false);
-        holder.rvEpisodes.setItemAnimator(null);
-        return holder;
-    }
-
-    @Override
-    public void onBindViewHolder(@NonNull VH holder, int position) {
-        bindSeason(holder, position);
-    }
-
-    @Override
-    public void onBindViewHolder(@NonNull VH holder, int position, @NonNull List<Object> payloads) {
-        if (!payloads.isEmpty() && !payloads.contains(PAYLOAD_PAGE)
-                && payloads.contains(PAYLOAD_EPISODE_STATUS)) {
-            EpisodeAdapter adapter = (EpisodeAdapter) holder.rvEpisodes.getAdapter();
-            if (adapter != null) {
-                adapter.refreshPlaybackState();
-                return;
-            }
-        }
-        bindSeason(holder, position);
-    }
-
-    private void bindSeason(@NonNull VH holder, int position) {
-        ensurePageCapacity(position);
-
-        Season season = seasons.get(position);
-        boolean isSingleSeason = (seasons.size() <= 1);
-        String rawName = season.getName() != null ? season.getName().trim() : "";
-        boolean isDefaultName = rawName.isEmpty() ||
-                "Episodios".equalsIgnoreCase(rawName) ||
-                "Temporada 1".equalsIgnoreCase(rawName);
-
-        if (isSingleSeason && isDefaultName) {
-            // Si solo hay una temporada y su nombre es genérico ("Episodios"), ocultar para no duplicar con el título de sección
-            if (holder.layoutSeasonHeader != null) holder.layoutSeasonHeader.setVisibility(View.GONE);
-            if (holder.viewSeasonDivider != null) holder.viewSeasonDivider.setVisibility(View.GONE);
+        if (state.getInt("version", 0) == 2 && state.getBundle("pages") != null) {
+            Map<String,Integer> pages = new LinkedHashMap<>(); Bundle saved = state.getBundle("pages");
+            for (String key : saved.keySet()) pages.put(key, saved.getInt(key)); rows.restorePages(pages);
         } else {
-            if (holder.layoutSeasonHeader != null) holder.layoutSeasonHeader.setVisibility(View.VISIBLE);
-            if (holder.viewSeasonDivider != null) holder.viewSeasonDivider.setVisibility(View.VISIBLE);
-            String displayName = !rawName.isEmpty() ? rawName : ("Temporada " + (position + 1));
-            if ("Episodios".equalsIgnoreCase(displayName) && seasons.size() > 1) {
-                displayName = "Temporada " + (position + 1);
-            }
-            holder.tvSeasonTitle.setText(displayName);
+            for (int i = 0; i < rows.seasonCount(); i++) rows.selectPage(i, state.getInt(String.valueOf(i), 0));
         }
-
-        EpisodePagination pagination = paginationAt(position);
-        int totalCount = pagination.size();
-        holder.tvSeasonEpisodeCount.setText(totalCount + " eps");
-        int page = pagination.clampPage(selectedPages.get(position));
-        selectedPages.set(position, page);
-        List<Episode> visibleEpisodes = pagination.page(page);
-
-        EpisodeAdapter existingAdapter = (EpisodeAdapter) holder.rvEpisodes.getAdapter();
-        if (existingAdapter != null) {
-            existingAdapter.setOnEpisodeWatchedToggleListener(watchedToggleListener);
-            existingAdapter.setAnimeTitle(animeTitle);
-            existingAdapter.setFallbackPosterUrl(animePoster);
-            existingAdapter.setEpisodePositionOffset(pagination.startIndex(page));
-            existingAdapter.updateEpisodes(visibleEpisodes);
-        } else {
-            EpisodeAdapter adapter = new EpisodeAdapter(
-                    ctx,
-                    visibleEpisodes,
-                    episodeClick,
-                    watchedChecker,
-                    animeTitle,
-                    animePoster,
-                    watchedToggleListener
-            );
-            adapter.setEpisodePositionOffset(pagination.startIndex(page));
-            holder.rvEpisodes.setAdapter(adapter);
+        for (Group group : groups) refreshPage(group);
+    }
+    public void refreshEpisodeStatuses() { for (Group group : groups) group.episodes.refreshPlaybackState(); }
+    public boolean updateCatalog(List<Season> seasons) {
+        if (closed) return false;
+        if (rows != null && rows.hasSameCatalog(seasons)) { refreshEpisodeStatuses(); return false; }
+        Map<String,Integer> pages = rows == null ? new LinkedHashMap<>() : rows.savePages();
+        for (RecyclerView.Adapter<?> child : new ArrayList<>(adapter.getAdapters())) adapter.removeAdapter(child);
+        groups.clear(); rows = new DetailEpisodeRows(seasons); rows.restorePages(pages);
+        for (int i = 0; i < rows.seasonCount(); i++) {
+            EpisodeAdapter episodes = episodeFactory.apply(rows.episodes(i));
+            episodes.setEpisodePositionOffset(rows.catalog(i).startIndex(rows.page(i)));
+            Group group = new Group(i, episodes); groups.add(group);
+            adapter.addAdapter(group.header); adapter.addAdapter(group.episodes); adapter.addAdapter(group.footer);
         }
-
-        bindPagination(holder, pagination, page);
+        return true;
     }
-
-    private EpisodePagination paginationAt(int position) {
-        return new EpisodePagination(seasons.get(position).getEpisodes());
+    private void refreshPage(Group group) {
+        group.episodes.setEpisodePositionOffset(rows.catalog(group.index).startIndex(rows.page(group.index)));
+        group.episodes.updateEpisodes(rows.episodes(group.index));
+        group.header.notifyItemChanged(0); group.footer.notifyItemChanged(0);
     }
-
-    private String rangeLabel(EpisodePagination pagination, int page) {
-        return ctx.getString(R.string.episode_range, pagination.labelAt(pagination.startIndex(page)),
-                pagination.labelAt(pagination.endIndex(page) - 1));
+    private void changePage(Group group, int page, int number) {
+        if (closed || !groups.contains(group)) return;
+        int target;
+        if (number > 0) target = rows.jumpTo(group.index, number);
+        else { rows.selectPage(group.index, page); target = rows.headerPosition(group.index); }
+        if (target < 0) return;
+        refreshPage(group); if (pageChanged != null) pageChanged.onPageChanged(rows.keyAt(target));
     }
-
-    private void bindPagination(VH holder, EpisodePagination pagination, int page) {
-        boolean paginated = pagination.pageCount() > 1;
-        holder.paginationHeader.setVisibility(paginated ? View.VISIBLE : View.GONE);
-        holder.paginationFooter.setVisibility(paginated ? View.VISIBLE : View.GONE);
-        if (!paginated) return;
-        holder.btnRange.setText(rangeLabel(pagination, page) + " ▾");
-        holder.tvPageSummary.setText(ctx.getString(R.string.episode_page_summary,
-                pagination.startIndex(page) + 1, pagination.endIndex(page), pagination.size()));
-        holder.tvPageNumber.setText(ctx.getString(R.string.episode_page_number, page + 1, pagination.pageCount()));
-        holder.btnPrevious.setEnabled(page > 0);
-        holder.btnNext.setEnabled(page < pagination.pageCount() - 1);
-        holder.btnPrevious.setOnClickListener(v -> changePage(holder, page - 1, -1));
-        holder.btnNext.setOnClickListener(v -> changePage(holder, page + 1, -1));
-        holder.btnRange.setOnClickListener(v -> showRangePicker(holder));
-        holder.btnJump.setOnClickListener(v -> showEpisodeJump(holder));
+    private String range(EpisodePagination catalog, int page) {
+        return context.getString(R.string.episode_range, catalog.labelAt(catalog.startIndex(page)), catalog.labelAt(catalog.endIndex(page) - 1));
     }
-
-    private void changePage(VH holder, int requestedPage, int episodeIndex) {
-        int position = holder.getBindingAdapterPosition();
-        if (position == RecyclerView.NO_POSITION) return;
-        selectedPages.set(position, paginationAt(position).clampPage(requestedPage));
-        notifyItemChanged(position, PAYLOAD_PAGE);
-        OneShotPreDrawListener.add(holder.itemView, () -> {
-            if (holder.getBindingAdapterPosition() != position || pageChangedListener == null) return;
-            View anchor = holder.paginationHeader;
-            if (episodeIndex >= 0) {
-                View episodeView = holder.rvEpisodes.getLayoutManager()
-                        .findViewByPosition(episodeIndex % EpisodePagination.PAGE_SIZE);
-                if (episodeView != null) anchor = episodeView;
-            }
-            pageChangedListener.onPageChanged(anchor);
-        });
+    private void bindHeader(View view, Group group) {
+        int index = group.index; EpisodePagination catalog = rows.catalog(index); int page = rows.page(index);
+        String name = rows.season(index).getName() == null ? "" : rows.season(index).getName().trim();
+        boolean generic = name.isEmpty() || name.equalsIgnoreCase("Episodios") || name.equalsIgnoreCase("Temporada 1");
+        boolean hidden = rows.seasonCount() == 1 && generic;
+        view.findViewById(R.id.layoutSeasonHeader).setVisibility(hidden ? View.GONE : View.VISIBLE);
+        view.findViewById(R.id.viewSeasonDivider).setVisibility(hidden ? View.GONE : View.VISIBLE);
+        ((TextView) view.findViewById(R.id.tvSeasonTitle)).setText(name.isEmpty() || name.equalsIgnoreCase("Episodios") ? "Temporada " + (index + 1) : name);
+        ((TextView) view.findViewById(R.id.tvSeasonEpisodeCount)).setText(catalog.size() + " eps");
+        View pagination = view.findViewById(R.id.layoutEpisodePagination);
+        pagination.setVisibility(catalog.pageCount() > 1 ? View.VISIBLE : View.GONE);
+        if (catalog.pageCount() <= 1) return;
+        MaterialButton button = view.findViewById(R.id.btnEpisodeRange); button.setText(range(catalog, page) + " ▾");
+        ((TextView) view.findViewById(R.id.tvEpisodePageSummary)).setText(context.getString(R.string.episode_page_summary,
+                catalog.startIndex(page) + 1, catalog.endIndex(page), catalog.size()));
+        button.setOnClickListener(v -> showRange(group));
+        view.findViewById(R.id.btnJumpToEpisode).setOnClickListener(v -> showJump(group));
     }
-
-    private void showRangePicker(VH holder) {
-        int position = holder.getBindingAdapterPosition();
-        if (position == RecyclerView.NO_POSITION) return;
-        EpisodePagination pagination = paginationAt(position);
-        String[] ranges = new String[pagination.pageCount()];
-        for (int i = 0; i < ranges.length; i++) ranges[i] = rangeLabel(pagination, i);
-        new MaterialAlertDialogBuilder(ctx)
-                .setTitle(R.string.episode_range_title)
-                .setSingleChoiceItems(ranges, pagination.clampPage(selectedPages.get(position)), (dialog, which) -> {
-                    if (holder.getBindingAdapterPosition() == position) changePage(holder, which, -1);
-                    dialog.dismiss();
-                })
-                .setNegativeButton(android.R.string.cancel, null)
-                .show();
+    private void bindFooter(View view, Group group) {
+        EpisodePagination catalog = rows.catalog(group.index); int page = rows.page(group.index);
+        View navigation = view.findViewById(R.id.layoutEpisodePageNavigation);
+        navigation.setVisibility(catalog.pageCount() > 1 ? View.VISIBLE : View.GONE);
+        if (catalog.pageCount() <= 1) return;
+        ((TextView) view.findViewById(R.id.tvEpisodePageNumber)).setText(context.getString(R.string.episode_page_number, page + 1, catalog.pageCount()));
+        MaterialButton previous = view.findViewById(R.id.btnEpisodePagePrevious), next = view.findViewById(R.id.btnEpisodePageNext);
+        previous.setEnabled(page > 0); next.setEnabled(page < catalog.pageCount() - 1);
+        previous.setOnClickListener(v -> changePage(group, page - 1, -1));
+        next.setOnClickListener(v -> changePage(group, page + 1, -1));
     }
-
-    private void showEpisodeJump(VH holder) {
-        int position = holder.getBindingAdapterPosition();
-        if (position == RecyclerView.NO_POSITION) return;
-        TextInputLayout inputLayout = new TextInputLayout(ctx);
-        int padding = (int) (24 * ctx.getResources().getDisplayMetrics().density);
-        inputLayout.setPadding(padding, padding / 2, padding, 0);
-        inputLayout.setHint(ctx.getString(R.string.episode_jump_hint));
-        TextInputEditText input = new TextInputEditText(inputLayout.getContext());
-        input.setInputType(InputType.TYPE_CLASS_NUMBER);
-        input.setSingleLine(true);
-        input.setImeOptions(EditorInfo.IME_ACTION_GO);
-        inputLayout.addView(input);
-        AlertDialog dialog = new MaterialAlertDialogBuilder(ctx)
-                .setTitle(R.string.episode_jump)
-                .setView(inputLayout)
-                .setPositiveButton(R.string.episode_jump_confirm, null)
-                .setNegativeButton(android.R.string.cancel, null)
-                .create();
+    private void showRange(Group group) {
+        EpisodePagination catalog = rows.catalog(group.index); String[] ranges = new String[catalog.pageCount()];
+        for (int i = 0; i < ranges.length; i++) ranges[i] = range(catalog, i);
+        new MaterialAlertDialogBuilder(context).setTitle(R.string.episode_range_title)
+                .setSingleChoiceItems(ranges, rows.page(group.index), (dialog, page) -> { changePage(group, page, -1); dialog.dismiss(); })
+                .setNegativeButton(android.R.string.cancel, null).show();
+    }
+    private void showJump(Group group) {
+        TextInputLayout layout = new TextInputLayout(context); int padding = Math.round(24 * context.getResources().getDisplayMetrics().density);
+        layout.setPadding(padding, padding / 2, padding, 0); layout.setHint(context.getString(R.string.episode_jump_hint));
+        TextInputEditText input = new TextInputEditText(layout.getContext()); input.setInputType(InputType.TYPE_CLASS_NUMBER);
+        input.setSingleLine(true); input.setImeOptions(EditorInfo.IME_ACTION_GO); layout.addView(input);
+        AlertDialog dialog = new MaterialAlertDialogBuilder(context).setTitle(R.string.episode_jump).setView(layout)
+                .setPositiveButton(R.string.episode_jump_confirm, null).setNegativeButton(android.R.string.cancel, null).create();
         dialog.setOnShowListener(ignored -> {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-                if (holder.getBindingAdapterPosition() != position) {
-                    dialog.dismiss();
-                    return;
-                }
+                if (closed || !groups.contains(group)) { dialog.dismiss(); return; }
                 int number;
-                try {
-                    number = Integer.parseInt(input.getText().toString().trim());
-                    if (number <= 0) throw new NumberFormatException();
-                } catch (NumberFormatException invalid) {
-                    inputLayout.setError(ctx.getString(R.string.episode_jump_invalid));
-                    return;
-                }
-                int index = paginationAt(position).findEpisodeIndex(number);
-                if (index < 0) {
-                    inputLayout.setError(ctx.getString(R.string.episode_jump_missing));
-                    return;
-                }
-                dialog.dismiss();
-                changePage(holder, index / EpisodePagination.PAGE_SIZE, index);
+                try { number = Integer.parseInt(String.valueOf(input.getText()).trim()); if (number <= 0) throw new NumberFormatException(); }
+                catch (NumberFormatException invalid) { layout.setError(context.getString(R.string.episode_jump_invalid)); return; }
+                if (rows.catalog(group.index).findEpisodeIndex(number) < 0) { layout.setError(context.getString(R.string.episode_jump_missing)); return; }
+                dialog.dismiss(); changePage(group, 0, number);
             });
             input.setOnEditorActionListener((v, action, event) -> {
                 if (action != EditorInfo.IME_ACTION_GO) return false;
-                dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
-                return true;
-            });
-            input.requestFocus();
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick(); return true;
+            }); input.requestFocus();
         });
-        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
-        dialog.show();
+        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE); dialog.show();
     }
-
-    private void ensurePageCapacity(int targetIndex) {
-        while (targetIndex >= 0 && selectedPages.size() <= targetIndex) {
-            selectedPages.add(0);
+    private final class Group {
+        final int index; final EpisodeAdapter episodes; final RowAdapter header, footer;
+        Group(int index, EpisodeAdapter episodes) { this.index = index; this.episodes = episodes; header = new RowAdapter(this, false); footer = new RowAdapter(this, true); }
+    }
+    private final class RowAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+        private final Group group; private final boolean footer;
+        RowAdapter(Group group, boolean footer) { this.group = group; this.footer = footer; setHasStableIds(true); }
+        @Override public int getItemCount() { return 1; }
+        @Override public long getItemId(int position) { return 0; }
+        @Override public int getItemViewType(int position) { return footer ? 2 : 1; }
+        @NonNull @Override public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int type) {
+            // Footer visibility is on a child of a wrap-content host: GONE must consume zero height.
+            android.widget.FrameLayout host = new android.widget.FrameLayout(context);
+            RecyclerView.LayoutParams params = new RecyclerView.LayoutParams(-1, -2); int margin = Math.round(12 * context.getResources().getDisplayMetrics().density);
+            params.setMarginStart(margin); params.setMarginEnd(margin); host.setLayoutParams(params);
+            View content = LayoutInflater.from(context).inflate(type == 2 ? R.layout.item_detail_season_footer : R.layout.item_detail_season_header, host, false);
+            host.addView(content); return new RecyclerView.ViewHolder(host) { };
         }
-    }
-
-    @Override
-    public int getItemCount() {
-        return seasons != null ? seasons.size() : 0;
-    }
-
-    static class VH extends RecyclerView.ViewHolder {
-        final View layoutSeasonHeader;
-        final View viewSeasonDivider;
-        final TextView tvSeasonTitle;
-        final TextView tvSeasonEpisodeCount;
-        final View paginationHeader, paginationFooter;
-        final TextView tvPageSummary, tvPageNumber;
-        final MaterialButton btnRange, btnJump, btnPrevious, btnNext;
-        final RecyclerView rvEpisodes;
-
-        VH(@NonNull View itemView) {
-            super(itemView);
-            layoutSeasonHeader = itemView.findViewById(R.id.layoutSeasonHeader);
-            viewSeasonDivider = itemView.findViewById(R.id.viewSeasonDivider);
-            tvSeasonTitle = itemView.findViewById(R.id.tvSeasonTitle);
-            tvSeasonEpisodeCount = itemView.findViewById(R.id.tvSeasonEpisodeCount);
-            rvEpisodes = itemView.findViewById(R.id.rvEpisodes);
-            paginationHeader = itemView.findViewById(R.id.layoutEpisodePagination);
-            paginationFooter = itemView.findViewById(R.id.layoutEpisodePageNavigation);
-            tvPageSummary = itemView.findViewById(R.id.tvEpisodePageSummary);
-            tvPageNumber = itemView.findViewById(R.id.tvEpisodePageNumber);
-            btnRange = itemView.findViewById(R.id.btnEpisodeRange);
-            btnJump = itemView.findViewById(R.id.btnJumpToEpisode);
-            btnPrevious = itemView.findViewById(R.id.btnEpisodePagePrevious);
-            btnNext = itemView.findViewById(R.id.btnEpisodePageNext);
+        @Override public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
+            if (footer) bindFooter(holder.itemView, group); else bindHeader(holder.itemView, group);
         }
     }
 }
-

@@ -63,11 +63,11 @@ public final class DetailStickyHeader implements AutoCloseable {
     }
 
     private boolean update() {
-        if (header.getHeight() == 0 || originalTitle.getHeight() == 0) return true;
+        if (header.getHeight() == 0) return true;
         header.getLocationInWindow(headerPosition);
         banner.getLocationInWindow(bannerPosition);
         heroContainer.getLocationInWindow(heroPosition);
-        originalTitle.getLocationInWindow(titlePosition);
+        if (originalTitle.isAttachedToWindow()) originalTitle.getLocationInWindow(titlePosition);
         int headerBottom = headerPosition[1] + header.getHeight();
         // El parallax prolonga los límites de la imagen fuera del área visible del AppBar.
         int visibleBannerBottom = Math.min(bannerPosition[1] + banner.getHeight(),
@@ -99,7 +99,8 @@ public final class DetailStickyHeader implements AutoCloseable {
 
         CharSequence title = originalTitle.getText();
         if (!TextUtils.equals(title, compactTitle.getText())) compactTitle.setText(title);
-        boolean show = state.updateTitle(titlePosition[1] + originalTitle.getHeight(), headerBottom, dp(6))
+        int originalBottom = originalTitle.isAttachedToWindow() ? titlePosition[1] + originalTitle.getHeight() : Integer.MIN_VALUE;
+        boolean show = state.updateTitle(originalBottom, headerBottom, dp(6))
                 && !TextUtils.isEmpty(title);
         if (show != titleShown) {
             titleShown = show;

@@ -111,14 +111,16 @@ los percentiles debug de la auditoría inicial.
 | 0: referencia y herramientas | Referencia ADB y módulo listos; instrumentación/trazas y contenido utilizable pendientes |
 | 1A/1B: caché, presentación y visibilidad de Inicio | Implementados y probados en el alcance descrito |
 | 2A/2B: estados y filas de Inicio | Implementados; falta ampliar recreación, errores visuales y matriz QA |
-| 3: lista única del detalle y anclaje de episodios | Pendiente |
+| 3: lista única del detalle y anclaje de episodios | Implementados; ver [validación y límites de la fase 3](detalle-episodios-2026-10-24.md) |
 | 4: peticiones de búsqueda, filtros reales e identidad del carrusel | Pendiente |
 | 5: lifecycle de manga, imágenes y reproducción nativa | Pendiente |
 | 6: preferencia efectiva de precarga del reproductor | Pendiente |
 | 7: cero errores Lint y regresión integral | Parcial: unitarias/build y recorridos de Inicio; resto pendiente |
 
-El siguiente bloque del plan es el detalle y sus episodios. Debe conservar la
-paginación de 24, salto, cabecera, progreso y los cambios locales anime→manga.
+El detalle y sus episodios se implementaron en la siguiente entrega, conservando
+la paginación de 24, salto, cabecera, progreso y el enlace anime→manga.
+El siguiente bloque del plan es la fase 4: peticiones de búsqueda, filtros reales
+e identidad del carrusel.
 No se considera terminado el plan completo ni se da por auditada nuevamente toda
 la aplicación por haber terminado esta entrega de Inicio.
 

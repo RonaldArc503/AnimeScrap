@@ -59,6 +59,10 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.VH> {
     private final LayoutInflater inflater;
     private List<Episode> episodes;
     private int episodePositionOffset;
+    private int horizontalInsetDp;
+
+    /** Detail's flat list keeps the inset formerly supplied by the enclosing season RecyclerView. */
+    public void setHorizontalInsetDp(int inset) { horizontalInsetDp = Math.max(0, inset); }
     private final OnEpisodeClick listener;
     private final EpisodeWatchedChecker watchedChecker;
     @Nullable private String animeTitle;
@@ -139,6 +143,11 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.VH> {
     @Override
     public VH onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
         View v = inflater.inflate(R.layout.item_episode, parent, false);
+        if (horizontalInsetDp > 0 && v.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
+            ViewGroup.MarginLayoutParams params = (ViewGroup.MarginLayoutParams) v.getLayoutParams();
+            int extra = Math.round(horizontalInsetDp * ctx.getResources().getDisplayMetrics().density);
+            params.setMarginStart(params.getMarginStart() + extra); params.setMarginEnd(params.getMarginEnd() + extra);
+        }
         return new VH(v);
     }
 

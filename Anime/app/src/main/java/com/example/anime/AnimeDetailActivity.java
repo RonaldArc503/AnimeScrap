@@ -24,9 +24,10 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.cardview.widget.CardView;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
-import androidx.core.view.OneShotPreDrawListener;
 import androidx.core.view.WindowInsetsCompat;
-import androidx.core.widget.NestedScrollView;
+import androidx.recyclerview.widget.ConcatAdapter;
+import com.example.anime.ui.DetailContentRows;
+import com.example.anime.ui.DetailScrollPosition;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -103,8 +104,10 @@ public class AnimeDetailActivity extends AppCompatActivity {
     private MaterialCardView cardFloatingBottomBar;
     private MaterialButton btnFloatingPrimaryAction;
     private ImageButton btnFloatingFavorite;
-    private NestedScrollView nestedScroll;
+    private DetailContentRows contentRows;
+    private ConcatAdapter detailRows;
     private boolean isFloatingBarVisible = false;
+    private final int[] actionScreenPosition = new int[2], toolbarScreenPosition = new int[2];
 
     // ─── Episodes ─────────────────────────────────────────────────
     private RecyclerView rvSeasons;
@@ -114,7 +117,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
     private String detailUrl;
     private SeasonAdapter seasonAdapter;
     private Bundle episodePageState;
-    private int pendingEpisodeScrollY = -1;
+    private Bundle pendingDetailScroll;
     private List<String> seasonUrls = new ArrayList<>();
     private AnimeItem parentAnimeItem;
     private AnimeItem currentFavItem;
@@ -182,14 +185,28 @@ public class AnimeDetailActivity extends AppCompatActivity {
         }
     }
 
+    private <T extends View> T detailView(int id) {
+        T attached = super.findViewById(id);
+        return attached != null ? attached : contentRows.findView(id);
+    }
+
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         if (savedInstanceState != null) {
             episodePageState = savedInstanceState.getBundle("episode_pages");
-            pendingEpisodeScrollY = savedInstanceState.getInt("episode_scroll_y", -1);
+            pendingDetailScroll = savedInstanceState.getBundle("detail_scroll_anchor");
         }
         setContentView(R.layout.activity_anime_detail);
+        rvSeasons = super.findViewById(R.id.rvSeasons);
+        rvSeasons.setLayoutManager(new LinearLayoutManager(this));
+        contentRows = new DetailContentRows((ViewGroup) getLayoutInflater().inflate(R.layout.detail_content_rows, rvSeasons, false));
+        rvSeasons.setSaveEnabled(false); // Restore our URL/season anchor after catalog data arrives.
+        rvSeasons.setItemAnimator(null);
+        contentRows.setHasStableIds(true);
+        detailRows = new ConcatAdapter(new ConcatAdapter.Config.Builder()
+                .setStableIdMode(ConcatAdapter.Config.StableIdMode.ISOLATED_STABLE_IDS).build(), contentRows);
+        rvSeasons.setAdapter(detailRows);
         cacheRepository = CacheRepository.getInstance(this);
 
         // Inicializar managers unificados
@@ -197,8 +214,8 @@ public class AnimeDetailActivity extends AppCompatActivity {
         syncManager = SyncManager.getInstance(this);
 
         // ── Toolbar ──────────────────────────────────────────────
-        androidx.appcompat.widget.Toolbar toolbar = findViewById(R.id.toolbar);
-        collapsingToolbar = findViewById(R.id.collapsingToolbar);
+        androidx.appcompat.widget.Toolbar toolbar = detailView(R.id.toolbar);
+        collapsingToolbar = detailView(R.id.collapsingToolbar);
         setSupportActionBar(toolbar);
         if (getSupportActionBar() != null) {
             getSupportActionBar().setDisplayHomeAsUpEnabled(false);
@@ -209,23 +226,23 @@ public class AnimeDetailActivity extends AppCompatActivity {
         int backTouchSize = dpToPx(48);
         toolbar.addView(backButton, new androidx.appcompat.widget.Toolbar.LayoutParams(
                 backTouchSize, backTouchSize, android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL));
-        backButton.setBackdrop(findViewById(R.id.ivAnimeImage));
+        backButton.setBackdrop(detailView(R.id.ivAnimeImage));
         backButton.setOnClickListener(v -> finish());
         collapsingToolbar.setTitle("");
 
         // ── Bind views ───────────────────────────────────────────
-        ivAnimeImage      = findViewById(R.id.ivAnimeImage);
-        ivPosterSmall     = findViewById(R.id.ivPosterSmall);
-        tvAnimeTitle      = findViewById(R.id.tvAnimeTitle);
+        ivAnimeImage      = detailView(R.id.ivAnimeImage);
+        ivPosterSmall     = detailView(R.id.ivPosterSmall);
+        tvAnimeTitle      = detailView(R.id.tvAnimeTitle);
         stickyHeader = new com.example.anime.ui.DetailStickyHeader(
-                toolbar, ivAnimeImage, tvAnimeTitle, collapsingToolbar, findViewById(R.id.nestedScroll));
-        tvAnimeSynopsis   = findViewById(R.id.tvAnimeSynopsis);
-        tvSynopsisToggle  = findViewById(R.id.tvSynopsisToggle);
-        tvEpisodeCount    = findViewById(R.id.tvEpisodeCount);
-        tvStatus          = findViewById(R.id.tvStatus);
-        tvDetailScore     = findViewById(R.id.tvDetailScore);
-        llGenreTags       = findViewById(R.id.llGenreTags);
-        tvDetailError     = findViewById(R.id.tvDetailError);
+                toolbar, ivAnimeImage, tvAnimeTitle, collapsingToolbar, rvSeasons);
+        tvAnimeSynopsis   = detailView(R.id.tvAnimeSynopsis);
+        tvSynopsisToggle  = detailView(R.id.tvSynopsisToggle);
+        tvEpisodeCount    = detailView(R.id.tvEpisodeCount);
+        tvStatus          = detailView(R.id.tvStatus);
+        tvDetailScore     = detailView(R.id.tvDetailScore);
+        llGenreTags       = detailView(R.id.llGenreTags);
+        tvDetailError     = detailView(R.id.tvDetailError);
         detailRecovery = new com.example.anime.player.SourceRecoveryController(new com.example.anime.player.SourceRecoveryController.Host() {
             @Override public boolean canRetry() {
                 return !isFinishing() && !isDestroyed() && currentDetail == null && !artworkState.isRequestInFlight();
@@ -235,47 +252,40 @@ public class AnimeDetailActivity extends AppCompatActivity {
             }
             @Override public void showWaiting(boolean prolonged) {
                 showDetailSourceLoading();
-                findViewById(R.id.detailSourceRecoveryActions).setVisibility(prolonged ? View.VISIBLE : View.GONE);
+                detailView(R.id.detailSourceRecoveryActions).setVisibility(prolonged ? View.VISIBLE : View.GONE);
             }
         });
-        findViewById(R.id.btnRetrySources).setOnClickListener(v -> detailRecovery.retryNow());
-        findViewById(R.id.btnBackSources).setOnClickListener(v -> finish());
-        tvLatinoBadge     = findViewById(R.id.tvLatinoBadge);
-        tvAudioBadgeDetail = findViewById(R.id.tvAudioBadgeDetail);
-        btnPrimaryAction  = findViewById(R.id.btnPrimaryAction);
-        tvPrimaryActionHint = findViewById(R.id.tvPrimaryActionHint);
-        viewStatusDot     = findViewById(R.id.viewStatusDot);
-        layoutPrimaryAction = findViewById(R.id.layoutPrimaryAction);
-        layoutStats       = findViewById(R.id.layoutStats);
-        layoutSynopsisOuter = findViewById(R.id.layoutSynopsisOuter);
-        layoutRelated     = findViewById(R.id.layoutRelated);
-        llRelatedItems    = findViewById(R.id.llRelatedItems);
-        cardPoster        = findViewById(R.id.cardPoster);
-        rvSeasons         = findViewById(R.id.rvSeasons);
-        progress          = findViewById(R.id.progressDetail);
-        fabFavorite       = findViewById(R.id.fabFavorite);
+        detailView(R.id.btnRetrySources).setOnClickListener(v -> detailRecovery.retryNow());
+        detailView(R.id.btnBackSources).setOnClickListener(v -> finish());
+        tvLatinoBadge     = detailView(R.id.tvLatinoBadge);
+        tvAudioBadgeDetail = detailView(R.id.tvAudioBadgeDetail);
+        btnPrimaryAction  = detailView(R.id.btnPrimaryAction);
+        tvPrimaryActionHint = detailView(R.id.tvPrimaryActionHint);
+        viewStatusDot     = detailView(R.id.viewStatusDot);
+        layoutPrimaryAction = detailView(R.id.layoutPrimaryAction);
+        layoutStats       = detailView(R.id.layoutStats);
+        layoutSynopsisOuter = detailView(R.id.layoutSynopsisOuter);
+        layoutRelated     = detailView(R.id.layoutRelated);
+        llRelatedItems    = detailView(R.id.llRelatedItems);
+        cardPoster        = detailView(R.id.cardPoster);
+        rvSeasons         = detailView(R.id.rvSeasons);
+        progress          = detailView(R.id.progressDetail);
+        fabFavorite       = detailView(R.id.fabFavorite);
 
         // ── Barra flotante ───────────────────────────────────────
-        nestedScroll             = findViewById(R.id.nestedScroll);
-        cardFloatingBottomBar    = findViewById(R.id.cardFloatingBottomBar);
-        btnFloatingPrimaryAction = findViewById(R.id.btnFloatingPrimaryAction);
-        btnFloatingFavorite      = findViewById(R.id.btnFloatingFavorite);
+        cardFloatingBottomBar    = detailView(R.id.cardFloatingBottomBar);
+        btnFloatingPrimaryAction = detailView(R.id.btnFloatingPrimaryAction);
+        btnFloatingFavorite      = detailView(R.id.btnFloatingFavorite);
 
-        setupMangaButton(findViewById(R.id.fabManga));
-        setupMangaButton(findViewById(R.id.btnFloatingManga));
+        setupMangaButton(detailView(R.id.fabManga));
+        setupMangaButton(detailView(R.id.btnFloatingManga));
 
-        // Listener de scroll para alternar visibilidad de la barra flotante sin parpadeos
-        if (nestedScroll != null) {
-            nestedScroll.setOnScrollChangeListener((NestedScrollView.OnScrollChangeListener) (v, scrollX, scrollY, oldScrollX, oldScrollY) -> {
-                checkFloatingBarVisibility(scrollY);
-            });
-        }
-
-        // ── RecyclerView ─────────────────────────────────────────
-        rvSeasons.setLayoutManager(new LinearLayoutManager(this));
-        rvSeasons.setHasFixedSize(false);
+        rvSeasons.addOnScrollListener(new RecyclerView.OnScrollListener() {
+            @Override public void onScrolled(@androidx.annotation.NonNull RecyclerView recycler, int dx, int dy) {
+                checkFloatingBarVisibility();
+            }
+        });
         rvSeasons.setItemViewCacheSize(4);
-        rvSeasons.setNestedScrollingEnabled(false);
 
         // ── Synopsis toggle ──────────────────────────────────────
         tvSynopsisToggle.setOnClickListener(v -> toggleSynopsis());
@@ -799,7 +809,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
     private void showDetailSourceLoading() {
         if (progress != null) progress.setVisibility(View.GONE);
         tvDetailError.setVisibility(View.GONE);
-        com.facebook.shimmer.ShimmerFrameLayout skeleton = findViewById(R.id.detailSourcesSkeleton);
+        com.facebook.shimmer.ShimmerFrameLayout skeleton = detailView(R.id.detailSourcesSkeleton);
         skeleton.setVisibility(View.VISIBLE);
         if (getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) skeleton.startShimmer();
     }
@@ -1042,10 +1052,10 @@ public class AnimeDetailActivity extends AppCompatActivity {
 
     private void bindDetail(AnimeDetail detail) {
         detailRecovery.reset();
-        com.facebook.shimmer.ShimmerFrameLayout skeleton = findViewById(R.id.detailSourcesSkeleton);
+        com.facebook.shimmer.ShimmerFrameLayout skeleton = detailView(R.id.detailSourcesSkeleton);
         skeleton.stopShimmer();
         skeleton.setVisibility(View.GONE);
-        findViewById(R.id.detailSourceRecoveryActions).setVisibility(View.GONE);
+        detailView(R.id.detailSourceRecoveryActions).setVisibility(View.GONE);
         tvDetailError.setVisibility(View.GONE);
         currentDetail = detail;
         artworkState.bind(detail);
@@ -1177,9 +1187,11 @@ public class AnimeDetailActivity extends AppCompatActivity {
 
         // ── Adapter episodios ─────────────────────────────────────
         if (seasonAdapter != null) episodePageState = seasonAdapter.savePageState();
-        final int restoreEpisodeScrollY = pendingEpisodeScrollY >= 0 ? pendingEpisodeScrollY
-                : (seasonAdapter != null && nestedScroll != null ? nestedScroll.getScrollY() : -1);
-        pendingEpisodeScrollY = -1;
+        Bundle scrollToRestore = pendingDetailScroll != null ? pendingDetailScroll
+                : DetailScrollPosition.capture(rvSeasons, contentRows.getItemCount(), seasonAdapter);
+        pendingDetailScroll = null;
+        SeasonAdapter previousSeasons = seasonAdapter;
+        if (previousSeasons != null) previousSeasons.close();
         seasonAdapter = new SeasonAdapter(this, seasons,
             // Click en episodio → abrir EpisodeDetailActivity
             episode -> {
@@ -1205,17 +1217,17 @@ public class AnimeDetailActivity extends AppCompatActivity {
             (episode, markAsWatched) -> handleEpisodeWatchedToggle(episode, markAsWatched)
         );
         seasonAdapter.restorePageState(episodePageState);
-        seasonAdapter.setOnPageChangedListener(anchor -> {
-            if (nestedScroll == null) return;
-            Rect bounds = new Rect(0, 0, anchor.getWidth(), anchor.getHeight());
-            nestedScroll.offsetDescendantRectToMyCoords(anchor, bounds);
-            nestedScroll.scrollTo(0, Math.max(0, bounds.top - dpToPx(12)));
-        });
-        rvSeasons.setAdapter(seasonAdapter);
-        if (restoreEpisodeScrollY >= 0 && nestedScroll != null) {
-            OneShotPreDrawListener.add(rvSeasons,
-                    () -> nestedScroll.scrollTo(0, restoreEpisodeScrollY));
-        }
+        SeasonAdapter currentSeasons = seasonAdapter;
+        seasonAdapter.setOnPageChangedListener(key -> rvSeasons.post(() -> {
+            int position = currentSeasons.positionOf(key);
+            if (position >= 0 && !isFinishing() && !isDestroyed() && seasonAdapter == currentSeasons) {
+                rvSeasons.stopScroll();
+                ((LinearLayoutManager) rvSeasons.getLayoutManager()).scrollToPositionWithOffset(contentRows.getItemCount() + position, dpToPx(12));
+            }
+        }));
+        if (previousSeasons != null) detailRows.removeAdapter(previousSeasons.asAdapter());
+        detailRows.addAdapter(seasonAdapter.asAdapter());
+        DetailScrollPosition.restore(rvSeasons, contentRows.getItemCount(), seasonAdapter, scrollToRestore);
 
         // ── Relacionados (solo para AnimeAV1) ────────────────────
         if ("animeav1".equals(animeFuente)) {
@@ -1528,9 +1540,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
             btnFloatingPrimaryAction.setOnClickListener(v -> ContinueWatchingManager.openEpisode(this, episodeItem));
         }
 
-        if (nestedScroll != null) {
-            checkFloatingBarVisibility(nestedScroll.getScrollY());
-        }
+        rvSeasons.post(this::checkFloatingBarVisibility);
     }
 
     private void maybeMarkCompleted(AnimeDetail currentDetail, String animeTitle, String animePoster, String animeFuente) {
@@ -1646,7 +1656,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
                                     mainDetail.getSeasons().add(season);
                             }
                             prepareEpisodesForDisplay(mainDetail, currentAnimePoster, currentAnimeFuente);
-                            if (seasonAdapter != null) seasonAdapter.notifyDataSetChanged();
+                            refreshEpisodeCatalog(mainDetail.getSeasons());
                             int totalEps = 0;
                             for (Season s : mainDetail.getSeasons()) {
                                 if (s != null && s.getEpisodes() != null) totalEps += s.getEpisodes().size();
@@ -1774,32 +1784,31 @@ public class AnimeDetailActivity extends AppCompatActivity {
         }
     }
 
+    private void refreshEpisodeCatalog(List<Season> seasons) {
+        if (seasonAdapter == null) return;
+        Bundle anchor = DetailScrollPosition.capture(rvSeasons, contentRows.getItemCount(), seasonAdapter);
+        if (seasonAdapter.updateCatalog(seasons)) DetailScrollPosition.restore(rvSeasons, contentRows.getItemCount(), seasonAdapter, anchor);
+    }
+
     private int dpToPx(int dp) {
         return Math.round(dp * getResources().getDisplayMetrics().density);
     }
 
-    private void checkFloatingBarVisibility(int scrollY) {
+    private void checkFloatingBarVisibility() {
         if (layoutPrimaryAction == null || layoutPrimaryAction.getVisibility() != View.VISIBLE) {
-            hideFloatingBar(false);
+            hideFloatingBar(false); return;
+        }
+        if (!layoutPrimaryAction.isAttachedToWindow()) {
+            int first = ((LinearLayoutManager) rvSeasons.getLayoutManager()).findFirstVisibleItemPosition();
+            if (first > contentRows.positionOfView(R.id.layoutPrimaryAction)) showFloatingBar(); else hideFloatingBar(true);
             return;
         }
-
-        int bottom = layoutPrimaryAction.getBottom();
-        if (bottom <= 0) return;
-
-        int hysteresisBuffer = dpToPx(24);
-
-        if (!isFloatingBarVisible) {
-            // Mostrar cuando los botones originales salieron de la vista por scroll
-            if (scrollY > bottom) {
-                showFloatingBar();
-            }
-        } else {
-            // Ocultar suavemente cuando los botones originales vuelven a asomarse
-            if (scrollY <= bottom - hysteresisBuffer) {
-                hideFloatingBar(true);
-            }
-        }
+        layoutPrimaryAction.getLocationOnScreen(actionScreenPosition);
+        View toolbar = detailView(R.id.toolbar); toolbar.getLocationOnScreen(toolbarScreenPosition);
+        int threshold = toolbarScreenPosition[1] + toolbar.getHeight();
+        int bottom = actionScreenPosition[1] + layoutPrimaryAction.getHeight();
+        if (!isFloatingBarVisible && bottom <= threshold) showFloatingBar();
+        else if (isFloatingBarVisible && bottom > threshold + dpToPx(24)) hideFloatingBar(true);
     }
 
     private void showFloatingBar() {
@@ -1884,7 +1893,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         if (detailRecovery != null) detailRecovery.setForeground(true);
-        com.facebook.shimmer.ShimmerFrameLayout skeleton = findViewById(R.id.detailSourcesSkeleton);
+        com.facebook.shimmer.ShimmerFrameLayout skeleton = detailView(R.id.detailSourcesSkeleton);
         if (skeleton.getVisibility() == View.VISIBLE) skeleton.startShimmer();
 
         if (syncManager != null) {
@@ -1928,14 +1937,16 @@ public class AnimeDetailActivity extends AppCompatActivity {
     protected void onSaveInstanceState(Bundle outState) {
         if (seasonAdapter != null) episodePageState = seasonAdapter.savePageState();
         if (episodePageState != null) outState.putBundle("episode_pages", episodePageState);
-        if (nestedScroll != null) outState.putInt("episode_scroll_y", nestedScroll.getScrollY());
+        Bundle anchor = pendingDetailScroll != null ? pendingDetailScroll
+                : DetailScrollPosition.capture(rvSeasons, contentRows.getItemCount(), seasonAdapter);
+        if (anchor != null) outState.putBundle("detail_scroll_anchor", anchor);
         super.onSaveInstanceState(outState);
     }
 
     @Override
     protected void onPause() {
         if (detailRecovery != null) detailRecovery.setForeground(false);
-        com.facebook.shimmer.ShimmerFrameLayout skeleton = findViewById(R.id.detailSourcesSkeleton);
+        com.facebook.shimmer.ShimmerFrameLayout skeleton = detailView(R.id.detailSourcesSkeleton);
         skeleton.stopShimmer();
         if (syncManager != null) {
             syncManager.removeSyncCompleteListener(syncCompleteRefresh);
@@ -2406,9 +2417,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
                     if (detail.getStatusText() != null && !detail.getStatusText().isEmpty()) {
                         applyStatus(detail.getStatusText());
                     }
-                    if (seasonAdapter != null) {
-                        seasonAdapter.notifyDataSetChanged();
-                    }
+                    refreshEpisodeCatalog(detail.getSeasons());
                     loadPosterImages(detail.getPoster(), detail.getCover());
                     detail.setPoster(artworkState.poster());
                     detail.setCover(artworkState.banner());
@@ -2586,6 +2595,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
         artworkState.close();
         pendingCatalogDetailRefresh = null;
         if (stickyHeader != null) stickyHeader.close();
+        if (seasonAdapter != null) seasonAdapter.close();
         super.onDestroy();
         if (executor != null && !executor.isShutdown()) executor.shutdown();
     }
