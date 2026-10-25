@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="search_status_upcoming">📅 Próximo</string>
+    <string name="search_waiting_query">Buscando…</string>
+    <string name="search_filter_verifying">Verificando datos de los resultados…</string>
+    <string name="search_filter_missing">Sin datos suficientes: %1$d. Toca para reintentar.</string>
+    <string name="search_filter_errors">Sin datos suficientes: %1$d (errores: %2$d). Toca para reintentar.</string>
+    <string name="search_filter_no_matches">No hay coincidencias verificadas con estos filtros</string>
+    <string name="search_no_results">No se encontraron resultados</string>
+</resources>

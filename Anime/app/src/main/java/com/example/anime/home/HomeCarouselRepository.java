@@ -84,6 +84,7 @@ public final class HomeCarouselRepository {
         this(new DiskCache() {
             @Override public Entry read() {
                 cache.invalidate("home_carousel"); // Cache anterior: podia guardar banners como posters.
+                cache.invalidate("home_carousel_portraits_v2"); // Metadata fused without exact work/season identity.
                 LocalJsonCacheManager.CacheEntry entry = cache.getEntry(LocalJsonCacheManager.KEY_HOME_CAROUSEL);
                 return entry == null ? null : new Entry(cache.parseAnimeItemList(entry), entry.savedAtMs, entry.isFresh());
             }
@@ -202,6 +203,7 @@ public final class HomeCarouselRepository {
             copy.setDublado(false);
             copy.setFuente(item.getFuente());
             copy.setSinopsis(item.getSinopsis());
+            copy.setCatalogMetadataSource(item.getCatalogMetadataSource());
             copy.setAnimePosterUrl(item.getAnimePosterUrl());
             copy.setKitsuAnimeId(item.getKitsuAnimeId());
             copy.setAnimeBannerUrl(item.getAnimeBannerUrl());
@@ -255,10 +257,9 @@ public final class HomeCarouselRepository {
                                     ? animeSourceResolver.resolvePreferAnimeAV1(anime.title)
                                     : null;
                             if (resolved != null) {
-                                if (!anime.image.isEmpty()) resolved.setImagenUrl(anime.image);
-                                resolved.setAnimePosterUrl(resolved.getImagenUrl());
-                                resolved.setAnimeBannerUrl(anime.banner);
-                                if (!anime.synopsis.isEmpty()) resolved.setSinopsis(anime.synopsis);
+                                resolved.setCatalogMetadataSource("provider:" + resolved.getFuente());
+                                CarouselMetadataIdentity.enrich(resolved, java.util.Collections.singletonList(anime.title),
+                                        "kitsu", anime.image, anime.banner, anime.synopsis);
                                 resolved.setEpisodio("DESTACADO");
                                 boolean alreadyAdded = false;
                                 for (AnimeItem existing : featured) {
@@ -290,16 +291,8 @@ public final class HomeCarouselRepository {
                     if (item.getEpisodio() == null || item.getEpisodio().isEmpty()) {
                         item.setEpisodio("DESTACADO");
                     }
-                    // Enriquecer fallback con arte HD de AniList o Kitsu
-                    try {
-                        AniListApiClient.Artwork art = AniListApiClient.fetchArtwork(0, item.getTitulo());
-                        if (art != null && !art.getBestCarouselImage().isEmpty()) {
-                            item.setImagenUrl(art.getBestCarouselImage());
-                        }
-                        if (art != null) item.setAnimeBannerUrl(art.bannerImage);
-                    } catch (Exception e) {
-                        Log.w("HomeFragment", "Error enriqueciendo fallback con AniList HD", e);
-                    }
+                    // Artwork lookup by fuzzy title does not return identity evidence. Keep this provider's coherent card.
+                    item.setCatalogMetadataSource("provider:animeav1");
 
                     boolean alreadyAdded = false;
                     for (AnimeItem existing : featured) {

@@ -119,6 +119,16 @@
         </LinearLayout>
     </HorizontalScrollView>
 
+    <TextView
+        android:id="@+id/tvFilterInfo"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingVertical="8dp"
+        android:textColor="#BEBEF0"
+        android:textSize="13sp"
+        android:accessibilityLiveRegion="polite"
+        android:visibility="gone" />
+
     <!-- 3. Contenedor Principal con las 3 Vistas alternativas -->
     <FrameLayout
         android:layout_width="match_parent"

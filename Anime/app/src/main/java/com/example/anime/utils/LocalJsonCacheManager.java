@@ -29,7 +29,7 @@ public class LocalJsonCacheManager {
     private final SharedPreferences prefs;
 
     public static final String KEY_HOME_RECENTS = "home_recents";
-    public static final String KEY_HOME_CAROUSEL = "home_carousel_portraits_v2";
+    public static final String KEY_HOME_CAROUSEL = "home_carousel_identity_v3";
     private static final Type ANIME_ITEM_LIST_TYPE =
             TypeToken.getParameterized(List.class, AnimeItem.class).getType();
 

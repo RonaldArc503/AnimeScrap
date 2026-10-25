@@ -9,6 +9,7 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
+import androidx.recyclerview.widget.DiffUtil;
 
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.engine.DiskCacheStrategy;
@@ -33,14 +34,36 @@ public class SearchListAdapter extends RecyclerView.Adapter<SearchListAdapter.VH
             .transform(new CenterCrop(), new RoundedCorners(8));
 
     private final Context ctx;
-    private final List<AnimeItem> items;
+    private List<AnimeItem> items;
+    private List<List<Object>> snapshots;
     private final AnimeAdapter.OnAnimeClickListener listener;
 
     public SearchListAdapter(Context ctx, List<AnimeItem> items,
                              AnimeAdapter.OnAnimeClickListener listener) {
         this.ctx = ctx;
-        this.items = items;
+        this.items = new java.util.ArrayList<>(items);
+        this.snapshots = snapshot(items);
         this.listener = listener;
+    }
+
+    private static List<List<Object>> snapshot(List<AnimeItem> items) {
+        List<List<Object>> result = new java.util.ArrayList<>();
+        for (AnimeItem item : items) result.add(java.util.Arrays.asList(
+                com.example.anime.search.SearchMetadata.key(item), item.getTitulo(), item.getEpisodio(), item.getImagenUrl(), item.isDublado()));
+        return result;
+    }
+
+    /** Capture values before shared AnimeItem models can mutate; unchanged filter updates do no binding. */
+    public void submitItems(List<AnimeItem> next) {
+        List<List<Object>> before = snapshots, after = snapshot(next);
+        if (before.equals(after)) { items = new java.util.ArrayList<>(next); return; }
+        DiffUtil.DiffResult diff = DiffUtil.calculateDiff(new DiffUtil.Callback() {
+            public int getOldListSize() { return before.size(); }
+            public int getNewListSize() { return after.size(); }
+            public boolean areItemsTheSame(int oldPosition, int newPosition) { return before.get(oldPosition).get(0).equals(after.get(newPosition).get(0)); }
+            public boolean areContentsTheSame(int oldPosition, int newPosition) { return before.get(oldPosition).equals(after.get(newPosition)); }
+        });
+        items = new java.util.ArrayList<>(next); snapshots = after; diff.dispatchUpdatesTo(this);
     }
 
     @NonNull
@@ -77,7 +100,8 @@ public class SearchListAdapter extends RecyclerView.Adapter<SearchListAdapter.VH
         }
 
         h.itemView.setOnClickListener(v -> {
-            if (listener != null) listener.onAnimeClick(item);
+            int current = h.getBindingAdapterPosition();
+            if (listener != null && current != RecyclerView.NO_POSITION && current < items.size()) listener.onAnimeClick(items.get(current));
         });
     }
 

@@ -12,6 +12,8 @@ import java.util.List;
  * Respeta los términos de servicio de jkanime.net.
  */
 public class AnimeItem implements Serializable {
+    // Preserve serialized navigation items from the version before catalog provenance was added.
+    private static final long serialVersionUID = -7370284757304459870L;
 
     // 0=Lunes, 1=Martes, ..., 6=Domingo
     private int dayOfWeek = 0;
@@ -33,6 +35,9 @@ public class AnimeItem implements Serializable {
     private String animeBannerUrl;
     private String detailUrl;
     private String sinopsis;
+    private String catalogMetadataSource;
+    public String getCatalogMetadataSource() { return catalogMetadataSource == null ? "" : catalogMetadataSource; }
+    public void setCatalogMetadataSource(String value) { catalogMetadataSource = value; }
     
     /** true = anime doblado de latinoyt.com */
     private boolean isDublado = false;

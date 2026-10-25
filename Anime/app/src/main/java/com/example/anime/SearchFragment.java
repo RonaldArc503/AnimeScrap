@@ -44,6 +44,11 @@ import com.example.anime.repository.CacheRepository;
 import com.example.anime.utils.CanonicalAnimeUtil;
 import com.example.anime.utils.GsonInstance;
 import com.example.anime.utils.SmartSearchQueryResolver;
+import com.example.anime.search.*;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.concurrent.CancellationException;
 import com.facebook.shimmer.ShimmerFrameLayout;
 import com.google.gson.reflect.TypeToken;
 
@@ -97,12 +102,19 @@ public class SearchFragment extends Fragment implements
 
     // Managers & Services
     private SearchHistoryManager historyManager;
-    private CacheRepository cacheRepository;
+    private volatile CacheRepository cacheRepository;
     private final ExecutorService executor = Executors.newFixedThreadPool(2);
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private Runnable debounceRunnable;
     private static final long DEBOUNCE_MS = 450;
-    private volatile int activeSearchToken = 0;
+    private final SearchRequestGate requests = new SearchRequestGate();
+    private SearchMetadataCoordinator metadataCoordinator;
+    private final Map<String, SearchMetadata> metadata = new HashMap<>();
+    private final Set<String> metadataErrors = new HashSet<>();
+    private TextView tvFilterInfo;
+    private boolean metadataDone = true;
+    private boolean searchLoading;
+    private String loadedQuery = "";
 
     // Filter states
     private boolean filterOnlyLatino = false;
@@ -152,13 +164,16 @@ public class SearchFragment extends Fragment implements
             ViewCompat.requestApplyInsets(layoutSearchRoot);
         }
 
-        // Inicializar Room DB en segundo plano para no bloquear el hilo principal
-        executor.execute(() -> {
-            Context ctx = getContext();
-            if (ctx != null) {
-                cacheRepository = CacheRepository.getInstance(ctx);
-            }
-        });
+        requests.open();
+        Context appContext = requireContext().getApplicationContext();
+        executor.execute(() -> cacheRepository = CacheRepository.getInstance(appContext));
+        metadataCoordinator = new SearchMetadataCoordinator(new SearchMetadataRepository(appContext), mainHandler::post);
+        if (savedInstanceState != null) {
+            filterOnlyLatino = savedInstanceState.getBoolean("search_latino", false);
+            filterStatusIndex = savedInstanceState.getInt("search_status", 0);
+            selectedGenreFilterSlug = savedInstanceState.getString("search_genre");
+            selectedGenreFilterName = savedInstanceState.getString("search_genre_name", "Todos");
+        }
         historyManager = SearchHistoryManager.getInstance(requireContext());
 
         // Bind views
@@ -179,6 +194,8 @@ public class SearchFragment extends Fragment implements
         progress = view.findViewById(R.id.progress);
         shimmerSearch = view.findViewById(R.id.shimmerSearch);
         tvEmpty = view.findViewById(R.id.tvEmpty);
+        tvFilterInfo = view.findViewById(R.id.tvFilterInfo);
+        tvFilterInfo.setOnClickListener(v -> { if (metadataDone) filtersChanged(); });
         tvClearHistory = view.findViewById(R.id.tvClearHistory);
 
         // Evitar que el teclado o cursor bloquee el renderizado al entrar
@@ -187,6 +204,7 @@ public class SearchFragment extends Fragment implements
         // Configurar RecyclerView de Resultados
         rvResults.setLayoutManager(new LinearLayoutManager(requireContext()));
         rvResults.setHasFixedSize(true);
+        rvResults.setItemAnimator(null); // Query replacements previously had no per-card insertion animation.
         resultsAdapter = new SearchListAdapter(requireContext(), displayItems, this);
         rvResults.setAdapter(resultsAdapter);
 
@@ -207,6 +225,7 @@ public class SearchFragment extends Fragment implements
 
         // Listeners de UI
         setupInteractions();
+        updateFilterChips();
 
         // Estado inicial inmediato: mostrar géneros
         showGenresView();
@@ -268,7 +287,7 @@ public class SearchFragment extends Fragment implements
             etQuery.setText("");
             rawItems.clear();
             displayItems.clear();
-            resultsAdapter.notifyDataSetChanged();
+            resultsAdapter.submitItems(displayItems);
             ibClear.setVisibility(View.GONE);
             showGenresView();
         });
@@ -319,6 +338,10 @@ public class SearchFragment extends Fragment implements
 
             @Override
             public void onTextChanged(CharSequence s, int start, int before, int count) {
+                invalidateRequests();
+                loadedQuery = ""; metadata.clear(); metadataErrors.clear();
+                rawItems.clear(); displayItems.clear(); resultsAdapter.submitItems(displayItems);
+                tvFilterInfo.setVisibility(View.GONE);
                 String text = s.toString().trim();
                 ibClear.setVisibility(s.length() > 0 ? View.VISIBLE : View.GONE);
 
@@ -327,7 +350,7 @@ public class SearchFragment extends Fragment implements
                 if (text.isEmpty()) {
                     rawItems.clear();
                     displayItems.clear();
-                    resultsAdapter.notifyDataSetChanged();
+                    resultsAdapter.submitItems(displayItems);
                     setSearchLoading(false);
                     tvEmpty.setVisibility(View.GONE);
 
@@ -339,6 +362,9 @@ public class SearchFragment extends Fragment implements
                     }
                 } else {
                     showResultsView();
+                    setSearchLoading(false);
+                    tvEmpty.setText(R.string.search_waiting_query);
+                    tvEmpty.setVisibility(View.VISIBLE);
                     debounceRunnable = () -> doSearch(text);
                     mainHandler.postDelayed(debounceRunnable, DEBOUNCE_MS);
                 }
@@ -354,12 +380,12 @@ public class SearchFragment extends Fragment implements
             chipLatino.setSelected(filterOnlyLatino);
             chipLatino.setText(filterOnlyLatino ? "✓ 🎙️ Solo Latino" : "🎙️ Solo Latino");
             chipLatino.setTextColor(filterOnlyLatino ? Color.parseColor("#FFFFFF") : Color.parseColor("#D0D0FF"));
-            applyFiltersAndRefreshUI();
+            filtersChanged();
         });
 
         // Filtro 2: Estado (Todos / En emisión / Finalizado)
         chipStatus.setOnClickListener(v -> {
-            filterStatusIndex = (filterStatusIndex + 1) % 3;
+            filterStatusIndex = (filterStatusIndex + 1) % 4;
             switch (filterStatusIndex) {
                 case 1:
                     chipStatus.setText("📅 En emisión");
@@ -371,13 +397,18 @@ public class SearchFragment extends Fragment implements
                     chipStatus.setSelected(true);
                     chipStatus.setTextColor(Color.parseColor("#FFFFFF"));
                     break;
+                case 3:
+                    chipStatus.setText(R.string.search_status_upcoming);
+                    chipStatus.setSelected(true);
+                    chipStatus.setTextColor(Color.WHITE);
+                    break;
                 default:
                     chipStatus.setText("📅 Estado: Todos");
                     chipStatus.setSelected(false);
                     chipStatus.setTextColor(Color.parseColor("#D0D0FF"));
                     break;
             }
-            applyFiltersAndRefreshUI();
+            filtersChanged();
         });
 
         // Filtro 3: Género Dropdown Popup
@@ -403,7 +434,7 @@ public class SearchFragment extends Fragment implements
                     chipGenreFilter.setTextColor(Color.parseColor("#FFFFFF"));
                     chipGenreFilter.setText("🏷️ " + g.getDisplayName());
                 }
-                applyFiltersAndRefreshUI();
+                filtersChanged();
                 return true;
             });
             popup.show();
@@ -443,6 +474,7 @@ public class SearchFragment extends Fragment implements
     // =========================================================================
 
     private void setSearchLoading(boolean loading) {
+        searchLoading = loading;
         if (progress != null) progress.setVisibility(View.GONE);
         if (shimmerSearch != null) {
             if (loading) {
@@ -457,123 +489,87 @@ public class SearchFragment extends Fragment implements
         }
     }
 
+    private int invalidateRequests() {
+        int token = requests.invalidate();
+        if (debounceRunnable != null) mainHandler.removeCallbacks(debounceRunnable);
+        if (metadataCoordinator != null) metadataCoordinator.cancel();
+        return token;
+    }
+
+    private void updateFilterChips() {
+        chipLatino.setSelected(filterOnlyLatino);
+        chipLatino.setText(filterOnlyLatino ? "✓ 🎙️ Solo Latino" : "🎙️ Solo Latino");
+        chipLatino.setTextColor(filterOnlyLatino ? Color.WHITE : Color.parseColor("#D0D0FF"));
+        chipStatus.setSelected(filterStatusIndex != 0);
+        chipStatus.setText(new String[]{"📅 Estado: Todos", "📅 En emisión", "📅 Finalizado", "📅 Próximo"}[filterStatusIndex]);
+        chipStatus.setTextColor(filterStatusIndex != 0 ? Color.WHITE : Color.parseColor("#D0D0FF"));
+        chipGenreFilter.setSelected(selectedGenreFilterSlug != null);
+        chipGenreFilter.setText(selectedGenreFilterSlug == null ? "🏷️ Género: Todos" : "🏷️ " + selectedGenreFilterName);
+        chipGenreFilter.setTextColor(selectedGenreFilterSlug != null ? Color.WHITE : Color.parseColor("#D0D0FF"));
+    }
+
     private void doSearch(String q) {
-        final int token = ++activeSearchToken;
-
-        if (q.isEmpty()) {
-            rawItems.clear();
-            displayItems.clear();
-            resultsAdapter.notifyDataSetChanged();
-            setSearchLoading(false);
-            tvEmpty.setVisibility(View.GONE);
-            return;
-        }
-
-        // Guardar en historial de búsquedas recientes local
-        if (historyManager != null) {
-            historyManager.addQuery(q);
-        }
-
+        final int token = invalidateRequests();
+        if (q.isEmpty()) return;
+        showResultsView();
+        if (historyManager != null) historyManager.addQuery(q);
         String cacheKey = q.toLowerCase(Locale.ROOT);
-        List<AnimeItem> memoryCached = queryCache.get(cacheKey);
-        if (memoryCached != null) {
-            setSearchLoading(false);
-            rawItems.clear();
-            rawItems.addAll(memoryCached);
-            applyFiltersAndRefreshUI();
-            return;
-        }
+        List<AnimeItem> cached = queryCache.get(cacheKey);
+        if (cached != null) { publishResults(q, cached, token); return; }
+        setSearchLoading(true); tvEmpty.setVisibility(View.GONE); tvFilterInfo.setVisibility(View.GONE);
+        loadedQuery = ""; rawItems.clear(); displayItems.clear(); resultsAdapter.submitItems(displayItems);
+        requests.track(token, executor.submit(() -> {
+            try {
+                SearchQueryEngine engine = new SearchQueryEngine((source, query) -> searchWithCache(source, query, token),
+                        new SearchQueryEngine.Aliases() {
+                            public List<String> initial(String query) { return SmartSearchQueryResolver.resolveSearchCandidates(query); }
+                            public List<String> dynamic(String query) { return SmartSearchQueryResolver.resolveDynamicAniListAliases(query); }
+                        });
+                List<AnimeItem> results = engine.run(q, () -> requests.current(token));
+                mainHandler.post(() -> {
+                    if (!requests.current(token)) return;
+                    queryCache.put(cacheKey, new ArrayList<>(results)); publishResults(q, results, token);
+                });
+            } catch (CancellationException obsolete) { /* Generation owns publication and provider traversal. */ }
+        }));
+    }
 
-        setSearchLoading(true);
-        tvEmpty.setVisibility(View.GONE);
-        rawItems.clear();
-        displayItems.clear();
-        resultsAdapter.notifyDataSetChanged();
+    private void publishResults(String query, List<AnimeItem> results, int token) {
+        if (!requests.current(token)) return;
+        setSearchLoading(false); loadedQuery = query;
+        rawItems.clear(); rawItems.addAll(results);
+        startMetadata(token);
+    }
 
-        executor.execute(() -> {
-            List<AnimeItem> resultsToShow = new ArrayList<>();
+    private boolean passesAudio(AnimeItem item) {
+        return SearchFilters.audioMatches(item, filterOnlyLatino);
+    }
 
-            // 1. Obtener candidatos resueltos (original, acrónimos expandidos y diccionario bilingüe)
-            List<String> searchCandidates = SmartSearchQueryResolver.resolveSearchCandidates(q);
+    private void filtersChanged() {
+        int token = invalidateRequests();
+        String query = etQuery.getText().toString().trim();
+        if (query.isEmpty()) { tvFilterInfo.setVisibility(View.GONE); return; }
+        if (!query.equals(loadedQuery)) { doSearch(query); return; }
+        startMetadata(token);
+    }
 
-            // 2. Probar candidatos en AnimeAV1
-            for (String candidate : searchCandidates) {
-                List<AnimeItem> av1Results = searchWithCache("animeav1", candidate);
-                if (av1Results != null && !av1Results.isEmpty()) {
-                    for (AnimeItem item : av1Results) {
-                        item.setFuente("animeav1");
-                        boolean hasLatinoTag = CanonicalAnimeUtil.hasExplicitLatinoAudioTag(item.getTitulo())
-                                || CanonicalAnimeUtil.hasExplicitLatinoAudioTag(item.getDetailUrl());
-                        item.setDublado(hasLatinoTag);
-                    }
-                    resultsToShow = rankAndFilterByRelevance(q, candidate, av1Results);
-                    if (!resultsToShow.isEmpty()) {
-                        break;
-                    }
-                }
-            }
-
-            // 3. Si aún está vacío, probar candidatos en JKAnime
-            if (resultsToShow.isEmpty()) {
-                for (String candidate : searchCandidates) {
-                    List<AnimeItem> jkResults = searchWithCache("jkanime", candidate);
-                    if (jkResults != null && !jkResults.isEmpty()) {
-                        for (AnimeItem item : jkResults) {
-                            item.setFuente("jkanime");
-                        }
-                        resultsToShow = rankAndFilterByRelevance(q, candidate, jkResults);
-                        if (!resultsToShow.isEmpty()) {
-                            break;
-                        }
-                    }
-                }
-            }
-
-            // 4. Si aún no hay resultados, resolver dinámicamente con AniList (Inglés <-> Romaji / Sinónimos)
-            if (resultsToShow.isEmpty() && q.length() >= 3) {
-                List<String> dynamicAliases = SmartSearchQueryResolver.resolveDynamicAniListAliases(q);
-                for (String alias : dynamicAliases) {
-                    if (searchCandidates.contains(alias)) continue;
-
-                    List<AnimeItem> av1Results = searchWithCache("animeav1", alias);
-                    if (av1Results != null && !av1Results.isEmpty()) {
-                        for (AnimeItem item : av1Results) {
-                            item.setFuente("animeav1");
-                            boolean hasLatinoTag = CanonicalAnimeUtil.hasExplicitLatinoAudioTag(item.getTitulo())
-                                    || CanonicalAnimeUtil.hasExplicitLatinoAudioTag(item.getDetailUrl());
-                            item.setDublado(hasLatinoTag);
-                        }
-                        resultsToShow = rankAndFilterByRelevance(q, alias, av1Results);
-                        if (!resultsToShow.isEmpty()) break;
-                    }
-
-                    if (resultsToShow.isEmpty()) {
-                        List<AnimeItem> jkResults = searchWithCache("jkanime", alias);
-                        if (jkResults != null && !jkResults.isEmpty()) {
-                            for (AnimeItem item : jkResults) item.setFuente("jkanime");
-                            resultsToShow = rankAndFilterByRelevance(q, alias, jkResults);
-                            if (!resultsToShow.isEmpty()) break;
-                        }
-                    }
-                }
-            }
-
-            final List<AnimeItem> finalResults = resultsToShow;
-            mainHandler.post(() -> {
-                if (!isAdded() || token != activeSearchToken) return;
-                setSearchLoading(false);
-
-                queryCache.put(cacheKey, new ArrayList<>(finalResults));
-                rawItems.clear();
-                rawItems.addAll(finalResults);
-
-                applyFiltersAndRefreshUI();
-            });
+    private void startMetadata(int token) {
+        metadataErrors.clear(); metadataDone = filterStatusIndex == 0 && selectedGenreFilterSlug == null;
+        applyFiltersAndRefreshUI();
+        if (metadataDone) return;
+        List<AnimeItem> candidates = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (AnimeItem item : rawItems) if (item != null && passesAudio(item) && seen.add(SearchMetadata.key(item))) candidates.add(item);
+        metadataCoordinator.start(candidates, filterStatusIndex, selectedGenreFilterSlug, () -> requests.current(token), update -> {
+            if (!requests.current(token)) return;
+            metadata.putAll(update.metadata); metadataErrors.clear(); metadataErrors.addAll(update.errors);
+            metadataDone = update.done; applyFiltersAndRefreshUI();
         });
     }
 
-    private List<AnimeItem> searchWithCache(String source, String query) {
+    private List<AnimeItem> searchWithCache(String source, String query, int token) {
         try {
+            if (!requests.current(token)) return null;
             CachedSearchResult cached = cacheRepository != null
                     ? cacheRepository.getSearchResults(query, source)
                     : null;
@@ -585,6 +581,7 @@ public class SearchFragment extends Fragment implements
                 );
             }
 
+            if (!requests.current(token) || Thread.currentThread().isInterrupted()) return null;
             List<AnimeItem> networkResults = null;
             if ("animeav1".equals(source)) {
                 networkResults = AnimeAV1Scraper.searchAnime(query);
@@ -592,6 +589,7 @@ public class SearchFragment extends Fragment implements
                 networkResults = JKAnimeScraper.searchAnime(query);
             }
 
+            if (!requests.current(token)) return null;
             if (networkResults != null && !networkResults.isEmpty() && cacheRepository != null) {
                 cacheRepository.cacheSearchResultsAsync(
                         query,
@@ -608,134 +606,31 @@ public class SearchFragment extends Fragment implements
         }
     }
 
-    // =========================================================================
-    //  RELEVANCIA Y MATCHING CON SOPORTE DE PREFIJOS Y PALABRAS CORTAS
-    // =========================================================================
-
-    private List<AnimeItem> rankAndFilterByRelevance(String userQuery, String matchedQuery, List<AnimeItem> sourceResults) {
-        if (sourceResults == null || sourceResults.isEmpty()) return new ArrayList<>();
-
-        String normUserQuery = SmartSearchQueryResolver.normalizeText(userQuery);
-        String normMatchedQuery = SmartSearchQueryResolver.normalizeText(matchedQuery);
-        String[] queryTokens = normUserQuery.split(" ");
-        List<RankedResult> ranked = new ArrayList<>();
-
-        for (AnimeItem item : sourceResults) {
-            String title = item != null && item.getTitulo() != null ? item.getTitulo() : "";
-            String normTitle = SmartSearchQueryResolver.normalizeText(title);
-            if (normTitle.isEmpty()) continue;
-
-            int score = calculateMatchScore(normUserQuery, normMatchedQuery, queryTokens, normTitle);
-            if (score <= 5) {
-                ranked.add(new RankedResult(item, score, Math.abs(normTitle.length() - normUserQuery.length())));
-            }
-        }
-
-        ranked.sort((a, b) -> {
-            if (a.score != b.score) return Integer.compare(a.score, b.score);
-            return Integer.compare(a.lengthDiff, b.lengthDiff);
-        });
-
-        List<AnimeItem> filtered = new ArrayList<>();
-        for (RankedResult r : ranked) filtered.add(r.item);
-        return filtered;
-    }
-
-    private int calculateMatchScore(String normUserQuery, String normMatchedQuery, String[] queryTokens, String normTitle) {
-        // Coincidencia exacta con la query original o resuelta
-        if (normTitle.equals(normUserQuery) || normTitle.equals(normMatchedQuery)) return 0;
-
-        // Comienza con la query original o resuelta
-        if (normTitle.startsWith(normUserQuery) || normTitle.startsWith(normMatchedQuery)) return 1;
-
-        // Coincidencia por prefijos para palabras cortas (ej. "juju" para "Jujutsu Kaisen")
-        for (String token : queryTokens) {
-            if (token.length() >= 3 && SmartSearchQueryResolver.matchesPrefixOrToken(normTitle, token)) {
-                return 2;
-            }
-        }
-
-        // Todos los tokens presentes
-        boolean allTokensPresent = true;
-        for (String token : queryTokens) {
-            if (token.isEmpty()) continue;
-            if (!normTitle.contains(token)) {
-                allTokensPresent = false;
-                break;
-            }
-        }
-        if (allTokensPresent) return 3;
-
-        // El título contiene la query
-        if (normTitle.contains(normUserQuery) || normTitle.contains(normMatchedQuery)) return 4;
-
-        // Búsqueda difusa (Levenshtein)
-        float similarity = com.example.anime.utils.SearchFuzzyMatcher.getSimilarity(normUserQuery, normTitle);
-        if (similarity >= 60f) return 5;
-
-        return 10;
-    }
-
-    // =========================================================================
-    //  APLICACIÓN REACTIVA DE FILTROS EN TIEMPO REAL
-    // =========================================================================
-
     private void applyFiltersAndRefreshUI() {
-        displayItems.clear();
-
+        displayItems.clear(); int unknown = 0;
+        boolean filtered = filterStatusIndex > 0 || selectedGenreFilterSlug != null;
         for (AnimeItem item : rawItems) {
-            if (item == null) continue;
-
-            // 1. Filtro Audio Latino
-            if (filterOnlyLatino) {
-                boolean isLatino = item.isDublado()
-                        || CanonicalAnimeUtil.hasExplicitLatinoAudioTag(item.getTitulo())
-                        || CanonicalAnimeUtil.hasExplicitLatinoAudioTag(item.getDetailUrl());
-                if (!isLatino) continue;
+            if (item == null || !passesAudio(item)) continue;
+            if (filtered) {
+                SearchMetadata info = metadata.get(SearchMetadata.key(item));
+                if (info != null && !info.fresh(System.currentTimeMillis())) info = null;
+                SearchMetadata.Decision decision = SearchFilters.decide(item, info, filterOnlyLatino, filterStatusIndex, selectedGenreFilterSlug);
+                if (decision == SearchMetadata.Decision.REJECT) continue;
+                if (decision == SearchMetadata.Decision.UNKNOWN) { unknown++; continue; }
             }
-
-            // 2. Filtro Estado (1 = En emisión, 2 = Finalizado)
-            if (filterStatusIndex > 0) {
-                String title = item.getTitulo() != null ? item.getTitulo().toLowerCase(Locale.ROOT) : "";
-                String ep = item.getEpisodio() != null ? item.getEpisodio().toLowerCase(Locale.ROOT) : "";
-
-                boolean isFinalizado = title.contains("finalizado") || title.contains("completo") || ep.contains("pelicula");
-                if (filterStatusIndex == 2 && !isFinalizado && !ep.isEmpty() && ep.matches(".*\\b\\d+\\b.*")) {
-                    // Si busca finalizados pero es un episodio numerado no finalizado explícito
-                    // Continuamos o descartamos
-                } else if (filterStatusIndex == 1 && isFinalizado) {
-                    continue;
-                }
-            }
-
-            // 3. Filtro Género específico
-            if (selectedGenreFilterSlug != null && !selectedGenreFilterSlug.isEmpty()) {
-                String titleLower = item.getTitulo() != null ? item.getTitulo().toLowerCase(Locale.ROOT) : "";
-                String detailLower = item.getDetailUrl() != null ? item.getDetailUrl().toLowerCase(Locale.ROOT) : "";
-                // Si la url o título contiene el slug del género
-                if (!detailLower.contains(selectedGenreFilterSlug) && !titleLower.contains(selectedGenreFilterSlug)) {
-                    // Si el item no contiene referencia al género, se permite a menos que sea un filtro muy estricto
-                }
-            }
-
             displayItems.add(item);
         }
-
-        resultsAdapter.notifyDataSetChanged();
-        tvEmpty.setVisibility(displayItems.isEmpty() && !etQuery.getText().toString().trim().isEmpty()
-                ? View.VISIBLE : View.GONE);
-    }
-
-    private static class RankedResult {
-        final AnimeItem item;
-        final int score;
-        final int lengthDiff;
-
-        RankedResult(AnimeItem item, int score, int lengthDiff) {
-            this.item = item;
-            this.score = score;
-            this.lengthDiff = lengthDiff;
-        }
+        resultsAdapter.submitItems(displayItems);
+        boolean incomplete = filtered && (!metadataDone || unknown > 0);
+        tvFilterInfo.setVisibility(incomplete ? View.VISIBLE : View.GONE);
+        tvFilterInfo.setClickable(metadataDone && unknown > 0);
+        tvFilterInfo.setFocusable(metadataDone && unknown > 0);
+        if (incomplete) tvFilterInfo.setText(!metadataDone ? getString(R.string.search_filter_verifying)
+                : metadataErrors.isEmpty() ? getString(R.string.search_filter_missing, unknown)
+                : getString(R.string.search_filter_errors, unknown, metadataErrors.size()));
+        tvEmpty.setText(filtered ? R.string.search_filter_no_matches : R.string.search_no_results);
+        tvEmpty.setVisibility(!searchLoading && displayItems.isEmpty() && !incomplete
+                && !etQuery.getText().toString().trim().isEmpty() ? View.VISIBLE : View.GONE);
     }
 
     // =========================================================================
@@ -782,10 +677,26 @@ public class SearchFragment extends Fragment implements
         }
     }
 
+    @Override public void onSaveInstanceState(@NonNull Bundle state) {
+        state.putBoolean("search_latino", filterOnlyLatino); state.putInt("search_status", filterStatusIndex);
+        state.putString("search_genre", selectedGenreFilterSlug); state.putString("search_genre_name", selectedGenreFilterName);
+        super.onSaveInstanceState(state);
+    }
+
     @Override
     public void onDestroyView() {
         super.onDestroyView();
-        activeSearchToken++;
+        requests.close();
+        if (metadataCoordinator != null) { metadataCoordinator.close(); metadataCoordinator = null; }
+        setSearchLoading(false);
+        rvResults.setAdapter(null); rvHistory.setAdapter(null); rvGenres.setAdapter(null);
+        loadedQuery = ""; rawItems.clear(); displayItems.clear(); metadata.clear();
+        etQuery = null; ibClear = null; tvFilterInfo = null;
+        chipLatino = null; chipStatus = null; chipGenreFilter = null;
+        llGenresContainer = null; llHistoryContainer = null; flResultsContainer = null;
+        rvResults = null; rvHistory = null; rvGenres = null;
+        resultsAdapter = null; historyAdapter = null; genreCardAdapter = null;
+        progress = null; shimmerSearch = null; tvEmpty = null; tvClearHistory = null;
         mainHandler.removeCallbacksAndMessages(null);
     }
 

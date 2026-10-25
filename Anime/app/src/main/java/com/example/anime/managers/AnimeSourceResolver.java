@@ -194,14 +194,16 @@ public class AnimeSourceResolver {
         AnimeItem matched = null;
         for (String q : queriesToTry) {
             List<AnimeItem> av1Results = searchSafelyAv1(q);
-            matched = findBestMatch(preferred, av1Results, "animeav1");
+            matched = com.example.anime.home.CarouselMetadataIdentity.unique(av1Results,
+                    java.util.Arrays.asList(media.titleRomaji, media.titleEnglish), "animeav1");
             if (matched != null) break;
         }
 
         if (matched == null) {
             for (String q : queriesToTry) {
                 List<AnimeItem> jkResults = searchSafelyJk(q);
-                matched = findBestMatch(preferred, jkResults, "jkanime");
+                matched = com.example.anime.home.CarouselMetadataIdentity.unique(jkResults,
+                        java.util.Arrays.asList(media.titleRomaji, media.titleEnglish), "jkanime");
                 if (matched != null) break;
             }
         }
@@ -211,12 +213,9 @@ public class AnimeSourceResolver {
         AnimeItem item = cloneItem(matched);
         if (item == null) return null;
 
-        if (!media.getBestCarouselImage().isEmpty()) item.setImagenUrl(media.getBestCarouselImage());
-        item.setAnimePosterUrl(item.getImagenUrl());
-        item.setAnimeBannerUrl(media.bannerImage);
-        if (media.synopsis != null && !media.synopsis.isEmpty()) {
-            item.setSinopsis(media.synopsis);
-        }
+        if (!com.example.anime.home.CarouselMetadataIdentity.enrich(item,
+                java.util.Arrays.asList(media.titleRomaji, media.titleEnglish), "anilist:" + media.id,
+                media.getBestCarouselImage(), media.bannerImage, media.synopsis)) return null;
 
         return item;
     }
@@ -416,6 +415,7 @@ public class AnimeSourceResolver {
         copy.setDublado(source.isDublado());
         copy.setFuente(source.getFuente());
         copy.setSinopsis(source.getSinopsis());
+        copy.setCatalogMetadataSource(source.getCatalogMetadataSource());
         copy.setAnimePosterUrl(source.getAnimePosterUrl());
         copy.setAnimeBannerUrl(source.getAnimeBannerUrl());
         copy.setEpisodeThumbnailUrl(source.getEpisodeThumbnailUrl());
