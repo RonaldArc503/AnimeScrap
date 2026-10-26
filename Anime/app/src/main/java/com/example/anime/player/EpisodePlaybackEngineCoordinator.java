@@ -242,7 +242,7 @@ public class EpisodePlaybackEngineCoordinator {
         }
 
         Context context = host.getContext();
-        LoadControl loadControl = BufferOptimizer.createOptimalLoadControl();
+        LoadControl loadControl = BufferOptimizer.createOptimalLoadControl(context);
         DefaultTrackSelector exoTrackSelector = new DefaultTrackSelector(context);
         host.setTrackSelector(exoTrackSelector);
 

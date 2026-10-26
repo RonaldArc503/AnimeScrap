@@ -42,7 +42,7 @@
                     android:layout_height="34dp"
                     android:layout_gravity="center"
                     android:src="@drawable/ic_play_arrow"
-                    android:tint="@color/auth_accent_blue_light" />
+                    app:tint="@color/auth_accent_blue_light" />
             </FrameLayout>
         </FrameLayout>
 

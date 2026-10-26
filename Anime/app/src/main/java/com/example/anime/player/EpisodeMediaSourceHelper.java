@@ -31,6 +31,7 @@ import okhttp3.OkHttpClient;
  * - Mapeo de resolución y bitrate según preferencias de calidad del usuario (VideoQualityManager).
  * - Detección de errores HTTP y evaluación de fallback hacia WebView.
  */
+@androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 public final class EpisodeMediaSourceHelper {
 
     private static final String TAG = "EpisodeMediaSource";

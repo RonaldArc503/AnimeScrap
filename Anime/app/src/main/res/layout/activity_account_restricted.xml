@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<com.example.anime.ui.scroll.NaturalNestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent" android:layout_height="match_parent"
     android:background="@color/background_dark" android:fillViewport="true"
     android:padding="32dp" android:fitsSystemWindows="true">
@@ -27,4 +27,4 @@
             android:layout_marginTop="32dp" android:minHeight="56dp"
             android:text="@string/restriction_login" />
     </LinearLayout>
-</ScrollView>
+</com.example.anime.ui.scroll.NaturalNestedScrollView>

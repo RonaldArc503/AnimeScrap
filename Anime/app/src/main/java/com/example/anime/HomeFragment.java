@@ -344,6 +344,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         if (continueRefresh != null) continueRefresh.request();
     }
 
+    @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
     private void renderContinueWatching() {
         if (!isAdded() || getView() == null || !homeTrackingActive) return;
         hydrateNewEpisodeUrlsFromStorage();

@@ -51,6 +51,7 @@ public class EpisodePlaybackLifecycleCoordinator {
         boolean isLastKnownWebPaused();
         @Nullable String getCurrentServerDirectUrl();
         void playWithExoPlayer(@NonNull String videoUrl);
+        default boolean isHostFinishingOrDestroyed() { return false; }
     }
 
     private final Host host;
@@ -60,6 +61,11 @@ public class EpisodePlaybackLifecycleCoordinator {
     private final EpisodeUiInitializer.Views views;
     private final WebJsExecutionGate webJsExecutionGate;
     private final Consumer<Boolean> setPlaybackSessionActive;
+    private boolean suspended, restoredIntent, closed;
+    private boolean webResumeRequested;
+    private Runnable pendingWebResume;
+    private WebView pendingWebView;
+    private int webResumeGeneration;
 
     public EpisodePlaybackLifecycleCoordinator(@NonNull Host host, @NonNull WebJsExecutionGate webJsExecutionGate,
             @NonNull EpisodeUiInitializer.Views views, EpisodePlaybackState playbackState, EpisodePlaybackOrchestrator.Selection selection, EpisodeProgressSyncCoordinator progress) {
@@ -92,6 +98,7 @@ public class EpisodePlaybackLifecycleCoordinator {
     }
 
     public void onPause() {
+        cancelWebResume();
         playbackState.setActivityPaused(true);
         host.stopLoadingAnimation();
         host.stopTimeUpdater();
@@ -101,18 +108,14 @@ public class EpisodePlaybackLifecycleCoordinator {
         host.cancelExoLongBufferingCheck();
         host.stopAllWebMonitors();
 
-        ExoPlayer exoPlayer = host.getExoPlayer();
-        if (exoPlayer != null) {
-            playbackState.setRecoveryPositionMs(exoPlayer.getCurrentPosition());
-            playbackState.setPlayingBeforePause(exoPlayer.isPlaying());
-            exoPlayer.pause();
-        }
+        captureBeforeSystemPause();
 
         progress.saveCurrentProgressSnapshot();
         progress.syncCloudPlaybackProgress(true);
 
         WebView webViewPlayer = views.webViewPlayer;
         if (webViewPlayer != null) {
+            webViewPlayer.evaluateJavascript("document.querySelectorAll('video').forEach(function(v){v.pause();});", null);
             webViewPlayer.onPause();
             webViewPlayer.pauseTimers();
         }
@@ -121,11 +124,15 @@ public class EpisodePlaybackLifecycleCoordinator {
     }
 
     public void onResume() {
+        if (closed) return;
+        cancelWebResume();
+        final boolean preserveCapturedIntent = suspended || restoredIntent;
         playbackState.setActivityPaused(false);
 
-        ExoPlayer exoPlayer = host.getExoPlayer();
+        ExoPlayer exoPlayer = webVisible() ? null : host.getExoPlayer();
         boolean wasPlaying = playbackState.wasPlayingBeforePause();
         if (exoPlayer != null) {
+            webResumeRequested = false;
             long currentPos = exoPlayer.getCurrentPosition();
             long savedPos = playbackState.getRecoveryPositionMs();
             if (savedPos > 0 && Math.abs(currentPos - savedPos) > 1500) {
@@ -146,39 +153,47 @@ public class EpisodePlaybackLifecycleCoordinator {
 
         WebView webViewPlayer = views.webViewPlayer;
         if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
+            if (preserveCapturedIntent) playbackState.setUserPaused(!wasPlaying);
             webViewPlayer.onResume();
             webViewPlayer.resumeTimers();
-            final boolean resumeWebPlaying = wasPlaying || (!host.isLastKnownWebPaused() && !playbackState.isUserPaused());
-            webViewPlayer.postDelayed(() -> {
+            final boolean resumeWebPlaying = preserveCapturedIntent ? wasPlaying
+                    : wasPlaying || (!host.isLastKnownWebPaused() && !playbackState.isUserPaused());
+            webResumeRequested = resumeWebPlaying;
+            final int generation = webResumeGeneration;
+            pendingWebView = webViewPlayer;
+            pendingWebResume = () -> {
+                if (closed || generation != webResumeGeneration || playbackState.isActivityPaused()
+                        || host.isHostFinishingOrDestroyed() || views.webViewPlayer != webViewPlayer
+                        || webViewPlayer.getVisibility() != View.VISIBLE || !webViewPlayer.isAttachedToWindow()) return;
                 if (!tryAcquireWebJsSlot()) return;
                 long tMs = progress.getSavedProgressMs();
                 double t = tMs / 1000.0;
-                String unifiedJs = WebPlayerScriptProvider.buildResumeOnResumeScript(tMs, t, resumeWebPlaying);
+                String unifiedJs = WebPlayerScriptProvider.buildResumeOnResumeScript(tMs, t,
+                        resumeWebPlaying && !playbackState.isUserPaused());
                 webViewPlayer.evaluateJavascript(unifiedJs, value -> webJsExecutionGate.release());
                 host.startWebViewEndDetector();
                 host.startWebViewProgressMonitor();
-            }, 800);
+            };
+            webViewPlayer.postDelayed(pendingWebResume, 800);
         }
 
+        suspended = false; restoredIntent = false;
         host.notifyOverlayResume(false);
     }
 
     public void onStop() {
+        cancelWebResume();
         setPlaybackSessionActive.accept(false);
-        ExoPlayer exoPlayer = host.getExoPlayer();
-        if (exoPlayer != null) {
-            playbackState.setRecoveryPositionMs(exoPlayer.getCurrentPosition());
-            playbackState.setPlayingBeforePause(exoPlayer.isPlaying());
-            exoPlayer.pause();
-        }
+        captureBeforeSystemPause();
         progress.saveCurrentProgressSnapshot();
         progress.syncCloudPlaybackProgress(true);
         host.releaseAudioFocus();
     }
 
     public void onStart() {
+        if (closed) return;
         setPlaybackSessionActive.accept(true);
-        ExoPlayer exoPlayer = host.getExoPlayer();
+        ExoPlayer exoPlayer = webVisible() ? null : host.getExoPlayer();
         boolean wasPlaying = playbackState.wasPlayingBeforePause();
         int serverIndex = selection.getCurrentServerIndex();
         List<Server> serverList = host.getServerList();
@@ -203,6 +218,7 @@ public class EpisodePlaybackLifecycleCoordinator {
         EpisodePlaybackState.RecoverySnapshot recovery = playbackState.recoverySnapshot();
         outState.putLong("exoPlayerPosition", recovery.positionMs);
         outState.putBoolean("wasExoPlayerPlaying", recovery.wasPlaying);
+        outState.putBoolean("playbackUserPaused", suspended ? !recovery.wasPlaying : playbackState.isUserPaused());
         outState.putInt("currentServerIndex", selection.getCurrentServerIndex());
         AnimeItem animeItem = host.getAnimeItem();
         if (animeItem != null) {
@@ -216,6 +232,8 @@ public class EpisodePlaybackLifecycleCoordinator {
         playbackState.restoreRecovery(new EpisodePlaybackState.RecoverySnapshot(
                 savedInstanceState.getLong("exoPlayerPosition", 0),
                 savedInstanceState.getBoolean("wasExoPlayerPlaying", false)));
+        restoredIntent = savedInstanceState.containsKey("wasExoPlayerPlaying");
+        if (savedInstanceState.containsKey("playbackUserPaused")) playbackState.setUserPaused(savedInstanceState.getBoolean("playbackUserPaused"));
         selection.setCurrentServerIndex(savedInstanceState.getInt("currentServerIndex", -1));
         AnimeItem saved = (AnimeItem) savedInstanceState.getSerializable("animeItem");
         if (saved != null && host.getAnimeItem() == null) {
@@ -223,4 +241,28 @@ public class EpisodePlaybackLifecycleCoordinator {
         }
         host.setReplayFromStartRequested(savedInstanceState.getBoolean(ContinueWatchingManager.EXTRA_REPLAY_FROM_START, false));
     }
+
+    private boolean webVisible() { return views.webViewPlayer != null && views.webViewPlayer.getVisibility() == View.VISIBLE; }
+    private void captureBeforeSystemPause() {
+        ExoPlayer player = host.getExoPlayer();
+        if (!suspended) {
+            if (webVisible()) {
+                // A second background switch can arrive before the delayed resume reaches the WebView.
+                webResumeRequested = (webResumeRequested || !host.isLastKnownWebPaused()) && !playbackState.isUserPaused();
+                playbackState.setPlayingBeforePause(webResumeRequested);
+            }
+            else if (player != null) playbackState.setPlayingBeforePause(player.getPlayWhenReady() && !playbackState.isUserPaused());
+        }
+        suspended = true;
+        if (player != null) {
+            if (!webVisible()) playbackState.setRecoveryPositionMs(player.getCurrentPosition());
+            player.pause();
+        }
+    }
+    private void cancelWebResume() {
+        webResumeGeneration++;
+        if (pendingWebView != null && pendingWebResume != null) pendingWebView.removeCallbacks(pendingWebResume);
+        pendingWebResume = null; pendingWebView = null;
+    }
+    public void close() { closed = true; webResumeRequested = false; cancelWebResume(); }
 }

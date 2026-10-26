@@ -7,7 +7,7 @@
     android:padding="8dp">
 
     <!-- RecyclerView de animes en grid con scroll vertical habilitado -->
-    <androidx.recyclerview.widget.RecyclerView
+    <com.example.anime.ui.scroll.NaturalRecyclerView
         android:id="@+id/rvAnimes"
         android:layout_width="match_parent"
         android:layout_height="match_parent"

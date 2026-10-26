@@ -16,7 +16,7 @@
         app:layout_constraintEnd_toEndOf="parent" />
 
     <!-- Tarjeta flotante compacta y moderna -->
-    <androidx.core.widget.NestedScrollView
+    <com.example.anime.ui.scroll.NaturalNestedScrollView
         android:id="@+id/dialogCard"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
@@ -53,7 +53,7 @@
                 android:layout_width="16dp"
                 android:layout_height="16dp"
                 android:src="@drawable/ic_settings"
-                android:tint="#7C5CFC"
+                app:tint="#7C5CFC"
                 android:scaleType="centerInside"
                 android:contentDescription="Ajustes" />
 
@@ -73,7 +73,7 @@
                 android:layout_height="24dp"
                 android:background="@drawable/btn_player_circle_ghost"
                 android:src="@drawable/ic_close_gray"
-                android:tint="#94A3B8"
+                app:tint="#94A3B8"
                 android:scaleType="centerInside"
                 android:padding="5dp"
                 android:contentDescription="Cerrar" />
@@ -206,6 +206,6 @@
             android:insetBottom="0dp" />
 
         </LinearLayout>
-    </androidx.core.widget.NestedScrollView>
+    </com.example.anime.ui.scroll.NaturalNestedScrollView>
 
 </androidx.constraintlayout.widget.ConstraintLayout>

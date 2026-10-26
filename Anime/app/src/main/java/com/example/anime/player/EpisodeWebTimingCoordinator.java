@@ -79,6 +79,7 @@ public final class EpisodeWebTimingCoordinator {
 
     private boolean ultraStableWebViewMode = true;
     private long currentGeneration = 0L;
+    private long monitorGeneration;
     private long lastConfirmedWebRemainingMs = -1L;
     private long lastWebPlaybackProgressAt = 0L;
     private float lastKnownWebCurrentTimeSec = 0f;
@@ -163,6 +164,7 @@ public final class EpisodeWebTimingCoordinator {
     }
 
     public void stopAllMonitors() {
+        monitorGeneration++; // Cancel presentation callbacks while allowing the final progress snapshot for this episode.
         progressHandler.removeCallbacksAndMessages(null);
         endHandler.removeCallbacksAndMessages(null);
     }
@@ -248,11 +250,12 @@ public final class EpisodeWebTimingCoordinator {
         if (webView == null || webView.getVisibility() != View.VISIBLE) return;
         final WebView activeWebView = webView;
         final long generation = currentGeneration;
+        final long monitor = monitorGeneration;
         progressHandler.removeCallbacksAndMessages(null);
         final Runnable[] progressChecker = {null};
         progressChecker[0] = () -> {
-            if (generation != currentGeneration || callback.isSeeking() || activeWebView.getVisibility() != View.VISIBLE) {
-                if (generation == currentGeneration) {
+            if (generation != currentGeneration || monitor != monitorGeneration || callback.isActivityPaused() || callback.isSeeking() || activeWebView.getVisibility() != View.VISIBLE) {
+                if (generation == currentGeneration && monitor == monitorGeneration && !callback.isActivityPaused()) {
                     progressHandler.postDelayed(progressChecker[0], getWebProgressIdleIntervalMs());
                 }
                 return;
@@ -272,7 +275,7 @@ public final class EpisodeWebTimingCoordinator {
                         WebPlayerScriptProvider.SCRIPT_WEB_PROGRESS_MONITOR,
                         result -> {
                             webJsExecutionGate.release();
-                            if (generation != currentGeneration) return;
+                            if (generation != currentGeneration || monitor != monitorGeneration || callback.isActivityPaused()) return;
                             if (result != null && !result.equals("null") && !result.isEmpty()) {
                                 try {
                                     String clean = result.replace("\"", "");
@@ -314,12 +317,13 @@ public final class EpisodeWebTimingCoordinator {
         if (webView == null) return;
         final WebView activeWebView = webView;
         final long generation = currentGeneration;
+        final long monitor = monitorGeneration;
         final Runnable[] checker = {null};
         checker[0] = () -> {
-            if (generation != currentGeneration || callback.isActivityPaused() || activeWebView == null
+            if (generation != currentGeneration || monitor != monitorGeneration || callback.isActivityPaused() || callback.isActivityPaused() || activeWebView == null
                     || activeWebView.getVisibility() != View.VISIBLE
                     || callback.isAutoNextTriggered()) {
-                if (generation == currentGeneration && !callback.isAutoNextTriggered() && !callback.isActivityPaused()) {
+                if (generation == currentGeneration && monitor == monitorGeneration && !callback.isActivityPaused() && !callback.isAutoNextTriggered() && !callback.isActivityPaused()) {
                     endHandler.postDelayed(checker[0], getWebOverlayProbeIntervalMs());
                 }
                 return;
@@ -337,7 +341,7 @@ public final class EpisodeWebTimingCoordinator {
                         WebPlayerScriptProvider.SCRIPT_WEB_END_DETECTOR,
                         result -> {
                             webJsExecutionGate.release();
-                            if (generation != currentGeneration || callback.isAutoNextTriggered() || result == null) return;
+                            if (generation != currentGeneration || monitor != monitorGeneration || callback.isActivityPaused() || callback.isAutoNextTriggered() || result == null) return;
                             String clean = result.replace("\"", "");
                             String[] parts = clean.split(",");
                             String state = parts[0];
@@ -362,13 +366,13 @@ public final class EpisodeWebTimingCoordinator {
                             }
 
                             if (state.equals("ended")) onPlaybackEnded();
-                            if (generation == currentGeneration && !callback.isAutoNextTriggered()) {
+                            if (generation == currentGeneration && monitor == monitorGeneration && !callback.isActivityPaused() && !callback.isAutoNextTriggered()) {
                                 endHandler.postDelayed(checker[0], getWebOverlayProbeIntervalMs());
                             }
                         });
             } catch (Throwable t) {
                 webJsExecutionGate.release();
-                if (generation == currentGeneration && !callback.isAutoNextTriggered()) {
+                if (generation == currentGeneration && monitor == monitorGeneration && !callback.isActivityPaused() && !callback.isAutoNextTriggered()) {
                     endHandler.postDelayed(checker[0], getWebOverlayProbeIntervalMs());
                 }
             }
@@ -381,11 +385,12 @@ public final class EpisodeWebTimingCoordinator {
         if (!tryAcquireWebJsSlot()) return;
         final WebView activeWebView = webView;
         final long generation = currentGeneration;
+        final long monitor = monitorGeneration;
         activeWebView.evaluateJavascript(
                 WebPlayerScriptProvider.SCRIPT_REFRESH_TIME_DISPLAY,
                 result -> {
                     webJsExecutionGate.release();
-                    if (generation != currentGeneration) return;
+                    if (generation != currentGeneration || monitor != monitorGeneration || callback.isActivityPaused()) return;
                     applyWebTimingResult(result, false);
                 });
     }

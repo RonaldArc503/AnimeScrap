@@ -57,35 +57,7 @@ public class MangaReaderVerticalAdapter extends RecyclerView.Adapter<MangaReader
     @Override
     public ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
         View view = LayoutInflater.from(parent.getContext()).inflate(R.layout.item_manga_reader_page, parent, false);
-        return new ViewHolder(view);
-    }
-
-    private Object buildGlideModel(String url) {
-        if (url != null && (url.contains("cloudfront.net") || url.contains("onfmangas"))) {
-            return new com.bumptech.glide.load.model.GlideUrl(url, new com.bumptech.glide.load.model.LazyHeaders.Builder()
-                    .addHeader("Referer", "https://onfmangas.com/")
-                    .addHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36")
-                    .build());
-        }
-        if (url != null && (url.contains("ikigaicomics") || url.contains("zerocomics") || url.contains("lector-mangas"))) {
-            return new com.bumptech.glide.load.model.GlideUrl(url, new com.bumptech.glide.load.model.LazyHeaders.Builder()
-                    .addHeader("Referer", "https://lector-mangas.lat/")
-                    .addHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36")
-                    .build());
-        }
-        if (url != null && (url.contains("repelishd.onl") || url.contains("lectortmo") || url.contains("zonatmo"))) {
-            return new com.bumptech.glide.load.model.GlideUrl(url, new com.bumptech.glide.load.model.LazyHeaders.Builder()
-                    .addHeader("Referer", "https://lectortmo.vip/")
-                    .addHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36")
-                    .build());
-        }
-        if (url != null && (url.contains("manhuatop") || url.contains("manhuaplus") || url.contains("wp-content"))) {
-            return new com.bumptech.glide.load.model.GlideUrl(url, new com.bumptech.glide.load.model.LazyHeaders.Builder()
-                    .addHeader("Referer", "https://manhuatop.org/")
-                    .addHeader("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
-                    .build());
-        }
-        return url;
+        return new ViewHolder(view, Glide.with(parent));
     }
 
     @Override
@@ -95,9 +67,7 @@ public class MangaReaderVerticalAdapter extends RecyclerView.Adapter<MangaReader
         holder.pbLoading.setVisibility(View.VISIBLE);
         holder.ivPage.resetZoom(false);
 
-        Glide.with(holder.itemView.getContext())
-                .load(buildGlideModel(url))
-                .diskCacheStrategy(DiskCacheStrategy.ALL)
+        MangaImageRequests.page(holder.images, url, holder.itemView)
                 .listener(new RequestListener<Drawable>() {
                     @Override
                     public boolean onLoadFailed(@Nullable GlideException e, Object model, Target<Drawable> target, boolean isFirstResource) {
@@ -113,14 +83,6 @@ public class MangaReaderVerticalAdapter extends RecyclerView.Adapter<MangaReader
                 })
                 .into(holder.ivPage);
 
-        // Pre-carga de las siguientes 2 páginas
-        if (position + 1 < pageUrls.size()) {
-            Glide.with(holder.itemView.getContext()).load(buildGlideModel(pageUrls.get(position + 1))).diskCacheStrategy(DiskCacheStrategy.ALL).preload();
-        }
-        if (position + 2 < pageUrls.size()) {
-            Glide.with(holder.itemView.getContext()).load(buildGlideModel(pageUrls.get(position + 2))).diskCacheStrategy(DiskCacheStrategy.ALL).preload();
-        }
-
         holder.ivPage.setOnTapListener((x, width) -> {
             if (listener != null) listener.onPageClick();
         });
@@ -132,7 +94,7 @@ public class MangaReaderVerticalAdapter extends RecyclerView.Adapter<MangaReader
     @Override
     public void onViewRecycled(@NonNull ViewHolder holder) {
         super.onViewRecycled(holder);
-        Glide.with(holder.itemView.getContext()).clear(holder.ivPage);
+        holder.images.clear(holder.ivPage);
     }
 
     @Override
@@ -145,8 +107,9 @@ public class MangaReaderVerticalAdapter extends RecyclerView.Adapter<MangaReader
         ProgressBar pbLoading;
         TextView tvPageNumber;
 
-        ViewHolder(@NonNull View itemView) {
-            super(itemView);
+        final com.bumptech.glide.RequestManager images;
+        ViewHolder(@NonNull View itemView, com.bumptech.glide.RequestManager images) {
+            super(itemView); this.images = images;
             ivPage = itemView.findViewById(R.id.ivReaderPage);
             pbLoading = itemView.findViewById(R.id.pbPageLoading);
             tvPageNumber = itemView.findViewById(R.id.tvPageNumberOverlay);

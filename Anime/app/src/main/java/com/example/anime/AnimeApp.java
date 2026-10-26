@@ -280,8 +280,8 @@ public class AnimeApp extends Application {
             }
         });
 
-        // Schedule periodic cleanup every 6 hours
-        APP_SCHEDULER.scheduleAtFixedRate(() -> {
+        // Leave six hours between completed cleanups; do not catch up missed runs after process freezing.
+        APP_SCHEDULER.scheduleWithFixedDelay(() -> {
             try {
                 CacheRepository.getInstance(getApplicationContext()).clearExpiredCache();
                 Log.d(TAG, "Periodic cache cleanup finished");

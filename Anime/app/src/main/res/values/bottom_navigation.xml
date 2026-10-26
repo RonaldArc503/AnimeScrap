@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bottom_navigation_surface">@color/surface_dark</color>
+    <color name="bottom_navigation_border">@color/divider</color>
+    <color name="bottom_navigation_inactive">@color/text_secondary</color>
+    <color name="bottom_navigation_accent">@color/purple_primary</color>
+    <color name="bottom_navigation_ripple">#26FFFFFF</color>
+
+    <style name="FloatingNavigation.Label" parent="TextAppearance.Material3.LabelSmall">
+        <item name="android:textSize">10sp</item>
+        <item name="android:textStyle">normal</item>
+    </style>
+
+    <style name="FloatingNavigation.Label.Active" parent="FloatingNavigation.Label">
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <style name="FloatingNavigation.ActiveIndicator" parent="Widget.Material3.BottomNavigationView.ActiveIndicator">
+        <item name="android:width">44dp</item>
+        <item name="android:height">28dp</item>
+        <item name="android:color">@color/bottom_navigation_accent</item>
+        <item name="shapeAppearance">@style/FloatingNavigation.IndicatorShape</item>
+    </style>
+
+    <style name="FloatingNavigation.IndicatorShape" parent="ShapeAppearance.Material3.Corner.Full" />
+</resources>

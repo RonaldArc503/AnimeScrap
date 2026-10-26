@@ -13,6 +13,7 @@ import com.example.anime.models.AudioLanguage;
 import java.util.ArrayList;
 import java.util.List;
 
+@androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 public class AudioTrackHelper {
 
     private static final String TAG = "AudioTrackHelper";

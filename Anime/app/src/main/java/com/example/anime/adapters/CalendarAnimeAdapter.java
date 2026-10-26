@@ -48,6 +48,10 @@ public class CalendarAnimeAdapter extends RecyclerView.Adapter<CalendarAnimeAdap
         boolean isCalendarFavorite(AnimeItem anime);
     }
 
+    public static RequestOptions posterPreloadOptions(int width, int height) {
+        return GLIDE_OPTIONS.clone().override(Math.max(1, width), Math.max(1, height));
+    }
+
     private final Context context;
     private final List<AnimeItem> items;
     private final OnCalendarAnimeClickListener listener;

@@ -92,7 +92,7 @@
     </LinearLayout>
 
     <!-- Only the selected page is submitted to this list. -->
-    <androidx.recyclerview.widget.RecyclerView
+    <com.example.anime.ui.scroll.NaturalRecyclerView
         android:id="@+id/rvEpisodes"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

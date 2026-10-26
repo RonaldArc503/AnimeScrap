@@ -41,6 +41,11 @@ public class MangaFragment extends Fragment implements
         MangaBannerAdapter.OnBannerClickListener,
         ContinueReadingAdapter.OnContinueClickListener {
 
+    private final MangaLoadSession loads = new MangaLoadSession();
+    private com.bumptech.glide.RequestManager mangaImages;
+    private final java.util.Map<ShimmerFrameLayout, Boolean> sectionLoading = new java.util.LinkedHashMap<>();
+    private boolean refreshInProgress;
+    private boolean currentView(int token) { return loads.current(token) && isAdded() && getView() != null; }
     private SwipeRefreshLayout swipeRefresh;
     private ProgressBar pbLoading;
     private ImageButton btnSearch;
@@ -90,6 +95,8 @@ public class MangaFragment extends Fragment implements
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
+        loads.open();
+        mangaImages = com.bumptech.glide.Glide.with(this);
 
         // ── Ajuste de margen superior seguro (Status Bar / Recorte de cámara) ──
         View layoutMangaHeader = view.findViewById(R.id.layoutMangaHeader);
@@ -127,6 +134,7 @@ public class MangaFragment extends Fragment implements
         layoutMangaFavorites = view.findViewById(R.id.layoutMangaFavorites);
         rvMangaFavorites = view.findViewById(R.id.rvMangaFavorites);
         vpBanner = view.findViewById(R.id.vpMangaBanner);
+        com.example.anime.ui.scroll.ScrollPhysics.configurePagerTouch(vpBanner);
         shimmerBanner = view.findViewById(R.id.shimmerMangaBanner);
 
         rvPopular = view.findViewById(R.id.rvPopularManga);
@@ -148,25 +156,25 @@ public class MangaFragment extends Fragment implements
         setupHorizontalRecycler(rvRecent);
 
         // Adapters
-        continueAdapter = new ContinueReadingAdapter(this);
+        continueAdapter = new ContinueReadingAdapter(this, mangaImages);
         rvContinueReading.setAdapter(continueAdapter);
 
-        favoritesAdapter = new MangaCardAdapter(this);
+        favoritesAdapter = new MangaCardAdapter(this, mangaImages);
         rvMangaFavorites.setAdapter(favoritesAdapter);
 
-        bannerAdapter = new MangaBannerAdapter(this);
+        bannerAdapter = new MangaBannerAdapter(this, mangaImages);
         vpBanner.setAdapter(bannerAdapter);
 
-        popularAdapter = new MangaCardAdapter(this);
+        popularAdapter = new MangaCardAdapter(this, mangaImages);
         rvPopular.setAdapter(popularAdapter);
 
-        ongoingAdapter = new MangaCardAdapter(this);
+        ongoingAdapter = new MangaCardAdapter(this, mangaImages);
         rvOngoing.setAdapter(ongoingAdapter);
 
-        topRatedAdapter = new MangaCardAdapter(this);
+        topRatedAdapter = new MangaCardAdapter(this, mangaImages);
         rvTopRated.setAdapter(topRatedAdapter);
 
-        recentAdapter = new MangaCardAdapter(this);
+        recentAdapter = new MangaCardAdapter(this, mangaImages);
         rvRecent.setAdapter(recentAdapter);
 
         // Botón buscar
@@ -180,29 +188,43 @@ public class MangaFragment extends Fragment implements
         loadAllCarousels();
     }
 
-    @Override
-    public void onResume() {
-        super.onResume();
-        updateContinueReading();
-        updateFavorites();
-        if (progressManager != null) {
-            progressManager.syncFromFirestore(this::updateContinueReading);
+    @Override public void onResume() { super.onResume(); updatePresentationVisibility(); }
+    @Override public void onPause() { suspendPresentation(); super.onPause(); }
+    @Override public void onHiddenChanged(boolean hidden) { super.onHiddenChanged(hidden); updatePresentationVisibility(); }
+    private void suspendPresentation() {
+        loads.visible(false);
+        if (mangaImages != null) mangaImages.pauseRequests();
+        for (ShimmerFrameLayout shimmer : sectionLoading.keySet()) shimmer.stopShimmer();
+        if (swipeRefresh != null) swipeRefresh.setRefreshing(false);
+    }
+    private void updatePresentationVisibility() {
+        if (!isAdded() || getView() == null || !isResumed() || isHidden()) { suspendPresentation(); return; }
+        boolean entering = !loads.isVisible();
+        if (mangaImages != null) mangaImages.resumeRequests();
+        loads.visible(true);
+        for (java.util.Map.Entry<ShimmerFrameLayout,Boolean> entry : sectionLoading.entrySet()) {
+            if (entry.getValue()) entry.getKey().startShimmer(); else entry.getKey().stopShimmer();
         }
-        if (favoritesManager != null) {
-            favoritesManager.syncFromFirestore(this::updateFavorites);
+        if (swipeRefresh != null) swipeRefresh.setRefreshing(refreshInProgress);
+        if (entering) {
+            updateContinueReading(); updateFavorites();
+            if (progressManager != null) progressManager.syncFromFirestore(this::updateContinueReading);
+            if (favoritesManager != null) favoritesManager.syncFromFirestore(this::updateFavorites);
         }
     }
 
     private void setupHorizontalRecycler(RecyclerView rv) {
         rv.setLayoutManager(new LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false));
         rv.setHasFixedSize(false);
+        rv.setItemAnimator(null);
     }
 
     private void setCarouselSectionLoading(ShimmerFrameLayout shimmer, View contentView, boolean loading) {
         if (shimmer != null) {
+            sectionLoading.put(shimmer, loading);
             if (loading) {
                 shimmer.setVisibility(View.VISIBLE);
-                shimmer.startShimmer();
+                if (loads.isVisible()) shimmer.startShimmer(); else shimmer.stopShimmer();
             } else {
                 shimmer.stopShimmer();
                 shimmer.setVisibility(View.GONE);
@@ -214,7 +236,7 @@ public class MangaFragment extends Fragment implements
     }
 
     private void updateContinueReading() {
-        if (progressManager == null || !isAdded()) return;
+        if (progressManager == null || !loads.isVisible()) return;
         List<MangaProgress> list = progressManager.getAllProgress();
         if (list != null && !list.isEmpty()) {
             layoutContinueReading.setVisibility(View.VISIBLE);
@@ -225,7 +247,7 @@ public class MangaFragment extends Fragment implements
     }
 
     private void updateFavorites() {
-        if (favoritesManager == null || !isAdded()) return;
+        if (favoritesManager == null || !loads.isVisible()) return;
         List<MangaFavorite> favs = favoritesManager.getAllFavorites();
         if (favs != null && !favs.isEmpty()) {
             List<MangaItem> items = new ArrayList<>();
@@ -240,6 +262,8 @@ public class MangaFragment extends Fragment implements
     }
 
     private void loadAllCarousels() {
+        final int generation = loads.begin();
+        refreshInProgress = swipeRefresh != null && swipeRefresh.isRefreshing();
         if (pbLoading != null) {
             pbLoading.setVisibility(View.GONE);
         }
@@ -264,17 +288,13 @@ public class MangaFragment extends Fragment implements
         updateContinueReading();
         updateFavorites();
 
-        if (progressManager != null) {
-            progressManager.syncFromFirestore(this::updateContinueReading);
-        }
-        if (favoritesManager != null) {
-            favoritesManager.syncFromFirestore(this::updateFavorites);
-        }
 
         // 1. Populares (LectorTmo como fuente primaria + Banner destacado)
         lectorTmoRepository.getPopularManga(new com.example.anime.manga.network.LectorTmoRepository.Callback<List<MangaItem>>() {
             @Override
             public void onSuccess(List<MangaItem> result) {
+                if (!currentView(generation)) return;
+                loads.publish(generation, "popular", () -> {
                 if (!isAdded()) return;
                 if (result != null && !result.isEmpty()) {
                     popularAdapter.setItems(result);
@@ -285,13 +305,19 @@ public class MangaFragment extends Fragment implements
                     setCarouselSectionLoading(shimmerPopular, rvPopular, false);
                     finishLoading();
                 } else {
-                    fallbackPopularToMangaDex();
+                    fallbackPopularToMangaDex(generation);
                 }
+
+                });
             }
 
             @Override
             public void onError(Exception error) {
-                fallbackPopularToMangaDex();
+                if (!currentView(generation)) return;
+                loads.publish(generation, "popular", () -> {
+                fallbackPopularToMangaDex(generation);
+
+                });
             }
         });
 
@@ -299,15 +325,23 @@ public class MangaFragment extends Fragment implements
         repository.getOngoingManga(15, 0, new MangaDexRepository.Callback<List<MangaItem>>() {
             @Override
             public void onSuccess(List<MangaItem> result) {
+                if (!currentView(generation)) return;
+                loads.publish(generation, "ongoing", () -> {
                 if (!isAdded()) return;
                 ongoingAdapter.setItems(result);
                 setCarouselSectionLoading(shimmerOngoing, rvOngoing, false);
+
+                });
             }
 
             @Override
             public void onError(Exception error) {
+                if (!currentView(generation)) return;
+                loads.publish(generation, "ongoing", () -> {
                 if (!isAdded()) return;
                 setCarouselSectionLoading(shimmerOngoing, rvOngoing, false);
+
+                });
             }
         });
 
@@ -315,15 +349,23 @@ public class MangaFragment extends Fragment implements
         repository.getTopRatedManga(15, 0, new MangaDexRepository.Callback<List<MangaItem>>() {
             @Override
             public void onSuccess(List<MangaItem> result) {
+                if (!currentView(generation)) return;
+                loads.publish(generation, "topRated", () -> {
                 if (!isAdded()) return;
                 topRatedAdapter.setItems(result);
                 setCarouselSectionLoading(shimmerTopRated, rvTopRated, false);
+
+                });
             }
 
             @Override
             public void onError(Exception error) {
+                if (!currentView(generation)) return;
+                loads.publish(generation, "topRated", () -> {
                 if (!isAdded()) return;
                 setCarouselSectionLoading(shimmerTopRated, rvTopRated, false);
+
+                });
             }
         });
 
@@ -331,26 +373,37 @@ public class MangaFragment extends Fragment implements
         lectorTmoRepository.getRecentManga(new com.example.anime.manga.network.LectorTmoRepository.Callback<List<MangaItem>>() {
             @Override
             public void onSuccess(List<MangaItem> result) {
+                if (!currentView(generation)) return;
+                loads.publish(generation, "recent", () -> {
                 if (!isAdded()) return;
                 if (result != null && !result.isEmpty()) {
                     recentAdapter.setItems(result);
                     setCarouselSectionLoading(shimmerRecent, rvRecent, false);
                 } else {
-                    fallbackRecentToMangaDex();
+                    fallbackRecentToMangaDex(generation);
                 }
+
+                });
             }
 
             @Override
             public void onError(Exception error) {
-                fallbackRecentToMangaDex();
+                if (!currentView(generation)) return;
+                loads.publish(generation, "recent", () -> {
+                fallbackRecentToMangaDex(generation);
+
+                });
             }
         });
     }
 
-    private void fallbackPopularToMangaDex() {
+    private void fallbackPopularToMangaDex(int generation) {
+        if (!currentView(generation)) return;
         repository.getPopularManga(15, 0, new MangaDexRepository.Callback<List<MangaItem>>() {
             @Override
             public void onSuccess(List<MangaItem> result) {
+                if (!currentView(generation)) return;
+                loads.publish(generation, "popular", () -> {
                 if (!isAdded()) return;
                 popularAdapter.setItems(result);
                 if (result != null && result.size() >= 3) {
@@ -359,48 +412,66 @@ public class MangaFragment extends Fragment implements
                 setCarouselSectionLoading(shimmerBanner, vpBanner, false);
                 setCarouselSectionLoading(shimmerPopular, rvPopular, false);
                 finishLoading();
+
+                });
             }
 
             @Override
             public void onError(Exception error) {
+                if (!currentView(generation)) return;
+                loads.publish(generation, "popular", () -> {
                 if (!isAdded()) return;
                 setCarouselSectionLoading(shimmerBanner, vpBanner, false);
                 setCarouselSectionLoading(shimmerPopular, rvPopular, false);
                 finishLoading();
+
+                });
             }
         });
     }
 
-    private void fallbackRecentToMangaDex() {
+    private void fallbackRecentToMangaDex(int generation) {
+        if (!currentView(generation)) return;
         repository.getRecentManga(15, 0, new MangaDexRepository.Callback<List<MangaItem>>() {
             @Override
             public void onSuccess(List<MangaItem> result) {
+                if (!currentView(generation)) return;
+                loads.publish(generation, "recent", () -> {
                 if (!isAdded()) return;
                 recentAdapter.setItems(result);
                 setCarouselSectionLoading(shimmerRecent, rvRecent, false);
+
+                });
             }
 
             @Override
             public void onError(Exception error) {
+                if (!currentView(generation)) return;
+                loads.publish(generation, "recent", () -> {
                 if (!isAdded()) return;
                 setCarouselSectionLoading(shimmerRecent, rvRecent, false);
+
+                });
             }
         });
     }
 
     private void finishLoading() {
+        refreshInProgress = false;
         if (swipeRefresh != null) swipeRefresh.setRefreshing(false);
         if (pbLoading != null) pbLoading.setVisibility(View.GONE);
     }
 
-    @Override
-    public void onDestroyView() {
+    @Override public void onDestroyView() {
+        loads.close(); suspendPresentation();
+        for (RecyclerView recycler : new RecyclerView[]{rvContinueReading, rvMangaFavorites, rvPopular, rvOngoing, rvTopRated, rvRecent}) if (recycler != null) recycler.setAdapter(null);
+        if (vpBanner != null) vpBanner.setAdapter(null);
+        sectionLoading.clear(); mangaImages = null;
+        rvContinueReading=null;rvMangaFavorites=null;rvPopular=null;rvOngoing=null;rvTopRated=null;rvRecent=null;vpBanner=null;
+        continueAdapter=null;favoritesAdapter=null;bannerAdapter=null;popularAdapter=null;ongoingAdapter=null;topRatedAdapter=null;recentAdapter=null;
+        layoutContinueReading=null;layoutMangaFavorites=null;swipeRefresh=null;pbLoading=null;btnSearch=null;
+        shimmerBanner=null;shimmerPopular=null;shimmerOngoing=null;shimmerTopRated=null;shimmerRecent=null;
         super.onDestroyView();
-        if (shimmerBanner != null) shimmerBanner.stopShimmer();
-        if (shimmerPopular != null) shimmerPopular.stopShimmer();
-        if (shimmerOngoing != null) shimmerOngoing.stopShimmer();
-        if (shimmerTopRated != null) shimmerTopRated.stopShimmer();
-        if (shimmerRecent != null) shimmerRecent.stopShimmer();
     }
 
     @Override

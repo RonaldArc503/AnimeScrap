@@ -5,7 +5,7 @@ import android.os.SystemClock;
 import android.util.Log;
 import android.view.View;
 import android.webkit.WebView;
-import android.widget.ScrollView;
+import androidx.core.widget.NestedScrollView;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -39,7 +39,9 @@ public class EpisodeAdditionalServersDeviceTest {
     @Test(timeout = 240000) public void addJkWithoutInterruptingAv1ThenSelectBothSources() throws Exception {
         Assume.assumeTrue("Requires explicit -e livePlayback true", "true".equals(
                 InstrumentationRegistry.getArguments().getString("livePlayback")));
-        AnimeItem item = new AnimeItem(TITLE, "Episodio 1", "", URL, 0);
+        String qaTitle = InstrumentationRegistry.getArguments().getString("qaTitle", TITLE);
+        String qaUrl = InstrumentationRegistry.getArguments().getString("qaUrl", URL);
+        AnimeItem item = new AnimeItem(qaTitle, "Episodio 1", "", qaUrl, 0);
         item.setFuente("animeav1");
         Intent intent = new Intent(InstrumentationRegistry.getInstrumentation().getTargetContext(), EpisodeDetailActivity.class);
         intent.putExtra("anime_item", item);
@@ -49,6 +51,7 @@ public class EpisodeAdditionalServersDeviceTest {
                 if ((Boolean) field(activity, "isFullscreenMode")) activity.findViewById(R.id.btnFullscreen).performClick();
             });
             Sample before = awaitAdvancing(scenario, true);
+            evidence("AV1 video advancing for " + qaTitle);
             AtomicInteger originalCount = new AtomicInteger();
             AtomicInteger originalSelection = new AtomicInteger();
             scenario.onActivity(activity -> {
@@ -73,24 +76,39 @@ public class EpisodeAdditionalServersDeviceTest {
                 });
                 if (jkIndex.get() < 0) SystemClock.sleep(300);
             }
+            scenario.onActivity(activity -> {
+                List<Server> servers = field(activity, "serverList");
+                EpisodePlaybackOrchestrator orchestrator = field(activity, "playbackOrchestrator");
+                StringBuilder names = new StringBuilder();
+                for (Server server : servers) names.append(server.getNombre()).append(" [JK=")
+                        .append(orchestrator.isAdditionalJkServer(server)).append("]; ");
+                evidence("Servers: " + names + " Button: " + ((android.widget.TextView) activity.findViewById(R.id.btnAdditionalJkServers)).getText());
+            });
             assertTrue("No matching JKAnime Desu entry arrived", jkIndex.get() >= 0);
             scenario.onActivity(activity -> {
                 List<Server> servers = field(activity, "serverList");
                 assertTrue(servers.size() > originalCount.get());
                 assertTrue((Boolean) field(activity, "currentEpisodeUsesAv1Data"));
                 assertEquals(originalSelection.get(), ((EpisodePlaybackOrchestrator.Selection) field(activity, "serverSelection")).getCurrentServerIndex());
-                ((ScrollView) activity.findViewById(R.id.scrollContent)).fullScroll(View.FOCUS_DOWN);
+                ((NestedScrollView) activity.findViewById(R.id.scrollContent)).fullScroll(View.FOCUS_DOWN);
             });
             Sample after = awaitAdvancing(scenario, true);
             assertSame("Adding entries replaced the active engine", before.engine, after.engine);
             Log.i(TAG, "JK_ENTRIES_ADDED; AV1 engine unchanged and timeline advances");
             scenario.onActivity(activity -> ((EpisodePlaybackOrchestrator) field(activity, "playbackOrchestrator")).selectManualServer(jkIndex.get()));
             awaitAdvancing(scenario, false);
+            evidence("JKAnime Desu video advancing");
             Log.i(TAG, "JK_DESU_ADVANCING; actual video time advances after manual source selection");
             scenario.onActivity(activity -> ((EpisodePlaybackOrchestrator) field(activity, "playbackOrchestrator")).selectManualServer(originalSelection.get()));
             awaitAdvancing(scenario, true);
+            evidence("AV1 video advancing after returning from JKAnime");
             Log.i(TAG, "AV1_RETURN_ADVANCING; original source selected and video time advances");
         }
+    }
+
+    private static void evidence(String text) {
+        android.os.Bundle status = new android.os.Bundle(); status.putString("stream", "\nLive QA: " + text + "\n");
+        InstrumentationRegistry.getInstrumentation().sendStatus(0, status);
     }
 
     private Sample awaitAdvancing(ActivityScenario<EpisodeDetailActivity> scenario, boolean av1) throws Exception {

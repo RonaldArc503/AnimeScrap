@@ -4,6 +4,9 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.view.View;
+import android.view.ViewGroup;
+import androidx.recyclerview.widget.ConcatAdapter;
+import com.example.anime.ui.DetailContentRows;
 import android.widget.ImageView;
 import android.widget.ProgressBar;
 import android.widget.TextView;
@@ -41,6 +44,9 @@ import java.util.List;
 
 public class MangaDetailActivity extends AppCompatActivity implements MangaChapterAdapter.OnChapterClickListener {
 
+    private final MangaLoadSession loads = new MangaLoadSession();
+    private boolean chaptersLoading;
+    private boolean currentLoad(int token) { return loads.current(token) && !isFinishing() && !isDestroyed(); }
     private String mangaId;
     private String mangaTitle;
     private String mangaCover;
@@ -64,6 +70,7 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
     private ShimmerFrameLayout shimmerChapters;
 
     private RecyclerView rvChapters;
+    private DetailContentRows contentRows;
     private MangaChapterAdapter chapterAdapter;
     private final List<MangaChapter> chapterList = new ArrayList<>();
 
@@ -79,6 +86,7 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        loads.open();
         setContentView(R.layout.activity_manga_detail);
 
         repository = MangaDexRepository.getInstance();
@@ -103,10 +111,20 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
         loadData();
     }
 
+    private <T extends View> T detailView(int id) {
+        T attached = super.findViewById(id);
+        return attached != null ? attached : contentRows.findView(id);
+    }
+
     private void initViews() {
+        rvChapters = findViewById(R.id.rvMangaChapters);
+        rvChapters.setLayoutManager(new LinearLayoutManager(this));
+        rvChapters.setItemAnimator(null);
+        contentRows = new DetailContentRows((ViewGroup) getLayoutInflater()
+                .inflate(R.layout.manga_detail_content_rows, rvChapters, false));
         // ── Ajuste de márgenes seguros del sistema (WindowInsets / Edge-to-Edge) ──
         View coordinatorRoot = findViewById(R.id.coordinatorMangaDetailRoot);
-        View layoutContent = findViewById(R.id.layoutMangaDetailContent);
+        View layoutContent = rvChapters;
         if (coordinatorRoot != null) {
             final int basePaddingBottom = (layoutContent != null) ? layoutContent.getPaddingBottom() : 0;
             ViewCompat.setOnApplyWindowInsetsListener(coordinatorRoot, (v, windowInsets) -> {
@@ -133,25 +151,23 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
         toolbar.setNavigationOnClickListener(v -> finish());
 
         ivHeroCover = findViewById(R.id.ivMangaHeroCover);
-        ivSmallPoster = findViewById(R.id.ivMangaSmallPoster);
-        tvTitle = findViewById(R.id.tvDetailTitle);
-        tvAuthor = findViewById(R.id.tvDetailAuthor);
-        tvStatus = findViewById(R.id.tvDetailStatus);
-        tvTags = findViewById(R.id.tvDetailTags);
-        tvSynopsis = findViewById(R.id.tvDetailSynopsis);
-        tvSynopsisToggle = findViewById(R.id.tvSynopsisToggle);
-        btnStartReading = findViewById(R.id.btnStartReading);
+        ivSmallPoster = detailView(R.id.ivMangaSmallPoster);
+        tvTitle = detailView(R.id.tvDetailTitle);
+        tvAuthor = detailView(R.id.tvDetailAuthor);
+        tvStatus = detailView(R.id.tvDetailStatus);
+        tvTags = detailView(R.id.tvDetailTags);
+        tvSynopsis = detailView(R.id.tvDetailSynopsis);
+        tvSynopsisToggle = detailView(R.id.tvSynopsisToggle);
+        btnStartReading = detailView(R.id.btnStartReading);
         btnMangaFavorite = findViewById(R.id.btnMangaFavorite);
-        btnActionFavorite = findViewById(R.id.btnActionFavorite);
-        tvChaptersHeader = findViewById(R.id.tvChaptersHeader);
-        tvChaptersEmpty = findViewById(R.id.tvChaptersEmpty);
-        pbChaptersLoading = findViewById(R.id.pbChaptersLoading);
-        shimmerChapters = findViewById(R.id.shimmerChapters);
+        btnActionFavorite = detailView(R.id.btnActionFavorite);
+        tvChaptersHeader = detailView(R.id.tvChaptersHeader);
+        tvChaptersEmpty = detailView(R.id.tvChaptersEmpty);
+        pbChaptersLoading = detailView(R.id.pbChaptersLoading);
+        shimmerChapters = detailView(R.id.shimmerChapters);
 
-        rvChapters = findViewById(R.id.rvMangaChapters);
-        rvChapters.setLayoutManager(new LinearLayoutManager(this));
         chapterAdapter = new MangaChapterAdapter(this);
-        rvChapters.setAdapter(chapterAdapter);
+        rvChapters.setAdapter(new ConcatAdapter(contentRows, chapterAdapter));
 
         if (mangaTitle != null) tvTitle.setText(mangaTitle);
         loadCoverImages(mangaCover);
@@ -171,6 +187,8 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
     @Override
     protected void onResume() {
         super.onResume();
+        loads.visible(true);
+        setChaptersLoading(chaptersLoading);
         updateReadingButton();
         updateChaptersReadStatus();
         updateFavoriteUi();
@@ -204,24 +222,24 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
     }
 
     private void setChaptersLoading(boolean loading) {
+        chaptersLoading = loading;
         if (pbChaptersLoading != null) {
             pbChaptersLoading.setVisibility(loading && !chapterList.isEmpty() ? View.VISIBLE : View.GONE);
         }
         if (shimmerChapters != null) {
             if (loading && chapterList.isEmpty()) {
                 shimmerChapters.setVisibility(View.VISIBLE);
-                shimmerChapters.startShimmer();
-                if (rvChapters != null) rvChapters.setVisibility(View.GONE);
+                if (loads.isVisible()) shimmerChapters.startShimmer(); else shimmerChapters.stopShimmer();
                 if (tvChaptersEmpty != null) tvChaptersEmpty.setVisibility(View.GONE);
             } else {
                 shimmerChapters.stopShimmer();
                 shimmerChapters.setVisibility(View.GONE);
-                if (rvChapters != null) rvChapters.setVisibility(View.VISIBLE);
             }
         }
     }
 
     private void loadData() {
+        final int loadToken = loads.begin();
         setChaptersLoading(true);
 
         if (mangaId != null && mangaId.startsWith("onf_")) {
@@ -229,16 +247,19 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
             onfMangasRepository.getMangaDetail(mangaId, new com.example.anime.manga.network.OnfMangasRepository.Callback<MangaDetail>() {
                 @Override
                 public void onSuccess(MangaDetail detail) {
+                    if (!currentLoad(loadToken)) return;
                     if (detail != null) {
-                        bindDetail(detail);
+                        if (detail != null && detail.getTitle() != null) mangaTitle = detail.getTitle();
+                        loads.publish(loadToken, "detail", () -> bindDetail(detail));
                     }
-                    loadChapters(null);
+                    loadChapters(null, loadToken);
                 }
 
                 @Override
                 public void onError(Exception error) {
+                    if (!currentLoad(loadToken)) return;
                     android.util.Log.w("MangaDetailActivity", "Error cargando detalle OnfMangas, cargando capítulos", error);
-                    loadChapters(null);
+                    loadChapters(null, loadToken);
                 }
             });
         } else if (mangaId != null && mangaId.startsWith("lat_")) {
@@ -246,16 +267,19 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
             lectorMangasLatRepository.getMangaDetail(mangaId, new com.example.anime.manga.network.LectorMangasLatRepository.Callback<MangaDetail>() {
                 @Override
                 public void onSuccess(MangaDetail detail) {
+                    if (!currentLoad(loadToken)) return;
                     if (detail != null) {
-                        bindDetail(detail);
+                        if (detail != null && detail.getTitle() != null) mangaTitle = detail.getTitle();
+                        loads.publish(loadToken, "detail", () -> bindDetail(detail));
                     }
-                    loadChapters(null);
+                    loadChapters(null, loadToken);
                 }
 
                 @Override
                 public void onError(Exception error) {
+                    if (!currentLoad(loadToken)) return;
                     android.util.Log.w("MangaDetailActivity", "Error cargando detalle LectorMangasLat, cargando capítulos", error);
-                    loadChapters(null);
+                    loadChapters(null, loadToken);
                 }
             });
         } else if (mangaId != null && mangaId.startsWith("tmo_")) {
@@ -263,16 +287,19 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
             lectorTmoRepository.getMangaDetail(mangaId, new com.example.anime.manga.network.LectorTmoRepository.Callback<MangaDetail>() {
                 @Override
                 public void onSuccess(MangaDetail detail) {
+                    if (!currentLoad(loadToken)) return;
                     if (detail != null) {
-                        bindDetail(detail);
+                        if (detail != null && detail.getTitle() != null) mangaTitle = detail.getTitle();
+                        loads.publish(loadToken, "detail", () -> bindDetail(detail));
                     }
-                    loadChapters(null);
+                    loadChapters(null, loadToken);
                 }
 
                 @Override
                 public void onError(Exception error) {
+                    if (!currentLoad(loadToken)) return;
                     android.util.Log.w("MangaDetailActivity", "Error cargando detalle LectorTmo, cargando capítulos", error);
-                    loadChapters(null);
+                    loadChapters(null, loadToken);
                 }
             });
         } else {
@@ -280,52 +307,68 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
             repository.getMangaDetail(mangaId, new MangaDexRepository.Callback<MangaDetail>() {
                 @Override
                 public void onSuccess(MangaDetail detail) {
-                    bindDetail(detail);
+                    if (!currentLoad(loadToken)) return;
+                    if (detail != null && detail.getTitle() != null) mangaTitle = detail.getTitle();
+                    loads.publish(loadToken, "detail", () -> bindDetail(detail));
                     List<String> altTitles = (detail != null) ? detail.getAllAltTitles() : null;
-                    loadChapters(altTitles);
+                    loadChapters(altTitles, loadToken);
                 }
 
                 @Override
                 public void onError(Exception error) {
-                    loadChapters(null);
+                    if (!currentLoad(loadToken)) return;
+                    loadChapters(null, loadToken);
                 }
             });
         }
     }
 
-    private void loadChapters(List<String> altTitles) {
+    private void loadChapters(List<String> altTitles, int loadToken) {
+        if (!currentLoad(loadToken)) return;
         setChaptersLoading(true);
 
         hybridRepository.getHybridChapters(mangaId, mangaTitle, altTitles, new com.example.anime.manga.network.HybridMangaRepository.Callback<List<MangaChapter>>() {
+            @Override public boolean isCurrent() { return currentLoad(loadToken); }
             @Override
             public void onSuccess(List<MangaChapter> chapters) {
-                setChaptersLoading(false);
-                chapterList.clear();
-                if (chapters != null && !chapters.isEmpty()) {
-                    chapterList.addAll(chapters);
-                    tvChaptersEmpty.setVisibility(View.GONE);
-                    tvChaptersHeader.setText("CAPÍTULOS (" + chapters.size() + ")");
-                    updateChaptersReadStatus();
-                    chapterAdapter.setItems(chapterList);
-                    updateReadingButton();
-                } else {
-                    tvChaptersEmpty.setText("No hay capítulos disponibles para este título.");
-                    tvChaptersEmpty.setVisibility(View.VISIBLE);
-                    btnStartReading.setEnabled(false);
-                }
+                if (!currentLoad(loadToken)) return;
+                loads.publish(loadToken, "chapters", () -> {
+                    if (!currentLoad(loadToken)) return;
+                    setChaptersLoading(false);
+                    chapterList.clear();
+                    if (chapters != null && !chapters.isEmpty()) {
+                        chapterList.addAll(chapters);
+                        tvChaptersEmpty.setVisibility(View.GONE);
+                        tvChaptersHeader.setText("CAPÍTULOS (" + chapters.size() + ")");
+                        updateChaptersReadStatus();
+                        chapterAdapter.setItems(chapterList);
+                        updateReadingButton();
+                    } else {
+                        tvChaptersEmpty.setText("No hay capítulos disponibles para este título.");
+                        tvChaptersEmpty.setVisibility(View.VISIBLE);
+                        btnStartReading.setEnabled(false);
+                    }
+
+                });
             }
 
             @Override
             public void onError(Exception error) {
-                setChaptersLoading(false);
-                if (chapterList.isEmpty()) {
-                    tvChaptersEmpty.setText("Error al cargar capítulos. Toca para reintentar.");
-                    tvChaptersEmpty.setOnClickListener(v -> loadData());
-                    tvChaptersEmpty.setVisibility(View.VISIBLE);
-                }
+                if (!currentLoad(loadToken)) return;
+                loads.publish(loadToken, "chapters", () -> {
+                    if (!currentLoad(loadToken)) return;
+                    setChaptersLoading(false);
+                    if (chapterList.isEmpty()) {
+                        tvChaptersEmpty.setText("Error al cargar capítulos. Toca para reintentar.");
+                        tvChaptersEmpty.setOnClickListener(v -> loadData());
+                        tvChaptersEmpty.setVisibility(View.VISIBLE);
+                    }
+
+                });
             }
         });
     }
+
 
     private void bindDetail(MangaDetail detail) {
         if (detail == null) return;
@@ -502,4 +545,16 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
         intent.putExtra("is_fallback_english", isFallbackEnglish);
         startActivity(intent);
     }
+    @Override protected void onPause() {
+        loads.visible(false);
+        if (shimmerChapters != null) shimmerChapters.stopShimmer();
+        super.onPause();
+    }
+    @Override protected void onDestroy() {
+        loads.close();
+        if (shimmerChapters != null) shimmerChapters.stopShimmer();
+        if (rvChapters != null) rvChapters.setAdapter(null);
+        super.onDestroy();
+    }
+
 }

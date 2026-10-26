@@ -1,55 +1,46 @@
 package com.example.anime.utils;
 
+import android.content.Context;
 import android.util.Log;
 
+import androidx.media3.common.util.UnstableApi;
 import androidx.media3.exoplayer.DefaultLoadControl;
-import androidx.media3.exoplayer.ExoPlayer;
-import androidx.media3.exoplayer.LoadControl;
+import com.example.anime.video.NativeBufferPolicy;
+import com.example.anime.video.VideoQualityManager;
 
 /**
  * ExoPlayer buffer optimization for smooth and fast playback start
  * Reduces startup latency, avoids GC pauses, and prevents stuttering
  */
+@UnstableApi
 public class BufferOptimizer {
     
     private static final String TAG = "BufferOptimizer";
 
-    // Optimized for ultra-fast startup:
-    // Only 1000ms needed before playback starts (was 2500ms).
-    // Min buffer 2500ms prevents long pre-roll stalls on slow CDNs.
-    private static final int MIN_BUFFER_MS = 2500;
-    private static final int MAX_BUFFER_MS = 25000;
-    private static final int BUFFER_FOR_PLAYBACK_MS = 1000;
-    private static final int BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 2000;
-    private static final int BACK_BUFFER_MS = 10000;
-    
     /**
      * Create optimized LoadControl for video playback
      * Balances fast startup latency with playback stability
      */
-    public static LoadControl createOptimalLoadControl() {
+    public static DefaultLoadControl createOptimalLoadControl(Context context) {
+        NativeBufferPolicy policy = new VideoQualityManager(context).getNativeBufferPolicy();
+        Log.d(TAG, "Native preload=" + policy.preloadEnabled
+                + ", targetBytes=" + policy.targetBufferBytes + ", maxBufferMs=" + policy.maxBufferMs);
+        return createLoadControl(policy);
+    }
+
+    public static DefaultLoadControl createLoadControl(NativeBufferPolicy policy) {
         return new DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
-                        MIN_BUFFER_MS,
-                        MAX_BUFFER_MS,
-                        BUFFER_FOR_PLAYBACK_MS,
-                        BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS
+                        NativeBufferPolicy.MIN_BUFFER_MS,
+                        policy.maxBufferMs,
+                        NativeBufferPolicy.PLAYBACK_MS,
+                        NativeBufferPolicy.REBUFFER_MS
                 )
-                .setBackBuffer(BACK_BUFFER_MS, false)
-                .setTargetBufferBytes(-1)
+                .setBackBuffer(NativeBufferPolicy.BACK_BUFFER_MS, false)
+                .setTargetBufferBytes(policy.targetBufferBytes)
+                // In Media3 1.3.1, bytes stop extra loading once the minimum time is covered.
+                // Keeping time priority also preserves startup/rebuffer thresholds at high bitrates.
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build();
-    }
-    
-    /** Logs the active buffer strategy for quick diagnostics in Logcat. */
-    public static void logBufferStrategy() {
-        Log.d(TAG, "═══ BUFFER STRATEGY ═══");
-        Log.d(TAG, "Min Buffer: " + MIN_BUFFER_MS + "ms");
-        Log.d(TAG, "Max Buffer: " + MAX_BUFFER_MS + "ms");
-        Log.d(TAG, "Playback Start: " + BUFFER_FOR_PLAYBACK_MS + "ms");
-        Log.d(TAG, "Rebuffer Resume: " + BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS + "ms");
-        Log.d(TAG, "Back Buffer: " + BACK_BUFFER_MS + "ms");
-        Log.d(TAG, "Target Buffer Bytes: AUTO");
-        Log.d(TAG, "════════════════════");
     }
 }

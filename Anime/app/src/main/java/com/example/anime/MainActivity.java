@@ -5,11 +5,15 @@ import android.os.Bundle;
 import android.util.Log;
 import android.view.Menu;
 import android.view.MenuItem;
+import android.view.View;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentTransaction;
 
@@ -58,6 +62,7 @@ public class MainActivity extends AppCompatActivity {
         }
 
         setContentView(R.layout.activity_main);
+        setupNavigationInsets();
         appUpdates = new com.example.anime.updates.AppUpdateController(this, null);
 
         // Retirar avisos de estado de sincronización creados por versiones anteriores.
@@ -98,6 +103,19 @@ public class MainActivity extends AppCompatActivity {
         super.onNewIntent(intent);
         setIntent(intent);
         openNewEpisodesFromNotification(intent);
+    }
+
+    private void setupNavigationInsets() {
+        View root = findViewById(R.id.main_root);
+        ViewCompat.setOnApplyWindowInsetsListener(root, (view, windowInsets) -> {
+            Insets navigation = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars());
+            view.setPadding(navigation.left, 0, navigation.right, navigation.bottom);
+            // Keep the system inset outside the rounded dock; headers still receive status insets.
+            return new WindowInsetsCompat.Builder(windowInsets)
+                    .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.NONE)
+                    .build();
+        });
+        ViewCompat.requestApplyInsets(root);
     }
 
     private void openNewEpisodesFromNotification(Intent intent) {

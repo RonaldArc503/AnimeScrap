@@ -22,14 +22,17 @@ public class ContinueReadingAdapter extends RecyclerView.Adapter<ContinueReading
 
     private final List<MangaProgress> items = new ArrayList<>();
     private final OnContinueClickListener listener;
+    private final com.bumptech.glide.RequestManager imageRequests;
 
     public interface OnContinueClickListener {
         void onContinueClick(MangaProgress progress);
     }
 
-    public ContinueReadingAdapter(OnContinueClickListener listener) {
-        this.listener = listener;
+    public ContinueReadingAdapter(OnContinueClickListener listener) { this(listener, null); }
+    public ContinueReadingAdapter(OnContinueClickListener listener, com.bumptech.glide.RequestManager images) {
+        this.listener = listener; this.imageRequests = images;
     }
+    @Override public void onViewRecycled(@NonNull ViewHolder holder) { holder.images.clear(holder.ivCover); super.onViewRecycled(holder); }
 
     public void setItems(List<MangaProgress> newItems) {
         items.clear();
@@ -43,7 +46,7 @@ public class ContinueReadingAdapter extends RecyclerView.Adapter<ContinueReading
     @Override
     public ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
         View view = LayoutInflater.from(parent.getContext()).inflate(R.layout.item_continue_reading, parent, false);
-        return new ViewHolder(view);
+        return new ViewHolder(view, imageRequests != null ? imageRequests : Glide.with(parent));
     }
 
     @Override
@@ -58,7 +61,7 @@ public class ContinueReadingAdapter extends RecyclerView.Adapter<ContinueReading
         holder.progressBar.setMax(100);
         holder.progressBar.setProgress(progress.getProgressPercent());
 
-        Glide.with(holder.itemView.getContext())
+        holder.images
                 .load(progress.getCoverUrl())
                 .diskCacheStrategy(DiskCacheStrategy.ALL)
                 .placeholder(R.color.surface_dark)
@@ -84,8 +87,9 @@ public class ContinueReadingAdapter extends RecyclerView.Adapter<ContinueReading
         TextView tvChapterInfo;
         ProgressBar progressBar;
 
-        ViewHolder(@NonNull View itemView) {
-            super(itemView);
+        final com.bumptech.glide.RequestManager images;
+        ViewHolder(@NonNull View itemView, com.bumptech.glide.RequestManager images) {
+            super(itemView); this.images = images;
             ivCover = itemView.findViewById(R.id.ivContinueMangaCover);
             tvTitle = itemView.findViewById(R.id.tvMangaTitle);
             tvChapterInfo = itemView.findViewById(R.id.tvChapterInfo);

@@ -172,7 +172,7 @@
             android:background="@drawable/btn_player_circle_ghost"
             android:padding="14dp"
             android:src="@drawable/ic_replay_10"
-            android:tint="@color/white"
+            app:tint="@color/white"
             android:visibility="gone"
             android:elevation="12dp"
             android:alpha="0"
@@ -186,7 +186,7 @@
             android:background="@drawable/btn_player_circle_ghost"
             android:padding="14dp"
             android:src="@drawable/ic_forward_10"
-            android:tint="@color/white"
+            app:tint="@color/white"
             android:visibility="gone"
             android:elevation="12dp"
             android:alpha="0"
@@ -195,7 +195,7 @@
     </FrameLayout>
 
     <!-- ===== CONTENIDO SCROLLEABLE DEBAJO DEL REPRODUCTOR ===== -->
-    <ScrollView
+    <com.example.anime.ui.scroll.NaturalNestedScrollView
         android:id="@+id/scrollContent"
         android:layout_width="match_parent"
         android:layout_height="0dp"
@@ -399,7 +399,7 @@
                 </LinearLayout>
 
                 <!-- RecyclerView horizontal de chips de servidores -->
-                <androidx.recyclerview.widget.RecyclerView
+                <com.example.anime.ui.scroll.NaturalRecyclerView
                     android:id="@+id/rvServers"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -409,6 +409,6 @@
 
         </LinearLayout>
 
-    </ScrollView>
+    </com.example.anime.ui.scroll.NaturalNestedScrollView>
 
 </LinearLayout>

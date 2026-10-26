@@ -117,7 +117,7 @@
 
                         </LinearLayout>
 
-                        <androidx.recyclerview.widget.RecyclerView
+                        <com.example.anime.ui.scroll.NaturalRecyclerView
                             android:id="@+id/rvContinueWatching"
                             android:layout_width="match_parent"
                             android:layout_height="196dp"
@@ -177,7 +177,7 @@
                             android:id="@+id/shimmerRecent"
                             layout="@layout/shimmer_row" />
 
-                        <androidx.recyclerview.widget.RecyclerView
+                        <com.example.anime.ui.scroll.NaturalRecyclerView
                             android:id="@+id/rvRecent"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"

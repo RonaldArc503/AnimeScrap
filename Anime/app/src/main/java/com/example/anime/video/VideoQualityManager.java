@@ -166,13 +166,17 @@ public class VideoQualityManager {
      * Obtiene cantidad de MB a precargar
      */
     public int getPreloadMB() {
-        return prefs.getInt(KEY_PRELOAD_MB, 10);  // 10 MB por defecto
+        return NativeBufferPolicy.clampMb(prefs.getInt(KEY_PRELOAD_MB, NativeBufferPolicy.DEFAULT_PRELOAD_MB));
     }
     
     /**
      * Establece cantidad de MB a precargar
      */
     public void setPreloadMB(int mb) {
-        prefs.edit().putInt(KEY_PRELOAD_MB, mb).apply();
+        prefs.edit().putInt(KEY_PRELOAD_MB, NativeBufferPolicy.clampMb(mb)).apply();
+    }
+
+    public NativeBufferPolicy getNativeBufferPolicy() {
+        return new NativeBufferPolicy(isPreloadEnabled(), getPreloadMB());
     }
 }

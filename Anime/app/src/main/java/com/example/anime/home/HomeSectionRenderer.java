@@ -70,7 +70,7 @@ public final class HomeSectionRenderer extends RecyclerView.Adapter<HomeSectionR
         shimmer.setShimmer(new com.facebook.shimmer.Shimmer.AlphaHighlightBuilder()
                 .setAutoStart(false).setBaseAlpha(0.55f).setHighlightAlpha(0.95f).setDuration(1100).build());
         shimmer.stopShimmer(); section.addView(shimmer);
-        RecyclerView recycler = new RecyclerView(context);
+        RecyclerView recycler = new com.example.anime.ui.scroll.NaturalRecyclerView(context);
         recycler.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
         recycler.setPadding(dp(12), 0, dp(12), 0); recycler.setClipToPadding(false); recycler.setItemAnimator(null);
         recycler.setLayoutManager(new LinearLayoutManager(context, RecyclerView.HORIZONTAL, false));

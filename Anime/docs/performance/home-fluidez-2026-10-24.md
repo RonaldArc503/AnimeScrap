@@ -113,15 +113,23 @@ los percentiles debug de la auditoría inicial.
 | 2A/2B: estados y filas de Inicio | Implementados; falta ampliar recreación, errores visuales y matriz QA |
 | 3: lista única del detalle y anclaje de episodios | Implementados; ver [validación y límites de la fase 3](detalle-episodios-2026-10-24.md) |
 | 4: peticiones de búsqueda, filtros reales e identidad del carrusel | Implementados; ver [validación y límites de la fase 4](busqueda-metadatos-2026-10-24.md) |
-| 5: lifecycle de manga, imágenes y reproducción nativa | Pendiente |
-| 6: preferencia efectiva de precarga del reproductor | Pendiente |
-| 7: cero errores Lint y regresión integral | Parcial: unitarias/build y recorridos de Inicio; resto pendiente |
+| 5: lifecycle de manga, imágenes y reproducción nativa | Implementados en el alcance descrito; ver [validación y límites de la fase 5](manga-reproduccion-2026-10-25.md) |
+| 6: preferencia efectiva de precarga del reproductor | Implementada; ver [validación y límites de la fase 6](precarga-nativa-2026-10-25.md) |
+| 7: cero errores Lint y regresión integral | Cero errores Lint y regresión local validados; integración/matriz parcial. Ver [resultados y pendientes de fase 7](calidad-regresion-2026-10-25.md) |
 
 El detalle y sus episodios se implementaron en la siguiente entrega, conservando
 la paginación de 24, salto, cabecera, progreso y el enlace anime→manga.
 La fase 4 de búsqueda, filtros e identidad del carrusel se implementó en la
-entrega posterior. El siguiente bloque del plan es la fase 5: lifecycle de manga,
-imágenes y reproducción nativa.
+entrega posterior. La fase 5 de manga, imágenes y lifecycle de reproducción se
+implementó y validó en el alcance documentado. La fase 6 conectó la preferencia
+de precarga al motor nativo y verificó su efecto. El siguiente bloque del plan
+es completar los pendientes de la fase 7: F2, perfilado de scroll caliente,
+instrumentación, sincronización entre dos sesiones y matriz de dispositivos.
+La [continuación en Redmi](redmi-validacion-2026-10-25.md) completó 60 pasadas y
+encontró un empeoramiento caliente reproducible, aunque mejoró el primer swipe.
+Corregir ese empeoramiento pasa a ser la prioridad de rendimiento; estas cifras
+corresponden al candidato de fase 7 anterior a los cambios de sensibilidad del
+chat «Mejora la fluidez del scroll».
 No se considera terminado el plan completo ni se da por auditada nuevamente toda
 la aplicación por haber terminado esta entrega de Inicio.
 

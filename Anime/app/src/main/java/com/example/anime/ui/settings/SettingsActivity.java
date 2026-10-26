@@ -31,6 +31,7 @@ import androidx.core.content.ContextCompat;
 import com.example.anime.R;
 import com.example.anime.ui.notifications.SyncNotificationHelper;
 import com.example.anime.video.VideoQualityManager;
+import com.example.anime.video.NativeBufferPolicy;
 
 /**
  * Configuración de Calidad de Video
@@ -140,11 +141,13 @@ public class SettingsActivity extends AppCompatActivity {
         }
 
         // Preload
-        boolean preloadEnabled = sharedPreferences.getBoolean("enable_preload", true);
+        boolean preloadEnabled = qualityManager.isPreloadEnabled();
         preloadSwitch.setChecked(preloadEnabled);
+        preloadSizeBar.setEnabled(preloadEnabled);
         
-        int preloadMB = sharedPreferences.getInt("preload_mb", 10);
-        preloadSizeBar.setProgress(preloadMB - 5);  // Rango 5-50 MB
+        int preloadMB = qualityManager.getPreloadMB();
+        preloadSizeBar.setMax(NativeBufferPolicy.MAX_PRELOAD_MB - NativeBufferPolicy.MIN_PRELOAD_MB);
+        preloadSizeBar.setProgress(preloadMB - NativeBufferPolicy.MIN_PRELOAD_MB);
         updatePreloadText(preloadMB);
 
         // Notificaciones de nuevos episodios
@@ -175,9 +178,7 @@ public class SettingsActivity extends AppCompatActivity {
         
         // Preload toggle
         preloadSwitch.setOnCheckedChangeListener((buttonView, isChecked) -> {
-            sharedPreferences.edit()
-                    .putBoolean("enable_preload", isChecked)
-                    .apply();
+            qualityManager.setPreloadEnabled(isChecked);
             preloadSizeBar.setEnabled(isChecked);
             Log.d(TAG, "Preload: " + (isChecked ? "enabled" : "disabled"));
         });
@@ -195,7 +196,7 @@ public class SettingsActivity extends AppCompatActivity {
         preloadSizeBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                int mb = progress + 5;  // 5 es el mínimo
+                int mb = progress + NativeBufferPolicy.MIN_PRELOAD_MB;
                 updatePreloadText(mb);
             }
             
@@ -204,10 +205,8 @@ public class SettingsActivity extends AppCompatActivity {
             
             @Override
             public void onStopTrackingTouch(SeekBar seekBar) {
-                int mb = seekBar.getProgress() + 5;
-                sharedPreferences.edit()
-                        .putInt("preload_mb", mb)
-                        .apply();
+                int mb = seekBar.getProgress() + NativeBufferPolicy.MIN_PRELOAD_MB;
+                qualityManager.setPreloadMB(mb);
                 Log.d(TAG, "Preload size: " + mb + " MB");
             }
         });
@@ -353,7 +352,7 @@ public class SettingsActivity extends AppCompatActivity {
      * Actualiza texto de tamaño de preload
      */
     private void updatePreloadText(int mb) {
-        preloadSizeText.setText(mb + " MB");
+        preloadSizeText.setText(getString(R.string.settings_preload_amount, mb));
     }
     
     /**

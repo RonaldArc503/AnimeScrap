@@ -138,14 +138,36 @@ public class EpisodePlaybackLifecycleCoordinatorTest {
         assertTrue(state.wasPlayingBeforePause());
     }
 
-    @Test public void stopStillRecapturesMotorPausedByOnPauseAsInPreviousImplementation() {
+    @Test public void stopKeepsTheIntentCapturedBeforeTheSystemPause() {
         motor.playing = true;
         lifecycle.onPause();
         assertTrue(state.wasPlayingBeforePause());
         lifecycle.onStop();
-        assertFalse(state.wasPlayingBeforePause());
+        assertTrue(state.wasPlayingBeforePause());
         assertEquals(2, saves.size());
         assertTrue(saves.get(0).wasPlaying);
-        assertFalse(saves.get(1).wasPlaying);
+        assertTrue(saves.get(1).wasPlaying);
+        lifecycle.onStart(); lifecycle.onResume(); assertTrue(motor.playing);
+    }
+
+    @Test public void userPauseSurvivesTheCompleteBackgroundSequence() {
+        motor.playing = false; state.setUserPaused(true);
+        lifecycle.onPause(); lifecycle.onStop(); lifecycle.onStart(); lifecycle.onResume();
+        assertFalse(motor.playing); assertTrue(state.isUserPaused());
+        assertFalse(motor.events.contains("play"));
+    }
+    @Test public void bufferingPlayIntentSurvivesTheSystemPause() {
+        motor.playing = false; motor.requestedPlay = true;
+        lifecycle.onPause(); lifecycle.onStop();
+        assertTrue(state.wasPlayingBeforePause());
+        lifecycle.onStart(); lifecycle.onResume(); assertTrue(motor.playing);
+    }
+    @Test public void repeatedPauseDoesNotOverwriteTheFirstSnapshotButANewUserPauseDoes() {
+        lifecycle.onPause(); lifecycle.onPause(); lifecycle.onStop(); assertTrue(state.wasPlayingBeforePause());
+        lifecycle.onResume(); motor.playing = false; state.setUserPaused(true);
+        lifecycle.onPause(); lifecycle.onStop(); assertFalse(state.wasPlayingBeforePause());
+    }
+    @Test public void closedCoordinatorCannotRestartPlayback() {
+        lifecycle.close(); lifecycle.onStart(); lifecycle.onResume(); assertTrue(events.isEmpty());
     }
 }

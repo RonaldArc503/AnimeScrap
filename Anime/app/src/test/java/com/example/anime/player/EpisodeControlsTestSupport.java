@@ -51,6 +51,7 @@ final class EpisodeControlsTestSupport {
         final List<String> events = new ArrayList<>();
         long position = 50_000, duration = 200_000;
         boolean playing = true, finishing, watched;
+        Boolean requestedPlay;
         final EpisodePlaybackState state = new EpisodePlaybackState();
         { state.setPlaying(true); state.setRecoveryPositionMs(50_000); }
         boolean openingToastShown;
@@ -61,11 +62,12 @@ final class EpisodeControlsTestSupport {
                         case "getCurrentPosition": return position;
                         case "getDuration": return duration;
                         case "isPlaying": return playing;
+                        case "getPlayWhenReady": return requestedPlay != null ? requestedPlay : playing;
                         case "getPlayerError": return null;
                         case "getPlaybackState": return Player.STATE_READY;
                         case "seekTo": position = (long) args[0]; events.add("seek:" + position); return null;
-                        case "pause": playing = false; events.add("pause"); return null;
-                        case "play": playing = true; events.add("play"); return null;
+                        case "pause": playing = false; if (requestedPlay != null) requestedPlay = false; events.add("pause"); return null;
+                        case "play": playing = true; if (requestedPlay != null) requestedPlay = true; events.add("play"); return null;
                         default: throw new AssertionError("Unexpected player method: " + method.getName());
                     }
                 });

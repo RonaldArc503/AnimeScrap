@@ -54,6 +54,7 @@ public final class HomeCarouselController {
             HomeCarouselRepository repository, Executor executor,
             CarouselBannerAdapter.OnBannerClickListener onClick) {
         this.vpCarousel = pager;
+        com.example.anime.ui.scroll.ScrollPhysics.configurePagerTouch(pager);
         this.dotsIndicator = dots;
         this.shimmerCarouselHero = shimmer;
         this.repository = repository;

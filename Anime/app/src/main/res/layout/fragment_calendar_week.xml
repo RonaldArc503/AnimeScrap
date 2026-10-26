@@ -103,7 +103,7 @@
             android:layout_height="match_parent">
 
             <!-- Lista en grid de animes del día -->
-            <androidx.recyclerview.widget.RecyclerView
+            <com.example.anime.ui.scroll.NaturalRecyclerView
                 android:id="@+id/rvCalendarDays"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"

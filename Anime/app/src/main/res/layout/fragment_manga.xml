@@ -8,7 +8,7 @@
     android:layout_height="match_parent"
     android:background="@color/background_dark">
 
-    <androidx.core.widget.NestedScrollView
+    <com.example.anime.ui.scroll.NaturalNestedScrollView
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:fillViewport="true">
@@ -92,7 +92,7 @@
                     android:paddingEnd="16dp"
                     android:layout_marginBottom="6dp" />
 
-                <androidx.recyclerview.widget.RecyclerView
+                <com.example.anime.ui.scroll.NaturalRecyclerView
                     android:id="@+id/rvContinueReading"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -125,7 +125,7 @@
                     android:paddingEnd="16dp"
                     android:layout_marginBottom="6dp" />
 
-                <androidx.recyclerview.widget.RecyclerView
+                <com.example.anime.ui.scroll.NaturalRecyclerView
                     android:id="@+id/rvMangaFavorites"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -181,7 +181,7 @@
                 android:id="@+id/shimmerPopularManga"
                 layout="@layout/shimmer_manga_row" />
 
-            <androidx.recyclerview.widget.RecyclerView
+            <com.example.anime.ui.scroll.NaturalRecyclerView
                 android:id="@+id/rvPopularManga"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -209,7 +209,7 @@
                 android:id="@+id/shimmerOngoingManga"
                 layout="@layout/shimmer_manga_row" />
 
-            <androidx.recyclerview.widget.RecyclerView
+            <com.example.anime.ui.scroll.NaturalRecyclerView
                 android:id="@+id/rvOngoingManga"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -237,7 +237,7 @@
                 android:id="@+id/shimmerTopRatedManga"
                 layout="@layout/shimmer_manga_row" />
 
-            <androidx.recyclerview.widget.RecyclerView
+            <com.example.anime.ui.scroll.NaturalRecyclerView
                 android:id="@+id/rvTopRatedManga"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -265,7 +265,7 @@
                 android:id="@+id/shimmerRecentManga"
                 layout="@layout/shimmer_manga_row" />
 
-            <androidx.recyclerview.widget.RecyclerView
+            <com.example.anime.ui.scroll.NaturalRecyclerView
                 android:id="@+id/rvRecentManga"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -278,6 +278,6 @@
 
         </LinearLayout>
 
-    </androidx.core.widget.NestedScrollView>
+    </com.example.anime.ui.scroll.NaturalNestedScrollView>
 
 </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>

@@ -132,6 +132,21 @@ public class SyncNotificationHelper {
         notificationManager.cancel(NOTIFICATION_ID_NEW_EPISODES);
     }
 
+    private boolean postNotificationIfAllowed(int id, android.app.Notification notification) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) return false;
+        if (!notificationManager.areNotificationsEnabled()) return false;
+        try {
+            notificationManager.notify(id, notification);
+            return true;
+        } catch (SecurityException denied) {
+            // Permission may be revoked between the check and publication.
+            Log.d(TAG, "Notification permission changed; skipping id=" + id);
+            return false;
+        }
+    }
+
     /**
      * Muestra una notificación de sincronización exitosa.
      */
@@ -145,7 +160,7 @@ public class SyncNotificationHelper {
                     .setAutoCancel(true)
                     .setTimeoutAfter(5000); // Auto-cancelar después de 5s
 
-            notificationManager.notify(NOTIFICATION_ID_SYNC_SUCCESS, builder.build());
+            if (!postNotificationIfAllowed(NOTIFICATION_ID_SYNC_SUCCESS, builder.build())) return;
             Log.d(TAG, "Notificación de éxito: " + message);
         } catch (Exception e) {
             Log.w(TAG, "Error al mostrar notificación de éxito: " + e.getMessage());
@@ -164,7 +179,7 @@ public class SyncNotificationHelper {
                     .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                     .setAutoCancel(true);
 
-            notificationManager.notify(NOTIFICATION_ID_SYNC_ERROR, builder.build());
+            if (!postNotificationIfAllowed(NOTIFICATION_ID_SYNC_ERROR, builder.build())) return;
             Log.d(TAG, "Notificación de error: " + message);
         } catch (Exception e) {
             Log.w(TAG, "Error al mostrar notificación de error: " + e.getMessage());
@@ -184,7 +199,7 @@ public class SyncNotificationHelper {
                     .setProgress(max, progress, false)
                     .setOngoing(true);
 
-            notificationManager.notify(NOTIFICATION_ID_SYNC_PROGRESS, builder.build());
+            postNotificationIfAllowed(NOTIFICATION_ID_SYNC_PROGRESS, builder.build());
         } catch (Exception e) {
             Log.w(TAG, "Error al mostrar notificación de progreso: " + e.getMessage());
         }

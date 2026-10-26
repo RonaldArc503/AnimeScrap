@@ -1,5 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
+        <activity android:name=".ui.scroll.ScrollTestActivity" android:exported="false" />
+        <activity android:name=".qa.RegressionHarnessActivity" android:exported="false" />
         <activity android:name=".ui.DetailRowsTestActivity" android:exported="false" />
+        <activity android:name=".player.PlaybackLifecycleTestActivity" android:exported="false" />
+        <activity android:name=".player.NativePreloadTestActivity" android:exported="false" />
+        <activity android:name=".manga.ui.MangaSafetyTestActivity" android:exported="false" />
     </application>
 </manifest>

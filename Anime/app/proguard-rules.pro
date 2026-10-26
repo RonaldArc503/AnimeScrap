@@ -64,3 +64,8 @@
 # Keep line numbers for crash debugging
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
+
+# App-owned AndroidX field used only to set native scroll friction once.
+-keepclassmembers class androidx.core.widget.NestedScrollView {
+    android.widget.OverScroller mScroller;
+}

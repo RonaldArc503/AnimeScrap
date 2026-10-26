@@ -74,7 +74,7 @@
         android:visibility="gone" />
 
     <!-- Lista de Capítulos -->
-    <androidx.recyclerview.widget.RecyclerView
+    <com.example.anime.ui.scroll.NaturalRecyclerView
         android:id="@+id/rvSheetChapters"
         android:layout_width="match_parent"
         android:layout_height="380dp"

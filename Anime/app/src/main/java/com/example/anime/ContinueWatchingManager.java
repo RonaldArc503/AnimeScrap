@@ -307,6 +307,7 @@ public final class ContinueWatchingManager {
         return new ResumeTarget(firstEpisode, 0L, false, false);
     }
 
+    @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
     public static void openEpisode(Context context, AnimeItem item) {
         if (context == null || item == null || item.getDetailUrl() == null) return;
         String cleanUrl = WatchedManager.cleanUrl(item.getDetailUrl());

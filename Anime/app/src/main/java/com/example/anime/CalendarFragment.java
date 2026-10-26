@@ -56,6 +56,14 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
         return ScheduleRepository.peekMemory();
     }
 
+    private final List<com.bumptech.glide.request.target.Target<?>> posterPreloads = new ArrayList<>();
+    private com.bumptech.glide.RequestManager posterImages;
+    private int posterPreloadGeneration;
+    private void clearPosterPreloads() {
+        posterPreloadGeneration++;
+        if (posterImages != null) for (com.bumptech.glide.request.target.Target<?> target : posterPreloads) posterImages.clear(target);
+        posterPreloads.clear();
+    }
     private TextView tvCalendarTitle;
     private TextView tvCalendarSubtitle;
     private TextView btnJumpToday;
@@ -274,26 +282,24 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
     }
 
     private void triggerBackgroundPreload(Map<String, List<AnimeSchedule>> schedule) {
+        clearPosterPreloads();
         if (!isAdded() || schedule == null) return;
+        final int generation = posterPreloadGeneration;
         mainHandler.post(() -> {
-            if (!isAdded() || getContext() == null) return;
-            try {
-                String todayName = DAYS[normalizeDayIndex(currentDayIndex)];
-                List<AnimeSchedule> dayList = getSchedulesForDay(todayName);
-                if (dayList == null) return;
-                Context appCtx = requireContext().getApplicationContext();
-                int count = 0;
-                for (AnimeSchedule item : dayList) {
-                    if (count >= 12) break;
-                    if (item != null && item.imageUrl != null && !item.imageUrl.isEmpty()) {
-                        com.bumptech.glide.Glide.with(appCtx)
-                                .load(item.imageUrl)
-                                .diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL)
-                                .preload();
-                        count++;
-                    }
-                }
-            } catch (Exception ignored) {}
+            if (!isAdded() || getView() == null || !foreground || isHidden() || generation != posterPreloadGeneration) return;
+            List<AnimeSchedule> dayList = getSchedulesForDay(DAYS[normalizeDayIndex(currentDayIndex)]);
+            if (dayList == null || rvCalendarDays == null) return;
+            posterImages = com.bumptech.glide.Glide.with(this);
+            int viewportWidth = rvCalendarDays.getWidth() > 0 ? rvCalendarDays.getWidth() : getResources().getDisplayMetrics().widthPixels;
+            int width = Math.max(1, (viewportWidth - rvCalendarDays.getPaddingLeft() - rvCalendarDays.getPaddingRight()) / dayLayoutManager.getSpanCount()
+                    - Math.round(12 * getResources().getDisplayMetrics().density));
+            int height = Math.round(252 * getResources().getDisplayMetrics().density);
+            int limit = com.example.anime.calendar.CalendarPosterPreloadPolicy.count(width, height);
+            for (AnimeSchedule item : dayList) {
+                if (posterPreloads.size() >= limit) break;
+                if (item == null || item.imageUrl == null || item.imageUrl.isEmpty()) continue;
+                posterPreloads.add(posterImages.load(item.imageUrl).apply(CalendarAnimeAdapter.posterPreloadOptions(width, height)).preload(width, height));
+            }
         });
     }
 
@@ -314,6 +320,7 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
         rvCalendarDays.setAlpha(1f);
         rvCalendarDays.setTranslationY(0);
         currentDayIndex = normalizeDayIndex(dayIndex);
+        triggerBackgroundPreload(fullScheduleMap);
         String dayName = DAYS[currentDayIndex];
 
         if (fullScheduleMap == null || fullScheduleMap.isEmpty()) {
@@ -570,6 +577,7 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
     public void onHiddenChanged(boolean hidden) {
         super.onHiddenChanged(hidden);
         if (hidden) {
+            clearPosterPreloads();
             resetTodayOnEntry = true;
             mainHandler.removeCallbacks(checkFreshness);
             if (daySwipeLayout != null) daySwipeLayout.reset();
@@ -577,6 +585,7 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
             jumpToToday();
             resetTodayOnEntry = false;
             refreshCalendarFavorites();
+            triggerBackgroundPreload(fullScheduleMap);
             if (foreground) { mainHandler.removeCallbacks(checkFreshness); mainHandler.post(checkFreshness); }
         }
     }
@@ -585,6 +594,7 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
         super.onResume();
         foreground = true;
         if (!isHidden()) {
+            triggerBackgroundPreload(fullScheduleMap);
             if (resetTodayOnEntry || labeledToday != getTodayIndex()) jumpToToday();
             resetTodayOnEntry = false;
             mainHandler.removeCallbacks(checkFreshness);
@@ -595,6 +605,7 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
 
     @Override public void onPause() {
         foreground = false;
+        clearPosterPreloads();
         mainHandler.removeCallbacks(checkFreshness);
         if (daySwipeLayout != null) daySwipeLayout.reset();
         super.onPause();
@@ -608,6 +619,7 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
     }
 
     @Override public void onDestroyView() {
+        clearPosterPreloads(); posterImages = null;
         mainHandler.removeCallbacksAndMessages(null);
         if (shimmerCalendarGrid != null) shimmerCalendarGrid.stopShimmer();
         if (rvCalendarDays != null) {

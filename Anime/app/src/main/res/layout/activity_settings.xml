@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<com.example.anime.ui.scroll.NaturalNestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:fitsSystemWindows="true"
@@ -262,7 +262,7 @@
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="Preloading de Video"
+                        android:text="@string/settings_preload_title"
                         android:textSize="16sp"
                         android:textColor="@color/text_primary"
                         android:textStyle="bold" />
@@ -270,7 +270,7 @@
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="Precargar video para evitar buffering"
+                        android:text="@string/settings_preload_description"
                         android:textSize="12sp"
                         android:textColor="@color/text_secondary"
                         android:layout_marginTop="4dp" />
@@ -303,7 +303,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="Tamaño de buffer:"
+                        android:text="@string/settings_preload_target"
                         android:textSize="14sp"
                         android:textColor="@color/text_primary" />
 
@@ -351,6 +351,14 @@
                 </LinearLayout>
 
             </LinearLayout>
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="@string/settings_preload_scope"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
 
         </LinearLayout>
 
@@ -576,4 +584,4 @@
 
     </LinearLayout>
 
-</ScrollView>
+</com.example.anime.ui.scroll.NaturalNestedScrollView>

@@ -21,14 +21,17 @@ public class MangaCardAdapter extends RecyclerView.Adapter<MangaCardAdapter.View
 
     private final List<MangaItem> items = new ArrayList<>();
     private final OnMangaClickListener listener;
+    private final com.bumptech.glide.RequestManager imageRequests;
 
     public interface OnMangaClickListener {
         void onMangaClick(MangaItem item);
     }
 
-    public MangaCardAdapter(OnMangaClickListener listener) {
-        this.listener = listener;
+    public MangaCardAdapter(OnMangaClickListener listener) { this(listener, null); }
+    public MangaCardAdapter(OnMangaClickListener listener, com.bumptech.glide.RequestManager images) {
+        this.listener = listener; this.imageRequests = images;
     }
+    @Override public void onViewRecycled(@NonNull ViewHolder holder) { holder.images.clear(holder.ivCover); super.onViewRecycled(holder); }
 
     public void setItems(List<MangaItem> newItems) {
         items.clear();
@@ -42,7 +45,7 @@ public class MangaCardAdapter extends RecyclerView.Adapter<MangaCardAdapter.View
     @Override
     public ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
         View view = LayoutInflater.from(parent.getContext()).inflate(R.layout.item_manga_card, parent, false);
-        return new ViewHolder(view);
+        return new ViewHolder(view, imageRequests != null ? imageRequests : Glide.with(parent));
     }
 
     @Override
@@ -72,7 +75,7 @@ public class MangaCardAdapter extends RecyclerView.Adapter<MangaCardAdapter.View
             holder.tvStatusBadge.setVisibility(View.GONE);
         }
 
-        Glide.with(holder.itemView.getContext())
+        holder.images
                 .load(item.getCoverUrl())
                 .diskCacheStrategy(DiskCacheStrategy.ALL)
                 .placeholder(R.color.surface_dark)
@@ -98,8 +101,9 @@ public class MangaCardAdapter extends RecyclerView.Adapter<MangaCardAdapter.View
         TextView tvSubtitle;
         TextView tvStatusBadge;
 
-        ViewHolder(@NonNull View itemView) {
-            super(itemView);
+        final com.bumptech.glide.RequestManager images;
+        ViewHolder(@NonNull View itemView, com.bumptech.glide.RequestManager images) {
+            super(itemView); this.images = images;
             ivCover = itemView.findViewById(R.id.ivMangaCover);
             tvTitle = itemView.findViewById(R.id.tvMangaTitle);
             tvSubtitle = itemView.findViewById(R.id.tvMangaSubtitle);

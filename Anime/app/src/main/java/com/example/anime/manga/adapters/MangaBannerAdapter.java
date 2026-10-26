@@ -21,14 +21,17 @@ public class MangaBannerAdapter extends RecyclerView.Adapter<MangaBannerAdapter.
 
     private final List<MangaItem> items = new ArrayList<>();
     private final OnBannerClickListener listener;
+    private final com.bumptech.glide.RequestManager imageRequests;
 
     public interface OnBannerClickListener {
         void onBannerClick(MangaItem item);
     }
 
-    public MangaBannerAdapter(OnBannerClickListener listener) {
-        this.listener = listener;
+    public MangaBannerAdapter(OnBannerClickListener listener) { this(listener, null); }
+    public MangaBannerAdapter(OnBannerClickListener listener, com.bumptech.glide.RequestManager images) {
+        this.listener = listener; this.imageRequests = images;
     }
+    @Override public void onViewRecycled(@NonNull ViewHolder holder) { holder.images.clear(holder.ivBanner); super.onViewRecycled(holder); }
 
     public void setItems(List<MangaItem> newItems) {
         items.clear();
@@ -42,7 +45,7 @@ public class MangaBannerAdapter extends RecyclerView.Adapter<MangaBannerAdapter.
     @Override
     public ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
         View view = LayoutInflater.from(parent.getContext()).inflate(R.layout.item_carousel_banner, parent, false);
-        return new ViewHolder(view);
+        return new ViewHolder(view, imageRequests != null ? imageRequests : Glide.with(parent));
     }
 
     @Override
@@ -62,7 +65,7 @@ public class MangaBannerAdapter extends RecyclerView.Adapter<MangaBannerAdapter.
             holder.tvBannerGenres.setVisibility(View.GONE);
         }
 
-        Glide.with(holder.itemView.getContext())
+        holder.images
                 .load(item.getCoverUrl())
                 .diskCacheStrategy(DiskCacheStrategy.ALL)
                 .placeholder(R.color.surface_dark)
@@ -87,8 +90,9 @@ public class MangaBannerAdapter extends RecyclerView.Adapter<MangaBannerAdapter.
         TextView tvBannerTitle;
         TextView tvBannerGenres;
 
-        ViewHolder(@NonNull View itemView) {
-            super(itemView);
+        final com.bumptech.glide.RequestManager images;
+        ViewHolder(@NonNull View itemView, com.bumptech.glide.RequestManager images) {
+            super(itemView); this.images = images;
             ivBanner = itemView.findViewById(R.id.ivBanner);
             tvBannerTitle = itemView.findViewById(R.id.tvBannerTitle);
             tvBannerGenres = itemView.findViewById(R.id.tvBannerGenres);

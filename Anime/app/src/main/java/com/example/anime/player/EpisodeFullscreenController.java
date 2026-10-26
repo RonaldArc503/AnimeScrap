@@ -279,6 +279,7 @@ public class EpisodeFullscreenController {
         }
     }
 
+    @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
     public void scheduleFullscreenReapply() {
         if (!isFullscreenMode) return;
         long now = System.currentTimeMillis();

@@ -9,7 +9,7 @@ import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
-import android.widget.ScrollView;
+import androidx.core.widget.NestedScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
@@ -49,7 +49,7 @@ public class EpisodeUiInitializer {
         public ProgressBar progressPlayer;
         public TextView tvLoadingStatus;
         public ImageView btnFullscreen;
-        public ScrollView scrollContent;
+        public NestedScrollView scrollContent;
         public ImageView ivThumbnail;
         public TextView tvTitle;
         public TextView tvEpisode;

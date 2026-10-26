@@ -121,7 +121,6 @@ import com.example.anime.player.EpisodeWebProgressPresenter;
 import com.example.anime.player.EpisodeWebEndActions;
 import com.example.anime.player.EpisodeWebTimingCallback;
 import com.example.anime.utils.AudioOptimizer;
-import com.example.anime.utils.BufferOptimizer;
 import com.example.anime.utils.NextEpisodeValidator;
 import com.example.anime.video.VideoQualityManager;
 import okhttp3.OkHttpClient;
@@ -175,7 +174,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private AudioOptimizer audioOptimizer;
     private WebView webViewPlayer;
     private FrameLayout playerContainer;
-    private android.widget.ScrollView scrollContent;
+    private androidx.core.widget.NestedScrollView scrollContent;
     private LinearLayout loadingOverlay;
     private ProgressBar progressPlayer;
     private TextView tvLoadingStatus;
@@ -321,6 +320,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        getOnBackPressedDispatcher().addCallback(this, new com.example.anime.player.EpisodeBackCallback(
+                () -> fullscreenController != null && fullscreenController.handleBackPressedCustomView(),
+                this::persistProgressAndFinish));
 
         isFullscreenMode = true;
         autoEnterFullscreenPending = false;
@@ -396,7 +398,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
         mainHandler.post(() -> {
             audioOptimizer = new AudioOptimizer(this);
             audioOptimizer.optimizeSystemAudio();
-            BufferOptimizer.logBufferStrategy();
 
             // Inicializar gestor de idioma de audio y ajustes de video
             SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
@@ -1482,6 +1483,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public void cancelExoLongBufferingCheck() { EpisodeDetailActivity.this.cancelExoLongBufferingCheck(); }
             @Override public void stopAllWebMonitors() { if (EpisodeDetailActivity.this.webTimingCoordinator != null) EpisodeDetailActivity.this.webTimingCoordinator.stopAllMonitors(); }
             @Override public void releaseAudioFocus() { if (EpisodeDetailActivity.this.audioOptimizer != null) EpisodeDetailActivity.this.audioOptimizer.releaseAudioFocus(); }
+            @Override public boolean isHostFinishingOrDestroyed() { return isFinishing() || isDestroyed(); }
             @Override public void requestAudioFocus() { if (EpisodeDetailActivity.this.audioOptimizer != null) EpisodeDetailActivity.this.audioOptimizer.requestAudioFocus(); }
             @Override public boolean isUltraStableWebViewMode() { return ultraStableWebViewMode; }
             @Override public void startWebViewEndDetector() { EpisodeDetailActivity.this.startWebViewEndDetector(); }
@@ -1918,14 +1920,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
         }
     }
 
-    @Override
-    @SuppressLint("GestureBackNavigation")
-    public void onBackPressed() {
-        if (fullscreenController != null && fullscreenController.handleBackPressedCustomView()) {
-            return;
-        }
-        persistProgressAndFinish();
-    }
 @Override public void onConfigurationChanged(Configuration newConfig) {
     super.onConfigurationChanged(newConfig);
     adjustControlSizesForOrientation();
@@ -1964,6 +1958,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     @Override protected void onDestroy() {
+        if (lifecycleCoordinator != null) lifecycleCoordinator.close();
         if (sourceRecovery != null) sourceRecovery.release();
         if (dataLoader != null) dataLoader.release();
         playbackState.setActivityPaused(true);
