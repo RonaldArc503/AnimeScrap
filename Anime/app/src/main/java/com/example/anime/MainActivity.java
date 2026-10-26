@@ -19,6 +19,7 @@ import androidx.fragment.app.FragmentTransaction;
 
 import com.example.anime.activities.LoginActivity;
 import com.example.anime.auth.FirebaseAuthService;
+import com.example.anime.player.WebViewPrewarmer;
 import com.example.anime.ui.notifications.SyncNotificationHelper;
 import com.example.anime.ui.settings.SettingsActivity;
 import com.google.android.material.bottomnavigation.BottomNavigationView;
@@ -96,6 +97,7 @@ public class MainActivity extends AppCompatActivity {
             return true;
         });
         openNewEpisodesFromNotification(getIntent());
+        WebViewPrewarmer.prewarmOnIdle(this);
     }
 
     @Override
