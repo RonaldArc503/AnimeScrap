@@ -203,7 +203,7 @@ public class EpisodePlaybackTimeCoordinator {
         float progress = (float) boundedPosition / durationMs;
         boolean reachedTrigger = progress >= PlaybackConstants.WATCHED_TRIGGER_PERCENTAGE;
 
-        syncOverlayForRemainingMs(remainingMs, reachedTrigger);
+        syncOverlayForRemainingMs(remainingMs, progress >= PlaybackConstants.NEXT_EPISODE_TRIGGER_PERCENTAGE);
 
         if (advancing && remainingMs > 0L && reachedTrigger && !host.isEpisodeMarkedWatched()) {
             host.markCurrentEpisodeWatched();

@@ -115,18 +115,21 @@ public class EpisodePlaybackTimeCoordinatorTest {
         assertEquals(0, f.host.autoNextTriggerCount);
     }
 
-    @Test public void realPositionKeepsManualOverlayAtZeroAfterNinetyPercent() {
+    @Test public void realPositionShowsManualOverlayAtNinetyTwoPercentAndKeepsItAtZero() {
         Fixture f = new Fixture();
         Scheduler overlayQueue = new Scheduler();
         EpisodeNextOverlayController overlay = new EpisodeNextOverlayController(
                 null, null, null, () -> f.host.playing, () -> fail("Manual button was not pressed"), overlayQueue);
         EpisodePlaybackTimeCoordinator time = new EpisodePlaybackTimeCoordinator(
                 f.host, f.views, null, null, overlay, f.timeQueue, f.host.state);
-        time.syncOverlayFromRealPosition(1_200_000, 1_079_999, true);
-        assertFalse(overlay.isShown());
         time.syncOverlayFromRealPosition(1_200_000, 1_080_000, true);
+        assertFalse(overlay.isShown());
+        assertEquals(1, f.host.watchedMarks);
+        time.syncOverlayFromRealPosition(1_200_000, 1_103_999, true);
+        assertFalse(overlay.isShown());
+        time.syncOverlayFromRealPosition(1_200_000, 1_104_000, true);
         assertTrue(overlay.isShown());
-        assertEquals(120, overlay.getRemainingSeconds());
+        assertEquals(96, overlay.getRemainingSeconds());
         time.syncOverlayFromRealPosition(1_200_000, 1_200_000, false);
         time.syncOverlayFromRealPosition(1_200_000, 1_200_000, false);
         assertTrue(overlay.isShown());
