@@ -22,11 +22,12 @@ public class SyncMigrationHelper {
     private static final String PREFS_MIGRATED = "sync_migration";
     private static final String KEY_MIGRATION_DONE = "migration_v1_done";
 
-    public static void migrateIfNeeded(Context context) {
+    /** Returns true when a migration ran and the compatibility preferences need rebuilding. */
+    public static boolean migrateIfNeeded(Context context) {
         SharedPreferences prefs = context.getSharedPreferences(PREFS_MIGRATED, Context.MODE_PRIVATE);
         if (prefs.getBoolean(KEY_MIGRATION_DONE, false)) {
             Log.d(TAG, "Migration already completed");
-            return;
+            return false;
         }
 
         Log.d(TAG, "Starting legacy SharedPreferences migration...");
@@ -41,8 +42,10 @@ public class SyncMigrationHelper {
 
             prefs.edit().putBoolean(KEY_MIGRATION_DONE, true).apply();
             Log.d(TAG, "Legacy migration completed successfully");
+            return true;
         } catch (Exception e) {
             Log.e(TAG, "Migration failed: " + e.getMessage());
+            return false;
         }
     }
 

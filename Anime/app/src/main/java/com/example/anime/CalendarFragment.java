@@ -290,15 +290,20 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
             List<AnimeSchedule> dayList = getSchedulesForDay(DAYS[normalizeDayIndex(currentDayIndex)]);
             if (dayList == null || rvCalendarDays == null) return;
             posterImages = com.bumptech.glide.Glide.with(this);
-            int viewportWidth = rvCalendarDays.getWidth() > 0 ? rvCalendarDays.getWidth() : getResources().getDisplayMetrics().widthPixels;
-            int width = Math.max(1, (viewportWidth - rvCalendarDays.getPaddingLeft() - rvCalendarDays.getPaddingRight()) / dayLayoutManager.getSpanCount()
-                    - Math.round(12 * getResources().getDisplayMetrics().density));
-            int height = Math.round(252 * getResources().getDisplayMetrics().density);
+            int width = CalendarAnimeAdapter.posterWidth(rvCalendarDays);
+            int height = CalendarAnimeAdapter.posterHeight(requireContext());
             int limit = com.example.anime.calendar.CalendarPosterPreloadPolicy.count(width, height);
+            int queued = 0;
             for (AnimeSchedule item : dayList) {
-                if (posterPreloads.size() >= limit) break;
+                if (queued >= limit) break;
                 if (item == null || item.imageUrl == null || item.imageUrl.isEmpty()) continue;
-                posterPreloads.add(posterImages.load(item.imageUrl).apply(CalendarAnimeAdapter.posterPreloadOptions(width, height)).preload(width, height));
+                queued++;
+                com.example.anime.calendar.CalendarPosterStore.getInstance(requireContext()).get(item.imageUrl, file -> {
+                    if (file == null || !isAdded() || getView() == null || !foreground || isHidden()
+                            || generation != posterPreloadGeneration) return;
+                    posterPreloads.add(posterImages.load(file).apply(CalendarAnimeAdapter.posterPreloadOptions(width, height))
+                            .dontAnimate().preload(width, height));
+                });
             }
         });
     }
@@ -311,7 +316,6 @@ public class CalendarFragment extends Fragment implements CalendarAnimeAdapter.O
         BroadcastScheduleResolver.populateFromScheduleMap(schedule);
         switchToDay(currentDayIndex, animate);
         if (position != null) dayLayoutManager.onRestoreInstanceState(position);
-        triggerBackgroundPreload(schedule);
     }
 
     private void switchToDay(int dayIndex, boolean animate) {

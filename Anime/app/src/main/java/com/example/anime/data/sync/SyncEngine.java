@@ -147,10 +147,7 @@ public class SyncEngine {
                 downloadAndMergeWatchedEpisodes(stats);
                 downloadAndMergeWatchHistory(stats);
                 downloadAndMergeContinueWatching(stats);
-                com.example.anime.data.local.LocalPersistenceManager.getInstance(context).refreshMemoryCacheSync();
-                SyncPreferencesRestorer.restoreFromRoom(context,
-                        com.example.anime.data.local.LocalPersistenceManager.getInstance(context));
-                notifySyncComplete();
+                projectPlaybackChanges(stats);
                 Log.d(TAG, "syncContinueWatchingFromCloud completed: downloaded=" + stats.downloaded
                         + ", roomApplied=" + stats.roomApplied);
             } catch (Exception e) {
@@ -186,10 +183,7 @@ public class SyncEngine {
                             }
                         }
                         mergeContinueWatchingEntries(cloudCW, stats);
-                        com.example.anime.data.local.LocalPersistenceManager.getInstance(context).refreshMemoryCacheSync();
-                        SyncPreferencesRestorer.restoreFromRoom(context,
-                                com.example.anime.data.local.LocalPersistenceManager.getInstance(context));
-                        notifySyncComplete();
+                        projectPlaybackChanges(stats);
                         Log.d(TAG, "Realtime CW synced from snapshot: received=" + stats.downloaded
                                 + ", applied=" + stats.roomApplied);
                     } catch (Exception ex) {
@@ -202,6 +196,16 @@ public class SyncEngine {
         } catch (Exception ex) {
             Log.w(TAG, "Failed to register realtime CW listener: " + ex.getMessage());
         }
+    }
+
+    private void projectPlaybackChanges(SyncRunStats stats) {
+        // Downloaded tracking state may change badges even when the history row wins locally.
+        if (stats.downloaded == 0 && stats.roomApplied == 0) return;
+        com.example.anime.data.local.LocalPersistenceManager persistence =
+                com.example.anime.data.local.LocalPersistenceManager.getInstance(context);
+        persistence.refreshMemoryCacheSync();
+        SyncPreferencesRestorer.restoreFromRoom(context, persistence);
+        notifySyncComplete();
     }
 
     public void stopRealtimeContinueWatchingListener() {

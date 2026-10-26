@@ -68,18 +68,22 @@ public class AnimeApp extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
-        installHttpCache();
         configureFirestore();
         com.example.anime.maintenance.MaintenanceMonitor.install(this);
         com.example.anime.auth.AccountModerationMonitor.install(this);
         SyncEngine.getInstance(this).init();
-        schedulePeriodicSync();
         observeAppLifecycle();
         registerGlobalOfflineMonitor();
-        // One-time, idempotent import. Legacy preferences are deliberately retained
-        // as a read-only compatibility fallback until a later removal phase.
-        LocalPersistenceManager.getInstance(this).migrateLegacyUserDataAsync();
-        clearExpiredPersistentCache();
+        // Let the first Splash frame draw before starting disk/cache/periodic housekeeping.
+        // Access and maintenance monitors above remain installed before any activity starts.
+        android.view.Choreographer.getInstance().postFrameCallback(frameTime ->
+                mainHandler.post(() -> APP_IO.execute(() -> {
+                    installHttpCache();
+                    schedulePeriodicSync();
+                    // Legacy preferences remain available until their idempotent import completes.
+                    LocalPersistenceManager.getInstance(this).migrateLegacyUserDataAsync();
+                    clearExpiredPersistentCache();
+                })));
     }
 
     private void registerGlobalOfflineMonitor() {

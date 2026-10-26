@@ -132,8 +132,11 @@ public class SyncManager {
         syncStatusLiveData.postValue(SyncStatus.SYNCING);
         syncEngine.syncOnLogin(() -> {
             syncStatusLiveData.postValue(SyncStatus.SUCCESS);
-            SyncMigrationHelper.migrateIfNeeded(context);
-            SyncPreferencesRestorer.restoreFromRoom(context, localPersistenceManager);
+            // SyncEngine already projected the merged Room data. Repeat only if migration added data.
+            if (SyncMigrationHelper.migrateIfNeeded(context)) {
+                localPersistenceManager.refreshMemoryCacheSync();
+                SyncPreferencesRestorer.restoreFromRoom(context, localPersistenceManager);
+            }
             // Do not start a complete watched-episode/network scan while Home is rendering.
             // The tracker still runs from catalog refreshes and periodic work.
             notifySyncComplete();

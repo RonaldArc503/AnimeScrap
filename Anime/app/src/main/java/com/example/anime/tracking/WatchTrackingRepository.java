@@ -31,7 +31,9 @@ public final class WatchTrackingRepository {
     private static volatile WatchTrackingRepository instance;
     private final Context context;
     private final AppDatabase db;
-    private final Map<String, WatchTrackingEntity> cache = new ConcurrentHashMap<>();
+    private volatile Map<String, WatchTrackingSnapshot> cache = new ConcurrentHashMap<>();
+    private final Object cacheLock = new Object();
+    private long cacheRevision;
 
     private WatchTrackingRepository(Context context) {
         this.context = context.getApplicationContext();
@@ -45,30 +47,49 @@ public final class WatchTrackingRepository {
         return instance;
     }
     public void reload() {
-        cache.clear();
+        long revision;
+        synchronized (cacheLock) { revision = cacheRevision; }
+        Map<String, WatchTrackingSnapshot> refreshed = new ConcurrentHashMap<>();
         for (WatchTrackingEntity entity : db.watchTrackingDao().getAll()) {
             if (entity != null && entity.animeId != null && !entity.animeId.isEmpty()) {
-                cache.put(entity.animeId, entity);
+                refreshed.put(entity.animeId, new WatchTrackingSnapshot(entity));
             }
+        }
+        synchronized (cacheLock) {
+            // Do not hide all badges during decoding or overwrite a newer save/reset.
+            if (revision != cacheRevision) return;
+            cache = refreshed;
+            cacheRevision++;
+        }
+    }
+    private void cacheRow(WatchTrackingEntity row) {
+        WatchTrackingSnapshot snapshot = new WatchTrackingSnapshot(row);
+        synchronized (cacheLock) {
+            cache.put(row.animeId, snapshot);
+            cacheRevision++;
         }
     }
     public void clear() {
         try {
             db.watchTrackingDao().clear();
         } catch (Exception ignored) { }
-        cache.clear();
+        synchronized (cacheLock) {
+            cache = new ConcurrentHashMap<>();
+            cacheRevision++;
+        }
     }
     public List<WatchTrackingEntity> all() {
         if (Looper.myLooper() != Looper.getMainLooper()) reload();
-        return new ArrayList<>(cache.values());
+        List<WatchTrackingEntity> rows = new ArrayList<>();
+        for (WatchTrackingSnapshot snapshot : cache.values()) rows.add(snapshot.row);
+        return rows;
     }
     public String identity(String title, String url) {
         if (url == null && title == null) return "";
         String base = url != null ? WatchedManager.getAnimeBaseUrl(url) : "";
-        for (WatchTrackingEntity row : cache.values()) {
-            if (row == null) continue;
-            WatchTrackingState state = decode(row.stateJson);
-            if ((base != null && !base.isEmpty() && state.sources != null && state.sources.containsValue(base))
+        for (WatchTrackingSnapshot snapshot : cache.values()) {
+            WatchTrackingEntity row = snapshot.row;
+            if (snapshot.hasSource(base)
                     || CanonicalAnimeUtil.isSameTrackedAnime(row.title, row.detailUrl, title, url)) {
                 if (row.animeId != null && !row.animeId.isEmpty()) return row.animeId;
             }
@@ -78,8 +99,9 @@ public final class WatchTrackingRepository {
     }
     public WatchTrackingState state(String id) {
         if (id == null || id.isEmpty()) return new WatchTrackingState();
-        WatchTrackingEntity row = cache.get(id);
-        return decode(row == null ? null : row.stateJson);
+        WatchTrackingSnapshot snapshot = cache.get(id);
+        // Callers of state() can mutate their copy without changing Home's read projection.
+        return decode(snapshot == null ? null : snapshot.stateJson);
     }
     public String json(String id) {
         if (id == null || id.isEmpty()) return null;
@@ -122,13 +144,13 @@ public final class WatchTrackingRepository {
         if (state == null) state = new WatchTrackingState();
         String json = GsonInstance.getInstance().toJson(state);
         if (json.equals(row.stateJson)) {
-            cache.put(row.animeId, row);
+            cacheRow(row);
             return;
         }
         row.stateJson = json;
         row.updatedAt = System.currentTimeMillis();
         db.watchTrackingDao().save(row);
-        cache.put(row.animeId, row);
+        cacheRow(row);
         // Keep episode events when the continue card is removed, using the existing history document.
         try {
             if (db.watchHistoryDao().getById(row.animeId) != null)
@@ -221,8 +243,8 @@ public final class WatchTrackingRepository {
     }
     public boolean isNew(String title, String url, long progress) {
         if (url == null || url.isEmpty()) return false;
-        WatchTrackingState state = state(identity(title, url));
-        return state.isNew(WatchedManager.extractEpisodeNumber(url), progress,
+        WatchTrackingSnapshot snapshot = cache.get(identity(title, url));
+        return snapshot != null && snapshot.isNew(WatchedManager.extractEpisodeNumber(url), progress,
                 WatchedManager.isWatched(context, url, title), System.currentTimeMillis());
     }
 

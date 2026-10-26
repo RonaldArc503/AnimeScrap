@@ -41,6 +41,7 @@ public final class ScheduleRepository {
     private String groupedZone;
     private long cachedAt;
     private boolean loading, diskRead, failed;
+    private final FirebaseScheduleService remote = new FirebaseScheduleService();
 
     public static final class State {
         public final Map<String, List<AnimeSchedule>> schedule;
@@ -101,24 +102,94 @@ public final class ScheduleRepository {
                 preferences.edit().remove("attempt_at").apply();
             }
             boolean current = ScheduleWeek.isCurrent(week, now, zone);
-            if (!ScheduleRefreshPolicy.shouldRefresh(now, cachedAt, lastAttempt,
-                    preferences.getLong("changed_at", 0), schedule != null, current)) return;
+            long changedAt = preferences.getLong("changed_at", 0);
+            boolean needsSource = ScheduleRefreshPolicy.shouldRefresh(now, cachedAt, lastAttempt,
+                    changedAt, schedule != null, current);
+            boolean retryBlocked = lastAttempt > preferences.getLong("success_at", cachedAt)
+                    && now >= lastAttempt && now - lastAttempt < ScheduleRefreshPolicy.FAILURE_BACKOFF_MS;
+            if (retryBlocked || (!needsSource && !ScheduleRefreshPolicy.shouldCheckRemote(now,
+                    preferences.getLong("remote_check_at", 0)))) return;
             publish(true);
             preferences.edit().putLong("attempt_at", now).putString("attempt_route", route).apply();
-            AnimeScheduleWeek fresh = AniListScheduleClient.fetchWeek(now, zone);
-            // Only a complete response replaces the saved week, including a valid empty week.
-            week = fresh;
-            schedule = ScheduleWeek.group(fresh, zone);
-            groupedZone = zone.getId();
-            cachedAt = System.currentTimeMillis();
-            cache.cacheSchedule(CACHE_KEY, GsonInstance.getInstance().toJson(fresh), "anilist");
-            BroadcastScheduleResolver.populateFromScheduleMap(schedule);
+            if (route.isEmpty()) throw new java.io.IOException("Calendar is offline");
+            boolean owned = false;
+            boolean sharedAvailable = false;
+            try {
+                FirebaseScheduleService.Snapshot shared = remote.read(zone, now);
+                sharedAvailable = true;
+                preferences.edit().putLong("remote_check_at", now).apply();
+                if (FirebaseScheduleService.fresh(shared, now, zone, changedAt)) {
+                    if (!current || shared.week.checkedAt >= cachedAt) accept(shared.week, zone);
+                    markSuccess();
+                    return;
+                }
+                needsSource |= ScheduleRefreshPolicy.shouldRefresh(now, cachedAt, 0,
+                        Math.max(changedAt, shared.changedAt), schedule != null, current);
+                shared = remote.claim(zone, changedAt);
+                if (FirebaseScheduleService.fresh(shared, System.currentTimeMillis(), zone, changedAt)) {
+                    if (!current || shared.week.checkedAt >= cachedAt) accept(shared.week, zone);
+                    markSuccess();
+                    return;
+                }
+                needsSource |= ScheduleRefreshPolicy.shouldRefresh(now, cachedAt, 0,
+                        Math.max(changedAt, shared.changedAt), schedule != null, current);
+                if (shared.busy) {
+                    // Another device is refreshing; keep our snapshot and retry within the backoff budget.
+                    if (shared.week != null && (week == null || shared.week.checkedAt > cachedAt)) accept(shared.week, zone);
+                    failed = true;
+                    preferences.edit().putLong("remote_check_at", 0).apply();
+                    return;
+                }
+                owned = shared.owned;
+            } catch (Exception unavailable) {
+                Log.w("ScheduleRepository", "Shared calendar unavailable; using local/source fallback", unavailable);
+                // A valid local week needs no source request just because Firebase is unavailable.
+                if (!needsSource) throw unavailable;
+            }
+            try {
+                // Seed Firebase from a valid existing Room week without downloading it again.
+                AnimeScheduleWeek fresh = !needsSource && week != null ? week : AniListScheduleClient.fetchWeek(now, zone);
+                if (needsSource) fresh.checkedAt = System.currentTimeMillis();
+                accept(fresh, zone);
+                if (sharedAvailable && owned) {
+                    try { remote.save(fresh, true); }
+                    catch (Exception writeFailure) {
+                        preferences.edit().putLong("remote_check_at", now - ScheduleRefreshPolicy.REMOTE_CHECK_INTERVAL_MS
+                                + ScheduleRefreshPolicy.FAILURE_BACKOFF_MS).apply();
+                        Log.w("ScheduleRepository", "Calendar kept locally; shared save will retry", writeFailure);
+                    }
+                }
+            } catch (Exception sourceFailure) {
+                if (owned) remote.failed(zone);
+                throw sourceFailure;
+            }
+            markSuccess();
             failed = false;
-            Log.d("ScheduleRepository", "AniList week loaded: " + fresh.entries.size() + " episodes, zone=" + groupedZone);
         } catch (Exception error) {
             failed = true;
             Log.w("ScheduleRepository", "AniList calendar failed; keeping last saved week", error);
         } finally { finish(); }
+    }
+
+    private void accept(AnimeScheduleWeek fresh, ZoneId zone) {
+        ScheduleSnapshot.validate(fresh);
+        boolean changed = week == null || !ScheduleSnapshot.fingerprint(week).equals(ScheduleSnapshot.fingerprint(fresh));
+        boolean verificationChanged = cachedAt != fresh.checkedAt;
+        week = fresh;
+        cachedAt = fresh.checkedAt;
+        if (changed || schedule == null || !zone.getId().equals(groupedZone)) {
+            schedule = ScheduleWeek.group(fresh, zone);
+            groupedZone = zone.getId();
+            BroadcastScheduleResolver.populateFromScheduleMap(schedule);
+        }
+        if (changed || verificationChanged) {
+            cache.cacheSchedule(CACHE_KEY, GsonInstance.getInstance().toJson(fresh), "anilist");
+        }
+    }
+
+    private void markSuccess() {
+        failed = false;
+        preferences.edit().putLong("success_at", System.currentTimeMillis()).apply();
     }
 
     private void readDisk(ZoneId zone) {
@@ -126,14 +197,12 @@ public final class ScheduleRepository {
             CachedSchedule stored = cache.peekSchedule(CACHE_KEY);
             if (stored != null) {
                 AnimeScheduleWeek parsed = GsonInstance.getInstance().fromJson(stored.jsonScheduleData, AnimeScheduleWeek.class);
-                if (parsed == null || parsed.weekStart <= 0 || parsed.zoneId == null || parsed.entries == null
-                        || parsed.entries.stream().anyMatch(item -> item == null || item.airingAt <= 0 || item.anilistId <= 0)) {
-                    throw new IllegalArgumentException("Invalid saved calendar");
-                }
+                ScheduleSnapshot.validate(parsed);
                 week = parsed;
                 schedule = ScheduleWeek.group(parsed, zone);
                 groupedZone = zone.getId();
-                cachedAt = stored.cachedAt;
+                cachedAt = parsed.checkedAt > 0 ? parsed.checkedAt : stored.cachedAt;
+                week.checkedAt = cachedAt;
             }
         } catch (Exception error) { Log.w("ScheduleRepository", "Cannot read AniList calendar cache", error); }
         if (schedule != null) return;

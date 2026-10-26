@@ -4,11 +4,16 @@ import java.util.Calendar;
 
 /** Request budget shared by calendar UI and broadcast-day lookup. */
 public final class ScheduleRefreshPolicy {
-    public static final long REFRESH_INTERVAL_MS = 6L * 60 * 60 * 1000;
+    public static final long REFRESH_INTERVAL_MS = 7L * 24 * 60 * 60 * 1000;
+    public static final long REMOTE_CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000;
     public static final long FAILURE_BACKOFF_MS = 15L * 60 * 1000;
     public static final long CHANGE_COOLDOWN_MS = 6L * 60 * 60 * 1000;
 
     private ScheduleRefreshPolicy() { }
+
+    public static boolean shouldCheckRemote(long now, long lastCheck) {
+        return lastCheck <= 0 || lastCheck > now || now - lastCheck >= REMOTE_CHECK_INTERVAL_MS;
+    }
 
     public static boolean connectionChangedAfterFailure(long lastAttempt, long cachedAt,
                                                         String previousRoute, String currentRoute) {

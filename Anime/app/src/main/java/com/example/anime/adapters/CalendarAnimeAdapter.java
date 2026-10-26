@@ -17,7 +17,7 @@ import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.engine.DiskCacheStrategy;
 import com.bumptech.glide.load.resource.bitmap.CenterCrop;
 import com.bumptech.glide.load.resource.bitmap.RoundedCorners;
-import com.bumptech.glide.load.resource.drawable.DrawableTransitionOptions;
+import com.example.anime.calendar.CalendarPosterStore;
 import com.bumptech.glide.request.RequestOptions;
 import com.example.anime.FavoritesManager;
 import com.example.anime.R;
@@ -52,13 +52,25 @@ public class CalendarAnimeAdapter extends RecyclerView.Adapter<CalendarAnimeAdap
         return GLIDE_OPTIONS.clone().override(Math.max(1, width), Math.max(1, height));
     }
 
+    public static int posterWidth(RecyclerView list) {
+        int spans = list.getLayoutManager() instanceof androidx.recyclerview.widget.GridLayoutManager
+                ? ((androidx.recyclerview.widget.GridLayoutManager) list.getLayoutManager()).getSpanCount() : 2;
+        int viewport = list.getWidth() > 0 ? list.getWidth() : list.getResources().getDisplayMetrics().widthPixels;
+        return Math.max(1, (viewport - list.getPaddingLeft() - list.getPaddingRight()) / spans
+                - Math.round(12 * list.getResources().getDisplayMetrics().density));
+    }
+
+    public static int posterHeight(Context context) {
+        return Math.max(1, Math.round(252 * context.getResources().getDisplayMetrics().density));
+    }
+
     private final Context context;
     private final List<AnimeItem> items;
     private final OnCalendarAnimeClickListener listener;
 
     public CalendarAnimeAdapter(Context context, List<AnimeItem> items, OnCalendarAnimeClickListener listener) {
         this.context = context;
-        this.items = items != null ? items : new ArrayList<>();
+        this.items = items != null ? new ArrayList<>(items) : new ArrayList<>();
         this.listener = listener;
     }
 
@@ -67,7 +79,10 @@ public class CalendarAnimeAdapter extends RecyclerView.Adapter<CalendarAnimeAdap
     public CalendarViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
         View view = LayoutInflater.from(parent.getContext())
                 .inflate(R.layout.item_calendar_anime_card, parent, false);
-        return new CalendarViewHolder(view);
+        CalendarViewHolder holder = new CalendarViewHolder(view);
+        holder.posterWidth = parent instanceof RecyclerView ? posterWidth((RecyclerView) parent)
+                : Math.max(1, parent.getResources().getDisplayMetrics().widthPixels / 2);
+        return holder;
     }
 
     @Override
@@ -136,17 +151,18 @@ public class CalendarAnimeAdapter extends RecyclerView.Adapter<CalendarAnimeAdap
                     .start();
         });
 
-        // Carga de poster con Glide + transición suave de crossfade
-        if (item.getImagenUrl() != null && !item.getImagenUrl().isEmpty()) {
-            Glide.with(holder.ivThumbnail)
-                    .load(item.getImagenUrl())
-                    .apply(GLIDE_OPTIONS)
-                    .transition(DrawableTransitionOptions.withCrossFade(150))
-                    .into(holder.ivThumbnail);
-        } else {
-            Glide.with(holder.ivThumbnail).clear(holder.ivThumbnail);
-            holder.ivThumbnail.setImageResource(R.drawable.bg_poster_placeholder);
-        }
+        Object posterRequest = new Object();
+        holder.posterRequest = posterRequest;
+        Glide.with(holder.ivThumbnail).clear(holder.ivThumbnail);
+        holder.ivThumbnail.setImageResource(R.drawable.bg_poster_placeholder);
+        CalendarPosterStore.getInstance(context).get(item.getImagenUrl(), file -> {
+            if (holder.posterRequest != posterRequest || file == null) return;
+            if (context instanceof android.app.Activity && ((android.app.Activity) context).isDestroyed()) return;
+            int width = holder.itemView.getParent() instanceof RecyclerView
+                    ? posterWidth((RecyclerView) holder.itemView.getParent()) : holder.posterWidth;
+            Glide.with(holder.ivThumbnail).load(file).apply(posterPreloadOptions(width, posterHeight(context)))
+                    .dontAnimate().into(holder.ivThumbnail);
+        });
 
         // Clic en la tarjeta
         holder.itemView.setOnClickListener(v -> {
@@ -182,6 +198,13 @@ public class CalendarAnimeAdapter extends RecyclerView.Adapter<CalendarAnimeAdap
         notifyDataSetChanged();
     }
 
+    @Override public void onViewRecycled(@NonNull CalendarViewHolder holder) {
+        holder.posterRequest = null;
+        // Fragment teardown can recycle cards after their Activity has been destroyed.
+        Glide.with(context.getApplicationContext()).clear(holder.ivThumbnail);
+        super.onViewRecycled(holder);
+    }
+
     /**
      * Pre-carga de posters en la caché de Glide (disco y memoria)
      * para que al cambiar de día las imágenes aparezcan de inmediato.
@@ -193,10 +216,7 @@ public class CalendarAnimeAdapter extends RecyclerView.Adapter<CalendarAnimeAdap
                 if (dayList == null) continue;
                 for (AnimeSchedule schedule : dayList) {
                     if (schedule != null && schedule.imageUrl != null && !schedule.imageUrl.isEmpty()) {
-                        Glide.with(appContext)
-                                .load(schedule.imageUrl)
-                                .diskCacheStrategy(DiskCacheStrategy.ALL)
-                                .preload();
+                        CalendarPosterStore.getInstance(appContext).get(schedule.imageUrl, null);
                     }
                 }
             }
@@ -221,6 +241,8 @@ public class CalendarAnimeAdapter extends RecyclerView.Adapter<CalendarAnimeAdap
         final ImageButton btnFavorite;
         boolean favoriteBound;
         boolean favorite;
+        Object posterRequest;
+        int posterWidth;
 
         CalendarViewHolder(@NonNull View itemView) {
             super(itemView);
