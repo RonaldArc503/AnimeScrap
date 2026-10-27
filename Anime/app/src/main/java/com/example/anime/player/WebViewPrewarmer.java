@@ -5,25 +5,25 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
-import android.webkit.WebView;
-
 import androidx.annotation.NonNull;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewOutcomeReceiver;
+import androidx.webkit.WebViewStartUpConfig;
+import androidx.webkit.WebViewStartUpResult;
+import androidx.webkit.WebViewStartupException;
+import com.example.anime.AnimeApp;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Utilidad de precalentamiento para el motor Chromium WebView.
  *
- * Carga de forma anticipada las bibliotecas nativas de Chromium (libwebviewchromium.so)
- * en el hilo principal durante el tiempo de inactividad del sistema (IdleHandler),
- * evitando el congelamiento de interfaz (~700-900 ms) cuando el usuario entra por primera
- * vez a EpisodeDetailActivity.
- *
- * No carga URLs, no reproduce audio, destruye inmediatamente la instancia temporal y
- * usa ApplicationContext para garantizar que no existan fugas de memoria.
+ * Starts Chromium through AndroidX's asynchronous startup API. Background-capable work
+ * uses APP_IO; the provider schedules its remaining UI work. No temporary WebView is created.
  */
 public final class WebViewPrewarmer {
 
     private static final String TAG = "WebViewPrewarmer";
-    private static volatile boolean sPrewarmed = false;
+    private static final AtomicBoolean scheduled = new AtomicBoolean();
 
     private WebViewPrewarmer() {}
 
@@ -33,23 +33,25 @@ public final class WebViewPrewarmer {
      * @param context Contexto de la aplicación o actividad.
      */
     public static void prewarmOnIdle(@NonNull Context context) {
-        if (sPrewarmed) return;
+        if (!scheduled.compareAndSet(false, true)) return;
 
         final Context appContext = context.getApplicationContext();
         final Runnable scheduleTask = () -> {
-            if (sPrewarmed) return;
             Looper.myQueue().addIdleHandler(() -> {
-                if (!sPrewarmed) {
-                    sPrewarmed = true;
-                    try {
-                        long startTime = SystemClock.uptimeMillis();
-                        WebView dummy = new WebView(appContext);
-                        dummy.destroy();
-                        long duration = SystemClock.uptimeMillis() - startTime;
-                        Log.d(TAG, "Chromium engine prewarmed successfully in " + duration + " ms (idle)");
-                    } catch (Throwable t) {
-                        Log.w(TAG, "WebView prewarm skipped or failed: " + t.getMessage());
-                    }
+                long startedAt = SystemClock.uptimeMillis();
+                try {
+                    WebViewCompat.startUpWebView(appContext, new WebViewStartUpConfig.Builder(AnimeApp.APP_IO).build(),
+                            new WebViewOutcomeReceiver<WebViewStartUpResult, WebViewStartupException>() {
+                                @Override public void onResult(WebViewStartUpResult result) {
+                                    Log.d(TAG, "Chromium async startup completed in "
+                                            + (SystemClock.uptimeMillis() - startedAt) + " ms (elapsed, includes background work)");
+                                }
+                                @Override public void onError(@NonNull WebViewStartupException error) {
+                                    Log.w(TAG, "Chromium async startup failed", error);
+                                }
+                            });
+                } catch (RuntimeException | LinkageError error) {
+                    Log.w(TAG, "Chromium async startup unavailable", error);
                 }
                 return false; // Se remueve tras ejecutarse una sola vez
             });

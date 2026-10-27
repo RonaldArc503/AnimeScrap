@@ -199,8 +199,9 @@ public class SyncEngine {
     }
 
     private void projectPlaybackChanges(SyncRunStats stats) {
-        // Downloaded tracking state may change badges even when the history row wins locally.
-        if (stats.downloaded == 0 && stats.roomApplied == 0) return;
+        // Tracking changes can alter badges even when the local playback row wins.
+        // Receiving the same documents again does not require rebuilding every projection.
+        if (stats.roomApplied == 0 && !stats.trackingChanged) return;
         com.example.anime.data.local.LocalPersistenceManager persistence =
                 com.example.anime.data.local.LocalPersistenceManager.getInstance(context);
         persistence.refreshMemoryCacheSync();
@@ -809,7 +810,7 @@ public class SyncEngine {
                             enqueueIfNotExists(SyncOperation.TYPE_HISTORY, SyncOperation.ACTION_SET,
                                     cloudEntry.getAnimeId());
                         }
-                        com.example.anime.tracking.WatchTrackingRepository.get(context).mergeCloud(cloudEntry.getAnimeId(), cloudEntry.getTitulo(), cloudEntry.getImagenUrl(), cloudEntry.getDetailUrl(), cloudEntry.getFuente(), cloudEntry.getTrackingStateJson());
+                        stats.trackingChanged |= com.example.anime.tracking.WatchTrackingRepository.get(context).mergeCloud(cloudEntry.getAnimeId(), cloudEntry.getTitulo(), cloudEntry.getImagenUrl(), cloudEntry.getDetailUrl(), cloudEntry.getFuente(), cloudEntry.getTrackingStateJson());
                         WatchHistoryEntity localEntry = appDatabase.watchHistoryDao().getById(cloudEntry.getAnimeId());
                         ConflictResolver.MergeResult<WatchHistoryEntity> result =
                                 ConflictResolver.resolveWatchHistory(localEntry, cloudEntry.toEntity());
@@ -873,13 +874,14 @@ public class SyncEngine {
                 if (cloudEntry == null || cloudEntry.getAnimeId() == null) continue;
                 if (!matchesPlaybackGeneration(cloudEntry.getPlaybackGeneration())) continue;
                 stats.downloaded++;
-                com.example.anime.tracking.WatchTrackingRepository.get(context).mergeCloud(cloudEntry.getAnimeId(), cloudEntry.getTitulo(), cloudEntry.getImagenUrl(), cloudEntry.getDetailUrl(), cloudEntry.getFuente(), cloudEntry.getTrackingStateJson());
+                stats.trackingChanged |= com.example.anime.tracking.WatchTrackingRepository.get(context).mergeCloud(cloudEntry.getAnimeId(), cloudEntry.getTitulo(), cloudEntry.getImagenUrl(), cloudEntry.getDetailUrl(), cloudEntry.getFuente(), cloudEntry.getTrackingStateJson());
                 ContinueWatchingEntity localEntry = appDatabase.continueWatchingDao().getById(cloudEntry.getAnimeId());
                 WatchHistoryEntity localHistory = appDatabase.watchHistoryDao().getById(cloudEntry.getAnimeId());
                 String cloudEpisodeUrl = WatchedManager.cleanUrl(cloudEntry.getEpisodeUrl());
 
                 if (!cloudEpisodeUrl.isEmpty() && appDatabase.watchedEpisodeDao().isWatched(cloudEpisodeUrl)) {
                     appDatabase.continueWatchingDao().deleteById(cloudEntry.getAnimeId());
+                    if (localEntry != null) stats.roomApplied++;
                     if (enqueueIfNotExists(SyncOperation.TYPE_CONTINUE,
                             SyncOperation.ACTION_DELETE,
                             cloudEntry.getAnimeId())) stats.queuedFromMerge++;
@@ -888,6 +890,7 @@ public class SyncEngine {
 
                 if (com.example.anime.CompletedManager.hasValidatedCompletion(context, localHistory)) {
                     appDatabase.continueWatchingDao().deleteById(cloudEntry.getAnimeId());
+                    if (localEntry != null) stats.roomApplied++;
                     if (enqueueIfNotExists(SyncOperation.TYPE_CONTINUE,
                             SyncOperation.ACTION_DELETE,
                             cloudEntry.getAnimeId())) stats.queuedFromMerge++;
@@ -1032,6 +1035,7 @@ public class SyncEngine {
         String pendingAfterMerge;
         int downloaded;
         int roomApplied;
+        boolean trackingChanged;
         int queuedFromMerge;
     }
 

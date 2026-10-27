@@ -45,6 +45,18 @@ import com.example.anime.utils.ProfilePosterStore;
 import com.example.anime.utils.UnifiedCacheManager;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.firebase.auth.FirebaseUser;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import androidx.core.content.ContextCompat;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import com.bumptech.glide.Glide;
+import com.bumptech.glide.load.engine.DiskCacheStrategy;
+import com.bumptech.glide.load.resource.drawable.DrawableTransitionOptions;
+import com.example.anime.data.repository.ProfileMediaRepository;
+import com.example.anime.models.ProfileMediaItem;
+import com.example.anime.ui.profile.ProfileBannerPickerBottomSheet;
+import com.example.anime.ui.profile.ProfileAvatarPickerBottomSheet;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -73,7 +85,7 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
 
     // ─── Login Section Views ───
     private LinearLayout loginSection;
-    private LinearLayout userProfileSection;
+    private View userProfileSection;
     private LinearLayout profileContentSection;
     private Button btnLoginSignup;
     private ImageButton btnLogout;
@@ -81,11 +93,24 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
     private TextView tvUserName;
     private TextView tvAvatarInitial;
 
+    // ─── Banner & Avatar Views ───
+    private ImageView ivProfileBanner;
+    private ImageView ivUserAvatar;
+    private FrameLayout btnChangeBanner;
+    private FrameLayout layoutAvatarContainer;
+    private FrameLayout btnEditAvatar;
+    private String currentAvatarUrl;
+    private String currentBannerUrl;
+
+    // ─── Tabs UI ───
+    private LinearLayout tabBtnHistorial, tabBtnFavoritos, tabBtnTerminados;
+    private ImageView tabIconHistorial, tabIconFavoritos, tabIconTerminados;
+    private TextView tabTextHistorial, tabTextFavoritos, tabTextTerminados;
+
     // ─── UI ───
-    private TextView tvStatFavorites, tvStatWatched, tvStatFinished, tvClearHistory;
+    private TextView tvClearHistory;
     private RecyclerView profileItemsRecycler;
     private View emptyFavorites, emptyHistory, emptyFinished;
-    private View statCardHistorial, statCardFavoritos, statCardTerminados;
     private LinearLayout sectionHistorial, sectionFavoritos, sectionTerminados;
     private int activeSection = SECTION_HISTORIAL;
 
@@ -150,19 +175,52 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         tvUserName = view.findViewById(R.id.tvUserName);
         tvAvatarInitial = view.findViewById(R.id.tvAvatarInitial);
 
+        ivProfileBanner = view.findViewById(R.id.ivProfileBanner);
+        ivUserAvatar = view.findViewById(R.id.ivUserAvatar);
+        btnChangeBanner = view.findViewById(R.id.btnChangeBanner);
+        layoutAvatarContainer = view.findViewById(R.id.layoutAvatarContainer);
+        btnEditAvatar = view.findViewById(R.id.btnEditAvatar);
+
+        if (btnChangeBanner != null) {
+            btnChangeBanner.setOnClickListener(v -> openBannerPicker());
+        }
+        if (ivProfileBanner != null) {
+            ivProfileBanner.setOnClickListener(v -> openBannerPicker());
+        }
+        if (layoutAvatarContainer != null) {
+            layoutAvatarContainer.setOnClickListener(v -> openAvatarPicker());
+        }
+        if (btnEditAvatar != null) {
+            btnEditAvatar.setOnClickListener(v -> openAvatarPicker());
+        }
+
+        tabBtnHistorial = view.findViewById(R.id.tabBtnHistorial);
+        tabBtnFavoritos = view.findViewById(R.id.tabBtnFavoritos);
+        tabBtnTerminados = view.findViewById(R.id.tabBtnTerminados);
+        tabIconHistorial = view.findViewById(R.id.tabIconHistorial);
+        tabIconFavoritos = view.findViewById(R.id.tabIconFavoritos);
+        tabIconTerminados = view.findViewById(R.id.tabIconTerminados);
+        tabTextHistorial = view.findViewById(R.id.tabTextHistorial);
+        tabTextFavoritos = view.findViewById(R.id.tabTextFavoritos);
+        tabTextTerminados = view.findViewById(R.id.tabTextTerminados);
+
+        if (tabBtnHistorial != null) {
+            tabBtnHistorial.setOnClickListener(v -> setActiveSection(SECTION_HISTORIAL));
+        }
+        if (tabBtnFavoritos != null) {
+            tabBtnFavoritos.setOnClickListener(v -> setActiveSection(SECTION_FAVORITOS));
+        }
+        if (tabBtnTerminados != null) {
+            tabBtnTerminados.setOnClickListener(v -> setActiveSection(SECTION_TERMINADOS));
+        }
+
         // Bind other views
         profileItemsRecycler = view.findViewById(R.id.profileItemsRecycler);
-        tvStatFavorites  = view.findViewById(R.id.tvStatFavorites);
-        tvStatWatched    = view.findViewById(R.id.tvStatWatched);
-        tvStatFinished   = view.findViewById(R.id.tvStatFinished);
         tvClearHistory   = view.findViewById(R.id.tvClearHistory);
         emptyFavorites   = view.findViewById(R.id.emptyFavorites);
         emptyHistory     = view.findViewById(R.id.emptyHistory);
         emptyFinished    = view.findViewById(R.id.emptyFinished);
 
-        statCardHistorial  = view.findViewById(R.id.statCardHistorial);
-        statCardFavoritos  = view.findViewById(R.id.statCardFavoritos);
-        statCardTerminados = view.findViewById(R.id.statCardTerminados);
         sectionHistorial   = view.findViewById(R.id.sectionHistorial);
         sectionFavoritos   = view.findViewById(R.id.sectionFavoritos);
         sectionTerminados  = view.findViewById(R.id.sectionTerminados);
@@ -176,16 +234,6 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         // ─── Settings Button ───
         ImageButton btnSettingsProfile = view.findViewById(R.id.btnSettingsProfile);
         btnSettingsProfile.setOnClickListener(v -> navigateToSettings());
-
-        if (statCardHistorial != null) {
-            statCardHistorial.setOnClickListener(v -> setActiveSection(SECTION_HISTORIAL));
-        }
-        if (statCardFavoritos != null) {
-            statCardFavoritos.setOnClickListener(v -> setActiveSection(SECTION_FAVORITOS));
-        }
-        if (statCardTerminados != null) {
-            statCardTerminados.setOnClickListener(v -> setActiveSection(SECTION_TERMINADOS));
-        }
 
         // One bounded RecyclerView recycles cards across all three sections.
         favoritesAdapter = new FavoritesAdapter(requireContext(), favoritesList, this);
@@ -207,7 +255,6 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
                     LocalPersistenceManager.getInstance(requireContext()).hideEpisodeHistory(entry.detailUrl, entry.title);
                     watchedHistoryList.remove(position);
                     watchedHistoryAdapter.notifyItemRemoved(position);
-                    tvStatWatched.setText(String.valueOf(watchedHistoryList.size()));
                     emptyHistory.setVisibility(watchedHistoryList.isEmpty() ? View.VISIBLE : View.GONE);
                     updateActiveListVisibility();
                     scheduleLoad();
@@ -283,7 +330,7 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
 
             User cachedUser = authService.getCachedUserProfile(firebaseUser.getUid());
             if (cachedUser != null) {
-                bindUserData(cachedUser.displayName, cachedUser.email);
+                bindUserData(cachedUser.displayName, cachedUser.email, cachedUser.profileImageUrl, cachedUser.bannerUrl);
             }
 
             if (!authService.isUserProfileCacheFresh(firebaseUser.getUid(), FirebaseAuthService.USER_PROFILE_CACHE_TTL_MS)
@@ -298,7 +345,7 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
                         if (!isAdded() || getView() == null || current == null
                                 || !firebaseUser.getUid().equals(current.getUid())) return;
                         if (user != null) {
-                            bindUserData(user.displayName, user.email);
+                            bindUserData(user.displayName, user.email, user.profileImageUrl, user.bannerUrl);
                         }
                     }
 
@@ -330,6 +377,8 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         userProfileSection.setVisibility(View.GONE);
         profileContentSection.setVisibility(View.GONE);
         if (profileItemsRecycler != null) profileItemsRecycler.setVisibility(View.GONE);
+        if (tvUserEmail != null) tvUserEmail.setText("");
+        if (tvUserName != null) tvUserName.setText("Usuario");
     }
 
     private void bindUserFallback(FirebaseUser firebaseUser) {
@@ -338,18 +387,158 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
             fallbackName = "Usuario";
         }
         String fallbackEmail = firebaseUser.getEmail() != null ? firebaseUser.getEmail() : "";
-        bindUserData(fallbackName, fallbackEmail);
+        String fallbackPhoto = firebaseUser.getPhotoUrl() != null ? firebaseUser.getPhotoUrl().toString() : null;
+        bindUserData(fallbackName, fallbackEmail, fallbackPhoto, null);
     }
 
     private void bindUserData(String name, String email) {
+        bindUserData(name, email, currentAvatarUrl, currentBannerUrl);
+    }
+
+    private void bindUserData(String name, String email, @Nullable String avatarUrl, @Nullable String bannerUrl) {
         String safeName = (name == null || name.trim().isEmpty()) ? "Usuario" : name.trim();
-        String safeEmail = (email == null) ? "" : email.trim();
 
-        tvUserName.setText(safeName);
-        tvUserEmail.setText(safeEmail);
+        // Resolución segura de correo:
+        // 1. Prioriza el email entrante si no está vacío.
+        // 2. Si viene nulo/vacío, recurre a FirebaseUser autenticado.
+        // 3. Si aún no está disponible pero tvUserEmail ya mostraba un correo válido, lo conserva.
+        String safeEmail = (email != null && !email.trim().isEmpty()) ? email.trim() : null;
+        if (safeEmail == null && authService != null) {
+            FirebaseUser current = authService.getCurrentUser();
+            if (current != null && current.getEmail() != null && !current.getEmail().trim().isEmpty()) {
+                safeEmail = current.getEmail().trim();
+            }
+        }
+        if (safeEmail == null && tvUserEmail != null && tvUserEmail.getText() != null) {
+            String currentText = tvUserEmail.getText().toString().trim();
+            if (currentText.contains("@")) {
+                safeEmail = currentText;
+            }
+        }
 
+        if (tvUserName != null) tvUserName.setText(safeName);
+        if (tvUserEmail != null) {
+            if (safeEmail != null && !safeEmail.isEmpty()) {
+                tvUserEmail.setText(safeEmail);
+                tvUserEmail.setVisibility(View.VISIBLE);
+            }
+        }
+
+        renderAvatar(avatarUrl, safeName);
+        renderBanner(bannerUrl);
+    }
+
+    private void renderBanner(@Nullable String bannerUrl) {
+        if (!isAdded() || ivProfileBanner == null) return;
+        currentBannerUrl = bannerUrl;
+        if (bannerUrl == null || bannerUrl.trim().isEmpty()) {
+            List<ProfileMediaItem> banners = ProfileMediaRepository.getInstance(requireContext()).getBanners();
+            if (!banners.isEmpty()) {
+                bannerUrl = banners.get(0).getOptimizedUrl();
+                currentBannerUrl = bannerUrl;
+            }
+        }
+        if (bannerUrl != null && !bannerUrl.trim().isEmpty()) {
+            Glide.with(this)
+                    .load(bannerUrl)
+                    .diskCacheStrategy(DiskCacheStrategy.ALL)
+                    .transition(DrawableTransitionOptions.withCrossFade())
+                    .centerCrop()
+                    .into(ivProfileBanner);
+        }
+    }
+
+    private void renderAvatar(@Nullable String avatarUrl, @NonNull String safeName) {
+        if (!isAdded()) return;
+        currentAvatarUrl = avatarUrl;
+        String initial = safeName.substring(0, 1).toUpperCase();
         if (tvAvatarInitial != null) {
-            tvAvatarInitial.setText(safeName.substring(0, 1).toUpperCase());
+            tvAvatarInitial.setText(initial);
+        }
+
+        if (avatarUrl != null && !avatarUrl.trim().isEmpty()) {
+            if (ivUserAvatar != null) {
+                ivUserAvatar.setVisibility(View.VISIBLE);
+                Glide.with(this)
+                        .load(avatarUrl)
+                        .diskCacheStrategy(DiskCacheStrategy.ALL)
+                        .circleCrop()
+                        .transition(DrawableTransitionOptions.withCrossFade())
+                        .into(ivUserAvatar);
+            }
+            if (tvAvatarInitial != null) {
+                tvAvatarInitial.setVisibility(View.GONE);
+            }
+        } else {
+            if (ivUserAvatar != null) {
+                ivUserAvatar.setVisibility(View.GONE);
+            }
+            if (tvAvatarInitial != null) {
+                tvAvatarInitial.setVisibility(View.VISIBLE);
+            }
+        }
+    }
+
+    private void openBannerPicker() {
+        if (!isAdded()) return;
+        ProfileBannerPickerBottomSheet sheet = ProfileBannerPickerBottomSheet.newInstance(currentBannerUrl);
+        sheet.setOnBannerSelectedListener(banner -> {
+            if (banner == null) return;
+            currentBannerUrl = banner.getOptimizedUrl();
+            renderBanner(currentBannerUrl);
+            authService.updateUserBanner(currentBannerUrl, success -> {
+                if (isAdded() && success) {
+                    Toast.makeText(requireContext(), "Portada actualizada", Toast.LENGTH_SHORT).show();
+                }
+            });
+        });
+        sheet.show(getChildFragmentManager(), "banner_picker");
+    }
+
+    private void openAvatarPicker() {
+        if (!isAdded()) return;
+        String initial = tvUserName != null && tvUserName.getText() != null && tvUserName.getText().length() > 0
+                ? tvUserName.getText().toString().substring(0, 1).toUpperCase() : "U";
+        ProfileAvatarPickerBottomSheet sheet = ProfileAvatarPickerBottomSheet.newInstance(currentAvatarUrl, initial);
+        sheet.setOnAvatarSelectedListener(avatar -> {
+            String newAvatarUrl = avatar != null ? avatar.getOptimizedUrl() : null;
+            currentAvatarUrl = newAvatarUrl;
+            renderAvatar(currentAvatarUrl, tvUserName != null ? tvUserName.getText().toString() : "Usuario");
+            authService.updateUserAvatar(newAvatarUrl != null ? newAvatarUrl : "", success -> {
+                if (isAdded() && success) {
+                    Toast.makeText(requireContext(), "Avatar actualizado", Toast.LENGTH_SHORT).show();
+                }
+            });
+        });
+        sheet.show(getChildFragmentManager(), "avatar_picker");
+    }
+
+    private void updateTabUI(int section) {
+        if (!isAdded() || tabBtnHistorial == null || tabBtnFavoritos == null || tabBtnTerminados == null) return;
+
+        int activeColor = Color.WHITE;
+        int inactiveColor = ContextCompat.getColor(requireContext(), R.color.text_secondary);
+
+        tabBtnHistorial.setBackgroundResource(section == SECTION_HISTORIAL ? R.drawable.bg_tab_pill_active : 0);
+        tabBtnFavoritos.setBackgroundResource(section == SECTION_FAVORITOS ? R.drawable.bg_tab_pill_active : 0);
+        tabBtnTerminados.setBackgroundResource(section == SECTION_TERMINADOS ? R.drawable.bg_tab_pill_active : 0);
+
+        if (tabIconHistorial != null) tabIconHistorial.setColorFilter(section == SECTION_HISTORIAL ? activeColor : inactiveColor);
+        if (tabTextHistorial != null) {
+            tabTextHistorial.setTextColor(section == SECTION_HISTORIAL ? activeColor : inactiveColor);
+            tabTextHistorial.setTypeface(null, section == SECTION_HISTORIAL ? Typeface.BOLD : Typeface.NORMAL);
+        }
+
+        if (tabIconFavoritos != null) tabIconFavoritos.setColorFilter(section == SECTION_FAVORITOS ? activeColor : inactiveColor);
+        if (tabTextFavoritos != null) {
+            tabTextFavoritos.setTextColor(section == SECTION_FAVORITOS ? activeColor : inactiveColor);
+            tabTextFavoritos.setTypeface(null, section == SECTION_FAVORITOS ? Typeface.BOLD : Typeface.NORMAL);
+        }
+
+        if (tabIconTerminados != null) tabIconTerminados.setColorFilter(section == SECTION_TERMINADOS ? activeColor : inactiveColor);
+        if (tabTextTerminados != null) {
+            tabTextTerminados.setTextColor(section == SECTION_TERMINADOS ? activeColor : inactiveColor);
+            tabTextTerminados.setTypeface(null, section == SECTION_TERMINADOS ? Typeface.BOLD : Typeface.NORMAL);
         }
     }
 
@@ -662,17 +851,14 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         favoritesList.clear();
         favoritesList.addAll(snapshot.favorites);
         favoritesAdapter.notifyDataSetChanged();
-        tvStatFavorites.setText(String.valueOf(favoritesList.size()));
         emptyFavorites.setVisibility(favoritesList.isEmpty() ? View.VISIBLE : View.GONE);
 
         watchedHistoryAdapter.submitCards(snapshot.history);
-        tvStatWatched.setText(String.valueOf(watchedHistoryList.size()));
         emptyHistory.setVisibility(watchedHistoryList.isEmpty() ? View.VISIBLE : View.GONE);
 
         finishedList.clear();
         finishedList.addAll(snapshot.finished);
         finishedAdapter.notifyDataSetChanged();
-        tvStatFinished.setText(String.valueOf(finishedList.size()));
         emptyFinished.setVisibility(finishedList.isEmpty() ? View.VISIBLE : View.GONE);
         updateActiveListVisibility();
         snapshot.posterStore.prefetch(requireContext(), snapshot.posterUrls);
@@ -689,10 +875,6 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         if (favoritesAdapter != null) favoritesAdapter.notifyDataSetChanged();
         if (watchedHistoryAdapter != null) watchedHistoryAdapter.notifyDataSetChanged();
         if (finishedAdapter != null) finishedAdapter.notifyDataSetChanged();
-
-        tvStatFavorites.setText("0");
-        tvStatWatched.setText("0");
-        tvStatFinished.setText("0");
 
         emptyFavorites.setVisibility(View.VISIBLE);
         emptyHistory.setVisibility(View.VISIBLE);
@@ -728,8 +910,6 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
                     if (favoritesAdapter != null) favoritesAdapter.notifyDataSetChanged();
                     if (watchedHistoryAdapter != null) watchedHistoryAdapter.notifyDataSetChanged();
                     if (finishedAdapter != null) finishedAdapter.notifyDataSetChanged();
-                    tvStatWatched.setText("0");
-                    tvStatFinished.setText("0");
                     emptyHistory.setVisibility(View.VISIBLE);
                     emptyFinished.setVisibility(View.VISIBLE);
                     updateActiveListVisibility();
@@ -751,7 +931,6 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
     @Override
     public void onRemove(AnimeItem item, int position) {
         int favCount = favoritesList.size();
-        tvStatFavorites.setText(String.valueOf(favCount));
         if (favCount == 0) {
             emptyFavorites.setVisibility(View.VISIBLE);
         }
@@ -770,6 +949,7 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         if (sectionTerminados != null) {
             sectionTerminados.setVisibility(section == SECTION_TERMINADOS ? View.VISIBLE : View.GONE);
         }
+        updateTabUI(section);
         if (profileItemsRecycler == null || watchedHistoryAdapter == null
                 || favoritesAdapter == null || finishedAdapter == null) return;
         RecyclerView.Adapter<?> adapter = section == SECTION_FAVORITOS ? favoritesAdapter

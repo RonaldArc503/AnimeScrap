@@ -55,17 +55,19 @@ public class SyncPreferencesRestorer {
         if (context == null || localPersistenceManager == null) return;
         try {
             List<WatchedEpisodeEntity> watchedEpisodes = localPersistenceManager.getWatchedEpisodes();
+            List<WatchHistoryEntity> history = localPersistenceManager.getWatchHistory();
+            List<ContinueWatchingEntity> continueWatching = localPersistenceManager.getContinueWatching();
             restoreFavorites(context, localPersistenceManager.getFavorites());
-            restoreWatchHistory(context, localPersistenceManager.getWatchHistory(), watchedEpisodes);
+            restoreWatchHistory(context, history, watchedEpisodes);
             com.example.anime.CompletedManager.restoreFromRoom(context);
             restoreContinueWatching(context,
-                    localPersistenceManager.getContinueWatching(),
-                localPersistenceManager.getWatchHistory(),
+                    continueWatching,
+                history,
                 watchedEpisodes);
             restoreWatchedEpisodes(context, watchedEpisodes);
             restoreProgress(context,
-                    localPersistenceManager.getWatchHistory(),
-                    localPersistenceManager.getContinueWatching(),
+                    history,
+                    continueWatching,
                 watchedEpisodes);
             com.example.anime.CompletedManager.refreshCandidates(context);
             Log.d(TAG, "SharedPreferences restored from Room after cloud sync");

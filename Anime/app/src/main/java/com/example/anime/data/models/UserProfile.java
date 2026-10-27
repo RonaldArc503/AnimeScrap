@@ -19,6 +19,7 @@ public class UserProfile {
     private String displayName;
     private String email;
     private String profileImageUrl;
+    private String bannerUrl;
     private long createdAt;
     private long lastLoginAt;
     private Map<String, Object> preferences;
@@ -58,6 +59,9 @@ public class UserProfile {
 
     public String getProfileImageUrl() { return profileImageUrl; }
     public void setProfileImageUrl(String profileImageUrl) { this.profileImageUrl = profileImageUrl; }
+
+    public String getBannerUrl() { return bannerUrl; }
+    public void setBannerUrl(String bannerUrl) { this.bannerUrl = bannerUrl; }
 
     public long getCreatedAt() { return createdAt; }
     public void setCreatedAt(long createdAt) { this.createdAt = createdAt; }

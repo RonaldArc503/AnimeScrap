@@ -130,4 +130,25 @@ public class WatchTrackingStateTest {
         rawAvailable.add(3.0);
         assertEquals(1, WatchTrackingState.firstPending(rawAvailable, set(2, 3)));
     }
+
+    @Test public void duplicateCloudTrackingHasStableProjectionFingerprint() {
+        com.google.gson.Gson gson = new com.google.gson.Gson();
+        WatchTrackingState local = released();
+        String before = gson.toJson(local);
+        WatchTrackingState remote = gson.fromJson(before, WatchTrackingState.class);
+        remote.sanitize();
+        local.merge(remote);
+        assertEquals(before, gson.toJson(local));
+        assertTrue(local.isNew(6, 0, false, NOW + 2));
+    }
+
+    @Test public void cloudConsumptionChangesProjectionEvenWithoutPlaybackProgressChange() {
+        com.google.gson.Gson gson = new com.google.gson.Gson();
+        WatchTrackingState local = released(), remote = released();
+        String before = gson.toJson(local);
+        remote.consume(6, NOW + 2);
+        local.merge(remote);
+        assertNotEquals(before, gson.toJson(local));
+        assertFalse(local.isNew(6, 0, false, NOW + 3));
+    }
 }

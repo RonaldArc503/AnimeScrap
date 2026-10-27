@@ -20,6 +20,7 @@ public class User implements Serializable {
     public String email;
     public String displayName;
     public String profileImageUrl;
+    public String bannerUrl;
     public long createdAt;
     public long lastLoginAt;
     public boolean isDarkMode;
@@ -43,6 +44,7 @@ public class User implements Serializable {
     public UserProfile toUserProfile() {
         UserProfile profile = new UserProfile(uid, email, displayName);
         profile.setProfileImageUrl(profileImageUrl);
+        profile.setBannerUrl(bannerUrl);
         profile.setCreatedAt(createdAt);
         profile.setLastLoginAt(lastLoginAt);
         profile.getPreferences().put("audioLanguage",
@@ -56,8 +58,18 @@ public class User implements Serializable {
      */
     public static User fromUserProfile(UserProfile profile) {
         if (profile == null) return null;
-        User user = new User(profile.getUid(), profile.getEmail(), profile.getDisplayName());
+        String email = profile.getEmail();
+        if (email == null || email.trim().isEmpty()) {
+            try {
+                com.google.firebase.auth.FirebaseUser fbUser = com.google.firebase.auth.FirebaseAuth.getInstance().getCurrentUser();
+                if (fbUser != null && fbUser.getUid().equals(profile.getUid()) && fbUser.getEmail() != null) {
+                    email = fbUser.getEmail();
+                }
+            } catch (Exception ignored) {}
+        }
+        User user = new User(profile.getUid(), email, profile.getDisplayName());
         user.profileImageUrl = profile.getProfileImageUrl();
+        user.bannerUrl = profile.getBannerUrl();
         user.createdAt = profile.getCreatedAt();
         user.lastLoginAt = profile.getLastLoginAt();
         user.preferredLanguage = profile.getAudioLanguage();
@@ -71,6 +83,7 @@ public class User implements Serializable {
         map.put("email", email);
         map.put("displayName", displayName);
         map.put("profileImageUrl", profileImageUrl);
+        map.put("bannerUrl", bannerUrl);
         map.put("createdAt", createdAt);
         map.put("lastLoginAt", lastLoginAt);
         map.put("isDarkMode", isDarkMode);

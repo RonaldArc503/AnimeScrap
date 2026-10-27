@@ -158,17 +158,21 @@ public final class WatchTrackingRepository {
                         SyncOperation.TYPE_HISTORY, SyncOperation.ACTION_SET, row.animeId, null, 0));
         } catch (Exception ignored) { }
     }
-    public void mergeCloud(String id, String title, String poster, String url, String source, String json) {
-        if (id == null || id.isEmpty() || json == null || json.isEmpty()) return;
+    /** Reports tracking changes even when cloud playback progress loses the conflict resolution. */
+    public boolean mergeCloud(String id, String title, String poster, String url, String source, String json) {
+        if (id == null || id.isEmpty() || json == null || json.isEmpty()) return false;
         try {
-            db.runInTransaction(() -> {
+            return db.runInTransaction(() -> {
                 WatchTrackingEntity row = row(id, title, poster, url, source);
+                String before = row.stateJson;
                 WatchTrackingState state = decode(row.stateJson);
                 state.merge(decode(json));
                 save(row, state);
+                return !java.util.Objects.equals(before, row.stateJson);
             });
         } catch (Exception e) {
             android.util.Log.e("WatchTrackingRepository", "Error merging cloud tracking", e);
+            return false;
         }
     }
     public void link(String title, String poster, String url, String source) {
@@ -243,7 +247,13 @@ public final class WatchTrackingRepository {
     }
     public boolean isNew(String title, String url, long progress) {
         if (url == null || url.isEmpty()) return false;
-        WatchTrackingSnapshot snapshot = cache.get(identity(title, url));
+        return isNewForIdentity(identity(title, url), title, url, progress);
+    }
+
+    /** Reuses the identity already resolved while composing Home's card. */
+    public boolean isNewForIdentity(String id, String title, String url, long progress) {
+        if (id == null || url == null || url.isEmpty()) return false;
+        WatchTrackingSnapshot snapshot = cache.get(id);
         return snapshot != null && snapshot.isNew(WatchedManager.extractEpisodeNumber(url), progress,
                 WatchedManager.isWatched(context, url, title), System.currentTimeMillis());
     }

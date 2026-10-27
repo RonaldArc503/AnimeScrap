@@ -280,8 +280,18 @@ public class FirebaseAuthService {
         firestoreService.loadProfile()
                 .addOnSuccessListener(profile -> {
                     if (profile != null) {
+                        FirebaseUser current = getCurrentUser();
+                        if ((profile.getEmail() == null || profile.getEmail().trim().isEmpty())
+                                && current != null && current.getEmail() != null) {
+                            profile.setEmail(current.getEmail());
+                            firestoreService.saveProfile(profile);
+                        }
                         User user = User.fromUserProfile(profile);
                         if (user != null) {
+                            if ((user.email == null || user.email.trim().isEmpty())
+                                    && current != null && current.getEmail() != null) {
+                                user.email = current.getEmail();
+                            }
                             cacheUserProfile(profile);
                             Log.d(TAG, "User loaded from Firestore: " + uid);
                             listener.onSuccess(user);
@@ -388,6 +398,46 @@ public class FirebaseAuthService {
         SyncEngine.getInstance(context).forceSyncAll();
     }
 
+    public void updateUserBanner(String bannerUrl, OnDbOperationListener listener) {
+        FirebaseUser current = getCurrentUser();
+        if (current == null) {
+            if (listener != null) listener.onSuccess(false);
+            return;
+        }
+        firestoreService.updateBannerUrl(bannerUrl)
+                .addOnSuccessListener(unused -> {
+                    User cached = getCachedUserProfile(current.getUid());
+                    if (cached != null) {
+                        cached.bannerUrl = bannerUrl;
+                        LocalJsonCacheManager.getInstance(context).putUserProfile(current.getUid(), cached, USER_PROFILE_CACHE_TTL_MS);
+                    }
+                    if (listener != null) listener.onSuccess(true);
+                })
+                .addOnFailureListener(e -> {
+                    if (listener != null) listener.onSuccess(false);
+                });
+    }
+
+    public void updateUserAvatar(String avatarUrl, OnDbOperationListener listener) {
+        FirebaseUser current = getCurrentUser();
+        if (current == null) {
+            if (listener != null) listener.onSuccess(false);
+            return;
+        }
+        firestoreService.updateProfileImageUrl(avatarUrl)
+                .addOnSuccessListener(unused -> {
+                    User cached = getCachedUserProfile(current.getUid());
+                    if (cached != null) {
+                        cached.profileImageUrl = avatarUrl;
+                        LocalJsonCacheManager.getInstance(context).putUserProfile(current.getUid(), cached, USER_PROFILE_CACHE_TTL_MS);
+                    }
+                    if (listener != null) listener.onSuccess(true);
+                })
+                .addOnFailureListener(e -> {
+                    if (listener != null) listener.onSuccess(false);
+                });
+    }
+
     // ============================================================
     // CACHE LOCAL (se mantiene)
     // ============================================================
@@ -396,6 +446,13 @@ public class FirebaseAuthService {
         if (uid == null || uid.trim().isEmpty()) return null;
         User cachedUser = LocalJsonCacheManager.getInstance(context)
                 .getUserProfileAllowStale(uid);
+        if (cachedUser != null && (cachedUser.email == null || cachedUser.email.trim().isEmpty())) {
+            FirebaseUser current = getCurrentUser();
+            if (current != null && current.getUid().equals(uid) && current.getEmail() != null) {
+                cachedUser.email = current.getEmail();
+                LocalJsonCacheManager.getInstance(context).putUserProfile(uid, cachedUser, USER_PROFILE_CACHE_TTL_MS);
+            }
+        }
         return cachedUser;
     }
 
@@ -416,6 +473,12 @@ public class FirebaseAuthService {
         // Convertir UserProfile a User antes de cachear (compatibilidad legacy)
         User legacyUser = User.fromUserProfile(profile);
         if (legacyUser != null) {
+            if (legacyUser.email == null || legacyUser.email.trim().isEmpty()) {
+                FirebaseUser current = getCurrentUser();
+                if (current != null && current.getUid().equals(profile.getUid()) && current.getEmail() != null) {
+                    legacyUser.email = current.getEmail();
+                }
+            }
             LocalJsonCacheManager cache = LocalJsonCacheManager.getInstance(context);
             cache.putUserProfile(profile.getUid(), legacyUser, USER_PROFILE_CACHE_TTL_MS);
             cache.invalidate(profileLookupKey(profile.getUid()));

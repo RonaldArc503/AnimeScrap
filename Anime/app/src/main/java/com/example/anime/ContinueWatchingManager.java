@@ -166,6 +166,15 @@ public final class ContinueWatchingManager {
     }
 
     public static long getSavedProgressMs(Context context, String detailUrl) {
+        return savedProgressMs(context, detailUrl, true);
+    }
+
+    /** Read projection for Home; persistence is owned by playback, migration and sync. */
+    public static long readSavedProgressMs(Context context, String detailUrl) {
+        return savedProgressMs(context, detailUrl, false);
+    }
+
+    private static long savedProgressMs(Context context, String detailUrl, boolean persistFallback) {
         if (detailUrl == null || detailUrl.trim().isEmpty()) return 0L;
 
         SharedPreferences prefs = context.getSharedPreferences(PREFS_PROGRESS, Context.MODE_PRIVATE);
@@ -206,7 +215,7 @@ public final class ContinueWatchingManager {
             long roomMs = LocalPersistenceManager.getInstance(context).getEpisodeProgressMs(cleanUrl.isEmpty() ? detailUrl : cleanUrl);
             if (roomMs > 0L) {
                 String saveKey = (identity != null && !identity.isEmpty()) ? PREFIX_MS + identity : PREFIX_MS + cleanUrl;
-                prefs.edit().putLong(saveKey, roomMs).apply();
+                if (persistFallback) prefs.edit().putLong(saveKey, roomMs).apply();
                 return roomMs;
             }
         } catch (Exception ignored) {}
@@ -248,6 +257,14 @@ public final class ContinueWatchingManager {
      * Lee la duración real guardada del episodio. Retorna 0 si no hay duración guardada.
      */
     public static long getSavedDurationMs(Context context, String detailUrl) {
+        return savedDurationMs(context, detailUrl, true);
+    }
+
+    public static long readSavedDurationMs(Context context, String detailUrl) {
+        return savedDurationMs(context, detailUrl, false);
+    }
+
+    private static long savedDurationMs(Context context, String detailUrl, boolean persistFallback) {
         if (context == null || detailUrl == null || detailUrl.trim().isEmpty()) return 0L;
         String clean = WatchedManager.cleanUrl(detailUrl);
         if (clean.isEmpty()) return 0L;
@@ -257,7 +274,7 @@ public final class ContinueWatchingManager {
         try {
             long roomDuration = LocalPersistenceManager.getInstance(context).getEpisodeDurationMs(clean);
             if (roomDuration > 0L) {
-                saveDurationMs(context, clean, roomDuration);
+                if (persistFallback) saveDurationMs(context, clean, roomDuration);
                 return roomDuration;
             }
         } catch (Exception ignored) {}

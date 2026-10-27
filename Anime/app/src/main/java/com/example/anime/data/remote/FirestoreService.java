@@ -167,6 +167,22 @@ public class FirestoreService {
                         Log.e(TAG, "Failed to save profile: " + e.getMessage()));
     }
 
+    public Task<Void> updateBannerUrl(String bannerUrl) {
+        String uid = getCurrentUid();
+        if (uid == null) return Tasks.forException(new Exception("No authenticated user"));
+        java.util.Map<String, Object> updates = new java.util.HashMap<>();
+        updates.put("bannerUrl", bannerUrl);
+        return profileRef(uid).set(updates, com.google.firebase.firestore.SetOptions.merge());
+    }
+
+    public Task<Void> updateProfileImageUrl(String profileImageUrl) {
+        String uid = getCurrentUid();
+        if (uid == null) return Tasks.forException(new Exception("No authenticated user"));
+        java.util.Map<String, Object> updates = new java.util.HashMap<>();
+        updates.put("profileImageUrl", profileImageUrl);
+        return profileRef(uid).set(updates, com.google.firebase.firestore.SetOptions.merge());
+    }
+
     public Task<UserProfile> loadProfile() {
         String uid = getCurrentUid();
         if (uid == null) return Tasks.forException(new Exception("No authenticated user"));

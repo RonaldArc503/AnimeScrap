@@ -86,4 +86,26 @@
     <string name="settings_preload_target">Objetivo de precarga:</string>
     <string name="settings_preload_amount">%1$d MB</string>
     <string name="settings_preload_scope">Se aplica al abrir de nuevo la reproducción. Los MB son un objetivo: la cantidad real depende del vídeo y no representa la memoria total. En reproductores web, el proveedor controla el búfer.</string>
+    <!-- Rediseño Configuración -->
+    <string name="settings_screen_title">Configuración</string>
+    <string name="settings_screen_subtitle">Ajusta tu experiencia</string>
+    <string name="settings_connection_label">Conexión</string>
+    <string name="settings_connected_status">Conectado</string>
+    <string name="settings_disconnected_status">Desconectado</string>
+    <string name="settings_video_quality_label">Calidad de video</string>
+    <string name="settings_quality_auto">Auto</string>
+    <string name="settings_quality_low">Baja</string>
+    <string name="settings_quality_medium">Media</string>
+    <string name="settings_quality_high">Alta</string>
+    <string name="settings_preload_header">Precarga</string>
+    <string name="settings_preload_subtitle">Búfer adicional</string>
+    <string name="settings_notifications_header">Notificaciones</string>
+    <string name="settings_notifications_subtitle">Nuevos episodios</string>
+    <string name="settings_updates_header">Actualizaciones</string>
+    <string name="settings_updates_btn_search">Buscar</string>
+    <string name="settings_more_options_header">Más opciones</string>
+    <string name="settings_language_label">Idioma</string>
+    <string name="settings_clear_cache_label">Limpiar caché</string>
+    <string name="settings_cache_cleared">Caché limpiado correctamente</string>
+    <string name="settings_privacy_label">Privacidad</string>
 </resources>

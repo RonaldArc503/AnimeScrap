@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:layout_gravity="center"
+    android:padding="8dp">
+
+    <!-- Avatar circle -->
+    <FrameLayout
+        android:id="@+id/avatarCircleContainer"
+        android:layout_width="68dp"
+        android:layout_height="68dp"
+        android:layout_gravity="center">
+
+        <!-- Default initial background -->
+        <View
+            android:id="@+id/itemAvatarBg"
+            android:layout_width="68dp"
+            android:layout_height="68dp"
+            android:background="@drawable/avatar_gradient_bg" />
+
+        <com.google.android.material.imageview.ShapeableImageView
+            android:id="@+id/itemAvatarImage"
+            android:layout_width="68dp"
+            android:layout_height="68dp"
+            android:scaleType="centerCrop"
+            app:shapeAppearanceOverlay="@style/ShapeAppearance.Material3.Corner.Full"
+            android:contentDescription="Avatar" />
+
+        <TextView
+            android:id="@+id/itemAvatarInitial"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:textColor="@android:color/white"
+            android:textSize="24sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <!-- Selected ring border -->
+        <View
+            android:id="@+id/avatarSelectedRing"
+            android:layout_width="68dp"
+            android:layout_height="68dp"
+            android:background="@drawable/stat_circle_fav"
+            android:visibility="gone" />
+
+        <!-- Checkmark badge -->
+        <FrameLayout
+            android:id="@+id/avatarSelectedBadge"
+            android:layout_width="22dp"
+            android:layout_height="22dp"
+            android:layout_gravity="bottom|end"
+            android:background="@drawable/stat_circle_finished"
+            android:visibility="gone">
+
+            <ImageView
+                android:layout_width="14dp"
+                android:layout_height="14dp"
+                android:layout_gravity="center"
+                android:src="@drawable/ic_check"
+                app:tint="@color/success"
+                android:contentDescription="Seleccionado" />
+        </FrameLayout>
+    </FrameLayout>
+</FrameLayout>
