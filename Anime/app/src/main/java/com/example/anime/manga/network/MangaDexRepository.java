@@ -4,15 +4,9 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 
-import androidx.annotation.NonNull;
 
-import com.example.anime.manga.models.MangaChapter;
 import com.example.anime.manga.models.MangaDetail;
 import com.example.anime.manga.models.MangaItem;
-import com.example.anime.manga.models.MangaPageList;
-import com.example.anime.manga.models.dto.AtHomeResponseDto;
-import com.example.anime.manga.models.dto.ChapterDto;
-import com.example.anime.manga.models.dto.ChapterListResponseDto;
 import com.example.anime.manga.models.dto.MangaDto;
 import com.example.anime.manga.models.dto.MangaListResponseDto;
 import com.example.anime.manga.models.dto.RelationshipDto;
@@ -24,18 +18,12 @@ import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.Comparator;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-import okhttp3.Call;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
@@ -60,7 +48,6 @@ public class MangaDexRepository {
     private static final long DETAIL_CACHE_TTL_MS = 60 * 60 * 1000L; // 60 min
     private final Map<String, CacheEntry<List<MangaItem>>> listCache = new ConcurrentHashMap<>();
     private final Map<String, CacheEntry<MangaDetail>> detailCache = new ConcurrentHashMap<>();
-    private final Map<String, CacheEntry<List<MangaChapter>>> chapterCache = new ConcurrentHashMap<>();
 
     private static class CacheEntry<T> {
         final T data;
@@ -100,7 +87,7 @@ public class MangaDexRepository {
     }
 
     /**
-     * Mangas más populares / seguidos en español
+     * Metadatos de mangas más seguidos
      */
     public void getPopularManga(int limit, int offset, Callback<List<MangaItem>> callback) {
         String cacheKey = "popular_" + limit + "_" + offset;
@@ -113,8 +100,6 @@ public class MangaDexRepository {
         String url = MangaDexClient.BASE_URL + "/manga?order[followedCount]=desc"
                 + "&limit=" + limit + "&offset=" + offset
                 + "&includes[]=cover_art"
-                + "&hasAvailableChapters=true"
-                + "&availableTranslatedLanguage[]=es&availableTranslatedLanguage[]=es-la"
                 + "&contentRating[]=safe&contentRating[]=suggestive";
 
         fetchMangaList(url, cacheKey, callback);
@@ -134,8 +119,6 @@ public class MangaDexRepository {
         String url = MangaDexClient.BASE_URL + "/manga?status[]=ongoing&order[latestUploadedChapter]=desc"
                 + "&limit=" + limit + "&offset=" + offset
                 + "&includes[]=cover_art"
-                + "&hasAvailableChapters=true"
-                + "&availableTranslatedLanguage[]=es&availableTranslatedLanguage[]=es-la"
                 + "&contentRating[]=safe&contentRating[]=suggestive";
 
         fetchMangaList(url, cacheKey, callback);
@@ -155,8 +138,6 @@ public class MangaDexRepository {
         String url = MangaDexClient.BASE_URL + "/manga?order[rating]=desc"
                 + "&limit=" + limit + "&offset=" + offset
                 + "&includes[]=cover_art"
-                + "&hasAvailableChapters=true"
-                + "&availableTranslatedLanguage[]=es&availableTranslatedLanguage[]=es-la"
                 + "&contentRating[]=safe&contentRating[]=suggestive";
 
         fetchMangaList(url, cacheKey, callback);
@@ -176,15 +157,13 @@ public class MangaDexRepository {
         String url = MangaDexClient.BASE_URL + "/manga?order[createdAt]=desc"
                 + "&limit=" + limit + "&offset=" + offset
                 + "&includes[]=cover_art"
-                + "&hasAvailableChapters=true"
-                + "&availableTranslatedLanguage[]=es&availableTranslatedLanguage[]=es-la"
                 + "&contentRating[]=safe&contentRating[]=suggestive";
 
         fetchMangaList(url, cacheKey, callback);
     }
 
     /**
-     * Búsqueda por título en español o general
+     * Búsqueda de metadatos por título
      */
     public void searchManga(String query, int limit, int offset, Callback<List<MangaItem>> callback) {
         String encodedQuery;
@@ -204,8 +183,7 @@ public class MangaDexRepository {
         String url = MangaDexClient.BASE_URL + "/manga?title=" + encodedQuery
                 + "&limit=" + limit + "&offset=" + offset
                 + "&includes[]=cover_art"
-                + "&availableTranslatedLanguage[]=es&availableTranslatedLanguage[]=es-la"
-                + "&contentRating[]=safe&contentRating[]=suggestive&contentRating[]=erotica";
+                + "&contentRating[]=safe&contentRating[]=suggestive";
 
         fetchMangaList(url, cacheKey, callback);
     }
@@ -248,166 +226,6 @@ public class MangaDexRepository {
         });
     }
 
-    /**
-     * Lista de capítulos para un manga
-     */
-    public void getChapters(String mangaId, Callback<List<MangaChapter>> callback) {
-        String cacheKey = "chapters_" + mangaId;
-        CacheEntry<List<MangaChapter>> entry = chapterCache.get(cacheKey);
-        if (entry != null && entry.isValid(LIST_CACHE_TTL_MS)) {
-            postSuccess(callback, entry.data);
-            return;
-        }
-
-        executor.execute(() -> {
-            String url = MangaDexClient.BASE_URL + "/manga/" + mangaId + "/feed"
-                    + "?translatedLanguage[]=es&translatedLanguage[]=es-la"
-                    + "&order[chapter]=asc&limit=100"
-                    + "&includes[]=scanlation_group";
-
-            Request request = new Request.Builder().url(url).build();
-            try (Response response = httpClient.newCall(request).execute()) {
-                if (!response.isSuccessful()) {
-                    throw new IOException("Error HTTP " + response.code());
-                }
-                ResponseBody body = response.body();
-                if (body == null) throw new IOException("Respuesta vacía");
-
-                ChapterListResponseDto dto = gson.fromJson(body.charStream(), ChapterListResponseDto.class);
-                List<MangaChapter> rawChapters = new ArrayList<>();
-                if (dto != null && dto.data != null) {
-                    for (ChapterDto chDto : dto.data) {
-                        rawChapters.add(mapToChapter(chDto));
-                    }
-                }
-
-                // Filtrar duplicados para dejar estrictamente una versión por número (1, 2, 3, 4...)
-                List<MangaChapter> chapters = deduplicateChapters(rawChapters);
-
-                chapterCache.put(cacheKey, new CacheEntry<>(chapters));
-                postSuccess(callback, chapters);
-            } catch (Exception e) {
-                Log.e(TAG, "Error obteniendo capítulos de manga " + mangaId, e);
-                postError(callback, e);
-            }
-        });
-    }
-
-    /**
-     * Filtra capítulos repetidos (ej. varios 1, 1, 1) y garantiza orden limpio 1, 2, 3, 4...
-     */
-    private List<MangaChapter> deduplicateChapters(List<MangaChapter> rawList) {
-        if (rawList == null || rawList.isEmpty()) return new ArrayList<>();
-
-        Map<String, MangaChapter> uniqueMap = new LinkedHashMap<>();
-        List<MangaChapter> withoutNumber = new ArrayList<>();
-
-        for (MangaChapter newCh : rawList) {
-            String num = newCh.getChapterNumber();
-            if (num == null || num.trim().isEmpty() || "-".equals(num.trim())) {
-                withoutNumber.add(newCh);
-                continue;
-            }
-
-            String key = normalizeChapterNumber(num);
-
-            if (!uniqueMap.containsKey(key)) {
-                uniqueMap.put(key, newCh);
-            } else {
-                MangaChapter existing = uniqueMap.get(key);
-                if (existing != null) {
-                    // Si el existente es externo y el nuevo es scan interno, preferir el interno
-                    if (existing.isExternal() && !newCh.isExternal()) {
-                        uniqueMap.put(key, newCh);
-                    } else if (!existing.isExternal() && !newCh.isExternal()) {
-                        // Si ambos son internos, preferir el que tenga más páginas o título descriptivo
-                        if (newCh.getPagesCount() > existing.getPagesCount()) {
-                            uniqueMap.put(key, newCh);
-                        } else if (newCh.getPagesCount() == existing.getPagesCount()
-                                && (existing.getTitle() == null || existing.getTitle().isEmpty())
-                                && (newCh.getTitle() != null && !newCh.getTitle().isEmpty())) {
-                            uniqueMap.put(key, newCh);
-                        }
-                    }
-                }
-            }
-        }
-
-        List<MangaChapter> deduplicated = new ArrayList<>(uniqueMap.values());
-
-        // Ordenar numéricamente (1, 2, 3, 4...)
-        Collections.sort(deduplicated, (c1, c2) -> {
-            try {
-                double n1 = Double.parseDouble(c1.getChapterNumber().trim());
-                double n2 = Double.parseDouble(c2.getChapterNumber().trim());
-                return Double.compare(n1, n2);
-            } catch (Exception ignored) {
-                return c1.getChapterNumber().compareToIgnoreCase(c2.getChapterNumber());
-            }
-        });
-
-        deduplicated.addAll(withoutNumber);
-        return deduplicated;
-    }
-
-    private String normalizeChapterNumber(String num) {
-        if (num == null) return "";
-        String trimmed = num.trim();
-        try {
-            double d = Double.parseDouble(trimmed);
-            if (d == (long) d) {
-                return String.valueOf((long) d);
-            }
-            return String.valueOf(d);
-        } catch (Exception e) {
-            return trimmed;
-        }
-    }
-
-    /**
-     * Páginas de un capítulo listas para el reader (sin duplicados)
-     */
-    public void getChapterPages(String chapterId, boolean forceOriginalQuality, Callback<MangaPageList> callback) {
-        executor.execute(() -> {
-            String url = MangaDexClient.BASE_URL + "/at-home/server/" + chapterId;
-            Request request = new Request.Builder().url(url).build();
-            try (Response response = httpClient.newCall(request).execute()) {
-                if (!response.isSuccessful()) {
-                    throw new IOException("Error HTTP " + response.code());
-                }
-                ResponseBody body = response.body();
-                if (body == null) throw new IOException("Respuesta vacía");
-
-                AtHomeResponseDto dto = gson.fromJson(body.charStream(), AtHomeResponseDto.class);
-                if (dto == null || dto.chapter == null || dto.baseUrl == null) {
-                    throw new IOException("Datos de entrega de páginas no válidos");
-                }
-
-                String baseUrl = dto.baseUrl;
-                String hash = dto.chapter.hash;
-                boolean useDataSaver = !forceOriginalQuality && dto.chapter.dataSaver != null && !dto.chapter.dataSaver.isEmpty();
-                List<String> files = useDataSaver ? dto.chapter.dataSaver : dto.chapter.data;
-                String qualityPath = useDataSaver ? "data-saver" : "data";
-
-                List<String> pageUrls = new ArrayList<>();
-                if (files != null) {
-                    Set<String> seen = new HashSet<>();
-                    for (String file : files) {
-                        if (file != null && !file.trim().isEmpty() && seen.add(file.trim())) {
-                            pageUrls.add(baseUrl + "/" + qualityPath + "/" + hash + "/" + file.trim());
-                        }
-                    }
-                }
-
-                MangaPageList pageList = new MangaPageList(chapterId, baseUrl, hash, pageUrls, useDataSaver);
-                postSuccess(callback, pageList);
-            } catch (Exception e) {
-                Log.e(TAG, "Error obteniendo páginas para capítulo " + chapterId, e);
-                postError(callback, e);
-            }
-        });
-    }
-
     // --- Métodos privados de mapeo y consulta ---
 
     private void fetchMangaList(String url, String cacheKey, Callback<List<MangaItem>> callback) {
@@ -437,7 +255,7 @@ public class MangaDexRepository {
         });
     }
 
-    private MangaItem mapToItem(MangaDto dto) {
+    MangaItem mapToItem(MangaDto dto) {
         MangaItem item = new MangaItem();
         item.setId(dto.id);
         item.setTitle(resolveTitle(dto.attributes != null ? dto.attributes.title : null));
@@ -522,30 +340,6 @@ public class MangaDexRepository {
         }
 
         return detail;
-    }
-
-    private MangaChapter mapToChapter(ChapterDto dto) {
-        MangaChapter ch = new MangaChapter();
-        ch.setId(dto.id);
-        if (dto.attributes != null) {
-            ch.setChapterNumber(dto.attributes.chapter);
-            ch.setTitle(dto.attributes.title);
-            ch.setTranslatedLanguage(dto.attributes.translatedLanguage);
-            ch.setPagesCount(dto.attributes.pages);
-            ch.setExternalUrl(dto.attributes.externalUrl);
-            ch.setExternal(dto.attributes.externalUrl != null && !dto.attributes.externalUrl.isEmpty());
-            ch.setReadableAt(dto.attributes.readableAt);
-        }
-
-        if (dto.relationships != null) {
-            for (RelationshipDto rel : dto.relationships) {
-                if ("scanlation_group".equals(rel.type) && rel.attributes != null && rel.attributes.name != null) {
-                    ch.setScanlationGroup(rel.attributes.name);
-                    break;
-                }
-            }
-        }
-        return ch;
     }
 
     private String resolveTitle(Map<String, String> map) {

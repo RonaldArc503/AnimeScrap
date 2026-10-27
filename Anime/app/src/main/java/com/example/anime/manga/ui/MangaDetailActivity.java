@@ -93,7 +93,7 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
         onfMangasRepository = com.example.anime.manga.network.OnfMangasRepository.getInstance();
         lectorMangasLatRepository = com.example.anime.manga.network.LectorMangasLatRepository.getInstance();
         lectorTmoRepository = com.example.anime.manga.network.LectorTmoRepository.getInstance();
-        hybridRepository = com.example.anime.manga.network.HybridMangaRepository.getInstance();
+        hybridRepository = com.example.anime.manga.network.HybridMangaRepository.getInstance(this);
         progressManager = MangaProgressManager.getInstance(this);
         favoritesManager = MangaFavoritesManager.getInstance(this);
 
@@ -329,6 +329,21 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
 
         hybridRepository.getHybridChapters(mangaId, mangaTitle, altTitles, new com.example.anime.manga.network.HybridMangaRepository.Callback<List<MangaChapter>>() {
             @Override public boolean isCurrent() { return currentLoad(loadToken); }
+            @Override public void onCandidates(String source, List<com.example.anime.manga.models.MangaItem> candidates,
+                    java.util.function.Consumer<com.example.anime.manga.models.MangaItem> selection) {
+                if (!currentLoad(loadToken)) return;
+                loads.publish(loadToken, "source_choice", () -> {
+                    String[] titles = new String[candidates.size()];
+                    for (int i = 0; i < candidates.size(); i++) titles[i] = candidates.get(i).getTitle();
+                    String sourceName = "onfmangas".equals(source) ? "ONF Mangas"
+                            : "lectortmo".equals(source) ? "LectorTmo" : "LectorMangasLat";
+                    new androidx.appcompat.app.AlertDialog.Builder(MangaDetailActivity.this)
+                            .setTitle("Selecciona la obra en " + sourceName)
+                            .setItems(titles, (dialog, which) -> selection.accept(candidates.get(which)))
+                            .setNegativeButton("Omitir fuente", (dialog, which) -> selection.accept(null))
+                            .setOnCancelListener(dialog -> selection.accept(null)).show();
+                });
+            }
             @Override
             public void onSuccess(List<MangaChapter> chapters) {
                 if (!currentLoad(loadToken)) return;
@@ -336,16 +351,25 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
                     if (!currentLoad(loadToken)) return;
                     setChaptersLoading(false);
                     chapterList.clear();
+                    chapterAdapter.setItems(chapterList);
+                    tvChaptersEmpty.setOnClickListener(null);
                     if (chapters != null && !chapters.isEmpty()) {
                         chapterList.addAll(chapters);
                         tvChaptersEmpty.setVisibility(View.GONE);
                         tvChaptersHeader.setText("CAPÍTULOS (" + chapters.size() + ")");
                         updateChaptersReadStatus();
                         chapterAdapter.setItems(chapterList);
+                        btnStartReading.setEnabled(true);
                         updateReadingButton();
+                        if (getIntent().getBooleanExtra("resume_reading", false)) {
+                            getIntent().removeExtra("resume_reading");
+                            onMainReadingAction();
+                        }
                     } else {
-                        tvChaptersEmpty.setText("No hay capítulos disponibles para este título.");
+                        tvChaptersEmpty.setText("No se encontraron capítulos en español en las fuentes externas. Toca para comprobar de nuevo.");
+                        tvChaptersEmpty.setOnClickListener(v -> { hybridRepository.invalidateCache(mangaId); loadData(); });
                         tvChaptersEmpty.setVisibility(View.VISIBLE);
+                        tvChaptersHeader.setText("CAPÍTULOS (0)");
                         btnStartReading.setEnabled(false);
                     }
 
@@ -388,7 +412,14 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
         mangaStatus = detail.getStatus();
         mangaYear = detail.getYear();
 
-        String statusStr = "ongoing".equalsIgnoreCase(detail.getStatus()) ? "EN EMISIÓN" : "FINALIZADO";
+        String statusStr;
+        switch (detail.getStatus() == null ? "" : detail.getStatus().toLowerCase(java.util.Locale.ROOT)) {
+            case "ongoing": statusStr = "EN EMISIÓN"; break;
+            case "completed": statusStr = "FINALIZADO"; break;
+            case "hiatus": statusStr = "EN PAUSA"; break;
+            case "cancelled": statusStr = "CANCELADO"; break;
+            default: statusStr = "ESTADO NO DISPONIBLE";
+        }
         if (detail.getYear() != null && !detail.getYear().isEmpty()) {
             statusStr += " • " + detail.getYear();
         }
@@ -438,10 +469,20 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
                     break;
                 }
             }
-            openReader(chId, progress.getChapterNumber(), progress.getCurrentPage(),
-                    targetCh != null ? targetCh.getExternalUrl() : null,
-                    targetCh != null ? targetCh.getSource() : MangaChapter.SOURCE_MANGADEX,
-                    targetCh != null && targetCh.isFallbackEnglish(), progress.getVerticalPageOffset());
+            if (targetCh == null) {
+                for (MangaChapter chapter : chapterList) {
+                    if (com.example.anime.manga.models.ChapterNumbers.same(chapter.getChapterNumber(), progress.getChapterNumber())) {
+                        targetCh = chapter; break;
+                    }
+                }
+            }
+            if (targetCh == null) {
+                Toast.makeText(this, "El capítulo guardado no está disponible. Selecciona otro capítulo.", Toast.LENGTH_LONG).show();
+                return;
+            }
+            openReader(targetCh.getId(), targetCh.getChapterNumber(), progress.getCurrentPage(),
+                    targetCh.getExternalUrl(), targetCh.getSource(), targetCh.isFallbackEnglish(),
+                    progress.getVerticalPageOffset());
             return;
         }
 

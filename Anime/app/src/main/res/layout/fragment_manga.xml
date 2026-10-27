@@ -50,7 +50,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="Catálogo MangaDex Oficial"
+                        android:text="@string/manga_catalog_credit"
                         android:textColor="@color/text_secondary"
                         android:textSize="11sp" />
 
@@ -136,148 +136,21 @@
 
             </LinearLayout>
 
-            <!-- Banner Destacados (ViewPager2) -->
-            <FrameLayout
-                android:id="@+id/layoutBannerContainer"
-                android:layout_width="match_parent"
-                android:layout_height="190dp"
-                android:layout_marginBottom="16dp">
-
-                <include
-                    android:id="@+id/shimmerMangaBanner"
-                    layout="@layout/shimmer_manga_banner" />
-
-                <androidx.viewpager2.widget.ViewPager2
-                    android:id="@+id/vpMangaBanner"
-                    android:layout_width="match_parent"
-                    android:layout_height="match_parent" />
-
-            </FrameLayout>
-
-            <!-- Indicador / Barra de Carga Inicial -->
-            <ProgressBar
-                android:id="@+id/pbMangaLoading"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center"
-                android:layout_marginTop="20dp"
-                android:indeterminateTint="@color/purple_primary"
-                android:visibility="gone" />
-
-            <!-- Carrusel 1: Populares / Exitosos -->
             <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="MÁS POPULARES"
-                android:textColor="@color/text_primary"
-                android:textSize="15sp"
-                android:textStyle="bold"
-                android:letterSpacing="0.05"
-                android:paddingStart="16dp"
-                android:paddingEnd="16dp"
-                android:layout_marginBottom="4dp" />
-
-            <include
-                android:id="@+id/shimmerPopularManga"
-                layout="@layout/shimmer_manga_row" />
-
-            <com.example.anime.ui.scroll.NaturalRecyclerView
-                android:id="@+id/rvPopularManga"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:clipToPadding="false"
-                android:paddingStart="8dp"
-                android:paddingEnd="12dp"
-                android:layout_marginBottom="16dp"
-                android:visibility="gone" />
+                android:paddingHorizontal="16dp"
+                android:paddingBottom="12dp"
+                android:text="@string/manga_catalog_reading_notice"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
 
-            <!-- Carrusel 2: En Emisión -->
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="EN EMISIÓN (CAPÍTULOS NUEVOS)"
-                android:textColor="@color/text_primary"
-                android:textSize="15sp"
-                android:textStyle="bold"
-                android:letterSpacing="0.05"
-                android:paddingStart="16dp"
-                android:paddingEnd="16dp"
-                android:layout_marginBottom="4dp" />
-
-            <include
-                android:id="@+id/shimmerOngoingManga"
-                layout="@layout/shimmer_manga_row" />
-
-            <com.example.anime.ui.scroll.NaturalRecyclerView
-                android:id="@+id/rvOngoingManga"
+            <LinearLayout
+                android:id="@+id/mangaCatalogSections"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:clipToPadding="false"
-                android:paddingStart="8dp"
-                android:paddingEnd="12dp"
-                android:layout_marginBottom="16dp"
-                android:visibility="gone" />
-
-            <!-- Carrusel 3: Mejor Valorados -->
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="MEJOR VALORADOS"
-                android:textColor="@color/text_primary"
-                android:textSize="15sp"
-                android:textStyle="bold"
-                android:letterSpacing="0.05"
-                android:paddingStart="16dp"
-                android:paddingEnd="16dp"
-                android:layout_marginBottom="4dp" />
-
-            <include
-                android:id="@+id/shimmerTopRatedManga"
-                layout="@layout/shimmer_manga_row" />
-
-            <com.example.anime.ui.scroll.NaturalRecyclerView
-                android:id="@+id/rvTopRatedManga"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:clipToPadding="false"
-                android:paddingStart="8dp"
-                android:paddingEnd="12dp"
-                android:layout_marginBottom="16dp"
-                android:visibility="gone" />
-
-            <!-- Carrusel 4: Recién Añadidos -->
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="RECIÉN AÑADIDOS"
-                android:textColor="@color/text_primary"
-                android:textSize="15sp"
-                android:textStyle="bold"
-                android:letterSpacing="0.05"
-                android:paddingStart="16dp"
-                android:paddingEnd="16dp"
-                android:layout_marginBottom="4dp" />
-
-            <include
-                android:id="@+id/shimmerRecentManga"
-                layout="@layout/shimmer_manga_row" />
-
-            <com.example.anime.ui.scroll.NaturalRecyclerView
-                android:id="@+id/rvRecentManga"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:clipToPadding="false"
-                android:paddingStart="8dp"
-                android:paddingEnd="12dp"
-                android:layout_marginBottom="16dp"
-                android:visibility="gone" />
+                android:orientation="vertical" />
 
         </LinearLayout>
-
     </com.example.anime.ui.scroll.NaturalNestedScrollView>
-
 </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>

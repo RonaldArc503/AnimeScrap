@@ -38,7 +38,6 @@ import com.example.anime.manga.adapters.MangaReaderHorizontalAdapter;
 import com.example.anime.manga.adapters.MangaReaderVerticalAdapter;
 import com.example.anime.manga.managers.MangaProgressManager;
 import com.example.anime.manga.models.MangaChapter;
-import com.example.anime.manga.models.MangaPageList;
 import com.example.anime.manga.models.MangaProgress;
 import com.example.anime.manga.models.MangaReadingPosition;
 import com.example.anime.manga.network.HybridMangaRepository;
@@ -140,7 +139,7 @@ public class MangaReaderActivity extends AppCompatActivity {
         setContentView(R.layout.activity_manga_reader);
 
         repository = MangaDexRepository.getInstance();
-        hybridRepository = HybridMangaRepository.getInstance();
+        hybridRepository = HybridMangaRepository.getInstance(this);
         manhuaTopRepository = ManhuaTopRepository.getInstance();
         onfMangasRepository = com.example.anime.manga.network.OnfMangasRepository.getInstance();
         lectorMangasLatRepository = com.example.anime.manga.network.LectorMangasLatRepository.getInstance();
@@ -848,20 +847,8 @@ public class MangaReaderActivity extends AppCompatActivity {
             return;
         }
 
-        repository.getChapterPages(chapterId, false, new MangaDexRepository.Callback<MangaPageList>() {
-            @Override
-            public void onSuccess(MangaPageList result) {
-                if (!isCurrentPageLoad(loadGeneration)) return;
-                displayChapterPages(result != null ? result.getPageUrls() : null);
-            }
-
-            @Override
-            public void onError(Exception error) {
-                if (!isCurrentPageLoad(loadGeneration)) return;
-                pbLoading.setVisibility(View.GONE);
-                showError("Error de conexión al cargar páginas");
-            }
-        });
+        pbLoading.setVisibility(View.GONE);
+        showError("Selecciona un capítulo de una fuente externa. MangaDex se usa únicamente como catálogo.");
     }
 
     private boolean isCurrentPageLoad(int generation) {
@@ -1012,6 +999,15 @@ public class MangaReaderActivity extends AppCompatActivity {
                             chapterSource = c.getSource();
                             isFallbackEnglish = c.isFallbackEnglish();
                             break;
+                        }
+                    }
+                }
+                if (MangaChapter.SOURCE_MANGADEX.equals(chapterSource)) {
+                    for (MangaChapter chapter : chapterList) {
+                        if (com.example.anime.manga.models.ChapterNumbers.same(chapter.getChapterNumber(), chapterNumber)) {
+                            chapterId = chapter.getId(); chapterUrl = chapter.getExternalUrl();
+                            chapterSource = chapter.getSource(); isFallbackEnglish = chapter.isFallbackEnglish();
+                            loadChapterPages(); break;
                         }
                     }
                 }

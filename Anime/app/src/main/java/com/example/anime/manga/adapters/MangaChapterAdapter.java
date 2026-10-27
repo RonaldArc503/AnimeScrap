@@ -57,9 +57,17 @@ public class MangaChapterAdapter extends RecyclerView.Adapter<MangaChapterAdapte
         }
         holder.tvTitle.setText(title);
 
-        StringBuilder sub = new StringBuilder();
+        String source;
+        switch (item.getSource()) {
+            case MangaChapter.SOURCE_ONFMANGAS: source = "ONF Mangas"; break;
+            case MangaChapter.SOURCE_LECTORMANGAS_LAT: source = "LectorMangasLat"; break;
+            case MangaChapter.SOURCE_LECTORTMO: source = "LectorTmo"; break;
+            case MangaChapter.SOURCE_MANHUATOP: source = "ManhuaTop"; break;
+            default: source = "Fuente externa";
+        }
+        StringBuilder sub = new StringBuilder(source);
         if (item.getScanlationGroup() != null) {
-            sub.append(item.getScanlationGroup());
+            sub.append(" • ").append(item.getScanlationGroup());
         }
         if (item.getPagesCount() > 0) {
             if (sub.length() > 0) sub.append(" • ");

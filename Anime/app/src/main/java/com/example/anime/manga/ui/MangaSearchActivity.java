@@ -53,9 +53,6 @@ public class MangaSearchActivity extends AppCompatActivity implements MangaGridA
     private MangaGridAdapter adapter;
 
     private MangaDexRepository repository;
-    private com.example.anime.manga.network.OnfMangasRepository onfMangasRepository;
-    private com.example.anime.manga.network.LectorMangasLatRepository lectorMangasLatRepository;
-    private com.example.anime.manga.network.LectorTmoRepository lectorTmoRepository;
     private final Handler debounceHandler = new Handler(Looper.getMainLooper());
     private Runnable searchRunnable;
     private static final long DEBOUNCE_MS = 500;
@@ -66,9 +63,6 @@ public class MangaSearchActivity extends AppCompatActivity implements MangaGridA
         setContentView(R.layout.activity_manga_search);
 
         repository = MangaDexRepository.getInstance();
-        onfMangasRepository = com.example.anime.manga.network.OnfMangasRepository.getInstance();
-        lectorMangasLatRepository = com.example.anime.manga.network.LectorMangasLatRepository.getInstance();
-        lectorTmoRepository = com.example.anime.manga.network.LectorTmoRepository.getInstance();
 
         ImageButton btnBack = findViewById(R.id.btnSearchBack);
         btnBack.setOnClickListener(v -> finish());
@@ -261,75 +255,11 @@ public class MangaSearchActivity extends AppCompatActivity implements MangaGridA
             tvMessage.setVisibility(View.GONE);
         }
 
-        // Prioridad #1: Buscar en ONF Mangas (fuente primaria en español con más capítulos)
-        onfMangasRepository.searchManga(query, new com.example.anime.manga.network.OnfMangasRepository.Callback<List<MangaItem>>() {
-            @Override
-            public void onSuccess(List<MangaItem> onfResults) {
-                if (!isCurrentSearch(requestId)) return;
-                if (onfResults != null && !onfResults.isEmpty()) {
-                    showResults(onfResults, query, requestId, mayOpenAutomatically, false);
-                } else {
-                    searchLectorMangasLat(query, requestId, mayOpenAutomatically, false);
-                }
+        repository.searchManga(query, 60, 0, new MangaDexRepository.Callback<List<MangaItem>>() {
+            @Override public void onSuccess(List<MangaItem> result) {
+                showResults(result, query, requestId, mayOpenAutomatically, false);
             }
-
-            @Override
-            public void onError(Exception error) {
-                if (!isCurrentSearch(requestId)) return;
-                searchLectorMangasLat(query, requestId, mayOpenAutomatically, true);
-            }
-        });
-    }
-
-    private void searchLectorMangasLat(String query, int requestId, boolean mayOpenAutomatically, boolean hadError) {
-        lectorMangasLatRepository.searchManga(query, new com.example.anime.manga.network.LectorMangasLatRepository.Callback<List<MangaItem>>() {
-            @Override
-            public void onSuccess(List<MangaItem> latResults) {
-                if (!isCurrentSearch(requestId)) return;
-                if (latResults != null && !latResults.isEmpty()) {
-                    showResults(latResults, query, requestId, mayOpenAutomatically, false);
-                } else {
-                    searchLectorTmo(query, requestId, mayOpenAutomatically, hadError);
-                }
-            }
-
-            @Override
-            public void onError(Exception error) {
-                if (!isCurrentSearch(requestId)) return;
-                searchLectorTmo(query, requestId, mayOpenAutomatically, true);
-            }
-        });
-    }
-
-    private void searchLectorTmo(String query, int requestId, boolean mayOpenAutomatically, boolean hadError) {
-        lectorTmoRepository.searchManga(query, new com.example.anime.manga.network.LectorTmoRepository.Callback<List<MangaItem>>() {
-            @Override
-            public void onSuccess(List<MangaItem> tmoResults) {
-                if (!isCurrentSearch(requestId)) return;
-                if (tmoResults != null && !tmoResults.isEmpty()) {
-                    showResults(tmoResults, query, requestId, mayOpenAutomatically, false);
-                } else {
-                    searchMangaDexFallback(query, requestId, mayOpenAutomatically, hadError);
-                }
-            }
-
-            @Override
-            public void onError(Exception error) {
-                if (!isCurrentSearch(requestId)) return;
-                searchMangaDexFallback(query, requestId, mayOpenAutomatically, true);
-            }
-        });
-    }
-
-    private void searchMangaDexFallback(String query, int requestId, boolean mayOpenAutomatically, boolean hadError) {
-        repository.searchManga(query, 30, 0, new MangaDexRepository.Callback<List<MangaItem>>() {
-            @Override
-            public void onSuccess(List<MangaItem> result) {
-                showResults(result, query, requestId, mayOpenAutomatically, hadError);
-            }
-
-            @Override
-            public void onError(Exception error) {
+            @Override public void onError(Exception error) {
                 showResults(null, query, requestId, mayOpenAutomatically, true);
             }
         });

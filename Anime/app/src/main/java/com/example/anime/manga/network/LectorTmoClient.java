@@ -481,39 +481,14 @@ public class LectorTmoClient {
      * Localiza el slug de LectorTmo para un manga basándose en el título principal y alternativos.
      */
     public static String findMangaSlug(String mainTitle, List<String> altTitles) throws IOException {
-        List<String> searchQueries = new ArrayList<>();
-        if (mainTitle != null && !mainTitle.trim().isEmpty()) {
-            searchQueries.add(mainTitle.trim());
-        }
-        if (altTitles != null) {
-            for (String alt : altTitles) {
-                if (alt != null && !alt.trim().isEmpty() && !searchQueries.contains(alt.trim())) {
-                    searchQueries.add(alt.trim());
-                }
+        for (String query : com.example.anime.manga.models.ExternalMangaMatcher.queries(mainTitle, altTitles)) {
+            MangaItem match = com.example.anime.manga.models.ExternalMangaMatcher.unambiguous(
+                    mainTitle, altTitles, searchManga(query));
+            if (match != null) {
+                String id = match.getId();
+                return id.startsWith("tmo_") ? id.substring(4) : id;
             }
         }
-
-        int tried = 0;
-        for (String query : searchQueries) {
-            if (tried >= 3) break;
-            tried++;
-
-            List<MangaItem> items = searchManga(query);
-            if (items != null && !items.isEmpty()) {
-                String normalizedTarget = normalize(mainTitle);
-                for (MangaItem item : items) {
-                    String candidateTitle = normalize(item.getTitle());
-                    if (candidateTitle.contains(normalizedTarget) || normalizedTarget.contains(candidateTitle)) {
-                        String id = item.getId();
-                        return id.startsWith("tmo_") ? id.substring(4) : id;
-                    }
-                }
-                // Si ninguna coincidencia exacta de título, tomar el primer resultado
-                String firstId = items.get(0).getId();
-                return firstId.startsWith("tmo_") ? firstId.substring(4) : firstId;
-            }
-        }
-
         return null;
     }
 

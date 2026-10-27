@@ -479,38 +479,14 @@ public class OnfMangasClient {
      * Localiza el slug/path de ONF Mangas para un título dado comparando variantes.
      */
     public static String findMangaSlug(String mainTitle, List<String> altTitles) throws IOException {
-        List<String> searchQueries = new ArrayList<>();
-        if (mainTitle != null && !mainTitle.trim().isEmpty()) {
-            searchQueries.add(mainTitle.trim());
-        }
-        if (altTitles != null) {
-            for (String alt : altTitles) {
-                if (alt != null && !alt.trim().isEmpty() && !searchQueries.contains(alt.trim())) {
-                    searchQueries.add(alt.trim());
-                }
+        for (String query : com.example.anime.manga.models.ExternalMangaMatcher.queries(mainTitle, altTitles)) {
+            MangaItem match = com.example.anime.manga.models.ExternalMangaMatcher.unambiguous(
+                    mainTitle, altTitles, searchManga(query));
+            if (match != null) {
+                String id = match.getId();
+                return id.startsWith("onf_") ? id.substring(4) : id;
             }
         }
-
-        int tried = 0;
-        for (String query : searchQueries) {
-            if (tried >= 3) break;
-            tried++;
-
-            List<MangaItem> items = searchManga(query);
-            if (items != null && !items.isEmpty()) {
-                String targetNorm = normalize(mainTitle);
-                for (MangaItem it : items) {
-                    String candidateNorm = normalize(it.getTitle());
-                    if (candidateNorm.contains(targetNorm) || targetNorm.contains(candidateNorm)) {
-                        String id = it.getId();
-                        return id.startsWith("onf_") ? id.substring(4) : id;
-                    }
-                }
-                String firstId = items.get(0).getId();
-                return firstId.startsWith("onf_") ? firstId.substring(4) : firstId;
-            }
-        }
-
         return null;
     }
 

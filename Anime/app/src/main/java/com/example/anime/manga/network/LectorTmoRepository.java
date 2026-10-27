@@ -31,7 +31,7 @@ public class LectorTmoRepository {
     // Cachés en memoria
     private final Map<String, String> slugCache = new ConcurrentHashMap<>();
     private final Map<String, MangaDetail> detailCache = new ConcurrentHashMap<>();
-    private final Map<String, List<MangaChapter>> chapterCache = new ConcurrentHashMap<>();
+    private final MangaSourceCache<List<MangaChapter>> chapterCache = new MangaSourceCache<>(5 * 60 * 1000L);
     private final Map<String, List<String>> pageCache = new ConcurrentHashMap<>();
     private volatile List<MangaItem> popularCache = null;
     private volatile List<MangaItem> recentCache = null;
@@ -143,15 +143,16 @@ public class LectorTmoRepository {
      */
     public void getChapters(String slug, Callback<List<MangaChapter>> callback) {
         String cleanSlug = slug.startsWith("tmo_") ? slug.substring(4) : slug;
-        if (chapterCache.containsKey(cleanSlug)) {
-            postSuccess(callback, chapterCache.get(cleanSlug));
+        List<MangaChapter> cachedChapters = chapterCache.get(cleanSlug);
+        if (cachedChapters != null) {
+            postSuccess(callback, cachedChapters);
             return;
         }
 
         executor.execute(() -> {
             try {
                 List<MangaChapter> chapters = LectorTmoClient.fetchChapters(cleanSlug);
-                chapterCache.put(cleanSlug, chapters);
+                if (chapters != null && !chapters.isEmpty()) chapterCache.put(cleanSlug, chapters);
                 postSuccess(callback, chapters);
             } catch (Exception e) {
                 Log.e(TAG, "Error cargando capítulos de LectorTmo para: " + cleanSlug, e);

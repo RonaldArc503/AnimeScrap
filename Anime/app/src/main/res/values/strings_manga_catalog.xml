@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="manga_catalog_credit">Catálogo y portadas: MangaDex</string>
+    <string name="manga_catalog_reading_notice">La disponibilidad de lectura en español se comprueba al abrir cada obra.</string>
+    <string name="manga_catalog_popular">MÁS POPULARES</string>
+    <string name="manga_catalog_ongoing">EN EMISIÓN</string>
+    <string name="manga_catalog_rated">MEJOR VALORADOS</string>
+    <string name="manga_catalog_empty">No hay obras disponibles en este bloque.</string>
+    <string name="manga_catalog_error">No se pudo actualizar. Toca para reintentar.</string>
+    <string name="manga_catalog_stale">Mostrando la última lista guardada. Toca para actualizar.</string>
+    <string name="manga_catalog_genres_error">No se pudieron cargar los géneros. Toca para reintentar.</string>
+</resources>
