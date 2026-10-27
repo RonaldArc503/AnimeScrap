@@ -57,4 +57,23 @@ public class HybridExternalSourcesTest {
         new HybridMangaRepository(gateway, Runnable::run).getHybridChapters("uuid", "Test Manga", null, result);
         assertTrue(gateway.searches.isEmpty()); assertNull(result.chapters);
     }
+    @Test public void englishComplementsMissingChaptersWhileSpanishWinsDuplicates() {
+        Gateway gateway = new Gateway() {
+            @Override public void english(String id, String title, List<String> aliases, HybridMangaRepository.Callback<List<MangaChapter>> callback) {
+                List<MangaChapter> chapters = new ArrayList<>();
+                for (int i = 1; i <= 5; i++) { MangaChapter c = new MangaChapter(); c.setId("mf_test_ch_" + i); c.setChapterNumber("" + i); c.setTranslatedLanguage("en"); c.setSource(MangaChapter.SOURCE_MANGAFIRE); chapters.add(c); }
+                callback.onSuccess(chapters);
+            }
+        };
+        Result result = new Result(); new HybridMangaRepository(gateway, Runnable::run).getHybridChapters("uuid", "Test Manga", null, result);
+        assertEquals(5, result.chapters.size()); assertEquals("es", result.chapters.get(2).getTranslatedLanguage());
+        assertEquals("en", result.chapters.get(3).getTranslatedLanguage());
+    }
+    @Test public void englishFailureDoesNotDiscardSpanishChapters() {
+        Gateway gateway = new Gateway() {
+            @Override public void english(String id, String title, List<String> aliases, HybridMangaRepository.Callback<List<MangaChapter>> callback) { callback.onError(new RuntimeException("verification")); }
+        };
+        Result result = new Result(); new HybridMangaRepository(gateway, Runnable::run).getHybridChapters("uuid", "Test Manga", null, result);
+        assertNull(result.error); assertEquals(3, result.chapters.size());
+    }
 }

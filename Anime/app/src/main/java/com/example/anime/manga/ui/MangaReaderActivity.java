@@ -160,13 +160,16 @@ public class MangaReaderActivity extends AppCompatActivity {
                 chapterSource = MangaChapter.SOURCE_LECTORMANGAS_LAT;
             } else if (chapterId != null && chapterId.startsWith("tmo_")) {
                 chapterSource = MangaChapter.SOURCE_LECTORTMO;
+            } else if (chapterId != null && chapterId.startsWith("mf_")) {
+                chapterSource = MangaChapter.SOURCE_MANGAFIRE;
             } else if (chapterId != null && chapterId.startsWith("manhuatop_")) {
                 chapterSource = MangaChapter.SOURCE_MANHUATOP;
             } else {
                 chapterSource = MangaChapter.SOURCE_MANGADEX;
             }
         }
-        isFallbackEnglish = getIntent().getBooleanExtra("is_fallback_english", false);
+        isFallbackEnglish = getIntent().getBooleanExtra("is_fallback_english", false)
+                || MangaChapter.SOURCE_MANGAFIRE.equals(chapterSource);
         currentPage = getIntent().getIntExtra("initial_page", 1);
         verticalPageOffset = MangaReadingPosition.clampOffset(getIntent().getDoubleExtra("initial_page_offset", 0d));
 
@@ -672,6 +675,13 @@ public class MangaReaderActivity extends AppCompatActivity {
     }
 
     private void loadChapterPages() {
+        if (MangaLanguageNotice.needed(this, mangaId, isFallbackEnglish)) {
+            pbLoading.setVisibility(View.GONE);
+            MangaLanguageNotice.confirm(this, mangaId, true, this::loadChapterPages,
+                    () -> showError(getString(R.string.manga_english_cancelled)));
+            return;
+        }
+
         if (chapterId == null) return;
         final int loadGeneration = ++pageLoadGeneration;
         if (imagePreloader != null) imagePreloader.setPages(java.util.Collections.emptyList());
@@ -680,6 +690,22 @@ public class MangaReaderActivity extends AppCompatActivity {
 
         pbLoading.setVisibility(View.VISIBLE);
         layoutError.setVisibility(View.GONE);
+
+        if (MangaChapter.SOURCE_MANGAFIRE.equals(chapterSource) || (chapterId != null && chapterId.startsWith("mf_"))) {
+            com.example.anime.manga.network.MangaFireRepository.getInstance().pages(chapterId,
+                    new HybridMangaRepository.Callback<List<String>>() {
+                @Override public boolean isCurrent() { return isCurrentPageLoad(loadGeneration); }
+                @Override public void onSuccess(List<String> pages) {
+                    if (isCurrent()) displayChapterPages(pages);
+                }
+                @Override public void onError(Exception error) {
+                    if (!isCurrent()) return;
+                    pbLoading.setVisibility(View.GONE);
+                    showError(getString(R.string.manga_english_load_error));
+                }
+            });
+            return;
+        }
 
         boolean isOnfMangas = MangaChapter.SOURCE_ONFMANGAS.equals(chapterSource)
                 || (chapterId != null && chapterId.startsWith("onf_"))
@@ -942,7 +968,8 @@ public class MangaReaderActivity extends AppCompatActivity {
 
     private void updateChapterControlsState() {
         String displayNum = (chapterNumber != null && !chapterNumber.trim().isEmpty()) ? chapterNumber.trim() : "-";
-        boolean isEn = isFallbackEnglish || (chapterId != null && chapterId.startsWith("manhuatop_"));
+        boolean isEn = isFallbackEnglish || MangaChapter.SOURCE_MANGAFIRE.equals(chapterSource)
+                || (chapterId != null && chapterId.startsWith("manhuatop_"));
         String suffix = isEn ? " [EN]" : " [ES]";
         if (tvChapterTitle != null) {
             tvChapterTitle.setText("Capítulo " + displayNum + suffix + " ▾");
@@ -971,6 +998,11 @@ public class MangaReaderActivity extends AppCompatActivity {
             if (chapterId.equals(chapterList.get(i).getId())) {
                 return i;
             }
+        }
+        // An in-progress English edition may have been superseded by Spanish in the refreshed list.
+        // Keep reading its current pages; locate the logical chapter for next/previous navigation.
+        for (int i = 0; i < chapterList.size(); i++) {
+            if (com.example.anime.manga.models.ChapterNumbers.same(chapterNumber, chapterList.get(i).getChapterNumber())) return i;
         }
         return -1;
     }
@@ -1050,29 +1082,31 @@ public class MangaReaderActivity extends AppCompatActivity {
                 return;
             }
 
-            dialog.dismiss();
+            MangaLanguageNotice.confirm(this, mangaId, chapter.isFallbackEnglish(), () -> {
+                dialog.dismiss();
 
-            if (chapter.getId() != null && chapter.getId().equals(chapterId)) {
-                return; // Ya está en este capítulo
-            }
+                if (chapter.getId() != null && chapter.getId().equals(chapterId)) {
+                    return; // Ya está en este capítulo
+                }
 
-            // Marcar capítulo anterior como leído antes de cambiar
-            if (chapterId != null && !chapterId.isEmpty() && progressManager != null) {
-                progressManager.markChapterRead(mangaId, chapterId, chapterNumber);
-            }
+                // Marcar capítulo anterior como leído antes de cambiar
+                if (chapterId != null && !chapterId.isEmpty() && progressManager != null) {
+                    progressManager.markChapterRead(mangaId, chapterId, chapterNumber);
+                }
 
-            saveCurrentProgress(true);
-            this.chapterId = chapter.getId();
-            this.chapterNumber = chapter.getChapterNumber();
-            this.chapterUrl = chapter.getExternalUrl();
-            this.chapterSource = chapter.getSource();
-            this.isFallbackEnglish = chapter.isFallbackEnglish();
-            this.currentPage = 1;
-            this.verticalPageOffset = 0d;
-            this.totalPages = 1;
-            updateChapterControlsState();
-            loadChapterPages();
-            saveCurrentProgress();
+                saveCurrentProgress(true);
+                this.chapterId = chapter.getId();
+                this.chapterNumber = chapter.getChapterNumber();
+                this.chapterUrl = chapter.getExternalUrl();
+                this.chapterSource = chapter.getSource();
+                this.isFallbackEnglish = chapter.isFallbackEnglish();
+                this.currentPage = 1;
+                this.verticalPageOffset = 0d;
+                this.totalPages = 1;
+                updateChapterControlsState();
+                loadChapterPages();
+                saveCurrentProgress();
+            });
         });
 
         rvSheet.setAdapter(adapter);
@@ -1173,6 +1207,12 @@ public class MangaReaderActivity extends AppCompatActivity {
             Toast.makeText(this, "El capítulo seleccionado es externo (" + nextChapter.getScanlationGroup() + ")", Toast.LENGTH_SHORT).show();
             if (isVertical) bounceBackWebtoon();
             else bounceBackHorizontal();
+            return;
+        }
+
+        if (MangaLanguageNotice.needed(this, mangaId, nextChapter.isFallbackEnglish())) {
+            if (isVertical) bounceBackWebtoon(); else bounceBackHorizontal();
+            MangaLanguageNotice.confirm(this, mangaId, true, () -> transitionToAdjacentChapter(delta, isVertical));
             return;
         }
 

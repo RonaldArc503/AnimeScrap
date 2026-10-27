@@ -1,0 +1,6 @@
+MangaFire request signing compatibility code
+Protocol constants/stage transform adapted from keiyoushi/extensions-source:
+https://github.com/keiyoushi/extensions-source/blob/main/src/all/mangafire/src/eu/kanade/tachiyomi/extension/all/mangafire/VrfSigner.kt
+Licensed under Apache License 2.0 (see keiyoushi-Apache-2.0.txt).
+Changes: independent Java request canonicalization and Android app integration.
+This attribution concerns software, not ownership or licensing of manga content.

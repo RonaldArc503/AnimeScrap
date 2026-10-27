@@ -366,7 +366,7 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
                             onMainReadingAction();
                         }
                     } else {
-                        tvChaptersEmpty.setText("No se encontraron capítulos en español en las fuentes externas. Toca para comprobar de nuevo.");
+                        tvChaptersEmpty.setText(R.string.manga_sources_empty);
                         tvChaptersEmpty.setOnClickListener(v -> { hybridRepository.invalidateCache(mangaId); loadData(); });
                         tvChaptersEmpty.setVisibility(View.VISIBLE);
                         tvChaptersHeader.setText("CAPÍTULOS (0)");
@@ -480,9 +480,10 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
                 Toast.makeText(this, "El capítulo guardado no está disponible. Selecciona otro capítulo.", Toast.LENGTH_LONG).show();
                 return;
             }
-            openReader(targetCh.getId(), targetCh.getChapterNumber(), progress.getCurrentPage(),
+            boolean sameEdition = targetCh.getId().equals(chId);
+            openReader(targetCh.getId(), targetCh.getChapterNumber(), sameEdition ? progress.getCurrentPage() : 1,
                     targetCh.getExternalUrl(), targetCh.getSource(), targetCh.isFallbackEnglish(),
-                    progress.getVerticalPageOffset());
+                    sameEdition ? progress.getVerticalPageOffset() : 0d);
             return;
         }
 
@@ -584,7 +585,7 @@ public class MangaDetailActivity extends AppCompatActivity implements MangaChapt
         intent.putExtra("chapter_url", chapterUrl);
         intent.putExtra("chapter_source", chapterSource);
         intent.putExtra("is_fallback_english", isFallbackEnglish);
-        startActivity(intent);
+        MangaLanguageNotice.confirm(this, mangaId, isFallbackEnglish, () -> startActivity(intent));
     }
     @Override protected void onPause() {
         loads.visible(false);

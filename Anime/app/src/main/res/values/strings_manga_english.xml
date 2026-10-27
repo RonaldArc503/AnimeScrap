@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="manga_english_notice_title">Continuar en inglés</string>
+    <string name="manga_english_notice_body">Este capítulo se ofrece en inglés como complemento a las fuentes en español. ¿Quieres continuar? La app recordará tu elección para este manga.</string>
+    <string name="manga_english_continue">Leer en inglés</string>
+    <string name="manga_english_cancelled">Selecciona un capítulo en español o vuelve a intentar para continuar en inglés.</string>
+    <string name="manga_english_load_error">No se pudieron cargar las páginas de MangaFire. Reintenta más tarde.</string>
+    <string name="manga_sources_empty">No se encontraron capítulos en las fuentes disponibles. Toca para comprobar de nuevo.</string>
+</resources>

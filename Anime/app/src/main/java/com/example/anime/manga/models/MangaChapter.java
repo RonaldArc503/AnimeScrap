@@ -10,6 +10,7 @@ import java.io.Serializable;
 public class MangaChapter implements Serializable {
 
     public static final String SOURCE_MANGADEX = "mangadex";
+    public static final String SOURCE_MANGAFIRE = "mangafire";
     public static final String SOURCE_MANHUATOP = "manhuatop";
     public static final String SOURCE_LECTORTMO = "lectortmo";
     public static final String SOURCE_LECTORMANGAS_LAT = "lectormangas_lat";

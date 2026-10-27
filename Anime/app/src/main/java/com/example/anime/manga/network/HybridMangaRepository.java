@@ -15,7 +15,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
-/** External Spanish chapter sources. MangaDex supplies metadata only. */
+/** Spanish chapters first, with MangaFire English chapters for missing numbers. */
 public class HybridMangaRepository {
     private static volatile HybridMangaRepository instance;
     private final Consumer<Runnable> delivery;
@@ -23,6 +23,9 @@ public class HybridMangaRepository {
     interface SourceGateway {
         void search(int source, String query, Callback<List<MangaItem>> callback);
         void chapters(int source, String id, Callback<List<MangaChapter>> callback);
+        default void english(String mangaId, String title, List<String> aliases, Callback<List<MangaChapter>> callback) {
+            callback.onSuccess(Collections.emptyList());
+        }
     }
     private HybridMangaRepository() {
         Handler handler = new Handler(Looper.getMainLooper());
@@ -30,6 +33,9 @@ public class HybridMangaRepository {
         gateway = new SourceGateway() {
             public void search(int source, String query, Callback<List<MangaItem>> callback) { searchSource(source, query, callback); }
             public void chapters(int source, String id, Callback<List<MangaChapter>> callback) { chaptersSource(source, id, callback); }
+            public void english(String mangaId, String title, List<String> aliases, Callback<List<MangaChapter>> callback) {
+                MangaFireRepository.getInstance().complement(mangaId, title, aliases, callback);
+            }
         };
     }
     HybridMangaRepository(SourceGateway gateway, Consumer<Runnable> delivery) {
@@ -85,13 +91,16 @@ public class HybridMangaRepository {
         void next(int source) {
             if (!callback.isCurrent()) return;
             if (source == 3) {
-                List<MangaChapter> merged = fuseChapters(lists.get(0), lists.get(1), lists.get(2), null, null);
-                if (!merged.isEmpty()) {
-                    if (hybridCache.size() >= 100) { hybridCache.clear(); cacheTimes.clear(); }
-                    hybridCache.put(key, merged); cacheTimes.put(key, System.currentTimeMillis());
-                    postSuccess(callback, new ArrayList<>(merged));
-                } else if (failures > 0) postError(callback, new java.io.IOException("No se pudieron comprobar todas las fuentes"));
-                else postSuccess(callback, merged);
+                List<MangaChapter> spanish = fuseChapters(lists.get(0), lists.get(1), lists.get(2), null, null);
+                gateway.english(mangaId, title, aliases, new Callback<List<MangaChapter>>() {
+                    @Override public boolean isCurrent() { return callback.isCurrent(); }
+                    public void onSuccess(List<MangaChapter> english) {
+                        finish(com.example.anime.manga.models.MangaEnglishComplement.merge(spanish, english));
+                    }
+                    public void onError(Exception error) {
+                        failures++; finish(spanish);
+                    }
+                });
                 return;
             }
             String linkKey = key + "_" + SOURCES[source];
@@ -100,6 +109,15 @@ public class HybridMangaRepository {
             if (mangaId != null && mangaId.startsWith(PREFIXES[source])) id = mangaId;
             if (id != null) { chapters(source, id); return; }
             search(source, 0, new LinkedHashMap<>());
+        }
+        void finish(List<MangaChapter> merged) {
+            if (!callback.isCurrent()) return;
+            if (!merged.isEmpty()) {
+                if (hybridCache.size() >= 100) { hybridCache.clear(); cacheTimes.clear(); }
+                hybridCache.put(key, merged); cacheTimes.put(key, System.currentTimeMillis());
+                postSuccess(callback, new ArrayList<>(merged));
+            } else if (failures > 0) postError(callback, new java.io.IOException("No se pudieron comprobar todas las fuentes"));
+            else postSuccess(callback, merged);
         }
         void search(int source, int query, Map<String, MangaItem> candidates) {
             if (!callback.isCurrent()) return;

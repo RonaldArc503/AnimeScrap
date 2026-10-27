@@ -62,6 +62,7 @@ public class MangaChapterAdapter extends RecyclerView.Adapter<MangaChapterAdapte
             case MangaChapter.SOURCE_ONFMANGAS: source = "ONF Mangas"; break;
             case MangaChapter.SOURCE_LECTORMANGAS_LAT: source = "LectorMangasLat"; break;
             case MangaChapter.SOURCE_LECTORTMO: source = "LectorTmo"; break;
+            case MangaChapter.SOURCE_MANGAFIRE: source = "MangaFire"; break;
             case MangaChapter.SOURCE_MANHUATOP: source = "ManhuaTop"; break;
             default: source = "Fuente externa";
         }
