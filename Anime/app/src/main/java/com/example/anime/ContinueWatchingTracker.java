@@ -286,20 +286,12 @@ public final class ContinueWatchingTracker {
         HomeFragment.saveToHistory(ctx, candidate);
         NextEpisodeValidator.removePendingForEpisodeUrl(ctx, candidate.getDetailUrl());
         if (candidate.isNewEpisode()) {
-            String id = WatchTrackingRepository.get(ctx).identity(candidate.getTitulo(), candidate.getDetailUrl());
-            String key = id + "#ep_" + WatchedManager.extractEpisodeNumber(candidate.getDetailUrl());
-            SharedPreferences prefs = ctx.getSharedPreferences("watch_tracking_scheduler", Context.MODE_PRIVATE);
-            if (!prefs.getBoolean("notified_" + key, false)) {
-                prefs.edit().putBoolean("notified_" + key, true).apply();
-                newEpisodes.add(candidate);
-            }
+            newEpisodes.add(candidate);
         }
     }
     private static void notifyNewEpisodes(Context ctx, List<AnimeItem> episodes) {
-        if (!episodes.isEmpty()) {
-            com.example.anime.ui.notifications.SyncNotificationHelper.getInstance(ctx)
-                    .notifyNewEpisodes(episodes.size());
-        }
+        com.example.anime.ui.notifications.EpisodeNotificationStore.publishItems(ctx, episodes);
+        com.example.anime.ui.notifications.EpisodePushRegistration.schedule(ctx);
     }
     public static void syncRecentEpisodes(Context ctx, List<AnimeItem> recentItems) {
         if (ctx == null || recentItems == null || recentItems.isEmpty() || playbackSessionActive) return;

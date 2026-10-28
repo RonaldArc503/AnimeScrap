@@ -205,7 +205,9 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void switchToFragment(Fragment target) {
-        if (target == null) return;
+        // A second selection can arrive before the previous asynchronous commit runs.
+        // activeFragment includes that pending selection; isAdded() alone does not.
+        if (target == null || target == activeFragment) return;
 
         FragmentTransaction tx = getSupportFragmentManager().beginTransaction()
                 .setCustomAnimations(android.R.anim.fade_in, android.R.anim.fade_out);

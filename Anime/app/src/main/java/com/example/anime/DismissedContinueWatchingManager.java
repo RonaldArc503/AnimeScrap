@@ -68,6 +68,7 @@ public final class DismissedContinueWatchingManager {
         }
 
         Log.d(TAG, "Anime descartado permanentemente de Continuar viendo: title='" + title + "', url='" + url + "', keys=" + keysToAdd);
+        com.example.anime.ui.notifications.EpisodePushRegistration.schedule(context);
     }
 
     /**

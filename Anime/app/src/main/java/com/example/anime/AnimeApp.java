@@ -72,6 +72,7 @@ public class AnimeApp extends Application {
         com.example.anime.maintenance.MaintenanceMonitor.install(this);
         com.example.anime.auth.AccountModerationMonitor.install(this);
         SyncEngine.getInstance(this).init();
+        com.example.anime.ui.notifications.EpisodePushRegistration.install(this);
         observeAppLifecycle();
         registerGlobalOfflineMonitor();
         // Let the first Splash frame draw before starting disk/cache/periodic housekeeping.
@@ -210,6 +211,7 @@ public class AnimeApp extends Application {
                 void onAppBackground() {
                     Log.d(TAG, "App went to background, flushing sync queue...");
                     SyncEngine.getInstance(AnimeApp.this).processQueue();
+                    com.example.anime.ui.notifications.EpisodePushRegistration.schedule(AnimeApp.this);
                 }
             });
         } catch (Exception e) {

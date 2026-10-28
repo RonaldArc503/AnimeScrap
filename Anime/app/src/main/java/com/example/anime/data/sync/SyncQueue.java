@@ -5,17 +5,24 @@ import androidx.room.Delete;
 import androidx.room.Insert;
 import androidx.room.OnConflictStrategy;
 import androidx.room.Query;
+import androidx.room.Transaction;
 
 import java.util.List;
 
 @Dao
 public interface SyncQueue {
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    void enqueue(SyncOperation operation);
+    @Transaction
+    default void enqueue(SyncOperation operation) { insertOperationStatement(operation); }
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    void enqueueAll(List<SyncOperation> operations);
+    void insertOperationStatement(SyncOperation operation);
+
+    @Transaction
+    default void enqueueAll(List<SyncOperation> operations) { insertOperationsStatement(operations); }
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    void insertOperationsStatement(List<SyncOperation> operations);
 
     @Delete
     void dequeue(SyncOperation operation);
@@ -48,8 +55,16 @@ public interface SyncQueue {
      * Only the newest desired state for an entity is useful. Keeping a previous SET
      * together with a later DELETE (or the inverse) causes avoidable cloud writes.
      */
+    // Acquire the database transaction before Room lazily compiles the shared statement.
+    // Otherwise a first concurrent call can hold that lazy-init monitor while waiting
+    // for a writer whose release() is waiting for the same monitor (Room 2.6).
+    @Transaction
+    default void deleteByDataTypeAndEntity(String dataType, String entityId) {
+        deleteEntityStatement(dataType, entityId);
+    }
+
     @Query("DELETE FROM sync_queue WHERE dataType = :dataType AND entityId = :entityId")
-    void deleteByDataTypeAndEntity(String dataType, String entityId);
+    void deleteEntityStatement(String dataType, String entityId);
 
     @Query("DELETE FROM sync_queue WHERE dataType IN ('history', 'watched', 'continue')")
     void deletePlaybackOperations();

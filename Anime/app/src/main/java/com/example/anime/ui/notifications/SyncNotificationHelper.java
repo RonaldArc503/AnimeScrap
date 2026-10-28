@@ -91,19 +91,22 @@ public class SyncNotificationHelper {
     }
 
     /** Publica una sola tarjeta general por lote, actualizando la misma tarjeta si llega otro lote. */
-    public void notifyNewEpisodes(int count) {
-        if (count <= 0) return;
+    public boolean notifyNewEpisodes(int count) {
+        if (count <= 0) return false;
         SharedPreferences prefs = context.getSharedPreferences("anime_settings", Context.MODE_PRIVATE);
         boolean enabled = prefs.getBoolean(PREF_KEY_NOTIFICATIONS_NEW_EPISODES, false);
-        if (!enabled) return;
+        if (!enabled) return false;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS)
                     != android.content.pm.PackageManager.PERMISSION_GRANTED) {
                 Log.d(TAG, "Permiso POST_NOTIFICATIONS no concedido, omitiendo notificación");
-                return;
+                return false;
             }
         }
-        if (!notificationManager.areNotificationsEnabled()) return;
+        if (!notificationManager.areNotificationsEnabled()) return false;
+        NotificationManager channels = context.getSystemService(NotificationManager.class);
+        NotificationChannel channel = channels == null ? null : channels.getNotificationChannel(CHANNEL_ID_NEW_EPISODES);
+        if (channel != null && channel.getImportance() == NotificationManager.IMPORTANCE_NONE) return false;
 
         try {
             Intent intent = new Intent(context, MainActivity.class);
@@ -123,8 +126,10 @@ public class SyncNotificationHelper {
                     .setContentIntent(pendingIntent);
             notificationManager.notify(NOTIFICATION_ID_NEW_EPISODES, builder.build());
             Log.d(TAG, "Notificación general de nuevos episodios actualizada; lote=" + count);
+            return true;
         } catch (Exception e) {
             Log.w(TAG, "Error al mostrar notificación de nuevos episodios: " + e.getMessage());
+            return false;
         }
     }
 

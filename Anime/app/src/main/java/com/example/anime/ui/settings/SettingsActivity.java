@@ -515,6 +515,7 @@ public class SettingsActivity extends AppCompatActivity {
             updatingNotificationsSwitch = false;
         }
         if (!enabled) SyncNotificationHelper.getInstance(this).dismissNewEpisodesNotification();
+        com.example.anime.ui.notifications.EpisodePushRegistration.schedule(this);
         Log.d(TAG, "Notificaciones de nuevos episodios: " + (enabled ? "enabled" : "disabled"));
     }
 
