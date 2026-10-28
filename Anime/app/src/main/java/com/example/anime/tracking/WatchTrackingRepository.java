@@ -288,7 +288,6 @@ public final class WatchTrackingRepository {
                 int baseline = WatchedManager.getLastKnownEpisodeCount(context, url);
                 state.observe(source, incoming, seen, baseline, observedAt, pending);
                 for (int ep : seen) state.consume(ep, observedAt);
-                int candidate = WatchTrackingState.firstPending(state.available, seen);
                 // Never displace a partially watched episode when a later release appears.
                 ContinueWatchingEntity partial = null;
                 for (ContinueWatchingEntity cw : LocalPersistenceManager.getInstance(context).getContinueWatching()) {
@@ -297,7 +296,7 @@ public final class WatchTrackingRepository {
                             && !seen.contains(cw.getEpisodeNumber())
                             && (partial == null || cw.getLastWatchedAt() > partial.getLastWatchedAt())) partial = cw;
                 }
-                if (partial != null) candidate = partial.getEpisodeNumber();
+                int candidate = state.selectContinueEpisode(seen, partial == null ? 0 : partial.getEpisodeNumber());
                 if (candidate > 0 && !seen.isEmpty() && !CompletedManager.isCompleted(context, url)
                         && !DismissedContinueWatchingManager.isDismissed(context, title, url)) {
                     String selectedUrl = partial == null ? null : partial.getEpisodeUrl();

@@ -51,11 +51,14 @@ public final class WatchTrackingState {
         } else {
             for (int ep = 1; ep <= previousMax; ep++) if (!safeWatched.contains(ep)) caughtUp = false;
         }
+        // A watched latest release is enough to follow future premieres, without
+        // marking earlier gaps as watched or treating an existing backlog as new.
+        boolean latestKnownWatched = !finished && previousMax > 0 && safeWatched.contains(previousMax);
         for (Object obj : episodes) {
             int ep = obj instanceof Number ? ((Number) obj).intValue() : -1;
             if (ep <= 0) continue;
             if (!available.contains(ep) && !safeWatched.contains(ep)
-                    && ((caughtUp && ep > previousMax) || wasPending)) {
+                    && (((caughtUp || latestKnownWatched) && ep > previousMax) || wasPending)) {
                 Novelty event = novelty.get(ep);
                 if (event == null) {
                     event = new Novelty();
@@ -269,6 +272,21 @@ public final class WatchTrackingState {
                 ours.consumedAt = Math.max(ours.consumedAt, theirs.consumedAt);
             }
         }
+    }
+
+    /** Resume wins; only a recorded premiere may take precedence over earlier gaps. */
+    public int selectContinueEpisode(Set<Integer> watched, int partialEpisode) {
+        if (partialEpisode > 0 && (watched == null || !watched.contains(partialEpisode))) return partialEpisode;
+        int maxWatched = 0;
+        if (watched != null) for (Object obj : watched) {
+            if (obj instanceof Number) maxWatched = Math.max(maxWatched, ((Number) obj).intValue());
+        }
+        int next = maxWatched + 1;
+        Novelty release = novelty == null ? null : novelty.get(next);
+        // Badge expiry/consumption must not send an unwatched release back to an old gap.
+        if (maxWatched > 0 && available != null && available.contains(next)
+                && release != null && release.detectedAt > 0) return next;
+        return firstPending(available, watched);
     }
 
     public static int firstPending(Set<Integer> available, Set<Integer> watched) {
