@@ -18,6 +18,13 @@ public class CatalogAudioInfo implements Serializable {
     private String source; // "animeav1", "jkanime", etc.
     private long updatedAt;
     private String discoveredBy;
+    private String detailUrl;
+    private String poster;
+
+    public String getDetailUrl() { return detailUrl; }
+    public void setDetailUrl(String value) { detailUrl = value; }
+    public String getPoster() { return poster; }
+    public void setPoster(String value) { poster = value; }
 
     public CatalogAudioInfo() {
     }
@@ -104,6 +111,10 @@ public class CatalogAudioInfo implements Serializable {
         map.put("hasDub", hasDub);
         map.put("hasSub", hasSub);
         map.put("source", source != null ? source : "");
+        String safeUrl = com.example.anime.home.DubbedCatalogCards.safeDetailUrl(detailUrl);
+        String safePoster = com.example.anime.utils.ArtworkUrls.permanentOrEmpty(poster);
+        if (!safeUrl.isEmpty()) map.put("detailUrl", safeUrl);
+        if (!safePoster.isEmpty()) map.put("poster", safePoster);
         map.put("updatedAt", updatedAt > 0 ? updatedAt : System.currentTimeMillis());
         if (discoveredBy != null && !discoveredBy.isEmpty()) {
             map.put("discoveredBy", discoveredBy);

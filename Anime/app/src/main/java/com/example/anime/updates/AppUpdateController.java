@@ -30,6 +30,9 @@ public final class AppUpdateController {
     private boolean destroyed;
     private String lastMessage;
     private androidx.appcompat.app.AlertDialog dialog;
+    private java.util.function.BooleanSupplier promptBlocked = () -> false;
+    public void setPromptBlocked(java.util.function.BooleanSupplier blocked) { promptBlocked = blocked; }
+    public boolean isPresentingOrChecking() { return state.isChecking() || (dialog != null && dialog.isShowing()); }
 
     public AppUpdateController(AppCompatActivity activity, Listener listener) {
         this.activity = activity;
@@ -96,7 +99,7 @@ public final class AppUpdateController {
 
     private void presentPending() {
         UpdateRelease release = state.pendingRelease();
-        if (allowPrompt && release != null && canPresent()) showAvailable(release);
+        if (allowPrompt && release != null && canPresent() && !promptBlocked.getAsBoolean()) showAvailable(release);
     }
 
     private void scheduleNextCheck() {

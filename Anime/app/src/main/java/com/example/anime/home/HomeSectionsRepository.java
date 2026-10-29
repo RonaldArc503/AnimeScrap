@@ -25,7 +25,7 @@ public final class HomeSectionsRepository {
     private static final long SEASON_TTL = 2 * 60 * 60 * 1000L;
     private static final MemoryCache SHARED_MEMORY = new MemoryCache();
 
-    public enum Kind { POPULAR, RECOMMENDATIONS, CURRENT_SEASON, SEARCHED_SEASON, AV1_GENRE, V1_GENRE }
+    public enum Kind { POPULAR, DUBBED, RECOMMENDATIONS, CURRENT_SEASON, SEARCHED_SEASON, AV1_GENRE, V1_GENRE }
 
     public static final class Section {
         public final Kind kind;
@@ -54,6 +54,8 @@ public final class HomeSectionsRepository {
         List<Section> sections = new ArrayList<>(Arrays.asList(
                 new Section(Kind.POPULAR, "Lo mas popular", 0xFFFF9800, "home:popular",
                         SEASON_TTL, GeneroAnimeActivity.MODULE_POPULAR, null),
+                new Section(Kind.DUBBED, "Doblajes", 0xFFAB87FF, "home:dubbed_v1",
+                        DubbedCatalogRepository.MIN_REFRESH_MS, GeneroAnimeActivity.MODULE_DUBBED, null),
                 new Section(Kind.RECOMMENDATIONS, "Nuestras recomendaciones", 0xFF00ACC1,
                         "home:recommendations", 45 * 60 * 1000L, GeneroAnimeActivity.MODULE_RECOMMENDATIONS, null),
                 new Section(Kind.CURRENT_SEASON, "Animes de Temporada", 0xFF26A69A,
@@ -82,6 +84,7 @@ public final class HomeSectionsRepository {
     }
 
     interface Sources {
+        default List<AnimeItem> dubbed(boolean forceRefresh) throws Exception { return new ArrayList<>(); }
         List<AnimeItem> recommendations() throws Exception;
         List<AnimeItem> popular() throws Exception;
         List<AnimeItem> currentSeason() throws Exception;
@@ -217,6 +220,7 @@ public final class HomeSectionsRepository {
         }
         List<AnimeItem> items;
         switch (section.kind) {
+            case DUBBED: items = sources.dubbed(forceRefresh); break;
             case RECOMMENDATIONS: items = sources.recommendations(); break;
             case AV1_GENRE:
             case V1_GENRE:
@@ -288,7 +292,8 @@ public final class HomeSectionsRepository {
                 source.getDayOfWeek()
         );
         copy.setAnime(source.isAnime());
-        copy.setHasLatino(false);
+        copy.setHasLatino(source.isHasLatino() && "firebase:catalogo_audio".equals(source.getCatalogMetadataSource()));
+        copy.setCatalogMetadataSource(source.getCatalogMetadataSource());
         copy.setDublado(false);
         copy.setFuente(source.getFuente());
         copy.setSinopsis(source.getSinopsis());
@@ -309,7 +314,8 @@ public final class HomeSectionsRepository {
                     item.getDayOfWeek()
             );
             clone.setAnime(item.isAnime());
-            clone.setHasLatino(false);
+            clone.setHasLatino(item.isHasLatino() && "firebase:catalogo_audio".equals(item.getCatalogMetadataSource()));
+            clone.setCatalogMetadataSource(item.getCatalogMetadataSource());
             clone.setDublado(false);
             clone.setFuente(item.getFuente());
             clone.setSinopsis(item.getSinopsis());
@@ -322,10 +328,17 @@ public final class HomeSectionsRepository {
     private static final class LiveSources implements Sources {
         private final RecommendationManager recommendationManager;
         private final HomeDiscoveryRepository discovery;
+        private final DubbedCatalogRepository dubbed;
 
         LiveSources(LocalJsonCacheManager cache, RecommendationManager recommendations, AnimeSourceResolver resolver) {
             this.recommendationManager = recommendations;
             this.discovery = new HomeDiscoveryRepository(cache, resolver);
+            this.dubbed = DubbedCatalogRepository.getInstance(cache);
+        }
+        @Override public List<AnimeItem> dubbed(boolean forceRefresh) throws Exception {
+            DubbedCatalogRepository.Page page = dubbed.loadPage("", forceRefresh);
+            if (page.stale) throw new java.io.IOException("No se pudo actualizar Doblajes");
+            return page.items;
         }
         @Override public List<AnimeItem> recommendations() {
             return recommendationManager != null

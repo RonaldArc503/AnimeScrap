@@ -31,6 +31,8 @@ import com.example.anime.managers.RecommendationManager;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.network.AnimeAV1Scraper;
 import com.example.anime.home.HomeDiscoveryRepository;
+import com.example.anime.home.DubbedCatalogRepository;
+import com.example.anime.utils.CanonicalAnimeUtil;
 import com.example.anime.utils.LocalJsonCacheManager;
 import com.facebook.shimmer.ShimmerFrameLayout;
 import com.google.android.material.appbar.MaterialToolbar;
@@ -50,6 +52,7 @@ public class GeneroAnimeActivity extends AppCompatActivity {
 
     public static final String MODULE_POPULAR = "home_popular";
     public static final String MODULE_RECOMMENDATIONS = "home_recommendations";
+    public static final String MODULE_DUBBED = "home_dubbed";
 
     private static final int POPULAR_MAX_PAGES = HomeDiscoveryRepository.MAX_POPULAR_PAGES;
 
@@ -74,6 +77,9 @@ public class GeneroAnimeActivity extends AppCompatActivity {
     private TextView popularStatus;
     private int failedPopularPage = 1;
     private boolean popularRetryRequired;
+    private DubbedCatalogRepository dubbedRepository;
+    private String dubbedCursor = "", failedDubbedCursor = "";
+    private boolean dubbedHasMore, dubbedRetryRequired;
 
     private final Set<String> seenUrls = new HashSet<>();
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -102,6 +108,7 @@ public class GeneroAnimeActivity extends AppCompatActivity {
         if (isModulePopular()) {
             discoveryRepository = new HomeDiscoveryRepository(LocalJsonCacheManager.getInstance(this), animeSourceResolver);
         }
+        if (isModuleDubbed()) dubbedRepository = DubbedCatalogRepository.getInstance(LocalJsonCacheManager.getInstance(this));
 
         MaterialToolbar toolbar = findViewById(R.id.toolbar);
         setSupportActionBar(toolbar);
@@ -126,7 +133,7 @@ public class GeneroAnimeActivity extends AppCompatActivity {
             startActivity(intent);
         });
         rvAnimes.setAdapter(adapter);
-        if (isModulePopular()) setupPopularStatus();
+        if (isModulePopular() || isModuleDubbed()) setupPopularStatus();
 
         rvAnimes.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
@@ -137,6 +144,7 @@ public class GeneroAnimeActivity extends AppCompatActivity {
                 int total = lm.getItemCount();
                 int lastVisible = lm.findLastVisibleItemPosition();
                 if (lastVisible >= total - 6) {
+                    if (isModuleDubbed()) { loadDubbed(dubbedCursor, false); return; }
                     currentPage++;
                     loadPage(currentPage);
                 }
@@ -174,7 +182,10 @@ public class GeneroAnimeActivity extends AppCompatActivity {
         return MODULE_RECOMMENDATIONS.equals(moduleType);
     }
 
+    private boolean isModuleDubbed() { return MODULE_DUBBED.equals(moduleType); }
+
     private boolean canLoadNextPage() {
+        if (isModuleDubbed()) return dubbedHasMore && !dubbedRetryRequired;
         if (isModulePopular() && popularRetryRequired) return false;
         if (isModuleRecommendations()) {
             return false;
@@ -198,6 +209,7 @@ public class GeneroAnimeActivity extends AppCompatActivity {
     }
 
     private void loadInitial() {
+        if (isModuleDubbed()) { loadDubbed("", false); return; }
         if (isModulePopular()) {
             loadPopularInitial(false);
             return;
@@ -239,6 +251,68 @@ public class GeneroAnimeActivity extends AppCompatActivity {
                 });
             }
         });
+    }
+
+    private void loadDubbed(String after, boolean force) {
+        if (isLoading || isFinishing() || isDestroyed()) return;
+        isLoading = true;
+        failedDubbedCursor = after;
+        dubbedRetryRequired = false;
+        setInitialLoading(animeList.isEmpty());
+        if (!after.isEmpty()) progressPaging.setVisibility(View.VISIBLE);
+        popularStatus.setVisibility(View.GONE);
+        executor.execute(() -> {
+            try {
+                DubbedCatalogRepository.Page cached = dubbedRepository.cachedPage(after);
+                if (cached != null) postIfAlive(() -> {
+                    applyDubbedPage(cached, after.isEmpty());
+                    setInitialLoading(false);
+                });
+                DubbedCatalogRepository.Page page = dubbedRepository.loadPage(after, force);
+                postIfAlive(() -> {
+                    isLoading = false;
+                    progressPaging.setVisibility(View.GONE);
+                    setInitialLoading(false);
+                    applyDubbedPage(page, after.isEmpty());
+                    if (page.stale) {
+                        dubbedRetryRequired = true;
+                        showDubbedAction("No se pudo actualizar. Se conserva el contenido guardado.\nToca para reintentar más tarde.", after, true);
+                    } else if (page.hasMore) {
+                        // Also works when a legacy page contains only aliases or lacks usable detail links.
+                        showDubbedAction("Ver más doblajes", dubbedCursor, false);
+                    } else {
+                        popularStatus.setText(animeList.isEmpty() ? "Aún no hay doblajes disponibles en el catálogo." : "");
+                        popularStatus.setVisibility(animeList.isEmpty() ? View.VISIBLE : View.GONE);
+                        popularStatus.setOnClickListener(null);
+                    }
+                });
+            } catch (Exception failure) {
+                Log.w("GeneroAnime", "No se pudo consultar Doblajes", failure);
+                postIfAlive(() -> {
+                    isLoading = false;
+                    dubbedRetryRequired = true;
+                    progressPaging.setVisibility(View.GONE);
+                    setInitialLoading(false);
+                    showDubbedAction("No se pudo cargar. Toca para reintentar más tarde.", failedDubbedCursor, true);
+                });
+            }
+        });
+    }
+
+    private void applyDubbedPage(DubbedCatalogRepository.Page page, boolean replace) {
+        if (replace) {
+            int size = animeList.size(); animeList.clear(); seenUrls.clear();
+            if (size > 0) adapter.notifyItemRangeRemoved(0, size);
+        }
+        appendUnique(page.items);
+        dubbedCursor = page.nextCursor;
+        dubbedHasMore = page.hasMore;
+    }
+
+    private void showDubbedAction(String text, String cursor, boolean force) {
+        popularStatus.setText(text);
+        popularStatus.setVisibility(View.VISIBLE);
+        popularStatus.setOnClickListener(v -> loadDubbed(cursor, force));
     }
 
     private void loadPage(int page) {
@@ -389,7 +463,8 @@ public class GeneroAnimeActivity extends AppCompatActivity {
 
         for (AnimeItem item : items) {
             if (item == null || item.getDetailUrl() == null || item.getDetailUrl().trim().isEmpty()) continue;
-            String key = item.getDetailUrl().trim().toLowerCase();
+            String key = isModuleDubbed() ? CanonicalAnimeUtil.getCanonicalAnimeId(item.getTitulo(), item.getDetailUrl())
+                    : item.getDetailUrl().trim().toLowerCase();
             if (seenUrls.contains(key)) continue;
             seenUrls.add(key);
             animeList.add(item);

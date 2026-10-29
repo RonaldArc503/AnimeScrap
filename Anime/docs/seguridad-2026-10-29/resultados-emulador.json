@@ -1,0 +1,99 @@
+{
+  "environment": "loopback emulator only",
+  "project": "demo-anime-security-audit",
+  "productionWrites": false,
+  "meaning": "Reproduces vulnerabilities in captured deployed rules; matching expectations does not mean secure",
+  "checks": 15,
+  "results": [
+    {
+      "name": "Anonymous reads another profile",
+      "expected": 200,
+      "actual": 200,
+      "matched": true
+    },
+    {
+      "name": "Anonymous modifies another profile",
+      "expected": 200,
+      "actual": 200,
+      "matched": true
+    },
+    {
+      "name": "Anonymous deletes another favorite",
+      "expected": 200,
+      "actual": 200,
+      "matched": true
+    },
+    {
+      "name": "Anonymous creates arbitrary user data",
+      "expected": 200,
+      "actual": 200,
+      "matched": true
+    },
+    {
+      "name": "Ban guard denies modification of banned TARGET",
+      "expected": 403,
+      "actual": 403,
+      "matched": true
+    },
+    {
+      "name": "Banned requester modifies unbanned TARGET",
+      "expected": 200,
+      "actual": 200,
+      "matched": true
+    },
+    {
+      "name": "Anonymous changes catalog metadata",
+      "expected": 200,
+      "actual": 200,
+      "matched": true
+    },
+    {
+      "name": "Anonymous deletes catalog audio",
+      "expected": 200,
+      "actual": 200,
+      "matched": true
+    },
+    {
+      "name": "Anonymous changes shared calendar",
+      "expected": 200,
+      "actual": 200,
+      "matched": true
+    },
+    {
+      "name": "Anonymous forges feedback and admin status",
+      "expected": 200,
+      "actual": 200,
+      "matched": true
+    },
+    {
+      "name": "Anonymous deletes feedback",
+      "expected": 200,
+      "actual": 200,
+      "matched": true
+    },
+    {
+      "name": "Anonymous changes feedback state",
+      "expected": 200,
+      "actual": 200,
+      "matched": true
+    },
+    {
+      "name": "Admin config writes are denied",
+      "expected": 403,
+      "actual": 403,
+      "matched": true
+    },
+    {
+      "name": "Moderation writes are denied",
+      "expected": 403,
+      "actual": 403,
+      "matched": true
+    },
+    {
+      "name": "Private runtime reads are denied",
+      "expected": 403,
+      "actual": 403,
+      "matched": true
+    }
+  ]
+}

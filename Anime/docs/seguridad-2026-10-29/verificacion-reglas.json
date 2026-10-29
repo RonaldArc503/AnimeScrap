@@ -1,0 +1,10 @@
+{
+  "project": "animelatinorc",
+  "release": "projects/animelatinorc/releases/cloud.firestore",
+  "ruleset": "projects/animelatinorc/rulesets/17ce6f6f-f8af-47da-b216-c1dd28f49aff",
+  "updatedAt": "2026-10-23T00:53:37.072723Z",
+  "snapshotMatchesDeployed": true,
+  "sourceSHA256": "83df931cb1c6182fb522406f226891700d324f44bd49c4f6290269d88c28d879",
+  "productionWrites": false,
+  "verifiedAt": "2026-10-29T17:18:52.881Z"
+}

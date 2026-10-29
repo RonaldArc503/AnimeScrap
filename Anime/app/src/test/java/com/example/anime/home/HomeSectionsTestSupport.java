@@ -56,6 +56,7 @@ final class HomeSectionsTestSupport {
             return new ArrayList<>(items);
         }
         @Override public List<AnimeItem> recommendations() throws Exception { return load("recommendations"); }
+        @Override public List<AnimeItem> dubbed(boolean forceRefresh) throws Exception { return load("dubbed"); }
         @Override public List<AnimeItem> popular() throws Exception { return load("popular"); }
         @Override public List<AnimeItem> currentSeason() throws Exception { return load("current"); }
         @Override public List<AnimeItem> searchedSeason() throws Exception { return load("searched"); }

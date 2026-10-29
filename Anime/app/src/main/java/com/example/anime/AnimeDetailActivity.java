@@ -1962,6 +1962,13 @@ public class AnimeDetailActivity extends AppCompatActivity {
     private void resolveAudioBadge(AnimeDetail detail) {
         if (detail == null) return;
 
+        // Cached/explicit dub paths also contribute usable cards; the service deduplicates writes.
+        String cardTitle = detail.getTitle() != null ? detail.getTitle() : currentAnimeTitle;
+        if (detail.isHasLatino() || "Dob".equalsIgnoreCase(detail.getAudioBadgeText())
+                || "Dob | Sub".equalsIgnoreCase(detail.getAudioBadgeText())) {
+            contributeDubbedCard(detail, cardTitle, detailUrl, currentAnimeFuente != null ? currentAnimeFuente : detectFuente());
+        }
+
         // Nivel 1: Revisar si ya está resuelto en memoria / Room local
         if (detail.getAudioBadgeText() != null && !detail.getAudioBadgeText().trim().isEmpty()) {
             renderAudioBadge(detail.getAudioBadgeText());
@@ -1982,6 +1989,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
             detail.setHasLatino(true);
             renderAudioBadge("Dob");
             persistDetailToCache(detail);
+            contributeDubbedCard(detail, animeTitle, currentUrl, currentAnimeFuente != null ? currentAnimeFuente : detectFuente());
             return;
         }
 
@@ -2037,6 +2045,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
                     if (changed) {
                         persistDetailToCache(detail);
                     }
+                    contributeDubbedCard(detail, finalTitle, finalUrl, finalFuente);
                 });
             } else {
                 // Nivel 3: No está certificado con doblaje en Firestore -> Sonda inteligente cross-source
@@ -2138,11 +2147,25 @@ public class AnimeDetailActivity extends AppCompatActivity {
                         finalProbe.hasSub,
                         fuente
                 );
+                cloudInfo.setDetailUrl(currentUrl);
+                cloudInfo.setPoster(detail.getPoster());
                 FirestoreService.getInstance().saveCatalogAudioIfAbsent(cloudInfo, candidateKeys);
             } catch (Exception e) {
                 android.util.Log.w("AnimeDetailActivity", "Error saving to cloud audio catalog: " + e.getMessage());
             }
         });
+    }
+
+    private void contributeDubbedCard(AnimeDetail detail, String title, String url, String source) {
+        if (com.example.anime.home.DubbedCatalogCards.safeDetailUrl(url).isEmpty()) return;
+        String id = CanonicalAnimeUtil.getCanonicalAnimeId(title, url);
+        if (id.isEmpty()) return;
+        boolean hasSub = detail.isHasSub() && !"Dob".equalsIgnoreCase(detail.getAudioBadgeText());
+        CatalogAudioInfo info = new CatalogAudioInfo(id, title,
+                hasSub ? "Dob | Sub" : "Dob", true, hasSub, source);
+        info.setDetailUrl(url);
+        info.setPoster(detail.getPoster());
+        FirestoreService.getInstance().saveCatalogAudioIfAbsent(info);
     }
 
     private void renderAudioBadge(@Nullable String badgeText) {

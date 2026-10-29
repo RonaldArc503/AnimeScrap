@@ -70,12 +70,12 @@ public class HomeSectionsCoordinatorTest {
         Setup s=new Setup();s.coordinator.load(false);
         assertEquals(Arrays.asList(s.key()),s.view.created);
         assertEquals(0,s.data.disk.reads);assertTrue(s.data.sources.calls.isEmpty());
-        s.ui.drain();assertEquals(10,s.view.created.size());assertEquals(0,s.data.disk.reads);
+        s.ui.drain();assertEquals(11,s.view.created.size());assertEquals(0,s.data.disk.reads);
         s.cache.drain();assertTrue(s.data.sources.calls.isEmpty());assertEquals(0,s.view.renders);
     }
     @Test public void viewportLoadsOnlyRequestedRowsAndDeduplicatesCompletedRows() {
         Setup s = new Setup(); s.view.onDemand = true; s.start(false);
-        assertEquals(10, s.view.created.size()); assertEquals(0, s.data.disk.reads);
+        assertEquals(11, s.view.created.size()); assertEquals(0, s.data.disk.reads);
         assertTrue(s.cache.tasks.isEmpty()); assertTrue(s.worker.tasks.isEmpty());
         s.coordinator.ensureLoaded(s.data.popular); s.coordinator.ensureLoaded(s.data.popular);
         assertEquals(1, s.cache.tasks.size()); s.pump();
@@ -85,12 +85,12 @@ public class HomeSectionsCoordinatorTest {
     }
     @Test public void freshCacheRendersWithoutProviderRequests() {
         Setup s=new Setup();s.data.cacheAll(Arrays.asList(item("cached")));s.start(false);
-        assertEquals(10,s.view.renders);assertTrue(s.worker.tasks.isEmpty());
+        assertEquals(11,s.view.renders);assertTrue(s.worker.tasks.isEmpty());
         assertEquals("cached",s.view.titles.get(s.key()));
     }
     @Test public void freshEmptyCacheFinishesAllLoadingStates() {
         Setup s=new Setup();s.data.cacheAll(new ArrayList<>());s.start(false);
-        assertEquals(10,s.view.renders);assertTrue(s.worker.tasks.isEmpty());
+        assertEquals(11,s.view.renders);assertTrue(s.worker.tasks.isEmpty());
         for(String state:s.view.states.values()) assertEquals("empty",state);
     }
     @Test public void staleCacheIsVisibleWhileProviderIsQueued() {
@@ -118,11 +118,11 @@ public class HomeSectionsCoordinatorTest {
         s.coordinator.retry(s.data.popular);s.coordinator.retry(s.data.popular);
         assertEquals(1,s.cache.tasks.size());s.data.sources.fail=false;s.pump();
         assertEquals("items",s.view.states.get(s.key()));assertEquals(1,s.view.resets);
-        assertEquals(10,s.view.created.size());assertTrue(s.data.sources.forces.contains(true));
+        assertEquals(11,s.view.created.size());assertTrue(s.data.sources.forces.contains(true));
     }
     @Test public void forceRefreshShowsCachedItemsAndStillRequestsProviders() {
         Setup s=new Setup();s.data.cacheAll(Arrays.asList(item("cached")));s.start(true);
-        assertEquals(10,s.view.renders);assertEquals(10,s.worker.tasks.size());
+        assertEquals(11,s.view.renders);assertEquals(11,s.worker.tasks.size());
         s.finishOne();assertTrue(s.data.sources.forces.contains(true));
     }
     @Test public void supersededFetchCannotWriteCacheOrPresentOldItems() {
@@ -167,7 +167,7 @@ public class HomeSectionsCoordinatorTest {
     }
     @Test public void rejectedNetworkExecutorTerminatesEveryLoadingState() {
         Setup s = new Setup(); s.worker.reject = true; s.start(false);
-        assertEquals(10, s.errors.size());
+        assertEquals(11, s.errors.size());
         for (String state : s.view.states.values()) assertEquals("error", state);
         assertTrue(s.data.sources.calls.isEmpty());
     }
@@ -181,12 +181,12 @@ public class HomeSectionsCoordinatorTest {
         Setup s = new Setup(); s.start(false); s.data.sources.fail = true; s.finishOne();
         assertEquals("error", s.view.states.get(s.key()));
         s.data.sources.fail = false; s.pump();
-        assertEquals(9, s.view.renders); assertEquals("error", s.view.states.get(s.key()));
+        assertEquals(10, s.view.renders); assertEquals("error", s.view.states.get(s.key()));
     }
     @Test public void supersededQueuedWorkDoesNotStartProviderRequests() {
         Setup s = new Setup(); s.start(false); s.coordinator.load(true);
         s.worker.drain(); assertTrue(s.data.sources.calls.isEmpty());
-        s.pump(); assertEquals(10, s.data.sources.calls.size());
+        s.pump(); assertEquals(11, s.data.sources.calls.size());
     }
     @Test public void queuedUiResponsesCannotRenderAfterReload() {
         Setup s = new Setup(); s.start(false); s.worker.one(); s.cache.drain();
@@ -194,8 +194,8 @@ public class HomeSectionsCoordinatorTest {
         s.data.sources.items.clear(); s.data.sources.items.add(item("new request"));
         s.coordinator.load(true); s.ui.drain(); assertEquals(0, s.view.renders);
         s.pump();
-        // The new request may present the already committed cache, then all ten fresh sections.
-        assertEquals(11, s.view.renders);
+        // The new request may present the already committed cache, then all eleven fresh sections.
+        assertEquals(12, s.view.renders);
         for (String title : s.view.titles.values()) assertEquals("new request", title);
     }
     @Test public void refreshDelegatesOnlyToLiveView() {

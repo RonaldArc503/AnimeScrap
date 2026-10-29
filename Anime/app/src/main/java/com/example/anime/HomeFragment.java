@@ -37,6 +37,7 @@ import com.example.anime.home.HomeSectionRenderer;
 import com.example.anime.home.HomeDataLoader;
 import com.example.anime.home.HomeIo;
 import com.example.anime.home.HomeRecentsRepository;
+import com.example.anime.home.HomeRecentsPolicy;
 import com.example.anime.home.HomeListUpdates;
 import com.example.anime.home.HomeSnapshotLoader;
 import com.example.anime.home.HomeContinueWatchingRepository;
@@ -156,6 +157,15 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     private final ExecutorService bgExecutor  = Executors.newSingleThreadExecutor();
     private final ExecutorService prewarmExecutor = Executors.newSingleThreadExecutor();
     private final Handler        mainHandler  = new Handler(Looper.getMainLooper());
+    private final Runnable recentsRefreshCheck = new Runnable() {
+        @Override public void run() {
+            if (!homeTrackingActive) return;
+            if (recentsRepository != null && !recentsRepository.hasFreshMemory()) {
+                loadRecentEpisodes(false);
+            }
+            mainHandler.postDelayed(this, HomeRecentsPolicy.CHECK_INTERVAL_MS);
+        }
+    };
     private final Handler        pendingCheckHandler = new Handler(Looper.getMainLooper());
     private long lastWatchedScanMs = 0L;
     private volatile boolean homeTrackingActive = false;
@@ -550,7 +560,12 @@ public static final long NEW_EPISODE_BADGE_TTL_MS = ContinueWatchingHistoryManag
     private void applyRecents(List<AnimeItem> items) {
         if (!homeTrackingActive) { deferredRecents = new ArrayList<>(items); return; }
         setRecentLoading(false);
+        boolean showNewest = HomeRecentsPolicy.shouldShowNewest(listRecent, items);
         boolean changed = recentUpdates.apply(listRecent, adapterRecent, items);
+        if (changed && showNewest) {
+            rvRecent.stopScroll();
+            ((LinearLayoutManager) rvRecent.getLayoutManager()).scrollToPositionWithOffset(0, 0);
+        }
         sectionRecent.setVisibility(items.isEmpty() ? View.GONE : View.VISIBLE);
         if (changed && !items.isEmpty()) syncRecentEpisodesToContinueWatching(items);
         reportHomeReady();
@@ -730,11 +745,6 @@ public static final long NEW_EPISODE_BADGE_TTL_MS = ContinueWatchingHistoryManag
         }
         checkPendingEpisodesAvailability();
 
-        // Si la caché de recientes expiró (TTL > 20 min), refrescar silenciosamente en background
-        if (recentsRepository != null && !recentsRepository.hasFreshMemory()) {
-            Log.d("HomeFragment", "Recent cache expired on resume, triggering silent background refresh...");
-            loadRecentEpisodes(false);
-        }
         if (adapterRecent != null) adapterRecent.refreshVisibleFavorites(rvRecent);
         if (sectionsCoordinator != null) sectionsCoordinator.refreshAdapters();
     }
@@ -744,6 +754,7 @@ public static final long NEW_EPISODE_BADGE_TTL_MS = ContinueWatchingHistoryManag
         super.onPause();
         if (carouselController != null) carouselController.pause();
         homeTrackingActive = false;
+        mainHandler.removeCallbacks(recentsRefreshCheck);
         if (continueRefresh != null) continueRefresh.setVisible(false);
         if (sectionRenderer != null) sectionRenderer.setActive(false);
         if (shimmerRecent != null) shimmerRecent.stopShimmer();
@@ -800,6 +811,9 @@ public static final long NEW_EPISODE_BADGE_TTL_MS = ContinueWatchingHistoryManag
         if (homeTrackingActive && deferredRecents != null) {
             List<AnimeItem> snapshot = deferredRecents; deferredRecents = null; applyRecents(snapshot);
         }
+        // hide/show keeps the Fragment resumed, so freshness belongs to visibility too.
+        mainHandler.removeCallbacks(recentsRefreshCheck);
+        if (homeTrackingActive) recentsRefreshCheck.run();
         if (!homeTrackingActive) {
             pendingCheckHandler.removeCallbacksAndMessages(null);
             if (shimmerRecent != null) shimmerRecent.stopShimmer();

@@ -12,7 +12,7 @@ import java.util.List;
 
 /** Cache preparation and persistence for Recents; every public IO method is called on HomeIo. */
 public final class HomeRecentsRepository {
-    private static final long TTL = 20 * 60 * 1000L;
+    private static final long TTL = HomeRecentsPolicy.CACHE_TTL_MS;
     private static volatile Cached memory;
     private final Context context;
     private final LocalJsonCacheManager cache;
@@ -24,7 +24,9 @@ public final class HomeRecentsRepository {
             this.items = Collections.unmodifiableList(items);
             this.savedAt = savedAt;
         }
-        public boolean fresh() { return savedAt > 0 && System.currentTimeMillis() - savedAt <= TTL; }
+        public boolean fresh() {
+            return HomeRecentsPolicy.isFresh(savedAt, System.currentTimeMillis(), java.time.ZoneId.systemDefault());
+        }
     }
     public HomeRecentsRepository(Context context, LocalJsonCacheManager cache) {
         this.context = context.getApplicationContext(); this.cache = cache;

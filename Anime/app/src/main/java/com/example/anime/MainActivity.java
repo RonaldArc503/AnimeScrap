@@ -22,6 +22,7 @@ import com.example.anime.auth.FirebaseAuthService;
 import com.example.anime.player.WebViewPrewarmer;
 import com.example.anime.ui.notifications.SyncNotificationHelper;
 import com.example.anime.ui.settings.SettingsActivity;
+import com.example.anime.feedback.AppFeedbackPrompt;
 import com.google.android.material.bottomnavigation.BottomNavigationView;
 
 /**
@@ -50,6 +51,7 @@ public class MainActivity extends AppCompatActivity {
 
     private FirebaseAuthService authService;
     private com.example.anime.updates.AppUpdateController appUpdates;
+    private AppFeedbackPrompt feedbackPrompt;
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
@@ -65,6 +67,8 @@ public class MainActivity extends AppCompatActivity {
         setContentView(R.layout.activity_main);
         setupNavigationInsets();
         appUpdates = new com.example.anime.updates.AppUpdateController(this, null);
+        feedbackPrompt = new AppFeedbackPrompt(this, () -> appUpdates.isPresentingOrChecking());
+        appUpdates.setPromptBlocked(() -> feedbackPrompt.isShowing());
 
         // Retirar avisos de estado de sincronización creados por versiones anteriores.
         SyncNotificationHelper.getInstance(this).dismissAll();
@@ -131,6 +135,7 @@ public class MainActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         if (appUpdates != null) appUpdates.onResume(true);
+        if (feedbackPrompt != null) feedbackPrompt.onResume();
     }
 
     @Override
@@ -146,11 +151,13 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onPause() {
+        if (feedbackPrompt != null) feedbackPrompt.onPause();
         if (appUpdates != null) appUpdates.onPause();
         super.onPause();
     }
 
     @Override protected void onDestroy() {
+        if (feedbackPrompt != null) feedbackPrompt.destroy();
         if (appUpdates != null) appUpdates.destroy();
         super.onDestroy();
     }

@@ -167,6 +167,48 @@ public class FirestoreService {
                         Log.e(TAG, "Failed to save profile: " + e.getMessage()));
     }
 
+    /** Idempotent online transaction: one report per account/version, with its account marker. */
+    public Task<Void> submitAppFeedback(String expectedUid, long rating, String category, String message,
+                                        String appVersion, long versionCode, String userName,
+                                        String userEmail) {
+        String uid = getCurrentUid();
+        if (uid == null || !uid.equals(expectedUid)) return Tasks.forException(new Exception("La sesión cambió"));
+        if (rating < 1 || rating > 5) return Tasks.forException(new Exception("Invalid rating"));
+        if (!java.util.Arrays.asList("general", "suggestion", "bug", "playback", "login").contains(category)
+                || message == null || message.trim().length() > 2000
+                || (!"general".equals(category) && message.trim().length() < 8)) {
+            return Tasks.forException(new Exception("Comentario inválido"));
+        }
+        Map<String, Object> data = new HashMap<>();
+        data.put("userId", uid);
+        data.put("userName", userName == null ? "" : userName.substring(0, Math.min(200, userName.length())));
+        data.put("userEmail", userEmail == null ? "" : userEmail.substring(0, Math.min(320, userEmail.length())));
+        data.put("rating", rating);
+        data.put("category", category == null ? "general" : category);
+        data.put("message", message == null ? "" : message.trim());
+        data.put("appVersion", appVersion == null ? "" : appVersion);
+        data.put("versionCode", versionCode);
+        data.put("status", "new");
+        data.put("priority", "medium");
+        data.put("createdAt", FieldValue.serverTimestamp());
+        data.put("updatedAt", FieldValue.serverTimestamp());
+        DocumentReference report = firestore.collection("appFeedback").document(
+                com.example.anime.feedback.FeedbackPolicy.documentId(uid, versionCode));
+        DocumentReference state = firestore.collection("appFeedbackState").document(uid);
+        return firestore.runTransaction(transaction -> {
+            DocumentSnapshot existing = transaction.get(report);
+            DocumentSnapshot previous = transaction.get(state);
+            if (existing.exists()) return null;
+            Map<String, Object> marker = new HashMap<>();
+            marker.put("lastVersionCode", versionCode);
+            marker.put("lastSubmittedAt", FieldValue.serverTimestamp());
+            marker.put("firstSubmittedAt", previous.exists() ? previous.get("firstSubmittedAt") : FieldValue.serverTimestamp());
+            transaction.set(report, data);
+            transaction.set(state, marker);
+            return null;
+        });
+    }
+
     public Task<Void> updateBannerUrl(String bannerUrl) {
         String uid = getCurrentUid();
         if (uid == null) return Tasks.forException(new Exception("No authenticated user"));
@@ -771,6 +813,8 @@ public class FirestoreService {
     private static final long SUB_RECENT_VERIFIED_TTL_MS = 6 * 60 * 60 * 1000L; // 6 horas
     private final Map<String, CatalogAudioInfo> catalogAudioCache = new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<String, Long> catalogAudioCacheAtMs = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Set<String> catalogAudioWritesInFlight = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final Map<String, Long> catalogAudioWriteRetryAtMs = new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<String, CatalogAnimeMetadata> catalogMetadataCache = new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<String, Long> catalogMetadataCacheAtMs = new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -884,6 +928,8 @@ public class FirestoreService {
                             info.setHasDub(hasDub != null && hasDub);
                             info.setHasSub(hasSub == null || hasSub);
                             info.setSource(snapshot.getString("source"));
+                            info.setDetailUrl(snapshot.getString("detailUrl"));
+                            info.setPoster(snapshot.getString("poster"));
                             Long updated = snapshot.getLong("updatedAt");
                             if (updated != null) info.setUpdatedAt(updated);
 
@@ -959,6 +1005,8 @@ public class FirestoreService {
                                 info.getSource()
                         );
                         aliasInfo.setDiscoveredBy(info.getDiscoveredBy());
+                        aliasInfo.setDetailUrl(info.getDetailUrl());
+                        aliasInfo.setPoster(info.getPoster());
                         saveCatalogAudioIfAbsent(aliasInfo);
                         break; // Máximo 1 clave alias adicional para no multiplicar escrituras x4
                     }
@@ -969,55 +1017,57 @@ public class FirestoreService {
 
     /**
      * Guarda o actualiza los metadatos de audio en 'catalogo_audio' con validaciones anti-sobrescritura:
-     * 1. Si ya está en caché L1 con el mismo estado (o ya tiene doblaje), omite el .get() y .set() en Firestore.
-     * 2. Si no existe -> crea el documento.
-     * 3. Si existe como "Sub" y el nuevo resultado tiene "hasDub == true" -> actualiza a "Dob | Sub".
+     * Omite datos ya conocidos en memoria y combina descubrimientos dentro de una transacción.
+     * Solo crea, promueve a doblaje o completa campos de la tarjeta que faltan; nunca degrada a Sub.
      */
     public void saveCatalogAudioIfAbsent(CatalogAudioInfo info) {
         if (info == null || info.getSlug() == null || info.getSlug().trim().isEmpty()) return;
         String docId = normalizeUrlToId(info.getSlug());
 
+        Long retryAt = catalogAudioWriteRetryAtMs.get(docId);
+        if (retryAt != null && retryAt > System.currentTimeMillis()) return;
         CatalogAudioInfo cached = getCachedCatalogAudio(docId);
-        if (cached != null) {
-            boolean cachedHasDub = cached.isHasDub()
-                    || "Dob | Sub".equals(cached.getAudioBadgeText())
-                    || "Dob".equals(cached.getAudioBadgeText());
-            if (cachedHasDub || !info.isHasDub()) {
-                return;
-            }
-        }
+        if (cached != null && CatalogAudioMerge.updates(cached.toMap(), info.toMap()).isEmpty()) return;
+        if (!catalogAudioWritesInFlight.add(docId)) return;
 
         String currentUid = getCurrentUid();
         if (currentUid != null) info.setDiscoveredBy(currentUid);
 
         DocumentReference docRef = firestore.collection(COLLECTION_CATALOGO_AUDIO).document(docId);
-        docRef.get().addOnSuccessListener(snapshot -> {
-            if (snapshot == null || !snapshot.exists()) {
-                // Nuevo anime descubierto en la comunidad
-                cacheCatalogAudio(docId, info);
-                docRef.set(info.toMap(), SetOptions.merge())
-                        .addOnSuccessListener(aVoid -> Log.d(TAG, "Catalog audio registrado: " + docId + " -> " + info.getAudioBadgeText()))
-                        .addOnFailureListener(e -> Log.w(TAG, "Error saving catalog audio: " + e.getMessage()));
-            } else {
-                // Ya existe: verificar si amerita actualización (ej. apareció doblaje nuevo)
-                String existingAudio = snapshot.getString("audioBadgeText");
-                Boolean existingHasDub = snapshot.getBoolean("hasDub");
-                boolean alreadyHasDub = (existingHasDub != null && existingHasDub) || "Dob | Sub".equals(existingAudio) || "Dob".equals(existingAudio);
-
-                if (!alreadyHasDub && info.isHasDub()) {
-                    // Evolución de Sub a Dob | Sub
-                    cacheCatalogAudio(docId, info);
-                    docRef.set(info.toMap(), SetOptions.merge())
-                            .addOnSuccessListener(aVoid -> Log.d(TAG, "Catalog audio actualizado con doblaje: " + docId))
-                            .addOnFailureListener(e -> Log.w(TAG, "Error updating catalog audio: " + e.getMessage()));
-                } else {
-                    cacheCatalogAudio(docId, info);
-                    Log.d(TAG, "Catalog audio ya existe y está completo (" + docId + "), omitiendo escritura redundante.");
-                }
-            }
+        Map<String, Object> incoming = info.toMap();
+        firestore.runTransaction(transaction -> {
+            DocumentSnapshot snapshot = transaction.get(docRef);
+            Map<String, Object> existing = snapshot.exists() ? snapshot.getData() : null;
+            Map<String, Object> changes = CatalogAudioMerge.updates(existing, incoming);
+            if (!changes.isEmpty()) transaction.set(docRef, changes, SetOptions.merge());
+            Map<String, Object> actual = existing == null ? new HashMap<>() : new HashMap<>(existing);
+            actual.putAll(changes);
+            return actual;
+        }).addOnSuccessListener(actual -> {
+            CatalogAudioInfo saved = new CatalogAudioInfo();
+            saved.setSlug(catalogString(actual, "slug"));
+            saved.setTitle(catalogString(actual, "title"));
+            saved.setAudioBadgeText(catalogString(actual, "audioBadgeText"));
+            saved.setHasDub(Boolean.TRUE.equals(actual.get("hasDub")));
+            saved.setHasSub(Boolean.TRUE.equals(actual.get("hasSub")));
+            saved.setSource(catalogString(actual, "source"));
+            saved.setDetailUrl(catalogString(actual, "detailUrl"));
+            saved.setPoster(catalogString(actual, "poster"));
+            Object updated = actual.get("updatedAt");
+            if (updated instanceof Number) saved.setUpdatedAt(((Number) updated).longValue());
+            cacheCatalogAudio(docId, saved);
+            catalogAudioWriteRetryAtMs.remove(docId);
         }).addOnFailureListener(e -> {
-            Log.w(TAG, "Error checking catalog audio before saving: " + e.getMessage());
-        });
+            catalogAudioWriteRetryAtMs.put(docId, System.currentTimeMillis() + 5 * 60_000L
+                    + java.util.concurrent.ThreadLocalRandom.current().nextInt(30_000));
+            Log.w(TAG, "Error guardando catálogo de audio: " + docId, e);
+        })
+                .addOnCompleteListener(task -> catalogAudioWritesInFlight.remove(docId));
+    }
+
+    private static String catalogString(Map<String, Object> data, String key) {
+        Object value = data.get(key);
+        return value instanceof String ? (String) value : "";
     }
 
     // ============================================================
