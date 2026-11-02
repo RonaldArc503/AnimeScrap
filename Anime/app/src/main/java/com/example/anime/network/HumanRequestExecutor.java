@@ -107,7 +107,6 @@ public final class HumanRequestExecutor {
                 if (shouldRetryStatus(status) && attempt < MAX_ATTEMPTS) {
                     long retryDelayMs = computeRetryDelayMs(attempt, response.header("Retry-After"));
                     registerFailure(host, retryDelayMs);
-                    safeSleep(retryDelayMs);
                     continue;
                 }
 
@@ -122,7 +121,6 @@ public final class HumanRequestExecutor {
 
                 long retryDelayMs = computeRetryDelayMs(attempt, null);
                 registerFailure(host, retryDelayMs);
-                safeSleep(retryDelayMs);
             } finally {
                 GLOBAL_CONCURRENCY.release();
             }
@@ -150,7 +148,6 @@ public final class HumanRequestExecutor {
                     long retryDelayMs = computeRetryDelayMs(attempt, response.header("Retry-After"));
                     registerFailure(host, retryDelayMs);
                     response.close();
-                    safeSleep(retryDelayMs);
                     continue;
                 }
 
@@ -165,7 +162,6 @@ public final class HumanRequestExecutor {
 
                 long retryDelayMs = computeRetryDelayMs(attempt, null);
                 registerFailure(host, retryDelayMs);
-                safeSleep(retryDelayMs);
             } finally {
                 GLOBAL_CONCURRENCY.release();
             }
@@ -281,15 +277,6 @@ public final class HumanRequestExecutor {
 
     private static long randomJitter() {
         return JITTER_MIN_MS + (long) (RANDOM.nextDouble() * (JITTER_MAX_MS - JITTER_MIN_MS));
-    }
-
-    private static void safeSleep(long delayMs) {
-        if (delayMs <= 0) return;
-        try {
-            Thread.sleep(delayMs);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
     }
 
     private static final class HostState {

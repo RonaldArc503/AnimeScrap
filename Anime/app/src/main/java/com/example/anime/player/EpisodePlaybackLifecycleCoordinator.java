@@ -84,11 +84,11 @@ public class EpisodePlaybackLifecycleCoordinator {
         this.setPlaybackSessionActive = setPlaybackSessionActive;
     }
 
-    private boolean tryAcquireWebJsSlot() {
+    private long acquireWebJsSlot() {
         long minInterval = host.isUltraStableWebViewMode()
                 ? EpisodeWebTimingCoordinator.WEB_JS_MIN_INTERVAL_ULTRA_MS
                 : EpisodeWebTimingCoordinator.WEB_JS_MIN_INTERVAL_MS;
-        return webJsExecutionGate.tryAcquire(System.currentTimeMillis(), minInterval);
+        return webJsExecutionGate.tryAcquireToken(System.currentTimeMillis(), minInterval);
     }
 
     private void setPlayPauseIcon(boolean isPlayingNow) {
@@ -165,12 +165,13 @@ public class EpisodePlaybackLifecycleCoordinator {
                 if (closed || generation != webResumeGeneration || playbackState.isActivityPaused()
                         || host.isHostFinishingOrDestroyed() || views.webViewPlayer != webViewPlayer
                         || webViewPlayer.getVisibility() != View.VISIBLE || !webViewPlayer.isAttachedToWindow()) return;
-                if (!tryAcquireWebJsSlot()) return;
+                final long jsToken = acquireWebJsSlot();
+                if (jsToken == 0L) return;
                 long tMs = progress.getSavedProgressMs();
                 double t = tMs / 1000.0;
                 String unifiedJs = WebPlayerScriptProvider.buildResumeOnResumeScript(tMs, t,
                         resumeWebPlaying && !playbackState.isUserPaused());
-                webViewPlayer.evaluateJavascript(unifiedJs, value -> webJsExecutionGate.release());
+                webViewPlayer.evaluateJavascript(unifiedJs, value -> webJsExecutionGate.release(jsToken));
                 host.startWebViewEndDetector();
                 host.startWebViewProgressMonitor();
             };

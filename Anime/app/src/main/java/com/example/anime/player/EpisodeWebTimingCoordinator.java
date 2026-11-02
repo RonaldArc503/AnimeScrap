@@ -99,9 +99,9 @@ public final class EpisodeWebTimingCoordinator {
         this.ultraStableWebViewMode = ultraStable;
     }
 
-    private boolean tryAcquireWebJsSlot() {
+    private long acquireWebJsSlot() {
         long minInterval = ultraStableWebViewMode ? WEB_JS_MIN_INTERVAL_ULTRA_MS : WEB_JS_MIN_INTERVAL_MS;
-        return webJsExecutionGate.tryAcquire(System.currentTimeMillis(), minInterval);
+        return webJsExecutionGate.tryAcquireToken(System.currentTimeMillis(), minInterval);
     }
 
     public boolean isUltraStableWebViewMode() {
@@ -260,21 +260,22 @@ public final class EpisodeWebTimingCoordinator {
                 }
                 return;
             }
-            if (!tryAcquireWebJsSlot()) {
+            final long jsToken = acquireWebJsSlot();
+            if (jsToken == 0L) {
                 long retryDelay = callback.isPlaying() ? getWebProgressActiveIntervalMs() : getWebProgressIdleIntervalMs();
                 progressHandler.postDelayed(progressChecker[0], retryDelay);
                 return;
             }
             try {
                 if (activeWebView.getHandler() == null) {
-                    webJsExecutionGate.release();
+                    webJsExecutionGate.release(jsToken);
                     progressHandler.removeCallbacksAndMessages(null);
                     return;
                 }
                 activeWebView.evaluateJavascript(
                         WebPlayerScriptProvider.SCRIPT_WEB_PROGRESS_MONITOR,
                         result -> {
-                            webJsExecutionGate.release();
+                            webJsExecutionGate.release(jsToken);
                             if (generation != currentGeneration || monitor != monitorGeneration || callback.isActivityPaused()) return;
                             if (result != null && !result.equals("null") && !result.isEmpty()) {
                                 try {
@@ -295,7 +296,7 @@ public final class EpisodeWebTimingCoordinator {
                             progressHandler.postDelayed(progressChecker[0], nextInterval);
                         });
             } catch (Throwable t) {
-                webJsExecutionGate.release();
+                webJsExecutionGate.release(jsToken);
                 Log.w(TAG, "WebView progress monitor stopped: " + t.getMessage());
                 progressHandler.removeCallbacksAndMessages(null);
             }
@@ -332,7 +333,8 @@ public final class EpisodeWebTimingCoordinator {
                 endHandler.postDelayed(checker[0], getWebProgressIdleIntervalMs());
                 return;
             }
-            if (!tryAcquireWebJsSlot()) {
+            final long jsToken = acquireWebJsSlot();
+            if (jsToken == 0L) {
                 endHandler.postDelayed(checker[0], getWebOverlayProbeIntervalMs());
                 return;
             }
@@ -340,7 +342,7 @@ public final class EpisodeWebTimingCoordinator {
                 activeWebView.evaluateJavascript(
                         WebPlayerScriptProvider.SCRIPT_WEB_END_DETECTOR,
                         result -> {
-                            webJsExecutionGate.release();
+                            webJsExecutionGate.release(jsToken);
                             if (generation != currentGeneration || monitor != monitorGeneration || callback.isActivityPaused() || callback.isAutoNextTriggered() || result == null) return;
                             String clean = result.replace("\"", "");
                             String[] parts = clean.split(",");
@@ -371,7 +373,7 @@ public final class EpisodeWebTimingCoordinator {
                             }
                         });
             } catch (Throwable t) {
-                webJsExecutionGate.release();
+                webJsExecutionGate.release(jsToken);
                 if (generation == currentGeneration && monitor == monitorGeneration && !callback.isActivityPaused() && !callback.isAutoNextTriggered()) {
                     endHandler.postDelayed(checker[0], getWebOverlayProbeIntervalMs());
                 }
@@ -382,14 +384,15 @@ public final class EpisodeWebTimingCoordinator {
 
     public void refreshWebViewTimeDisplay(@Nullable WebView webView) {
         if (webView == null || webView.getVisibility() != View.VISIBLE) return;
-        if (!tryAcquireWebJsSlot()) return;
+        final long jsToken = acquireWebJsSlot();
+        if (jsToken == 0L) return;
         final WebView activeWebView = webView;
         final long generation = currentGeneration;
         final long monitor = monitorGeneration;
         activeWebView.evaluateJavascript(
                 WebPlayerScriptProvider.SCRIPT_REFRESH_TIME_DISPLAY,
                 result -> {
-                    webJsExecutionGate.release();
+                    webJsExecutionGate.release(jsToken);
                     if (generation != currentGeneration || monitor != monitorGeneration || callback.isActivityPaused()) return;
                     applyWebTimingResult(result, false);
                 });
@@ -397,9 +400,10 @@ public final class EpisodeWebTimingCoordinator {
 
     public void forceWebAudioUnmuteOnce(@Nullable WebView webView) {
         if (webView == null || webView.getVisibility() != View.VISIBLE) return;
-        if (!tryAcquireWebJsSlot()) return;
+        final long jsToken = acquireWebJsSlot();
+        if (jsToken == 0L) return;
         webView.evaluateJavascript(WebPlayerScriptProvider.SCRIPT_FORCE_AUDIO_UNMUTE, value -> {
-            webJsExecutionGate.release();
+            webJsExecutionGate.release(jsToken);
             if (value != null && value.contains("1")) {
                 audioUnlocked = true;
             }
@@ -412,12 +416,13 @@ public final class EpisodeWebTimingCoordinator {
         if (webView == null || episodeUrl == null || episodeUrl.trim().isEmpty()) return;
         long now = System.currentTimeMillis();
         if ((now - lastWebProgressSaveAtMs) < WEB_PROGRESS_SAVE_MIN_INTERVAL_MS) return;
-        if (!tryAcquireWebJsSlot()) return;
+        final long jsToken = acquireWebJsSlot();
+        if (jsToken == 0L) return;
         lastWebProgressSaveAtMs = now;
         final long generation = currentGeneration;
         webView.evaluateJavascript(WebPlayerScriptProvider.SCRIPT_GET_VIDEO_PROGRESS_SNAPSHOT,
                 value -> {
-                    webJsExecutionGate.release();
+                    webJsExecutionGate.release(jsToken);
                     if (generation != currentGeneration) return;
                     try {
                         if (value != null && !"null".equals(value)) {

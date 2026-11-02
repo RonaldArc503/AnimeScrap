@@ -100,6 +100,10 @@ public final class HomeSectionsCoordinator {
             @Override public HomeSectionsRepository.Result fetch(boolean force) throws Exception {
                 return repository.fetchResult(section, force);
             }
+            @Override public HomeSectionsRepository.Result fetch(boolean force,
+                    java.util.function.Consumer<HomeSectionsRepository.Result> partial) throws Exception {
+                return repository.fetchResult(section, force, partial);
+            }
             @Override public void save(HomeSectionsRepository.Result value) { repository.saveFresh(section, value); }
         }, new HomeDataLoader.View<HomeSectionsRepository.CachedResult, HomeSectionsRepository.Result>() {
             private boolean alive() { return generation.isCurrent(request) && view != null && view.isAvailable(); }
@@ -120,6 +124,11 @@ public final class HomeSectionsCoordinator {
                     view.showItems(section, result.items);
                     view.showNotice(section, result.notice);
                 }
+            }
+            @Override public void partial(HomeSectionsRepository.Result result) {
+                if (!alive() || result.items.isEmpty()) return;
+                hasCached[0] = true;
+                fresh(result);
             }
             @Override public void failed(Exception error) {
                 if (!alive()) return;

@@ -47,7 +47,8 @@ public final class DubbedCatalogRepository {
             if (instance == null) {
                 Random random = new Random();
                 instance = new DubbedCatalogRepository(new FirebaseDubbedCatalogSource(local), new Cache() {
-                    private String key(String after) { return "dubbed_catalog_v1_" + (after.isEmpty() ? "first" : "after_" + after); }
+                    // v1 release payloads have obfuscated fields and lost item types; refetch them.
+                    private String key(String after) { return "dubbed_catalog_v2_" + (after.isEmpty() ? "first" : "after_" + after); }
                     @Override public State read(String after) {
                         return local.parse(local.getEntry(key(after)), State.class);
                     }

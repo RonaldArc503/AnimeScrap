@@ -1,6 +1,7 @@
 package com.example.anime.home;
 
 import com.example.anime.models.AnimeItem;
+import com.example.anime.utils.GsonInstance;
 import org.junit.Test;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -18,6 +19,41 @@ import java.util.concurrent.atomic.AtomicLong;
 import static org.junit.Assert.*;
 
 public class DubbedCatalogRepositoryTest {
+    /** The production cache stores JSON, not the original in-memory State instance. */
+    static final class JsonDisk implements DubbedCatalogRepository.Cache {
+        final Map<String, String> entries = new HashMap<>();
+        @Override public DubbedCatalogRepository.State read(String key) {
+            return GsonInstance.getInstance().fromJson(entries.get(key), DubbedCatalogRepository.State.class);
+        }
+        @Override public void write(String key, DubbedCatalogRepository.State state) {
+            entries.put(key, GsonInstance.getInstance().toJson(state));
+        }
+    }
+
+    @Test public void jsonCacheRestoresTypedCardsCursorAndOfflineFallbackAfterRestart() throws Exception {
+        JsonDisk disk = new JsonDisk();
+        AtomicLong now = new AtomicLong(100_000_000L);
+        DubbedCatalogRepository repository = new DubbedCatalogRepository(
+                after -> page("Doblado", "next_doc", true), disk, now::get, () -> 0L);
+        repository.loadPage("", false);
+        // Once restarted neither Home nor Ver más should need a network request for a fresh page.
+        repository = new DubbedCatalogRepository(after -> { throw new IOException("offline"); },
+                disk, now::get, () -> 0L);
+        DubbedCatalogRepository.Page cached = repository.cachedPage("");
+        assertEquals("Doblado", cached.items.get(0).getTitulo());
+        assertTrue(cached.items.get(0).isHasLatino());
+        assertEquals("firebase:catalogo_audio", cached.items.get(0).getCatalogMetadataSource());
+        assertEquals("next_doc", cached.nextCursor);
+        assertTrue(cached.hasMore);
+        assertFalse(repository.loadPage("", false).stale);
+        now.addAndGet(DubbedCatalogRepository.TTL_MS);
+        assertTrue(repository.loadPage("", false).stale);
+        repository = new DubbedCatalogRepository(after -> { throw new AssertionError("Backoff lost"); },
+                disk, now::get, () -> 0L);
+        assertEquals("Doblado", repository.loadPage("", true).items.get(0).getTitulo());
+        assertTrue(repository.loadPage("", true).stale);
+    }
+
     static final class Disk implements DubbedCatalogRepository.Cache {
         final Map<String, DubbedCatalogRepository.State> entries = new HashMap<>();
         @Override public DubbedCatalogRepository.State read(String key) { return entries.get(key); }

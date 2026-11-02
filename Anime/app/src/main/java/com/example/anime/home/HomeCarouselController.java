@@ -171,7 +171,15 @@ public final class HomeCarouselController {
         item.setImagenUrl(url);
         item.setAnimePosterUrl(url);
         presented = HomeItemSnapshot.capture(carouselItems);
-        carouselAdapter.notifyDataSetChanged();
+        if (vpCarousel == null || carouselItems.isEmpty()) return;
+        int index = carouselItems.indexOf(item);
+        int current = vpCarousel.getCurrentItem();
+        int radius = Math.max(1, vpCarousel.getOffscreenPageLimit());
+        for (int position = Math.max(0, current - radius); position <= current + radius; position++) {
+            if (position % carouselItems.size() == index) {
+                carouselAdapter.notifyItemChanged(position, CarouselBannerAdapter.ARTWORK_PAYLOAD);
+            }
+        }
     }
 
     public void resume() {

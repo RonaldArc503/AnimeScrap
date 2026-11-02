@@ -51,6 +51,16 @@ public class SplashActivity extends AppCompatActivity {
             | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
         );
         setContentView(R.layout.activity_splash);
+        if (FirebaseAuthService.getInstance(this).isLoggedIn()) {
+            // Local content can open while cloud synchronization continues.
+            if (NetworkUtils.isInternetAvailable(this)) {
+                android.content.Context appContext = getApplicationContext();
+                getWindow().getDecorView().postOnAnimation(() ->
+                        com.example.anime.AnimeApp.APP_IO.execute(() -> SyncManager.getInstance(appContext).syncOnLogin(null)));
+            }
+            handler.postDelayed(this::navigateToHome, EXIT_DURATION);
+            return;
+        }
         startSequence();
     }
 

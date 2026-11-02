@@ -91,6 +91,7 @@ public final class EpisodePlaybackOrchestrator {
     private final Map<Server, Boolean> serverSources = new LinkedHashMap<>();
     private long catalogGeneration;
     private boolean additionalJkLoading;
+    private java.util.concurrent.FutureTask<Void> extractionTask;
 
     public EpisodePlaybackOrchestrator(Callback callback, ExecutorService executor, EpisodePlaybackState playbackState,
             Selection selection, Supplier<EpisodeServerUiCoordinator> serverUi, EpisodeServerTimeoutController timeout) {
@@ -277,6 +278,7 @@ public final class EpisodePlaybackOrchestrator {
     }
 
     public void playServer(int position) {
+        if (extractionTask != null) extractionTask.cancel(true);
         if (released || callback.isHostFinishing() || callback.isHostDestroyed()) return;
         List<Server> servers = callback.getServerList();
         if (servers == null || position < 0 || position >= servers.size() || servers.get(position) == null) {
@@ -334,7 +336,7 @@ public final class EpisodePlaybackOrchestrator {
         });
 
         // 3. En paralelo en segundo plano, intentar extraer stream directo para mejorar a ExoPlayer si está disponible
-        executor.execute(() -> {
+        extractionTask = new java.util.concurrent.FutureTask<>(() -> {
             if (!isCurrent(generation)) return;
             String embed = rawEmbedUrl.toLowerCase();
             boolean isLatinoTeraOnePhp = embed.contains("latinoyt.com/new/play/one.php");
@@ -350,7 +352,7 @@ public final class EpisodePlaybackOrchestrator {
             if (EpisodeServerPriorityManager.isDirectPlayableVideoUrl(finalDirectUrl)) {
                 mainHandler.post(() -> {
                     if (!isCurrent(generation) || selection.getCurrentServerIndex() != requestedPosition
-                            || playbackState.isPlaying()
+                            || playbackState.isPlaying() || playbackState.isUserPaused() || !foreground
                             || callback.isHostFinishing()
                             || callback.isHostDestroyed()) {
                         return;
@@ -359,7 +361,8 @@ public final class EpisodePlaybackOrchestrator {
                     callback.playWithExoPlayer(finalDirectUrl);
                 });
             }
-        });
+        }, null);
+        executor.execute(extractionTask);
     }
 
     public void tryNextServer() {
@@ -479,7 +482,7 @@ public final class EpisodePlaybackOrchestrator {
 
     public void onServerTimeout(String serverName) {
         if (released || !foreground) return;
-        if (!playbackState.isPlaying() && !playbackState.isUserPaused() && !callback.isPageLoadedSuccessfully()) {
+        if (!playbackState.isPlaying() && !playbackState.isUserPaused()) {
             trace.accept(Log.WARN, "Timeout: " + serverName);
             if (callback.hasNativePlayer() && callback.isCurrentEpisodeAv1Playback()) {
                 trace.accept(Log.WARN, "ExoPlayer timeout on AV1, falling back to WebView for: " + serverName);
@@ -580,6 +583,7 @@ public final class EpisodePlaybackOrchestrator {
 
     public void release() {
         released = true;
+        if (extractionTask != null) extractionTask.cancel(true);
         catalogGeneration++;
         serverSources.clear();
         foregroundCompletion = null;

@@ -99,6 +99,9 @@ public final class HomeSectionsRepository {
             }
         }
         default void clearDiscoveryCache() { }
+        default Result discovery(Kind kind, boolean force, java.util.function.Consumer<Result> partial) throws Exception {
+            return discovery(kind, force);
+        }
     }
 
     interface DiskCache {
@@ -214,8 +217,14 @@ public final class HomeSectionsRepository {
     }
 
     public Result fetchResult(Section section, boolean forceRefresh) throws Exception {
+        return fetchResult(section, forceRefresh, result -> { });
+    }
+
+    public Result fetchResult(Section section, boolean forceRefresh,
+            java.util.function.Consumer<Result> partial) throws Exception {
         if (section.kind == Kind.POPULAR || section.kind == Kind.CURRENT_SEASON || section.kind == Kind.SEARCHED_SEASON) {
-            Result result = sources.discovery(section.kind, forceRefresh);
+            Result result = sources.discovery(section.kind, forceRefresh,
+                    value -> partial.accept(new Result(normalizeItems(value.items), value.notice)));
             return new Result(normalizeItems(result.items), result.notice);
         }
         List<AnimeItem> items;
@@ -348,13 +357,19 @@ public final class HomeSectionsRepository {
         @Override public List<AnimeItem> currentSeason() throws Exception { return discovery(Kind.CURRENT_SEASON, false).items; }
         @Override public List<AnimeItem> searchedSeason() throws Exception { return discovery(Kind.SEARCHED_SEASON, false).items; }
         @Override public Result discovery(Kind kind, boolean forceRefresh) throws Exception {
+            return discovery(kind, forceRefresh, result -> { });
+        }
+        @Override public Result discovery(Kind kind, boolean forceRefresh,
+                java.util.function.Consumer<Result> partial) throws Exception {
+            java.util.function.Consumer<HomeDiscoveryRepository.Page> onPage =
+                    page -> partial.accept(new Result(page.items, page.notice));
             HomeDiscoveryRepository.Page page;
             switch (kind) {
                 case POPULAR:
-                    page = discovery.loadPopularPage(1, HomeDiscoveryRepository.Provider.AUTO, forceRefresh);
+                    page = discovery.loadPopularPage(1, HomeDiscoveryRepository.Provider.AUTO, forceRefresh, onPage);
                     break;
-                case CURRENT_SEASON: page = discovery.loadCurrentSeason(forceRefresh); break;
-                case SEARCHED_SEASON: page = discovery.loadSearchedSeason(forceRefresh); break;
+                case CURRENT_SEASON: page = discovery.loadCurrentSeason(forceRefresh, onPage); break;
+                case SEARCHED_SEASON: page = discovery.loadSearchedSeason(forceRefresh, onPage); break;
                 default: throw new IllegalArgumentException("Modulo desconocido");
             }
             return new Result(page.items, page.notice);

@@ -225,22 +225,10 @@ public final class EpisodeCacheManager {
             ExecutorService backgroundExecutor) {
 
         if (context == null || backgroundExecutor == null || episodeUrl == null || episodeUrl.isEmpty()) return;
+        Context appContext = context.getApplicationContext();
         String cacheKey = normalizeEpisodeCacheKey(episodeUrl);
         if (cacheKey.isEmpty()) return;
 
-        try {
-            String raw = context.getSharedPreferences(EPISODE_DISK_CACHE_PREFS, Context.MODE_PRIVATE)
-                    .getString(cacheKey, null);
-            if (raw != null) {
-                JSONObject entry = new JSONObject(raw);
-                long savedAt = entry.optLong("savedAt", 0L);
-                int version = entry.optInt("_cacheVersion", 0);
-                if (version == EPISODE_DISK_CACHE_VERSION && System.currentTimeMillis() - savedAt < EPISODE_DISK_CACHE_TTL_MS) {
-                    Log.d(TAG, "Prewarm skip (disk cache fresh): " + cacheKey);
-                    return;
-                }
-            }
-        } catch (Exception ignored) {}
 
         synchronized (PREWARM_IN_FLIGHT) {
             if (!PREWARM_IN_FLIGHT.add(cacheKey)) {
@@ -251,6 +239,20 @@ public final class EpisodeCacheManager {
 
         backgroundExecutor.execute(() -> {
             try {
+                if (com.example.anime.ContinueWatchingTracker.isPlaybackSessionActive()) return;
+                try {
+                    String raw = appContext.getSharedPreferences(EPISODE_DISK_CACHE_PREFS, Context.MODE_PRIVATE)
+                            .getString(cacheKey, null);
+                    if (raw != null) {
+                        JSONObject entry = new JSONObject(raw);
+                        long savedAt = entry.optLong("savedAt", 0L);
+                        int version = entry.optInt("_cacheVersion", 0);
+                        if (version == EPISODE_DISK_CACHE_VERSION && System.currentTimeMillis() - savedAt < EPISODE_DISK_CACHE_TTL_MS) {
+                            Log.d(TAG, "Prewarm skip (disk cache fresh): " + cacheKey);
+                            return;
+                        }
+                    }
+                } catch (Exception ignored) {}
                 Log.d(TAG, "Prewarm AV1: " + cacheKey);
                 AnimeAV1Scraper.EpisodeData av1Data = AnimeAV1Scraper.getEpisodeData(episodeUrl);
                 if (av1Data == null || av1Data.servers == null || av1Data.servers.isEmpty()) return;
@@ -278,7 +280,7 @@ public final class EpisodeCacheManager {
                 entry.put("savedAt", System.currentTimeMillis());
                 entry.put("_cacheVersion", EPISODE_DISK_CACHE_VERSION);
 
-                context.getSharedPreferences(EPISODE_DISK_CACHE_PREFS, Context.MODE_PRIVATE)
+                appContext.getSharedPreferences(EPISODE_DISK_CACHE_PREFS, Context.MODE_PRIVATE)
                         .edit()
                         .putString(cacheKey, entry.toString())
                         .apply();

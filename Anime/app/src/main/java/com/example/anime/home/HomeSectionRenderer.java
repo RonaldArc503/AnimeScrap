@@ -7,6 +7,7 @@ import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
+import android.widget.FrameLayout;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -33,6 +34,7 @@ public final class HomeSectionRenderer extends RecyclerView.Adapter<HomeSectionR
     public HomeSectionRenderer(RecyclerView host, AnimeAdapter.OnAnimeClickListener click,
             Consumer<HomeSectionsRepository.Section> navigation, RecyclerView.RecycledViewPool pool) {
         this.host = host; this.click = click; this.navigation = navigation; this.pool = pool;
+        pool.setMaxRecycledViews(0, 8);
         setStateRestorationPolicy(StateRestorationPolicy.PREVENT_WHEN_EMPTY);
     }
     void setRetryAction(Consumer<HomeSectionsRepository.Section> action) { retry = action; }
@@ -46,7 +48,7 @@ public final class HomeSectionRenderer extends RecyclerView.Adapter<HomeSectionR
     @Override public boolean isAvailable() { return host != null; }
     @Override public int getItemCount() { return rows.size(); }
     @Override public void reset() {
-        for (Binding binding : attached) { remember(binding); binding.shimmer.stopShimmer(); binding.row = null; }
+        for (Binding binding : attached) { remember(binding); if (binding.shimmer != null) binding.shimmer.stopShimmer(); binding.row = null; }
         int count = rows.size(); rows.clear(); if (count > 0) notifyItemRangeRemoved(0, count);
     }
     @Override public void create(HomeSectionsRepository.Section spec) {
@@ -66,19 +68,21 @@ public final class HomeSectionRenderer extends RecyclerView.Adapter<HomeSectionR
         more.setPadding(dp(8), dp(4), 0, dp(4)); header.addView(more); section.addView(header);
         TextView status = new TextView(context); status.setTextColor(0xFFFFB74D); status.setTextSize(13);
         status.setPadding(dp(16), 0, dp(16), dp(10)); section.addView(status);
-        ShimmerFrameLayout shimmer = (ShimmerFrameLayout) LayoutInflater.from(context).inflate(R.layout.shimmer_row, section, false);
-        shimmer.setShimmer(new com.facebook.shimmer.Shimmer.AlphaHighlightBuilder()
-                .setAutoStart(false).setBaseAlpha(0.55f).setHighlightAlpha(0.95f).setDuration(1100).build());
-        shimmer.stopShimmer(); section.addView(shimmer);
+        FrameLayout skeleton = new FrameLayout(context);
+        skeleton.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(272)));
+        skeleton.setVisibility(View.GONE); section.addView(skeleton);
         RecyclerView recycler = new com.example.anime.ui.scroll.NaturalRecyclerView(context);
-        recycler.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
+        recycler.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(272)));
+        recycler.setHasFixedSize(true);
         recycler.setPadding(dp(12), 0, dp(12), 0); recycler.setClipToPadding(false); recycler.setItemAnimator(null);
-        recycler.setLayoutManager(new LinearLayoutManager(context, RecyclerView.HORIZONTAL, false));
+        LinearLayoutManager horizontal = new LinearLayoutManager(context, RecyclerView.HORIZONTAL, false);
+        horizontal.setInitialPrefetchItemCount(3);
+        recycler.setLayoutManager(horizontal);
         recycler.setRecycledViewPool(pool); section.addView(recycler);
         View divider = new View(context); divider.setBackgroundColor(0xFF2A2A45);
         LinearLayout.LayoutParams dividerParams = new LinearLayout.LayoutParams(-1, dp(1));
         dividerParams.setMargins(dp(16), dp(12), dp(16), 0); section.addView(divider, dividerParams);
-        return new Binding(section, bar, title, more, status, shimmer, recycler);
+        return new Binding(section, bar, title, more, status, skeleton, recycler);
     }
     @Override public void onBindViewHolder(@NonNull Binding binding, int position) {
         Row row = rows.get(position);
@@ -93,7 +97,9 @@ public final class HomeSectionRenderer extends RecyclerView.Adapter<HomeSectionR
         binding.status.setText(!row.error ? "Aún no hay contenido disponible" : row.items.isEmpty()
                 ? "No se pudo cargar. Toca para reintentar" : "No se pudo actualizar. Toca para reintentar");
         binding.status.setOnClickListener(row.error ? v -> { if (retry != null) retry.accept(row.spec); } : null);
-        binding.shimmer.setVisibility(row.loading && row.items.isEmpty() ? View.VISIBLE : View.GONE);
+        boolean loading = row.loading && row.items.isEmpty();
+        if (loading) ensureSkeleton(binding);
+        binding.skeleton.setVisibility(loading ? View.VISIBLE : View.GONE);
         binding.recycler.setVisibility(!row.items.isEmpty() ? View.VISIBLE : View.GONE);
         // Keep a lightweight empty row so the viewport can reach subsequent sections.
         binding.itemView.setVisibility(View.VISIBLE);
@@ -104,9 +110,19 @@ public final class HomeSectionRenderer extends RecyclerView.Adapter<HomeSectionR
         animate(binding);
         if (attached.contains(binding)) requestVisible(binding);
     }
+    private void ensureSkeleton(Binding binding) {
+        if (binding.shimmer != null) return;
+        binding.shimmer = (ShimmerFrameLayout) LayoutInflater.from(binding.itemView.getContext())
+                .inflate(R.layout.shimmer_row, binding.skeleton, false);
+        binding.shimmer.setShimmer(new com.facebook.shimmer.Shimmer.AlphaHighlightBuilder()
+                .setAutoStart(false).setBaseAlpha(0.55f).setHighlightAlpha(0.95f).setDuration(1100).build());
+        binding.shimmer.stopShimmer();
+        binding.skeleton.addView(binding.shimmer);
+    }
     private void animate(Binding binding) {
-        if (active && attached.contains(binding) && binding.shimmer.getVisibility() == View.VISIBLE) binding.shimmer.startShimmer();
-        else binding.shimmer.stopShimmer();
+        if (binding.shimmer == null) return;
+        if (active && attached.contains(binding) && binding.skeleton.getVisibility() == View.VISIBLE) binding.shimmer.startShimmer();
+        else if (binding.shimmer != null) binding.shimmer.stopShimmer();
     }
     private void requestVisible(Binding binding) {
         if (!active || host == null || binding.row == null) return;
@@ -123,10 +139,10 @@ public final class HomeSectionRenderer extends RecyclerView.Adapter<HomeSectionR
         if (!attached.contains(binding)) attached.add(binding); animate(binding); requestVisible(binding);
     }
     @Override public void onViewDetachedFromWindow(@NonNull Binding binding) {
-        remember(binding); attached.remove(binding); binding.shimmer.stopShimmer();
+        remember(binding); attached.remove(binding); if (binding.shimmer != null) binding.shimmer.stopShimmer();
     }
     @Override public void onViewRecycled(@NonNull Binding binding) {
-        remember(binding); attached.remove(binding); binding.row = null; binding.shimmer.stopShimmer();
+        remember(binding); attached.remove(binding); binding.row = null; if (binding.shimmer != null) binding.shimmer.stopShimmer();
     }
     private void remember(Binding binding) {
         if (binding.row != null) binding.row.scroll = binding.recycler.getLayoutManager().onSaveInstanceState();
@@ -167,13 +183,13 @@ public final class HomeSectionRenderer extends RecyclerView.Adapter<HomeSectionR
     }
     final class Binding extends RecyclerView.ViewHolder {
         final View bar; final TextView title, more, status;
-        final ShimmerFrameLayout shimmer; final RecyclerView recycler;
+        final FrameLayout skeleton; ShimmerFrameLayout shimmer; final RecyclerView recycler;
         final List<AnimeItem> items = new ArrayList<>(); final AnimeAdapter adapter;
         final HomeListUpdates updates = new HomeListUpdates(); Row row;
         Binding(View view, View bar, TextView title, TextView more, TextView status,
-                ShimmerFrameLayout shimmer, RecyclerView recycler) {
+                FrameLayout skeleton, RecyclerView recycler) {
             super(view); this.bar = bar; this.title = title; this.more = more; this.status = status;
-            this.shimmer = shimmer; this.recycler = recycler;
+            this.skeleton = skeleton; this.recycler = recycler;
             adapter = new AnimeAdapter(view.getContext(), items, item -> { if (click != null) click.onAnimeClick(item); });
             recycler.setAdapter(adapter);
         }

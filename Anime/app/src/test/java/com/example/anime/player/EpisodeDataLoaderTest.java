@@ -42,6 +42,22 @@ public class EpisodeDataLoaderTest {
         public String buildEpisodeUrl(int episode) { return url(episode); }
     }, work, selector, queue);
 
+    @Test public void cachedPrimaryIsReadAndDeliveredThroughTheWorker() {
+        AnimeItem item = item(709);
+        loader.cacheEpisodeData(item.getDetailUrl(), data("cached"), true);
+        loader.loadEpisodeData(item.getDetailUrl(), item);
+        assertTrue(queue.tasks.isEmpty()); assertTrue(delivered.isEmpty());
+        work.runNext(); assertEquals(0, av1Requests); queue.runNext();
+        assertEquals(Arrays.asList("cached:true"), delivered);
+    }
+    @Test public void supersededQueuedRequestDoesNotStartNetworkWork() {
+        loader.loadEpisodeData(url(710), item(710));
+        loader.loadEpisodeData(url(711), item(711));
+        work.runNext(); assertEquals(0, av1Requests);
+        work.runNext(); queue.runNext(); assertEquals(1, av1Requests);
+        assertEquals(Arrays.asList("av1:" + url(711) + ":true"), delivered);
+    }
+
     @Test public void cachedBackupNeverPinsNextPlaybackToJk() {
         AnimeItem item = item(701);
         loader.cacheEpisodeData(item.getDetailUrl(), data("old backup"), false);

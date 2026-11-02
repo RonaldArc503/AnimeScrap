@@ -57,6 +57,7 @@ public final class EpisodeExoPlaybackController {
         boolean isLatinoYTSource();
         void onTracksChanged(@NonNull Tracks tracks);
         void onStallBuffering();
+        void onWatchBufferingIntent();
         void onStallReady();
         void onStartStallMonitor();
         void onStopStallMonitor();
@@ -70,6 +71,7 @@ public final class EpisodeExoPlaybackController {
     private final Handler countdownHandler;
 
     private int errorRetryCount = 0;
+    private boolean playbackConfirmed;
     private long currentGeneration = 0L;
     private long nextExoEndCheckTime = 0L;
     @Nullable private Player activePlayer = null;
@@ -90,9 +92,14 @@ public final class EpisodeExoPlaybackController {
             } catch (Exception ignored) {}
         }
         activePlayer = player;
+        playbackConfirmed = false;
         if (player == null) return;
 
         playerListener = new Player.Listener() {
+            @Override public void onEvents(@NonNull Player source, @NonNull Player.Events events) {
+                if (events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED)
+                        || events.contains(Player.EVENT_PLAYBACK_SUPPRESSION_REASON_CHANGED)) handlePlaybackIntentChanged(source);
+            }
             @Override
             public void onTracksChanged(@NonNull Tracks tracks) {
                 callback.onTracksChanged(tracks);
@@ -117,6 +124,16 @@ public final class EpisodeExoPlaybackController {
         player.addListener(playerListener);
     }
 
+    void handlePlaybackIntentChanged(@NonNull Player source) {
+        if (source != activePlayer) return;
+        if (shouldWatchBuffering(source, playbackState.isActivityPaused())) {
+            callback.onWatchBufferingIntent();
+        } else if (!source.isPlaying()) {
+            callback.onStopStallMonitor();
+            callback.onCancelLongBufferingCheck();
+        }
+    }
+
     private void handlePlaybackStateChanged(int state) {
         if (state == Player.STATE_BUFFERING) {
             callback.onStallBuffering();
@@ -125,8 +142,6 @@ public final class EpisodeExoPlaybackController {
 
             if (!callback.isPageLoadedSuccessfully()) {
                 callback.setPageLoadedSuccessfully(true);
-                callback.onCancelTimeout();
-                mainHandler.post(callback::onServerLoadSuccess);
             }
             mainHandler.post(callback::onHideLoadingOverlay);
 
@@ -227,6 +242,10 @@ public final class EpisodeExoPlaybackController {
         playbackState.setPlaying(isPlayingNow);
         if (isPlayingNow) {
             playbackState.setUserPaused(false);
+            if (!playbackConfirmed) {
+                playbackConfirmed = true;
+                callback.onServerLoadSuccess();
+            }
             callback.onStartStallMonitor();
             callback.onCancelTimeout();
             callback.onCancelLongBufferingCheck();
@@ -235,8 +254,11 @@ public final class EpisodeExoPlaybackController {
                 mainHandler.post(callback::onResetControlsTimeout);
             }
         } else {
-            callback.onStopStallMonitor();
-            callback.onCancelLongBufferingCheck();
+            // Buffering also reports isPlaying=false; it must keep its recovery watchdog.
+            if (!shouldWatchBuffering(activePlayer, playbackState.isActivityPaused())) {
+                callback.onStopStallMonitor();
+                callback.onCancelLongBufferingCheck();
+            }
             if (activePlayer != null && !activePlayer.getPlayWhenReady()) {
                 playbackState.setUserPaused(true);
             }
@@ -245,6 +267,12 @@ public final class EpisodeExoPlaybackController {
             callback.onSetPlayPauseIcon(isPlayingNow);
             callback.onUpdateTimeDisplay();
         });
+    }
+
+    static boolean shouldWatchBuffering(@Nullable Player player, boolean activityPaused) {
+        return player != null && !activityPaused && player.getPlayWhenReady()
+                && player.getPlaybackState() == Player.STATE_BUFFERING
+                && player.getPlaybackSuppressionReason() == Player.PLAYBACK_SUPPRESSION_REASON_NONE;
     }
 
     public void startExoPlayerEndChecker(@Nullable Player player) {
@@ -256,8 +284,7 @@ public final class EpisodeExoPlaybackController {
         final Runnable[] checker = {null};
         checker[0] = () -> {
             long now = SystemClock.uptimeMillis();
-            if (nextExoEndCheckTime == 0L) nextExoEndCheckTime = now;
-            nextExoEndCheckTime += 500L;
+            nextExoEndCheckTime = now + 500L;
 
             if (generation != currentGeneration || activePlayer != targetPlayer || targetPlayer == null) {
                 return;

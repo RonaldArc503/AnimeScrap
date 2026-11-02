@@ -20,7 +20,7 @@ public class EpisodePlaybackOrchestratorTest {
     private final List<Runnable> work = new ArrayList<>();
     private final List<String> events = new ArrayList<>();
     private final List<Server> servers = new ArrayList<>();
-    private boolean av1, latino, finishing, extractorFails, backupFails, nativePlayer;
+    private boolean av1, latino, finishing, extractorFails, backupFails, nativePlayer, pageLoaded;
     private final Scheduler timeoutQueue = new Scheduler();
     private int savedSuccessful = -1;
     private String extracted = "https://example.test/stream.mp4";
@@ -60,7 +60,8 @@ public class EpisodePlaybackOrchestratorTest {
                         case "isAnimeV1Source": return false;
                         case "isHostFinishing": return finishing;
                         case "hasNativePlayer": return nativePlayer;
-                        case "isHostDestroyed": case "isPageLoadedSuccessfully": return false;
+                        case "isHostDestroyed": return false;
+                        case "isPageLoadedSuccessfully": return pageLoaded;
                         case "getLastKnownWebCurrentTimeSec": return 12f;
                         case "playWithWebView": events.add("web:" + args[0]); return null;
                         case "playWithExoPlayer": events.add("exo:" + args[0]); return null;
@@ -102,6 +103,16 @@ public class EpisodePlaybackOrchestratorTest {
         servers.add(server("web", "embed")); orchestrator.playServer(0); queue.runNext(); runWork();
         state.setPlaying(true); queue.runNext();
         assertEquals(1, events.size());
+    }
+    @Test public void upgradeNeverRestartsAnExplicitPause() {
+        servers.add(server("web", "embed")); orchestrator.playServer(0); queue.runNext(); runWork();
+        state.setUserPaused(true); queue.runNext();
+        assertEquals(1, events.size());
+    }
+    @Test public void aLoadedPageWithoutPlaybackStillReachesTheServerTimeout() {
+        pageLoaded = true; av1 = true; nativePlayer = true; servers.add(server("web", "embed"));
+        orchestrator.playServer(0); events.clear(); orchestrator.onServerTimeout("web");
+        assertTrue(events.contains("web:https://example.test/embed"));
     }
     @Test public void invalidIndexEmptyListAndNullServerFailSafely() {
         orchestrator.playServer(0); orchestrator.playServer(-1);

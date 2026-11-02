@@ -188,7 +188,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         startupReported = false;
         recentUpdates = new HomeListUpdates();
         HomeContinueWatchingRepository continueRepository = new HomeContinueWatchingRepository(requireContext());
-        continueRefresh = new HomeSnapshotLoader<>(HomeIo.cache(), mainHandler::post,
+        continueRefresh = new HomeSnapshotLoader<>(HomeIo.continueWatching(), mainHandler::post,
                 continueRepository::prepare, new HomeSnapshotLoader.View<HomeContinueWatchingRepository.Snapshot>() {
                     @Override public void apply(HomeContinueWatchingRepository.Snapshot snapshot) {
                         applyContinueWatching(snapshot);
@@ -258,6 +258,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
             ContinueWatchingManager.openEpisode(requireContext(), item);
         });
         adapterContinue.setOnWatchedListener(item -> {
+            if (continueRefresh != null) continueRefresh.invalidate();
             loadContinueWatching();
             // After marking as watched, immediately trigger next-episode detection
             // so the next pending episode shows up without waiting 60s
@@ -278,6 +279,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
             });
         });
         adapterContinue.setOnRemoveListener(item -> {
+            if (continueRefresh != null) continueRefresh.invalidate();
             refreshContinueWatchingSection();
         });
 
@@ -333,8 +335,8 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     }
 
     private void loadContent(boolean forceRefresh) {
-        if (carouselController != null) carouselController.load(forceRefresh);
         loadContinueWatching();
+        if (carouselController != null) carouselController.load(forceRefresh);
         if (forceRefresh) {
             lastWatchedScanMs = 0L;
         }
@@ -590,8 +592,8 @@ public static final long NEW_EPISODE_BADGE_TTL_MS = ContinueWatchingHistoryManag
                 try {
                     com.bumptech.glide.Glide.with(appContext)
                             .load(item.getImagenUrl())
-                            .diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL)
-                            .preload(180, 260);
+                            .apply(AnimeAdapter.posterOptions(appContext))
+                            .preload();
                     preloaded++;
                     if (preloaded >= 6) break;
                 } catch (Exception ignored) {}
@@ -790,12 +792,13 @@ public static final long NEW_EPISODE_BADGE_TTL_MS = ContinueWatchingHistoryManag
         homeTrackingActive = isResumed() && !isHidden() && getView() != null;
         if (wasActive != homeTrackingActive && isAdded()) {
             if (homeTrackingActive) {
+                loadContinueWatching();
+                if (continueRefresh != null) continueRefresh.setVisible(true);
                 com.example.anime.data.sync.SyncManager.getInstance(requireContext()).addSyncCompleteListener(syncCompleteListener);
                 com.example.anime.data.sync.SyncEngine.getInstance(requireContext()).addSyncCompleteListener(syncEngineCompleteListener);
                 com.example.anime.data.sync.SyncEngine.getInstance(requireContext()).syncContinueWatchingFromCloud(() -> {
                     if (isAdded()) mainHandler.post(this::loadContinueWatching);
                 });
-                loadContinueWatching();
                 if (adapterRecent != null) adapterRecent.refreshVisibleFavorites(rvRecent);
                 if (sectionsCoordinator != null) sectionsCoordinator.refreshAdapters();
             } else {

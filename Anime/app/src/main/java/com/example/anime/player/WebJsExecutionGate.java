@@ -9,23 +9,24 @@ public final class WebJsExecutionGate {
     private static final long STALE_TIMEOUT_MS = 2500L;
 
     private boolean inFlight;
+    private long token;
     private long startedAtMs;
     private long lastExecutionTimeMs;
 
-    public boolean tryAcquire(long nowMs, long minIntervalMs) {
+    public long tryAcquireToken(long nowMs, long minIntervalMs) {
         if (inFlight) {
-            if ((nowMs - startedAtMs) <= STALE_TIMEOUT_MS) return false;
+            if ((nowMs - startedAtMs) <= STALE_TIMEOUT_MS) return 0L;
             inFlight = false;
         }
-        if ((nowMs - lastExecutionTimeMs) < minIntervalMs) return false;
+        if ((nowMs - lastExecutionTimeMs) < minIntervalMs) return 0L;
         lastExecutionTimeMs = nowMs;
         inFlight = true;
         startedAtMs = nowMs;
-        return true;
+        return ++token;
     }
 
-    public void release() {
-        inFlight = false;
+    public void release(long ownerToken) {
+        if (ownerToken == token) inFlight = false;
     }
 
     public boolean isInFlight() {

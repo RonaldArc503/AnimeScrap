@@ -50,9 +50,16 @@ public class AnimeAdapter extends RecyclerView.Adapter<AnimeAdapter.AnimeViewHol
             .placeholder(R.drawable.bg_poster_placeholder)
             .error(R.drawable.bg_poster_placeholder)
             .diskCacheStrategy(DiskCacheStrategy.ALL)
-            .transform(new CenterCrop(), new RoundedCorners(12));
+            .centerCrop();
+
+    public static RequestOptions posterOptions(Context context) {
+        float density = context.getResources().getDisplayMetrics().density;
+        return GLIDE_OPTIONS.clone().override(Math.round(168 * density), Math.round(260 * density));
+    }
 
     private final Context context;
+    private final com.bumptech.glide.RequestManager imageRequests;
+    private final RequestOptions posterOptions;
     private final List<AnimeItem> animeList;
     private final OnAnimeClickListener listener;
     private OnWatchedListener watchedListener;
@@ -90,6 +97,8 @@ public class AnimeAdapter extends RecyclerView.Adapter<AnimeAdapter.AnimeViewHol
 
     public AnimeAdapter(Context context, List<AnimeItem> animeList, OnAnimeClickListener listener) {
         this.context = context;
+        this.imageRequests = Glide.with(context);
+        this.posterOptions = posterOptions(context);
         this.animeList = animeList;
         this.listener = listener;
     }
@@ -139,13 +148,13 @@ public class AnimeAdapter extends RecyclerView.Adapter<AnimeAdapter.AnimeViewHol
 
         // Cargar imagen con Glide (maneja caché, placeholder y errores)
         if (item.getImagenUrl() != null && !item.getImagenUrl().isEmpty()) {
-            Glide.with(holder.ivThumbnail)
+            imageRequests
                     .load(localPosters.containsKey(item.getImagenUrl())
                             ? localPosters.get(item.getImagenUrl()) : item.getImagenUrl())
-                    .apply(GLIDE_OPTIONS)
+                    .apply(posterOptions)
                     .into(holder.ivThumbnail);
         } else {
-            Glide.with(holder.ivThumbnail).clear(holder.ivThumbnail);
+            imageRequests.clear(holder.ivThumbnail);
             holder.ivThumbnail.setImageResource(R.drawable.bg_poster_placeholder);
         }
 
@@ -155,6 +164,11 @@ public class AnimeAdapter extends RecyclerView.Adapter<AnimeAdapter.AnimeViewHol
                 listener.onAnimeClick(item);
             }
         });
+    }
+
+    @Override public void onViewRecycled(@NonNull AnimeViewHolder holder) {
+        imageRequests.clear(holder.ivThumbnail);
+        super.onViewRecycled(holder);
     }
 
     /** Muestra el PopupMenu de opciones del anime. */

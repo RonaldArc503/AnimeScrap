@@ -2,7 +2,7 @@ package com.example.anime.home;
 
 import java.util.concurrent.Executor;
 
-/** UI-thread controller: one preparation at a time, latest request wins, no hidden-view updates. */
+/** UI-thread controller: one preparation plus one coalesced refresh, no hidden-view updates. */
 public final class HomeSnapshotLoader<T> {
     public interface Source<T> { T prepare() throws Exception; }
     public interface View<T> {
@@ -24,7 +24,7 @@ public final class HomeSnapshotLoader<T> {
 
     public void request() {
         if (closed) return;
-        generation++;
+        // Notifications refresh after this read; only explicit invalidation discards it.
         dirty = true;
         schedule();
     }

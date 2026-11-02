@@ -55,11 +55,11 @@ public class WebPlaybackProbeController {
         this.webJsExecutionGate = webJsExecutionGate;
     }
 
-    private boolean tryAcquireWebJsSlot() {
+    private long acquireWebJsSlot() {
         long minInterval = callback.isUltraStableWebViewMode()
                 ? EpisodeWebTimingCoordinator.WEB_JS_MIN_INTERVAL_ULTRA_MS
                 : EpisodeWebTimingCoordinator.WEB_JS_MIN_INTERVAL_MS;
-        return webJsExecutionGate.tryAcquire(System.currentTimeMillis(), minInterval);
+        return webJsExecutionGate.tryAcquireToken(System.currentTimeMillis(), minInterval);
     }
 
     public long getWebProbeIntervalMs() {
@@ -97,7 +97,8 @@ public class WebPlaybackProbeController {
                 if (webViewPlayer.getHandler() == null) {
                     return;
                 }
-                if (!tryAcquireWebJsSlot()) {
+                final long jsToken = acquireWebJsSlot();
+                if (jsToken == 0L) {
                     handler.postDelayed(probeRunnable, getWebProbeIntervalMs());
                     return;
                 }
@@ -106,7 +107,7 @@ public class WebPlaybackProbeController {
                     webViewPlayer.evaluateJavascript(
                             WebPlayerScriptProvider.SCRIPT_WEB_PLAYBACK_PROBE,
                             result -> {
-                                webJsExecutionGate.release();
+                                webJsExecutionGate.release(jsToken);
                                 if (callback.isPlaying() || callback.isUserPaused()) return;
 
                                 String clean = result == null ? "" : result.replace("\"", "");
@@ -155,7 +156,7 @@ public class WebPlaybackProbeController {
                                 handler.postDelayed(probeRunnable, getWebProbeIntervalMs());
                             });
                 } catch (Throwable t) {
-                    webJsExecutionGate.release();
+                    webJsExecutionGate.release(jsToken);
                     handler.postDelayed(probeRunnable, getWebProbeIntervalMs());
                 }
             }

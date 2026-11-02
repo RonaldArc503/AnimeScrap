@@ -30,13 +30,20 @@ final class EpisodeSourceSelector {
     void playbackFailed(String url, boolean av1) { availability.failed(url, av1, false); }
 
     EpisodeDataLoader.EpisodeFetchResult fetch(String url, AnimeItem item, boolean fresh) throws Exception {
-        String key = url.replaceAll("/+$", "");
+        String key = url.replaceAll("/+$", "") + "|fresh=" + fresh;
         CompletableFuture<EpisodeDataLoader.EpisodeFetchResult> pending = new CompletableFuture<>();
         CompletableFuture<EpisodeDataLoader.EpisodeFetchResult> existing = IN_FLIGHT.putIfAbsent(key, pending);
         if (existing != null) {
             try { return existing.get(); }
             catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); throw interrupted; }
-            catch (ExecutionException failure) { throw new IOException("Episode sources unavailable", failure.getCause()); }
+            catch (ExecutionException failure) {
+                if (failure.getCause() instanceof InterruptedException
+                        || failure.getCause() instanceof java.util.concurrent.CancellationException) {
+                    IN_FLIGHT.remove(key, existing);
+                    return fetch(url, item, fresh);
+                }
+                throw new IOException("Episode sources unavailable", failure.getCause());
+            }
         }
         try {
             EpisodeDataLoader.EpisodeFetchResult result = fetchOrdered(url, item, fresh);
@@ -53,6 +60,7 @@ final class EpisodeSourceSelector {
         try {
             return new EpisodeDataLoader.EpisodeFetchResult(fetchSource(url, item, true, fresh), true);
         } catch (Exception error) { primaryError = error; }
+        if (Thread.currentThread().isInterrupted()) throw new InterruptedException("Episode load cancelled");
         try {
             return new EpisodeDataLoader.EpisodeFetchResult(fetchSource(url, item, false, fresh), false);
         } catch (Exception error) {
@@ -63,9 +71,11 @@ final class EpisodeSourceSelector {
     }
 
     JKAnimeScraper.EpisodeData fetchSource(String url, AnimeItem item, boolean av1, boolean fresh) throws Exception {
+        if (Thread.currentThread().isInterrupted()) throw new InterruptedException("Episode load cancelled");
         if (!fresh && !availability.canAttempt(url, av1)) throw new IOException("Episode source cooling down");
         try {
             String resolved = av1 ? backend.resolveAv1(url, item) : backend.resolveJk(url, item);
+            if (Thread.currentThread().isInterrupted()) throw new InterruptedException("Episode load cancelled");
             if (resolved == null || resolved.isEmpty()) throw new IOException("Episode match unavailable");
             JKAnimeScraper.EpisodeData data = av1 ? backend.av1(resolved) : backend.jk(resolved, fresh);
             if (data == null || data.servers == null || data.servers.isEmpty()) {
@@ -74,6 +84,8 @@ final class EpisodeSourceSelector {
             availability.succeeded(url, av1);
             return data;
         } catch (Exception error) {
+            if (error instanceof InterruptedException) Thread.currentThread().interrupt();
+            if (Thread.currentThread().isInterrupted() || error instanceof InterruptedException) throw error;
             availability.failed(url, av1, error instanceof HttpStatusException
                     && ((HttpStatusException) error).getStatusCode() == 404);
             throw error;

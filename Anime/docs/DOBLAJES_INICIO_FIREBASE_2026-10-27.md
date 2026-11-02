@@ -99,3 +99,30 @@ Código de referencia: `DubbedCatalogRepository`, `FirebaseDubbedCatalogSource`,
 `DubbedCatalogCards`, `CatalogAudioMerge`, `HomeSectionsRepository`,
 `GeneroAnimeActivity`, `FirestoreService` y `AnimeDetailActivity`.
 Prueba local de consultas reproducible: `scripts/test-dubbed-catalog-emulator.py`.
+
+## Corrección de caché en release — 29 de octubre de 2026
+
+La APK release inspeccionada ofuscaba `DubbedCatalogRepository.Page/State` y
+eliminaba la firma genérica de `Page.items`. Tras guardar y volver a leer una
+página, Gson devolvía mapas `LinkedTreeMap` en lugar de `AnimeItem`, provocando
+`ClassCastException` y el mensaje de error tanto en Inicio como en **Ver más**.
+Las pruebas anteriores usaban un caché de objetos en memoria; no cubrían esa
+deserialización después de R8. La consulta principal de producción, de solo
+lectura y limitada a 24 documentos, respondió correctamente durante el diagnóstico.
+
+Se conservan exclusivamente los dos DTOs de esta caché mediante reglas R8 y
+se cambia su prefijo a `dubbed_catalog_v2_`. Así se vuelve a consultar el catálogo
+en lugar de interpretar los JSON incompatibles de releases anteriores.
+No hace falta borrar los datos del usuario.
+
+Validación de la corrección:
+
+- Reproducción con los DTOs reales, Gson 2.10.1 y R8: las reglas anteriores fallan
+  con `LinkedTreeMap cannot be cast to AnimeItem`; las corregidas pasan.
+- `scripts/test-dubbed-cache-r8.ps1`: regresión sin red que minifica los DTOs reales
+  con las reglas de la app y comprueba tarjeta, cursor, TTL, backoff y claves JSON.
+- Se añade una prueba JVM con caché JSON, recreación del repositorio y recuperación
+  offline. Las 12 pruebas de repositorio y tarjetas pasan.
+
+Referencia sobre el contrato de reflexión:
+[Gson y ProGuard/R8](https://google.github.io/gson/Troubleshooting.html#proguard--r8).

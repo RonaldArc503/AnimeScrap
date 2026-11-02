@@ -28,12 +28,18 @@ public class AnimeSourceResolver {
     private static final SourceResolutionCache<AnimeItem> queryCache = new SourceResolutionCache<>();
 
     public List<AnimeItem> resolvePreferAnimeAV1(List<String> titles, int limit) {
+        return resolvePreferAnimeAV1(titles, limit, items -> { });
+    }
+
+    public List<AnimeItem> resolvePreferAnimeAV1(List<String> titles, int limit,
+            java.util.function.Consumer<List<AnimeItem>> partial) {
         List<AnimeItem> resolved = new ArrayList<>();
         if (titles == null || titles.isEmpty() || limit <= 0) return resolved;
 
         Set<String> seen = new HashSet<>();
 
         for (String title : titles) {
+            if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
             if (resolved.size() >= limit) break;
             AnimeItem item = resolvePreferAnimeAV1(title);
             if (item == null) continue;
@@ -43,6 +49,7 @@ public class AnimeSourceResolver {
 
             seen.add(dedupe);
             resolved.add(item);
+            if (resolved.size() % 4 == 0) partial.accept(new ArrayList<>(resolved));
         }
 
         return resolved;

@@ -124,4 +124,37 @@ public class HomeDataLoaderTest {
         assertEquals(0,f.calls);
         assertEquals(2,f.events.size());
     }
+
+    @Test public void partialCardsReachUiBeforeFinalCacheWriteAndDoNotFinishTheRequest() {
+        Fixture f = new Fixture();
+        f.loader.load(false, new HomeDataLoader.Source<String, String>() {
+            public String readCache() { return null; }
+            public boolean shouldRefresh(String cached) { return true; }
+            public String fetch(boolean force) { throw new AssertionError("progress path required"); }
+            public String fetch(boolean force, java.util.function.Consumer<String> partial) {
+                partial.accept("four cards"); return "all cards";
+            }
+            public void save(String value) { f.save(value); }
+        }, f);
+        f.cache.drain(); f.ui.drain(); f.network.one(); f.ui.drain();
+        assertTrue(f.events.contains("fresh:four cards"));
+        assertTrue(f.loader.isRunning()); assertEquals(0, f.saves);
+        f.cache.drain(); f.ui.drain();
+        assertEquals("all cards", f.value); assertEquals(1, f.saves); assertFalse(f.loader.isRunning());
+    }
+
+    @Test public void closingDuringPartialDeliveryDropsFinalSaveAndOldUi() {
+        Fixture f = new Fixture();
+        f.loader.load(false, new HomeDataLoader.Source<String, String>() {
+            public String readCache() { return null; }
+            public boolean shouldRefresh(String cached) { return true; }
+            public String fetch(boolean force) { throw new AssertionError(); }
+            public String fetch(boolean force, java.util.function.Consumer<String> partial) {
+                partial.accept("old cards"); f.loader.close(); return "old final";
+            }
+            public void save(String value) { f.save(value); }
+        }, f);
+        f.cache.drain(); f.network.one(); f.cache.drain(); f.ui.drain();
+        assertTrue(f.events.isEmpty()); assertEquals(0, f.saves);
+    }
 }

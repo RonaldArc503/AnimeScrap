@@ -48,18 +48,17 @@
             android:paddingBottom="10dp">
 
             <!-- Fila: título + botón menú -->
-            <LinearLayout
+            <FrameLayout
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:gravity="center_vertical">
+                android:layout_height="wrap_content">
 
                 <!-- Título del anime -->
                 <TextView
                     android:id="@+id/tvTitle"
-                    android:layout_width="0dp"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
+                    android:layout_marginEnd="32dp"
+                    android:layout_gravity="center_vertical"
                     android:textColor="#FFFFFF"
                     android:textSize="13sp"
                     android:textStyle="bold"
@@ -77,6 +76,7 @@
                     android:id="@+id/btnMore"
                     android:layout_width="32dp"
                     android:layout_height="32dp"
+                    android:layout_gravity="end|center_vertical"
                     android:background="?attr/selectableItemBackgroundBorderless"
                     android:src="@drawable/ic_more_vert"
                     android:scaleType="fitCenter"
@@ -84,7 +84,7 @@
                     android:contentDescription="Más opciones"
                     android:alpha="0.9"/>
 
-            </LinearLayout>
+            </FrameLayout>
 
             <!-- Número de episodio -->
             <TextView

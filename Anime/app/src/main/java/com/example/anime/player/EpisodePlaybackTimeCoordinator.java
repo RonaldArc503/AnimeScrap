@@ -41,6 +41,8 @@ public class EpisodePlaybackTimeCoordinator {
     @Nullable private final EpisodeNextOverlayController nextOverlay;
     private boolean destroyed;
     private long playbackTimingGeneration = 0L;
+    private long displayedCurrentSecond = Long.MIN_VALUE;
+    private long displayedDurationSecond = Long.MIN_VALUE;
 
     private final Runnable timeUpdater = new Runnable() {
         @Override
@@ -106,6 +108,7 @@ public class EpisodePlaybackTimeCoordinator {
 
     public void updateTimeDisplay() {
         if (destroyed) return;
+        if (!controlsShown()) return;
         if (host == null || playbackState.isSeeking()) return;
         Player exoPlayer = host.getExoPlayer();
         TextView tvCurrentTime = views.tvCurrentTime;
@@ -116,19 +119,16 @@ public class EpisodePlaybackTimeCoordinator {
             long current = exoPlayer.getCurrentPosition();
             long total = exoPlayer.getDuration();
             if (total <= 0 || total == Long.MIN_VALUE) {
-                tvCurrentTime.setText("00:00");
-                tvTotalTime.setText("--:--");
-                seekBar.setProgress(0);
+                displayTime(0L, 0L, 0);
                 return;
             }
-            tvCurrentTime.setText(formatTime(current));
-            tvTotalTime.setText(formatTime(total));
-            seekBar.setProgress((int) (current * 1000 / total));
+            displayTime(current, total, (int) (current * 1000 / total));
         }
     }
 
     public void updateWebViewTimeFromCache() {
         if (destroyed) return;
+        if (!controlsShown()) return;
         if (host == null) return;
         EpisodeWebTimingCoordinator webTimingCoordinator = webTiming;
         if (webTimingCoordinator == null) return;
@@ -138,20 +138,37 @@ public class EpisodePlaybackTimeCoordinator {
         SeekBar seekBar = views.seekBar;
 
         if (snapshot != null && tvCurrentTime != null && tvTotalTime != null && seekBar != null) {
-            tvCurrentTime.setText(formatTime(snapshot.currentMs));
-            tvTotalTime.setText(formatTime(snapshot.durationMs));
-            seekBar.setProgress(snapshot.progressPercent);
+            displayTime(snapshot.currentMs, snapshot.durationMs, snapshot.progressPercent);
         }
     }
 
     public void refreshWebViewTimeDisplay() {
         if (destroyed) return;
+        if (!controlsShown()) return;
         if (host == null) return;
         WebView webViewPlayer = views.webViewPlayer;
         EpisodeWebTimingCoordinator webTimingCoordinator = webTiming;
         if (webTimingCoordinator != null && webViewPlayer != null) {
             webTimingCoordinator.refreshWebViewTimeDisplay(webViewPlayer);
         }
+    }
+
+    private boolean controlsShown() {
+        return views.customControlsContainer != null && views.customControlsContainer.isShown();
+    }
+
+    private void displayTime(long current, long duration, int progress) {
+        long second = Math.max(0L, current / 1000L);
+        long durationSecond = duration > 0L ? duration / 1000L : -1L;
+        if (second != displayedCurrentSecond) {
+            views.tvCurrentTime.setText(formatTime(current));
+            displayedCurrentSecond = second;
+        }
+        if (durationSecond != displayedDurationSecond) {
+            views.tvTotalTime.setText(duration > 0L ? formatTime(duration) : "--:--");
+            displayedDurationSecond = durationSecond;
+        }
+        if (views.seekBar.getProgress() != progress) views.seekBar.setProgress(progress);
     }
 
     public void applyWebTimingResult(@Nullable String result, boolean updateOverlay) {
@@ -227,6 +244,7 @@ public class EpisodePlaybackTimeCoordinator {
 
     public void invalidatePlaybackTiming() {
         playbackTimingGeneration++;
+        displayedCurrentSecond = displayedDurationSecond = Long.MIN_VALUE;
         if (host != null) {
             EpisodeWebTimingCoordinator webTimingCoordinator = webTiming;
             if (webTimingCoordinator != null) {

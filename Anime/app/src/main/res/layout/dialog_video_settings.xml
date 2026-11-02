@@ -88,6 +88,15 @@
             android:layout_marginTop="8dp"
             android:layout_marginBottom="8dp" />
 
+        <TextView
+            android:id="@+id/tvActualPlaybackInfo"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="10dp"
+            android:textColor="#CBD5E1"
+            android:textSize="12sp"
+            android:visibility="gone" />
+
         <!-- Fila de opción: Reproducción automática a los 90s -->
         <LinearLayout
             android:id="@+id/layoutAutoNextRow"

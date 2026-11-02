@@ -18,7 +18,7 @@ public class HomeSnapshotLoaderTest {
                 public void failed(Exception error) { failures.add(error); }
             });
 
-    @Test public void preparationRunsOnlyOnWorkerAndBurstsDiscardStaleResults() {
+    @Test public void notificationBurstShowsFirstSnapshotThenCoalescesOneRefresh() {
         loader.setVisible(true);
         loader.request();
         worker.remove().run();
@@ -26,10 +26,38 @@ public class HomeSnapshotLoaderTest {
         for (int i = 0; i < 20; i++) loader.request();
         assertTrue(worker.isEmpty());
         ui.remove().run();
+        assertEquals(java.util.Arrays.asList(1), applied);
+        assertEquals(1, worker.size());
+        worker.remove().run(); ui.remove().run();
+        assertEquals(java.util.Arrays.asList(1, 2), applied);
+        assertTrue(worker.isEmpty());
+    }
+
+    @Test public void continuousNotificationsCannotStarveVisibleSnapshots() {
+        loader.setVisible(true); loader.request();
+        for (int i = 1; i <= 5; i++) {
+            worker.remove().run();
+            loader.request();
+            ui.remove().run();
+            assertEquals(i, applied.size());
+            assertEquals(1, worker.size());
+        }
+        worker.remove().run(); ui.remove().run();
+        assertEquals(6, applied.size());
+        assertTrue(worker.isEmpty());
+    }
+
+    @Test public void removalDiscardsOldSnapshotAndStillLoadsFreshState() {
+        loader.setVisible(true); loader.request(); worker.remove().run();
+        loader.request();
+        loader.invalidate();
+        loader.request();
+        ui.remove().run();
         assertTrue(applied.isEmpty());
         assertEquals(1, worker.size());
         worker.remove().run(); ui.remove().run();
         assertEquals(java.util.Arrays.asList(2), applied);
+        assertTrue(worker.isEmpty());
     }
 
     @Test public void hidingDuringPreparationRequiresFreshSnapshotOnReturn() {

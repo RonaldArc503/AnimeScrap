@@ -43,6 +43,8 @@ public class EpisodePlaybackEngineCoordinator {
     private static final String TAG = "EpisodePlaybackEngine";
 
     public interface Host {
+        default void ensureWebPlayerView() { }
+        default void ensureNativePlayerView() { }
         @NonNull Context getContext();
         @Nullable ExoPlayer getExoPlayer();
         void setExoPlayer(@Nullable ExoPlayer player);
@@ -122,6 +124,7 @@ public class EpisodePlaybackEngineCoordinator {
     }
 
     public void playWithWebView(@NonNull String embedUrl) {
+        host.ensureWebPlayerView();
         host.invalidatePlaybackTiming();
         host.stopExoStallMonitor();
 
@@ -207,6 +210,7 @@ public class EpisodePlaybackEngineCoordinator {
     }
 
     public void playWithExoPlayer(@NonNull String videoUrl) {
+        host.ensureNativePlayerView();
         host.invalidatePlaybackTiming();
         host.cancelTimeout();
         host.setCurrentExoVideoUrl(videoUrl);
@@ -257,6 +261,25 @@ public class EpisodePlaybackEngineCoordinator {
                 .setSeekForwardIncrementMs(10000)
                 .build();
         host.setExoPlayer(exoPlayer);
+        final long prepareStartedAt = android.os.SystemClock.elapsedRealtime();
+        exoPlayer.addAnalyticsListener(new androidx.media3.exoplayer.analytics.AnalyticsListener() {
+            private boolean firstFrameReported;
+            @Override public void onVideoDecoderInitialized(EventTime eventTime, String decoderName,
+                    long initializedTimestampMs, long initializationDurationMs) {
+                Log.d("EpisodePlaybackPerf", "decoder=" + decoderName + " initMs=" + initializationDurationMs);
+            }
+            @Override public void onRenderedFirstFrame(EventTime eventTime, Object output, long renderTimeMs) {
+                if (firstFrameReported) return;
+                firstFrameReported = true;
+                androidx.media3.common.Format format = exoPlayer.getVideoFormat();
+                Log.d("EpisodePlaybackPerf", "firstFrameMs="
+                        + (android.os.SystemClock.elapsedRealtime() - prepareStartedAt)
+                        + " format=" + (format != null ? format.sampleMimeType + " " + format.width + "x" + format.height : "unknown"));
+            }
+            @Override public void onDroppedVideoFrames(EventTime eventTime, int droppedFrames, long elapsedMs) {
+                Log.d("EpisodePlaybackPerf", "droppedVideoFrames=" + droppedFrames + " elapsedMs=" + elapsedMs);
+            }
+        });
 
         if (audioOptimizer != null) {
             audioOptimizer.optimizeExoPlayerAudio(exoPlayer);
@@ -315,8 +338,8 @@ public class EpisodePlaybackEngineCoordinator {
             String serverName = serverList.get(currentServerIndex).getNombre();
             TextView tvCurrentServer = views.tvCurrentServer;
             if (tvCurrentServer != null) {
-                tvCurrentServer.setText(String.format(context.getString(R.string.playing_server), serverName));
-                tvCurrentServer.setTextColor(ContextCompat.getColor(context, R.color.success));
+                tvCurrentServer.setText(String.format(context.getString(R.string.trying_server), serverName));
+                tvCurrentServer.setTextColor(ContextCompat.getColor(context, R.color.warning));
                 tvCurrentServer.setVisibility(View.VISIBLE);
             }
         }

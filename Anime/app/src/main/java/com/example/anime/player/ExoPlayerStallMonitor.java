@@ -41,11 +41,10 @@ public class ExoPlayerStallMonitor {
     public static final long EXO_STALL_MIN_POSITION_ADVANCE_MS = 80L;
     public static final long EXO_STALL_RESET_WINDOW_MS = 60000L;
     public static final long EXO_LONG_BUFFERING_MS = 8000L;
-    public static final long EXO_LONG_BUFFERING_MIN_INTERVAL_MS = 20000L;
 
     public interface Callback {
         @Nullable
-        ExoPlayer getPlayer();
+        Player getPlayer();
 
         @Nullable
         DefaultTrackSelector getTrackSelector();
@@ -64,7 +63,10 @@ public class ExoPlayerStallMonitor {
     private final Context context;
     private final Callback callback;
     private final EpisodePlaybackState playbackState;
-    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final EpisodePlayerScheduler mainHandler;
+    private final java.util.function.LongSupplier clock;
+    private int longBufferingStage;
+    private long bufferingGeneration;
 
     @Nullable
     private Runnable exoStallRunnable;
@@ -75,7 +77,6 @@ public class ExoPlayerStallMonitor {
 
     @Nullable
     private Runnable exoLongBufferingRunnable;
-    private long lastExoLongBufferingAtMs = 0L;
     private long exoBufferingStartedAtMs = 0L;
     private long exoLastBufferingAtMs = 0L;
     private int exoRecentBufferingCount = 0;
@@ -83,25 +84,33 @@ public class ExoPlayerStallMonitor {
     private int exoStabilityLevel = 0;
 
     public ExoPlayerStallMonitor(@NonNull Context context, @NonNull Callback callback, EpisodePlaybackState playbackState) {
-        this.context = context.getApplicationContext();
+        this(context, callback, playbackState, EpisodePlayerScheduler.mainThread(), android.os.SystemClock::uptimeMillis);
+    }
+
+    ExoPlayerStallMonitor(Context context, Callback callback, EpisodePlaybackState playbackState,
+            EpisodePlayerScheduler scheduler, java.util.function.LongSupplier clock) {
+        this.context = context == null ? null : context.getApplicationContext();
         this.callback = callback;
         this.playbackState = playbackState;
+        this.mainHandler = scheduler;
+        this.clock = clock;
     }
 
     public void start() {
-        ExoPlayer player = callback.getPlayer();
+        Player player = callback.getPlayer();
         if (player == null) return;
         stop();
         exoLastObservedPositionMs = player.getCurrentPosition();
-        exoLastObservedRealtimeMs = System.currentTimeMillis();
+        exoLastObservedRealtimeMs = clock.getAsLong();
 
         exoStallRunnable = new Runnable() {
             @Override
             public void run() {
-                ExoPlayer currentPlayer = callback.getPlayer();
-                if (currentPlayer == null) return;
+                Player currentPlayer = callback.getPlayer();
+                if (exoStallRunnable != this || currentPlayer == null || currentPlayer != player
+                        || playbackState.isActivityPaused()) return;
 
-                long now = System.currentTimeMillis();
+                long now = clock.getAsLong();
                 if (exoLastRecoveryAtMs > 0L && (now - exoLastRecoveryAtMs) > EXO_STALL_RESET_WINDOW_MS) {
                     exoStallRecoveryAttempts = 0;
                 }
@@ -123,7 +132,7 @@ public class ExoPlayerStallMonitor {
                     long advanced = currentPosition - exoLastObservedPositionMs;
                     if (elapsed >= EXO_STALL_MIN_ELAPSED_MS && advanced < EXO_STALL_MIN_POSITION_ADVANCE_MS) {
                         recoverFromPlaybackStall();
-                        ExoPlayer p = callback.getPlayer();
+                        Player p = callback.getPlayer();
                         exoLastObservedPositionMs = p != null ? p.getCurrentPosition() : currentPosition;
                         exoLastObservedRealtimeMs = now;
                     } else if (advanced >= EXO_STALL_MIN_POSITION_ADVANCE_MS) {
@@ -135,7 +144,7 @@ public class ExoPlayerStallMonitor {
                     exoLastObservedRealtimeMs = now;
                 }
 
-                mainHandler.postDelayed(this, EXO_STALL_CHECK_INTERVAL_MS);
+                if (exoStallRunnable == this) mainHandler.postDelayed(this, EXO_STALL_CHECK_INTERVAL_MS);
             }
         };
 
@@ -143,20 +152,24 @@ public class ExoPlayerStallMonitor {
     }
 
     public void stop() {
+        stopPositionMonitor();
+        cancelLongBufferingCheck();
+    }
+
+    private void stopPositionMonitor() {
         if (exoStallRunnable != null) {
-            mainHandler.removeCallbacks(exoStallRunnable);
+            mainHandler.remove(exoStallRunnable);
             exoStallRunnable = null;
         }
         exoLastObservedPositionMs = -1L;
         exoLastObservedRealtimeMs = 0L;
-        cancelLongBufferingCheck();
     }
 
     public void recoverFromPlaybackStall() {
-        ExoPlayer player = callback.getPlayer();
+        Player player = callback.getPlayer();
         if (player == null || playbackState.isUserPaused() || !player.getPlayWhenReady()) return;
         exoStallRecoveryAttempts++;
-        exoLastRecoveryAtMs = System.currentTimeMillis();
+        exoLastRecoveryAtMs = clock.getAsLong();
         Log.w(TAG, "ExoPlayer stall detectado. Intento=" + exoStallRecoveryAttempts + " pos=" + player.getCurrentPosition() + "ms");
 
         if (exoStabilityLevel < 2) {
@@ -177,20 +190,21 @@ public class ExoPlayerStallMonitor {
 
     public void scheduleLongBufferingCheck() {
         cancelLongBufferingCheck();
+        longBufferingStage = 0;
+        final long generation = bufferingGeneration;
+        final Player target = callback.getPlayer();
         exoLongBufferingRunnable = () -> {
-            ExoPlayer player = callback.getPlayer();
-            if (player == null) return;
+            Player player = callback.getPlayer();
+            if (generation != bufferingGeneration || player == null || player != target
+                    || !EpisodeExoPlaybackController.shouldWatchBuffering(player, playbackState.isActivityPaused())) return;
             if (player.getPlaybackState() != Player.STATE_BUFFERING) return;
             if (playbackState.isUserPaused() || !player.getPlayWhenReady()) {
                 Log.d(TAG, "ExoPlayer long buffering check ignorado porque la reproducción está en pausa");
                 return;
             }
 
-            long now = System.currentTimeMillis();
-            if ((now - lastExoLongBufferingAtMs) < EXO_LONG_BUFFERING_MIN_INTERVAL_MS) return;
-            lastExoLongBufferingAtMs = now;
-
-            if (exoStabilityLevel < 2) {
+            // A single-file source cannot lower its bitrate through track selection.
+            if (hasAdaptiveVideo(player) && longBufferingStage++ < 2) {
                 applyStabilityFallback();
                 mainHandler.postDelayed(exoLongBufferingRunnable, EXO_LONG_BUFFERING_MS);
                 return;
@@ -208,14 +222,27 @@ public class ExoPlayerStallMonitor {
         mainHandler.postDelayed(exoLongBufferingRunnable, EXO_LONG_BUFFERING_MS);
     }
 
+    public static boolean hasAdaptiveVideo(Player player) {
+        androidx.media3.common.Tracks tracks = player.getCurrentTracks();
+        if (tracks == null) return false;
+        for (androidx.media3.common.Tracks.Group group : tracks.getGroups()) {
+            if (group.isSelected() && group.getType() == androidx.media3.common.C.TRACK_TYPE_VIDEO
+                    && group.isAdaptiveSupported()) return true;
+        }
+        return false;
+    }
+
     public void cancelLongBufferingCheck() {
+        bufferingGeneration++;
         if (exoLongBufferingRunnable != null) {
-            mainHandler.removeCallbacks(exoLongBufferingRunnable);
+            mainHandler.remove(exoLongBufferingRunnable);
             exoLongBufferingRunnable = null;
         }
     }
 
     public void applyStabilityFallback() {
+        Player player = callback.getPlayer();
+        if (player == null || !hasAdaptiveVideo(player)) return;
         DefaultTrackSelector trackSelector = callback.getTrackSelector();
         if (trackSelector == null) return;
         try {
@@ -248,16 +275,17 @@ public class ExoPlayerStallMonitor {
     }
 
     public void onBuffering() {
-        ExoPlayer player = callback.getPlayer();
+        stopPositionMonitor();
+        Player player = callback.getPlayer();
         if (exoBufferingStartedAtMs == 0L) {
-            exoBufferingStartedAtMs = System.currentTimeMillis();
+            exoBufferingStartedAtMs = clock.getAsLong();
             long pos = player != null ? player.getCurrentPosition() : 0L;
             Log.w(TAG, "ExoPlayer BUFFERING at " + pos + "ms");
         }
 
         // Count only buffering events after playback has started.
         if (callback.isPageLoadedSuccessfully()) {
-            long now = System.currentTimeMillis();
+            long now = clock.getAsLong();
             if ((now - exoLastBufferingAtMs) > EXO_BUFFERING_BURST_WINDOW_MS) {
                 exoRecentBufferingCount = 1;
             } else {
@@ -278,7 +306,7 @@ public class ExoPlayerStallMonitor {
     public void onReady() {
         cancelLongBufferingCheck();
         if (exoBufferingStartedAtMs > 0L) {
-            long bufferingMs = System.currentTimeMillis() - exoBufferingStartedAtMs;
+            long bufferingMs = clock.getAsLong() - exoBufferingStartedAtMs;
             Log.w(TAG, "ExoPlayer READY after buffering " + bufferingMs + "ms");
             exoBufferingStartedAtMs = 0L;
         }
@@ -297,7 +325,7 @@ public class ExoPlayerStallMonitor {
 
     public void release() {
         stop();
-        mainHandler.removeCallbacksAndMessages(null);
+        mainHandler.clear();
     }
 
     public int getStabilityLevel() {

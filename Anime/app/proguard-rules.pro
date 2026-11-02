@@ -4,6 +4,11 @@
 # Keep data models used via reflection
 -keep class com.example.anime.models.AnimeItem { *; }
 
+# Gson persists these outside models/. Keep names, constructors and List<AnimeItem>'s
+# generic signature: a raw list is restored as LinkedTreeMap and breaks both screens.
+-keep class com.example.anime.home.DubbedCatalogRepository$Page { *; }
+-keep class com.example.anime.home.DubbedCatalogRepository$State { *; }
+
 # Keep Glide module (required for @GlideModule annotation processing)
 -keep class com.example.anime.MyAppGlideModule { *; }
 

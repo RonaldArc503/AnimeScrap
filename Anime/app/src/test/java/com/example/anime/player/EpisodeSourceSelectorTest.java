@@ -69,6 +69,39 @@ public class EpisodeSourceSelectorTest {
         assertTrue(policy.canAttempt("episode/2", true)); assertTrue(policy.canAttempt("episode/1", false));
         av1Error = null; assertTrue(selector.fetch("episode/2", null, false).usedAnimeAv1);
     }
+    @Test public void interruptedPrimaryDoesNotStartBackupOrPoisonAvailability() {
+        av1Error = new InterruptedException("cancelled");
+        try {
+            selector.fetch("cancelled/1", null, false); fail("Expected cancellation");
+        } catch (Exception expected) {
+            assertTrue(Thread.currentThread().isInterrupted());
+            assertEquals(Arrays.asList("av1:cancelled/1"), calls);
+            assertTrue(policy.canAttempt("cancelled/1", true));
+        } finally { Thread.interrupted(); }
+    }
+    @Test public void freshRequestDoesNotJoinAnOlderNonFreshRequest() throws Exception {
+        java.util.concurrent.CountDownLatch entered = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicInteger count = new java.util.concurrent.atomic.AtomicInteger();
+        EpisodeSourceSelector concurrent = new EpisodeSourceSelector(new EpisodeSourceSelector.Backend() {
+            public String resolveAv1(String url, AnimeItem item) { return url; }
+            public String resolveJk(String url, AnimeItem item) { return url; }
+            public JKAnimeScraper.EpisodeData av1(String url) throws Exception {
+                if (count.incrementAndGet() == 1) { entered.countDown(); release.await(); }
+                return data("primary");
+            }
+            public JKAnimeScraper.EpisodeData jk(String url, boolean fresh) { return data("backup"); }
+        }, policy);
+        java.util.concurrent.ExecutorService workers = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Future<?> old = workers.submit(() -> concurrent.fetch("fresh/1", null, false));
+            assertTrue(entered.await(2, java.util.concurrent.TimeUnit.SECONDS));
+            java.util.concurrent.Future<EpisodeDataLoader.EpisodeFetchResult> fresh =
+                    workers.submit(() -> concurrent.fetch("fresh/1", null, true));
+            assertTrue(fresh.get(2, java.util.concurrent.TimeUnit.SECONDS).usedAnimeAv1);
+            assertEquals(2, count.get()); release.countDown(); old.get(2, java.util.concurrent.TimeUnit.SECONDS);
+        } finally { release.countDown(); workers.shutdownNow(); }
+    }
     private static JKAnimeScraper.EpisodeData data(String name) {
         JKAnimeScraper.EpisodeData data = new JKAnimeScraper.EpisodeData();
         data.servers = Arrays.asList(new Server(name, "https://example.test/video.mp4"));

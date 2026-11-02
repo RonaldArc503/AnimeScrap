@@ -60,6 +60,8 @@ public class SyncEngine {
     private com.google.firebase.firestore.ListenerRegistration playbackResetRegistration;
     private String cwListenerUid;
     private String playbackResetListenerUid;
+    private final Object playbackRefreshLock = new Object();
+    private final PlaybackRefreshGate playbackRefresh = new PlaybackRefreshGate(android.os.SystemClock::elapsedRealtime);
 
     private SyncEngine(Context context) {
         this.context = context.getApplicationContext();
@@ -85,7 +87,10 @@ public class SyncEngine {
         if (initialized) return;
         initialized = true;
         networkObserver.init();
-        networkObserver.setOnOnlineListener(this::processQueue);
+        networkObserver.setOnOnlineListener(() -> {
+            playbackRefresh.invalidate();
+            processQueue();
+        });
         startRealtimePlaybackResetListener();
         startRealtimeContinueWatchingListener();
         if (networkObserver.isConnected()) {
@@ -136,28 +141,51 @@ public class SyncEngine {
     }
 
     public void syncContinueWatchingFromCloud(Runnable onComplete) {
-        if (!networkObserver.isConnected()) {
+        String key = playbackRefreshKey();
+        if (!networkObserver.isConnected() || key == null) {
+            playbackRefresh.invalidate();
             if (onComplete != null) onComplete.run();
             return;
         }
+        if (!playbackRefresh.request(key, onComplete)) return;
         executor.execute(() -> {
+            boolean success = false;
             try {
+                if (!key.equals(playbackRefreshKey())) return;
                 if (!reconcileCloudPlaybackGeneration()) return;
                 SyncRunStats stats = new SyncRunStats();
-                downloadAndMergeWatchedEpisodes(stats);
-                downloadAndMergeWatchHistory(stats);
-                downloadAndMergeContinueWatching(stats);
+                refreshPlayback(stats, key);
                 projectPlaybackChanges(stats);
+                success = !stats.failed && key.equals(playbackRefreshKey());
                 Log.d(TAG, "syncContinueWatchingFromCloud completed: downloaded=" + stats.downloaded
                         + ", roomApplied=" + stats.roomApplied);
             } catch (Exception e) {
                 Log.e(TAG, "Error in syncContinueWatchingFromCloud: " + e.getMessage());
             } finally {
-                if (onComplete != null) {
-                    onComplete.run();
-                }
+                boolean invalidated = playbackRefresh.complete(key, success);
+                if (invalidated || !Objects.equals(key, playbackRefreshKey())) syncContinueWatchingFromCloud(null);
             }
         });
+    }
+
+    private String playbackRefreshKey() {
+        String uid = firestoreService.getCurrentUid();
+        return uid == null ? null : uid + ":" + PlaybackResetState.get(context, uid);
+    }
+
+    private void refreshPlayback(SyncRunStats stats, String key) {
+        synchronized (playbackRefreshLock) {
+            if (key == null || !key.equals(playbackRefreshKey())) { stats.failed = true; return; }
+            playbackRefresh.select(key);
+            if (playbackRefresh.isFresh(key)) return;
+            long version = playbackRefresh.version();
+            downloadAndMergeWatchedEpisodes(stats);
+            if (!key.equals(playbackRefreshKey())) { stats.failed = true; return; }
+            downloadAndMergeWatchHistory(stats);
+            if (!key.equals(playbackRefreshKey())) { stats.failed = true; return; }
+            downloadAndMergeContinueWatching(stats);
+            if (!stats.failed && key.equals(playbackRefreshKey())) playbackRefresh.markSuccess(key, version);
+        }
     }
 
     public void startRealtimeContinueWatchingListener() {
@@ -210,6 +238,7 @@ public class SyncEngine {
     }
 
     public void stopRealtimeContinueWatchingListener() {
+        playbackRefresh.invalidate();
         if (cwRealtimeRegistration != null) {
             try {
                 cwRealtimeRegistration.remove();
@@ -682,9 +711,7 @@ public class SyncEngine {
 
             downloadAndMergeFavorites(stats);
             if (playbackReady && playbackSyncAllowed()) {
-                downloadAndMergeWatchHistory(stats);
-                downloadAndMergeWatchedEpisodes(stats);
-                downloadAndMergeContinueWatching(stats);
+                refreshPlayback(stats, playbackRefreshKey());
             }
             com.example.anime.data.local.LocalPersistenceManager.getInstance(context).refreshMemoryCacheSync();
             SyncPreferencesRestorer.restoreFromRoom(context,
@@ -834,6 +861,7 @@ public class SyncEngine {
                 prefs.edit().putLong(syncKey, maxUpdatedAt).apply();
             }
         } catch (Exception e) {
+            stats.failed = true;
             Log.e(TAG, "Error merging watch history", e);
         }
     }
@@ -862,6 +890,7 @@ public class SyncEngine {
                 prefs.edit().putLong(syncKey, Math.max(maxWatchedAt, System.currentTimeMillis() - 5000L)).apply();
             }
         } catch (Exception e) {
+            stats.failed = true;
             Log.e(TAG, "Error merging continue watching", e);
         }
     }
@@ -956,6 +985,7 @@ public class SyncEngine {
                 prefs.edit().putLong(syncKey, Math.max(maxWatchedAt, System.currentTimeMillis() - 5000L)).apply();
             }
         } catch (Exception e) {
+            stats.failed = true;
             Log.e(TAG, "Error merging watched episodes", e);
         }
     }
@@ -1036,6 +1066,7 @@ public class SyncEngine {
         int downloaded;
         int roomApplied;
         boolean trackingChanged;
+        boolean failed;
         int queuedFromMerge;
     }
 

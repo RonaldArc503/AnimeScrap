@@ -36,6 +36,8 @@ import java.util.List;
  */
 public class CarouselBannerAdapter extends RecyclerView.Adapter<CarouselBannerAdapter.BannerViewHolder> {
 
+    public static final Object ARTWORK_PAYLOAD = new Object();
+
     private static final int DOT_ACTIVE_W_DP  = 24;
     private static final int DOT_INACTIVE_W_DP = 7;
     private static final int DOT_H_DP          = 4;
@@ -84,6 +86,51 @@ public class CarouselBannerAdapter extends RecyclerView.Adapter<CarouselBannerAd
         // Índice real usando módulo para el infinite scroll
         int realIndex = position % animeList.size();
         AnimeItem anime = animeList.get(realIndex);
+        bindArtwork(holder, anime);
+
+        // ── Título ──────────────────────────────────────────────
+        String title = anime.getTitulo() != null ? anime.getTitulo() : "";
+        holder.tvBannerTitle.setText(title);
+
+        // ── Descripción ─────────────────────────────────────────
+        String desc = "";
+        if (anime.getSinopsis() != null && !anime.getSinopsis().isEmpty()) {
+            desc = anime.getSinopsis().length() > 100
+                    ? anime.getSinopsis().substring(0, 100).trim() + "…"
+                    : anime.getSinopsis();
+        }
+        holder.tvBannerDesc.setText(desc);
+        holder.tvBannerDesc.setVisibility(desc.isEmpty() ? View.GONE : View.VISIBLE);
+
+        // ── Badge de géneros (si el AnimeItem tiene géneros) ────
+        String generos = buildGenreBadge(anime);
+        if (!generos.isEmpty()) {
+            holder.tvBannerGenres.setText(generos);
+            holder.tvBannerGenres.setVisibility(View.VISIBLE);
+        } else {
+            holder.tvBannerGenres.setVisibility(View.GONE);
+        }
+
+        // ── Ocultar dots individuales (ahora son fijos en HomeFragment) ──
+        if (holder.dotsContainer != null) {
+            holder.dotsContainer.setVisibility(View.GONE);
+        }
+
+        // ── Click en todo el banner ─────────────────────────────
+        holder.itemView.setOnClickListener(v -> {
+            if (listener != null) listener.onBannerClick(anime);
+        });
+    }
+
+    @Override
+    public void onBindViewHolder(@NonNull BannerViewHolder holder, int position,
+            @NonNull List<Object> payloads) {
+        if (payloads.contains(ARTWORK_PAYLOAD) && !animeList.isEmpty()) {
+            bindArtwork(holder, animeList.get(position % animeList.size()));
+        } else onBindViewHolder(holder, position);
+    }
+
+    private void bindArtwork(BannerViewHolder holder, AnimeItem anime) {
         final String imageUrl = anime.getImagenUrl() == null ? "" : anime.getImagenUrl();
         holder.boundAnime = anime;
         holder.boundUrl = imageUrl;
@@ -119,38 +166,6 @@ public class CarouselBannerAdapter extends RecyclerView.Adapter<CarouselBannerAd
                     .into(holder.ivBanner);
         }
 
-        // ── Título ──────────────────────────────────────────────
-        String title = anime.getTitulo() != null ? anime.getTitulo() : "";
-        holder.tvBannerTitle.setText(title);
-
-        // ── Descripción ─────────────────────────────────────────
-        String desc = "";
-        if (anime.getSinopsis() != null && !anime.getSinopsis().isEmpty()) {
-            desc = anime.getSinopsis().length() > 100
-                    ? anime.getSinopsis().substring(0, 100).trim() + "…"
-                    : anime.getSinopsis();
-        }
-        holder.tvBannerDesc.setText(desc);
-        holder.tvBannerDesc.setVisibility(desc.isEmpty() ? View.GONE : View.VISIBLE);
-
-        // ── Badge de géneros (si el AnimeItem tiene géneros) ────
-        String generos = buildGenreBadge(anime);
-        if (!generos.isEmpty()) {
-            holder.tvBannerGenres.setText(generos);
-            holder.tvBannerGenres.setVisibility(View.VISIBLE);
-        } else {
-            holder.tvBannerGenres.setVisibility(View.GONE);
-        }
-
-        // ── Ocultar dots individuales (ahora son fijos en HomeFragment) ──
-        if (holder.dotsContainer != null) {
-            holder.dotsContainer.setVisibility(View.GONE);
-        }
-
-        // ── Click en todo el banner ─────────────────────────────
-        holder.itemView.setOnClickListener(v -> {
-            if (listener != null) listener.onBannerClick(anime);
-        });
     }
 
     @Override

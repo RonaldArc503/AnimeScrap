@@ -165,7 +165,6 @@ public class EpisodeDataPresenter {
         }
 
         orchestrator.playInitialServer();
-        host.prefetchNextEpisode();
     }
 
     public void reloadServersByLanguage(@NonNull String langCode) {

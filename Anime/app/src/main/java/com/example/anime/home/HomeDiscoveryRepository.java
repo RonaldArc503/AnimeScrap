@@ -52,7 +52,11 @@ public final class HomeDiscoveryRepository {
         AniListDiscoveryClient.TitlesPage currentSeason(int limit) throws Exception;
         AniListDiscoveryClient.TitlesPage season(int year, String season, int limit) throws Exception;
     }
-    interface Resolver { List<AnimeItem> resolve(List<String> titles, int limit) throws Exception; }
+    interface Resolver {
+        List<AnimeItem> resolve(List<String> titles, int limit) throws Exception;
+        default List<AnimeItem> resolve(List<String> titles, int limit,
+                java.util.function.Consumer<List<AnimeItem>> partial) throws Exception { return resolve(titles, limit); }
+    }
     interface Store {
         CachedPage read(String key);
         void write(String key, Page page);
@@ -66,7 +70,15 @@ public final class HomeDiscoveryRepository {
     private final BiConsumer<String, Exception> onFailure;
 
     public HomeDiscoveryRepository(LocalJsonCacheManager cache, AnimeSourceResolver resolver) {
-        this(new LocalStore(cache), kitsuSource(), anilistSource(), resolver::resolvePreferAnimeAV1,
+        this(new LocalStore(cache), kitsuSource(), anilistSource(), new Resolver() {
+            public List<AnimeItem> resolve(List<String> titles, int limit) {
+                return resolver.resolvePreferAnimeAV1(titles, limit);
+            }
+            public List<AnimeItem> resolve(List<String> titles, int limit,
+                    java.util.function.Consumer<List<AnimeItem>> partial) {
+                return resolver.resolvePreferAnimeAV1(titles, limit, partial);
+            }
+        },
                 (name, error) -> Log.w("HomeDiscovery", name + " no disponible", error));
     }
 
@@ -85,23 +97,36 @@ public final class HomeDiscoveryRepository {
     }
 
     public Page loadPopularPage(int page, Provider provider, boolean forceRefresh) throws Exception {
+        return loadPopularPage(page, provider, forceRefresh, value -> { });
+    }
+
+    public Page loadPopularPage(int page, Provider provider, boolean forceRefresh,
+            java.util.function.Consumer<Page> partial) throws Exception {
         if (page < 1 || page > MAX_POPULAR_PAGES || (page > 1 && provider == Provider.AUTO)) {
             throw new IllegalArgumentException("La paginacion requiere una fuente conocida");
         }
         return load(popularKey(page), provider, forceRefresh, POPULAR_PAGE_SIZE, page < MAX_POPULAR_PAGES, page > 1,
-                source -> source.popular(page, POPULAR_PAGE_SIZE));
+                source -> source.popular(page, POPULAR_PAGE_SIZE), partial);
     }
 
     public Page loadCurrentSeason(boolean forceRefresh) throws Exception {
+        return loadCurrentSeason(forceRefresh, value -> { });
+    }
+
+    public Page loadCurrentSeason(boolean forceRefresh, java.util.function.Consumer<Page> partial) throws Exception {
         LocalDate today = LocalDate.now();
         String season = seasonForMonth(today.getMonthValue());
         return load("home_discovery_v1_now_" + today.getYear() + "_" + season, Provider.AUTO,
-                forceRefresh, 16, false, false, source -> source.currentSeason(16));
+                forceRefresh, 16, false, false, source -> source.currentSeason(16), partial);
     }
 
     public Page loadSearchedSeason(boolean forceRefresh) throws Exception {
+        return loadSearchedSeason(forceRefresh, value -> { });
+    }
+
+    public Page loadSearchedSeason(boolean forceRefresh, java.util.function.Consumer<Page> partial) throws Exception {
         return load("home_discovery_v1_season_2024_spring", Provider.AUTO, forceRefresh, 16,
-                false, false, source -> source.season(2024, "spring", 16));
+                false, false, source -> source.season(2024, "spring", 16), partial);
     }
 
     public void clearCache() { store.clear(); }
@@ -109,7 +134,7 @@ public final class HomeDiscoveryRepository {
     private interface Query { AniListDiscoveryClient.TitlesPage fetch(Source source) throws Exception; }
 
     private Page load(String key, Provider requested, boolean force, int limit,
-            boolean canHaveMore, boolean allowEmpty, Query query) throws Exception {
+            boolean canHaveMore, boolean allowEmpty, Query query, java.util.function.Consumer<Page> partial) throws Exception {
         if (requested == Provider.JIKAN) throw new IOException("La API publica de Jikan fue retirada. Actualiza la primera pagina.");
         CachedPage cached = readCompatible(key, requested);
         if (!force && cached != null && cached.fresh && !cached.page.items.isEmpty()) return cached.page;
@@ -125,7 +150,11 @@ public final class HomeDiscoveryRepository {
                     if (allowEmpty) return new Page(new ArrayList<>(), provider, false, notice(provider));
                     throw new IOException("El proveedor no devolvio titulos");
                 }
-                List<AnimeItem> items = normalize(resolver.resolve(titles.titles, limit), limit);
+                List<AnimeItem> items = normalize(resolver.resolve(titles.titles, limit, batch -> {
+                    List<AnimeItem> available = normalize(batch, limit);
+                    if (!available.isEmpty()) partial.accept(new Page(available, provider,
+                            canHaveMore && titles.hasNextPage, notice(provider)));
+                }), limit);
                 if (items.isEmpty()) {
                     if (allowEmpty) return new Page(items, provider, false, notice(provider));
                     throw new IOException("No se encontraron animes disponibles para esos titulos");
@@ -139,6 +168,7 @@ public final class HomeDiscoveryRepository {
                 }
                 return result;
             } catch (Exception error) {
+                if (error instanceof java.util.concurrent.CancellationException || Thread.currentThread().isInterrupted()) throw error;
                 onFailure.accept(provider.name(), error);
                 if (last != null) error.addSuppressed(last);
                 last = error;

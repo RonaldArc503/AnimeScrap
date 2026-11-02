@@ -1,4 +1,9 @@
 <resources>
+    <string name="actual_video_resolution">Resolución actual: %1$d × %2$d</string>
+    <string name="adaptive_video_quality">Calidad adaptable según las pistas disponibles.</string>
+    <string name="single_video_quality">Fuente de calidad única. El límite elegido no cambia su resolución.</string>
+    <string name="web_video_quality">La calidad se controla desde el reproductor del servidor web.</string>
+    <string name="web_playback_unconfirmed">Reproductor web listo. Toca para reproducir o cambia de servidor.</string>
     <string name="add_jkanime_servers">+ Servidor F2</string>
     <string name="loading_jkanime_servers">Buscando Servidor F2…</string>
     <string name="added_jkanime_servers">Servidor F2 añadido</string>

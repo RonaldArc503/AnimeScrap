@@ -743,6 +743,16 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private void showVideoSettingsDialog() {
         if (isFinishing() || isDestroyed()) return;
         VideoSettingsDialog dialog = VideoSettingsDialog.newInstance();
+        android.os.Bundle playbackInfo = new android.os.Bundle();
+        androidx.media3.common.Format format = exoPlayer != null ? exoPlayer.getVideoFormat() : null;
+        if (format != null && format.width > 0 && format.height > 0) {
+            playbackInfo.putString("playback_info", getString(R.string.actual_video_resolution, format.width, format.height)
+                    + "\n" + getString(ExoPlayerStallMonitor.hasAdaptiveVideo(exoPlayer)
+                    ? R.string.adaptive_video_quality : R.string.single_video_quality));
+        } else if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
+            playbackInfo.putString("playback_info", getString(R.string.web_video_quality));
+        }
+        dialog.setArguments(playbackInfo);
         dialog.setOnSettingsChangeListener(() -> checkAutoNextAt90s());
         dialog.show(getSupportFragmentManager(), "VideoSettings");
     }
@@ -848,6 +858,20 @@ public class EpisodeDetailActivity extends AppCompatActivity
         if (webViewSetupHelper != null && webViewPlayer != null) {
             webViewSetupHelper.setupWebView(webViewPlayer, USER_AGENT);
         }
+    }
+
+    private void ensurePlaybackView(boolean web) {
+        if (web && webViewPlayer == null) {
+            webViewPlayer = (WebView) ((android.view.ViewStub) findViewById(R.id.webPlayerStub)).inflate();
+            uiViews.webViewPlayer = webViewPlayer;
+            setupWebView();
+        } else if (!web && exoPlayerView == null) {
+            exoPlayerView = (androidx.media3.ui.PlayerView)
+                    ((android.view.ViewStub) findViewById(R.id.exoPlayerStub)).inflate();
+            uiViews.exoPlayerView = exoPlayerView;
+        }
+        fullscreenController.bindViews(playerContainer, btnFullscreen, toolbar, scrollContent,
+                btnPlayerBack, webViewPlayer, exoPlayerView);
     }
 
     private void ensureWebPlaybackStarts(WebView view) {
@@ -1252,6 +1276,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public boolean isJKAnimeDirectUrl(@Nullable String url) { return EpisodeDetailActivity.this.isJKAnimeDirectUrl(url); }
             @Override public void onServerLoadFailed() { EpisodeDetailActivity.this.onServerLoadFailed(); }
             @Override public void onServerLoadSuccess() { EpisodeDetailActivity.this.onServerLoadSuccess(); }
+            @Override public void onWebPlaybackUnconfirmed() {
+                hideLoadingOverlayNow();
+                if (tvCurrentServer != null) tvCurrentServer.setText(R.string.web_playback_unconfirmed);
+            }
             @Override public boolean hasAnimeItem() { return EpisodeDetailActivity.this.animeItem != null; }
             @Override public long getSavedProgressMs() { return progressCoordinator != null ? progressCoordinator.getSavedProgressMs() : 0L; }
             @Override public void showResumeFeedback(long savedMs) { EpisodeDetailActivity.this.showResumeFeedback(savedMs); }
@@ -1411,6 +1439,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private EpisodePlaybackEngineCoordinator.Host createPlaybackEngineHost() {
         return new EpisodePlaybackEngineCoordinator.Host() {
+            @Override public void ensureWebPlayerView() { ensurePlaybackView(true); }
+            @Override public void ensureNativePlayerView() { ensurePlaybackView(false); }
             @NonNull @Override public Context getContext() { return EpisodeDetailActivity.this; }
             @Nullable @Override public androidx.media3.exoplayer.ExoPlayer getExoPlayer() { return EpisodeDetailActivity.this.exoPlayer; }
             @Override public void setExoPlayer(@Nullable androidx.media3.exoplayer.ExoPlayer player) { EpisodeDetailActivity.this.exoPlayer = player; }
@@ -1670,6 +1700,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
             }
             @Override public void onStallBuffering() {
                 if (stallMonitor != null) stallMonitor.onBuffering();
+            }
+            @Override public void onWatchBufferingIntent() {
+                if (stallMonitor != null && pageLoadedSuccessfully) stallMonitor.scheduleLongBufferingCheck();
             }
             @Override public void onStallReady() {
                 if (stallMonitor != null) stallMonitor.onReady();
@@ -1961,6 +1994,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         if (lifecycleCoordinator != null) lifecycleCoordinator.close();
         if (sourceRecovery != null) sourceRecovery.release();
         if (dataLoader != null) dataLoader.release();
+        if (webViewSetupHelper != null) webViewSetupHelper.release();
         playbackState.setActivityPaused(true);
         playbackState.setSeeking(false);
         ContinueWatchingTracker.setPlaybackSessionActive(false);
@@ -2031,6 +2065,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     public void onServerLoadSuccess() {
         if (serverSelection.getCurrentServerIndex() < 0) return;
+        prefetchNextEpisode();
         if (sourceRecovery != null) sourceRecovery.reset();
         findViewById(R.id.sourceRecoveryActions).setVisibility(View.GONE);
         if (serverUiCoordinator != null) {

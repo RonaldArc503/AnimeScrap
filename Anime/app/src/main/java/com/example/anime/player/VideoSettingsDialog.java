@@ -42,6 +42,10 @@ public class VideoSettingsDialog extends DialogFragment {
     @Override
     public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container, @Nullable Bundle savedInstanceState) {
         View view = inflater.inflate(R.layout.dialog_video_settings, container, false);
+        android.widget.TextView playbackInfo = view.findViewById(R.id.tvActualPlaybackInfo);
+        String info = getArguments() != null ? getArguments().getString("playback_info", "") : "";
+        playbackInfo.setText(info);
+        playbackInfo.setVisibility(info.isEmpty() ? View.GONE : View.VISIBLE);
 
         if (getDialog() != null) {
             getDialog().requestWindowFeature(Window.FEATURE_NO_TITLE);

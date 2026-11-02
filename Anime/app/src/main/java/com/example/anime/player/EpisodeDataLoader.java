@@ -14,6 +14,7 @@ import com.example.anime.network.AnimeV1Scraper;
 import com.example.anime.network.JKAnimeScraper;
 
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
 import java.util.Locale;
 
 /**
@@ -54,6 +55,8 @@ public class EpisodeDataLoader {
     private volatile boolean released;
     private boolean foreground = true;
     private Runnable pendingDelivery;
+    private Future<?> pendingLoad;
+    private String prefetchedUrl;
 
     public EpisodeDataLoader(
             @NonNull Context context,
@@ -178,23 +181,21 @@ public class EpisodeDataLoader {
     public void loadEpisodeData(@Nullable final String episodeUrl, @Nullable final AnimeItem animeItem, boolean fresh) {
         if (released) return;
         final long request = ++generation;
+        if (pendingLoad != null) pendingLoad.cancel(true);
         pendingDelivery = null;
-        if (fresh) EpisodeCacheManager.invalidate(context, episodeUrl);
         callback.onLoadStarted();
-
-        final EpisodeCacheManager.CachedEpisodeData cached = fresh ? null : getCachedEpisodeData(episodeUrl, animeItem);
-        if (cached != null) {
-            mainHandler.post(() -> {
-                if (!isCurrent(request)) return;
-                deliver(request, () -> callback.onEpisodeDataLoaded(cached.data, cached.fromAv1));
-            });
-            return;
-        }
-
-        backgroundExecutor.execute(() -> {
+        pendingLoad = backgroundExecutor.submit(() -> {
             try {
                 if (!isCurrent(request)) return;
+                if (fresh) EpisodeCacheManager.invalidate(context, episodeUrl);
+                EpisodeCacheManager.CachedEpisodeData cached = fresh ? null : getCachedEpisodeData(episodeUrl, animeItem);
+                if (cached != null) {
+                    mainHandler.post(() -> deliver(request,
+                            () -> callback.onEpisodeDataLoaded(cached.data, cached.fromAv1)));
+                    return;
+                }
                 EpisodeFetchResult fetchResult = fetchEpisodeDataBySource(episodeUrl, animeItem, fresh);
+                if (!isCurrent(request)) return;
                 JKAnimeScraper.EpisodeData data = fetchResult.data;
                 cacheEpisodeData(episodeUrl, data, fetchResult.usedAnimeAv1);
 
@@ -234,6 +235,7 @@ public class EpisodeDataLoader {
     public void release() {
         released = true;
         generation++;
+        if (pendingLoad != null) pendingLoad.cancel(true);
         pendingDelivery = null;
         mainHandler.clear();
     }
@@ -242,11 +244,15 @@ public class EpisodeDataLoader {
         if (currentEpisodeNumber <= 0 || animeBaseUrl == null || animeBaseUrl.isEmpty()) return;
         String nextUrl = callback.buildEpisodeUrl(currentEpisodeNumber + 1);
         if (nextUrl == null || nextUrl.isEmpty()) return;
-        if (getCachedEpisodeData(nextUrl, animeItem) != null) return;
+        if (nextUrl.equals(prefetchedUrl)) return;
+        prefetchedUrl = nextUrl;
+        final long request = generation;
 
         AnimeApp.APP_IO.execute(() -> {
             try {
+                if (!isCurrent(request) || getCachedEpisodeData(nextUrl, animeItem) != null) return;
                 EpisodeFetchResult nextFetch = fetchEpisodeDataBySource(nextUrl, animeItem);
+                if (!isCurrent(request)) return;
                 cacheEpisodeData(nextUrl, nextFetch.data, nextFetch.usedAnimeAv1);
             } catch (Exception e) {
                 // Graceful: 404 means series has no more episodes (normal end of season)
