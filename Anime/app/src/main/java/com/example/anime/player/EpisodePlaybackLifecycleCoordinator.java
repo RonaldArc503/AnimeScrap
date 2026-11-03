@@ -64,8 +64,9 @@ public class EpisodePlaybackLifecycleCoordinator {
     private boolean suspended, restoredIntent, closed;
     private boolean webResumeRequested;
     private Runnable pendingWebResume;
-    private WebView pendingWebView;
     private int webResumeGeneration;
+    private final EpisodePlayerScheduler resumeScheduler;
+    private final java.util.function.LongSupplier clock;
 
     public EpisodePlaybackLifecycleCoordinator(@NonNull Host host, @NonNull WebJsExecutionGate webJsExecutionGate,
             @NonNull EpisodeUiInitializer.Views views, EpisodePlaybackState playbackState, EpisodePlaybackOrchestrator.Selection selection, EpisodeProgressSyncCoordinator progress) {
@@ -75,20 +76,29 @@ public class EpisodePlaybackLifecycleCoordinator {
     EpisodePlaybackLifecycleCoordinator(Host host, WebJsExecutionGate webJsExecutionGate,
             EpisodeUiInitializer.Views views, EpisodePlaybackState playbackState,
             Consumer<Boolean> setPlaybackSessionActive, EpisodePlaybackOrchestrator.Selection selection, EpisodeProgressSyncCoordinator progress) {
+        this(host, webJsExecutionGate, views, playbackState, setPlaybackSessionActive, selection, progress,
+                EpisodePlayerScheduler.mainThread(), android.os.SystemClock::uptimeMillis);
+    }
+
+    EpisodePlaybackLifecycleCoordinator(Host host, WebJsExecutionGate gate, EpisodeUiInitializer.Views views,
+            EpisodePlaybackState state, Consumer<Boolean> active, EpisodePlaybackOrchestrator.Selection selection,
+            EpisodeProgressSyncCoordinator progress, EpisodePlayerScheduler scheduler, java.util.function.LongSupplier clock) {
         this.host = host;
         this.progress = progress;
-        this.playbackState = playbackState;
+        this.playbackState = state;
         this.selection = selection;
         this.views = views;
-        this.webJsExecutionGate = webJsExecutionGate;
-        this.setPlaybackSessionActive = setPlaybackSessionActive;
+        this.webJsExecutionGate = gate;
+        this.setPlaybackSessionActive = active;
+        this.resumeScheduler = scheduler;
+        this.clock = clock;
     }
 
     private long acquireWebJsSlot() {
         long minInterval = host.isUltraStableWebViewMode()
                 ? EpisodeWebTimingCoordinator.WEB_JS_MIN_INTERVAL_ULTRA_MS
                 : EpisodeWebTimingCoordinator.WEB_JS_MIN_INTERVAL_MS;
-        return webJsExecutionGate.tryAcquireToken(System.currentTimeMillis(), minInterval);
+        return webJsExecutionGate.tryAcquireToken(minInterval);
     }
 
     private void setPlayPauseIcon(boolean isPlayingNow) {
@@ -160,13 +170,19 @@ public class EpisodePlaybackLifecycleCoordinator {
                     : wasPlaying || (!host.isLastKnownWebPaused() && !playbackState.isUserPaused());
             webResumeRequested = resumeWebPlaying;
             final int generation = webResumeGeneration;
-            pendingWebView = webViewPlayer;
+            final long serverGeneration = selection.getGeneration();
+            final long deadline = clock.getAsLong() + 5000L;
             pendingWebResume = () -> {
                 if (closed || generation != webResumeGeneration || playbackState.isActivityPaused()
+                        || clock.getAsLong() >= deadline
+                        || selection.getGeneration() != serverGeneration
                         || host.isHostFinishingOrDestroyed() || views.webViewPlayer != webViewPlayer
                         || webViewPlayer.getVisibility() != View.VISIBLE || !webViewPlayer.isAttachedToWindow()) return;
                 final long jsToken = acquireWebJsSlot();
-                if (jsToken == 0L) return;
+                if (jsToken == 0L) {
+                    if (clock.getAsLong() < deadline) resumeScheduler.postDelayed(pendingWebResume, 250L);
+                    return;
+                }
                 long tMs = progress.getSavedProgressMs();
                 double t = tMs / 1000.0;
                 String unifiedJs = WebPlayerScriptProvider.buildResumeOnResumeScript(tMs, t,
@@ -175,7 +191,7 @@ public class EpisodePlaybackLifecycleCoordinator {
                 host.startWebViewEndDetector();
                 host.startWebViewProgressMonitor();
             };
-            webViewPlayer.postDelayed(pendingWebResume, 800);
+            resumeScheduler.postDelayed(pendingWebResume, 800);
         }
 
         suspended = false; restoredIntent = false;
@@ -249,7 +265,8 @@ public class EpisodePlaybackLifecycleCoordinator {
         if (!suspended) {
             if (webVisible()) {
                 // A second background switch can arrive before the delayed resume reaches the WebView.
-                webResumeRequested = (webResumeRequested || !host.isLastKnownWebPaused()) && !playbackState.isUserPaused();
+                webResumeRequested = (webResumeRequested || playbackState.isWebPlaybackStarting()
+                        || !host.isLastKnownWebPaused()) && !playbackState.isUserPaused();
                 playbackState.setPlayingBeforePause(webResumeRequested);
             }
             else if (player != null) playbackState.setPlayingBeforePause(player.getPlayWhenReady() && !playbackState.isUserPaused());
@@ -262,8 +279,8 @@ public class EpisodePlaybackLifecycleCoordinator {
     }
     private void cancelWebResume() {
         webResumeGeneration++;
-        if (pendingWebView != null && pendingWebResume != null) pendingWebView.removeCallbacks(pendingWebResume);
-        pendingWebResume = null; pendingWebView = null;
+        if (pendingWebResume != null) resumeScheduler.remove(pendingWebResume);
+        pendingWebResume = null;
     }
     public void close() { closed = true; webResumeRequested = false; cancelWebResume(); }
 }

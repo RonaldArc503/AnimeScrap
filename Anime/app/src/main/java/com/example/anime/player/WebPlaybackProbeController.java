@@ -1,7 +1,5 @@
 package com.example.anime.player;
 
-import android.os.Handler;
-import android.os.Looper;
 import android.util.Log;
 import android.view.MotionEvent;
 import android.view.View;
@@ -29,6 +27,10 @@ public class WebPlaybackProbeController {
     public interface ProbeCallback {
         boolean isPlaying();
         boolean isUserPaused();
+        boolean isActivityPaused();
+        boolean isWebPlaybackStarting();
+        void onPlaybackCandidate(boolean starting);
+        boolean observePlaybackStart(double seconds, boolean candidate, long nowMs);
         boolean isLastKnownWebPaused();
         boolean isUltraStableWebViewMode();
         float getLastKnownWebCurrentTimeSec();
@@ -41,25 +43,35 @@ public class WebPlaybackProbeController {
         void onPlaybackStallTimeout();
     }
 
-    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final EpisodePlayerScheduler handler;
+    private final java.util.function.LongSupplier clock;
     private final ProbeCallback callback;
     private final WebJsExecutionGate webJsExecutionGate;
     private Runnable probeRunnable;
+    private long generation;
+    private boolean released;
 
     private boolean autoplayGestureSent = false;
     private int autoplayKickCount = 0;
     private long lastAutoplayKickAtMs = 0L;
 
     public WebPlaybackProbeController(@NonNull ProbeCallback callback, @NonNull WebJsExecutionGate webJsExecutionGate) {
+        this(callback, webJsExecutionGate, EpisodePlayerScheduler.mainThread(), android.os.SystemClock::uptimeMillis);
+    }
+
+    WebPlaybackProbeController(ProbeCallback callback, WebJsExecutionGate gate,
+            EpisodePlayerScheduler scheduler, java.util.function.LongSupplier clock) {
         this.callback = callback;
-        this.webJsExecutionGate = webJsExecutionGate;
+        this.webJsExecutionGate = gate;
+        this.handler = scheduler;
+        this.clock = clock;
     }
 
     private long acquireWebJsSlot() {
         long minInterval = callback.isUltraStableWebViewMode()
                 ? EpisodeWebTimingCoordinator.WEB_JS_MIN_INTERVAL_ULTRA_MS
                 : EpisodeWebTimingCoordinator.WEB_JS_MIN_INTERVAL_MS;
-        return webJsExecutionGate.tryAcquireToken(System.currentTimeMillis(), minInterval);
+        return webJsExecutionGate.tryAcquireToken(minInterval);
     }
 
     public long getWebProbeIntervalMs() {
@@ -81,17 +93,20 @@ public class WebPlaybackProbeController {
     }
 
     public void cancelProbe() {
-        handler.removeCallbacksAndMessages(null);
+        generation++;
+        handler.clear();
+        probeRunnable = null;
     }
 
     public void startProbe(@Nullable WebView webViewPlayer) {
         cancelProbe();
-        if (webViewPlayer == null) return;
+        if (webViewPlayer == null || released) return;
+        final long attempt = generation;
 
         probeRunnable = new Runnable() {
             @Override
             public void run() {
-                if (webViewPlayer.getVisibility() != View.VISIBLE || callback.isPlaying() || callback.isUserPaused()) {
+                if (!canObserve(webViewPlayer) || attempt != generation || callback.isPlaying()) {
                     return;
                 }
                 if (webViewPlayer.getHandler() == null) {
@@ -99,7 +114,7 @@ public class WebPlaybackProbeController {
                 }
                 final long jsToken = acquireWebJsSlot();
                 if (jsToken == 0L) {
-                    handler.postDelayed(probeRunnable, getWebProbeIntervalMs());
+                    handler.postDelayed(this, getWebProbeIntervalMs());
                     return;
                 }
 
@@ -108,7 +123,7 @@ public class WebPlaybackProbeController {
                             WebPlayerScriptProvider.SCRIPT_WEB_PLAYBACK_PROBE,
                             result -> {
                                 webJsExecutionGate.release(jsToken);
-                                if (callback.isPlaying() || callback.isUserPaused()) return;
+                                if (attempt != generation || !canObserve(webViewPlayer) || callback.isPlaying()) return;
 
                                 String clean = result == null ? "" : result.replace("\"", "");
                                 String[] p = clean.split(",");
@@ -116,17 +131,23 @@ public class WebPlaybackProbeController {
                                 float current = 0f;
                                 int ready = 0;
                                 boolean playing = false;
+                                boolean seeking = false;
                                 try {
                                     if (p.length > 1) current = Float.parseFloat(p[1]);
                                     if (p.length > 2) ready = Integer.parseInt(p[2]);
                                     if (p.length > 3) playing = "1".equals(p[3]);
+                                    if (p.length > 4) seeking = "1".equals(p[4]);
                                 } catch (Exception ignored) {}
 
-                                if (current > callback.getLastKnownWebCurrentTimeSec() + 0.1f) {
+                                boolean candidate = "video".equals(kind) && playing && ready >= 2;
+                                callback.onPlaybackCandidate(candidate || seeking);
+                                boolean advancing = callback.observePlaybackStart(current, candidate,
+                                        clock.getAsLong());
+                                if (advancing && current > callback.getLastKnownWebCurrentTimeSec() + 0.1f) {
                                     callback.onWebPlaybackProgress(current, System.currentTimeMillis());
                                 }
 
-                                if (playing || current > 0.1f) {
+                                if (advancing) {
                                     callback.onPlaybackStarted();
                                     return;
                                 }
@@ -153,11 +174,12 @@ public class WebPlaybackProbeController {
                                 if ("iframe".equals(kind)) {
                                     forceWebAutoplayLoop(webViewPlayer);
                                 }
-                                handler.postDelayed(probeRunnable, getWebProbeIntervalMs());
+                                if (attempt == generation) handler.postDelayed(this, getWebProbeIntervalMs());
                             });
                 } catch (Throwable t) {
                     webJsExecutionGate.release(jsToken);
-                    handler.postDelayed(probeRunnable, getWebProbeIntervalMs());
+                    if (attempt == generation && canObserve(webViewPlayer))
+                        handler.postDelayed(this, getWebProbeIntervalMs());
                 }
             }
         };
@@ -166,7 +188,7 @@ public class WebPlaybackProbeController {
     }
 
     public void dispatchCenterTap(@Nullable WebView webViewPlayer) {
-        if (webViewPlayer == null || webViewPlayer.getVisibility() != View.VISIBLE) return;
+        if (!canAutoplay(webViewPlayer)) return;
         try {
             long downTime = android.os.SystemClock.uptimeMillis();
             float w = webViewPlayer.getWidth();
@@ -190,7 +212,7 @@ public class WebPlaybackProbeController {
     }
 
     public void simulateUserTapOnWebViewCenter(@Nullable WebView webViewPlayer, boolean oneShot) {
-        if (webViewPlayer == null || webViewPlayer.getVisibility() != View.VISIBLE) return;
+        if (!canAutoplay(webViewPlayer)) return;
         if (callback.isPlaying()) return;
         if (oneShot && autoplayGestureSent) return;
         if (oneShot) autoplayGestureSent = true;
@@ -200,8 +222,9 @@ public class WebPlaybackProbeController {
         String host = callback.getCurrentPlaybackHost();
         String hostLower = host == null ? "" : host.toLowerCase();
         if (hostLower.contains("byse") || hostLower.contains("uns.bio") || hostLower.contains("upnshare")) {
+            final long attempt = generation;
             handler.postDelayed(() -> {
-                if (!callback.isPlaying() && webViewPlayer.getVisibility() == View.VISIBLE) {
+                if (attempt == generation && !callback.isPlaying() && canAutoplay(webViewPlayer)) {
                     dispatchCenterTap(webViewPlayer);
                 }
             }, 350);
@@ -209,8 +232,8 @@ public class WebPlaybackProbeController {
     }
 
     public void forceWebAutoplayLoop(@Nullable WebView view) {
-        if (view == null || callback.isPlaying()) return;
-        long now = System.currentTimeMillis();
+        if (!canAutoplay(view) || callback.isPlaying()) return;
+        long now = clock.getAsLong();
         if (now - lastAutoplayKickAtMs < 1200) return;
         lastAutoplayKickAtMs = now;
         view.evaluateJavascript(WebPlayerScriptProvider.SCRIPT_WEB_AUTOPLAY_LOOP, null);
@@ -221,6 +244,16 @@ public class WebPlaybackProbeController {
     }
 
     public void release() {
+        released = true;
         cancelProbe();
+    }
+
+    private boolean canAutoplay(@Nullable WebView view) {
+        return canObserve(view) && !callback.isWebPlaybackStarting();
+    }
+
+    private boolean canObserve(@Nullable WebView view) {
+        return !released && view != null && view.getVisibility() == View.VISIBLE
+                && !callback.isUserPaused() && !callback.isActivityPaused();
     }
 }

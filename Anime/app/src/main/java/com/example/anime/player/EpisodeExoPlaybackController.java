@@ -1,7 +1,5 @@
 package com.example.anime.player;
 
-import android.os.Handler;
-import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
 
@@ -67,8 +65,10 @@ public final class EpisodeExoPlaybackController {
 
     private final Callback callback;
     private final EpisodePlaybackState playbackState;
-    private final Handler mainHandler;
-    private final Handler countdownHandler;
+    private final EpisodePlayerScheduler mainHandler;
+    private final EpisodePlayerScheduler countdownHandler;
+    private final java.util.function.LongSupplier clock;
+    private boolean released;
 
     private int errorRetryCount = 0;
     private boolean playbackConfirmed;
@@ -79,13 +79,22 @@ public final class EpisodeExoPlaybackController {
     @Nullable private Runnable blankVideoWatchdog = null;
 
     public EpisodeExoPlaybackController(@NonNull Callback callback, EpisodePlaybackState playbackState) {
+        this(callback, playbackState, EpisodePlayerScheduler.mainThread(), EpisodePlayerScheduler.mainThread(),
+                SystemClock::uptimeMillis);
+    }
+
+    EpisodeExoPlaybackController(Callback callback, EpisodePlaybackState playbackState,
+            EpisodePlayerScheduler main, EpisodePlayerScheduler countdown, java.util.function.LongSupplier clock) {
         this.callback = callback;
         this.playbackState = playbackState;
-        this.mainHandler = new Handler(Looper.getMainLooper());
-        this.countdownHandler = new Handler(Looper.getMainLooper());
+        this.mainHandler = main;
+        this.countdownHandler = countdown;
+        this.clock = clock;
     }
 
     public void setupPlayer(@Nullable ExoPlayer player) {
+        if (released) return;
+        invalidateTiming();
         if (activePlayer != null && playerListener != null) {
             try {
                 activePlayer.removeListener(playerListener);
@@ -94,29 +103,35 @@ public final class EpisodeExoPlaybackController {
         activePlayer = player;
         playbackConfirmed = false;
         if (player == null) return;
+        final long generation = currentGeneration;
 
         playerListener = new Player.Listener() {
             @Override public void onEvents(@NonNull Player source, @NonNull Player.Events events) {
+                if (!isCurrent(player, generation)) return;
                 if (events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED)
                         || events.contains(Player.EVENT_PLAYBACK_SUPPRESSION_REASON_CHANGED)) handlePlaybackIntentChanged(source);
             }
             @Override
             public void onTracksChanged(@NonNull Tracks tracks) {
+                if (!isCurrent(player, generation)) return;
                 callback.onTracksChanged(tracks);
             }
 
             @Override
             public void onPlaybackStateChanged(int state) {
+                if (!isCurrent(player, generation)) return;
                 handlePlaybackStateChanged(state);
             }
 
             @Override
             public void onPlayerError(@NonNull PlaybackException error) {
+                if (!isCurrent(player, generation)) return;
                 handlePlayerError(error);
             }
 
             @Override
             public void onIsPlayingChanged(boolean isPlayingNow) {
+                if (!isCurrent(player, generation)) return;
                 handleIsPlayingChanged(isPlayingNow);
             }
         };
@@ -143,7 +158,7 @@ public final class EpisodeExoPlaybackController {
             if (!callback.isPageLoadedSuccessfully()) {
                 callback.setPageLoadedSuccessfully(true);
             }
-            mainHandler.post(callback::onHideLoadingOverlay);
+            postForCurrent(callback::onHideLoadingOverlay);
 
             if (activePlayer != null) {
                 long durationMs = activePlayer.getDuration();
@@ -154,7 +169,7 @@ public final class EpisodeExoPlaybackController {
                 }
             }
 
-            mainHandler.post(() -> {
+            postForCurrent(() -> {
                 callback.onUpdateTimeDisplay();
                 callback.onStartTimeUpdater();
                 startExoPlayerEndChecker(activePlayer);
@@ -162,12 +177,14 @@ public final class EpisodeExoPlaybackController {
             callback.onStartStallMonitor();
 
             cancelBlankVideoWatchdog();
+            final Player target = activePlayer;
+            final long generation = currentGeneration;
             blankVideoWatchdog = () -> {
-                if (activePlayer != null && activePlayer.isPlaying()) {
-                    VideoSize vs = activePlayer.getVideoSize();
+                if (isCurrent(target, generation) && !playbackState.isActivityPaused() && target.isPlaying()) {
+                    VideoSize vs = target.getVideoSize();
                     if (vs.width == 0 || vs.height == 0) {
                         Log.w(TAG, "ExoPlayer: video en blanco, cambiando a WebView");
-                        mainHandler.post(callback::onFallbackToWebView);
+                        postForCurrent(callback::onFallbackToWebView);
                     }
                 }
             };
@@ -192,12 +209,12 @@ public final class EpisodeExoPlaybackController {
         Log.e(TAG, "ExoPlayer error: " + error.getMessage() + " (isUserPaused=" + playbackState.isUserPaused() + ", pageLoadedSuccessfully=" + callback.isPageLoadedSuccessfully() + ")");
         playbackState.setPlaying(false);
 
-        if (playbackState.isUserPaused()) {
+        if (playbackState.isUserPaused() || playbackState.isActivityPaused()) {
             Log.d(TAG, "ExoPlayer error ignorado porque el usuario tiene el video en pausa (socket cerrado por inactividad).");
             if (activePlayer != null) {
                 playbackState.setRecoveryPositionMs(Math.max(playbackState.getRecoveryPositionMs(), activePlayer.getCurrentPosition()));
             }
-            mainHandler.post(() -> callback.onSetPlayPauseIcon(false));
+            postForCurrent(() -> callback.onSetPlayPauseIcon(false));
             return;
         }
 
@@ -208,7 +225,8 @@ public final class EpisodeExoPlaybackController {
             final long finalRetryPos = retryPos;
             Log.w(TAG, "ExoPlayer error en stream activo. Reintentando reconexión (" + errorRetryCount + "/" + MAX_EXO_ERROR_RETRIES + ") en " + finalRetryPos + "ms");
             final String videoUrl = callback.getCurrentExoVideoUrl();
-            mainHandler.post(() -> {
+            postForCurrent(() -> {
+                if (!canRecover(videoUrl)) return;
                 if (videoUrl != null && !videoUrl.isEmpty()) {
                     callback.onRetryExoPlayback(videoUrl, finalRetryPos);
                 } else {
@@ -219,7 +237,9 @@ public final class EpisodeExoPlaybackController {
         }
 
         final boolean shouldFallbackWebView = callback.shouldFallbackToWebViewOnExoError(error);
-        mainHandler.post(() -> {
+        final String failedUrl = callback.getCurrentExoVideoUrl();
+        postForCurrent(() -> {
+            if (!canRecover(failedUrl)) return;
             if (shouldFallbackWebView) {
                 Log.w(TAG, "ExoPlayer auth-like error. Falling back to WebView for current server.");
                 callback.onFallbackToWebView();
@@ -249,9 +269,9 @@ public final class EpisodeExoPlaybackController {
             callback.onStartStallMonitor();
             callback.onCancelTimeout();
             callback.onCancelLongBufferingCheck();
-            mainHandler.post(callback::onHideLoadingOverlay);
+            postForCurrent(callback::onHideLoadingOverlay);
             if (callback.isControlsVisible()) {
-                mainHandler.post(callback::onResetControlsTimeout);
+                postForCurrent(callback::onResetControlsTimeout);
             }
         } else {
             // Buffering also reports isPlaying=false; it must keep its recovery watchdog.
@@ -263,7 +283,7 @@ public final class EpisodeExoPlaybackController {
                 playbackState.setUserPaused(true);
             }
         }
-        mainHandler.post(() -> {
+        postForCurrent(() -> {
             callback.onSetPlayPauseIcon(isPlayingNow);
             callback.onUpdateTimeDisplay();
         });
@@ -276,14 +296,14 @@ public final class EpisodeExoPlaybackController {
     }
 
     public void startExoPlayerEndChecker(@Nullable Player player) {
-        countdownHandler.removeCallbacksAndMessages(null);
+        countdownHandler.clear();
         nextExoEndCheckTime = 0L;
         if (player == null) return;
         final Player targetPlayer = player;
         final long generation = currentGeneration;
         final Runnable[] checker = {null};
         checker[0] = () -> {
-            long now = SystemClock.uptimeMillis();
+            long now = clock.getAsLong();
             nextExoEndCheckTime = now + 500L;
 
             if (generation != currentGeneration || activePlayer != targetPlayer || targetPlayer == null) {
@@ -302,7 +322,7 @@ public final class EpisodeExoPlaybackController {
             }
 
             if (!callback.isAutoNextTriggered()) {
-                long delay = Math.max(0L, nextExoEndCheckTime - SystemClock.uptimeMillis());
+                long delay = Math.max(0L, nextExoEndCheckTime - clock.getAsLong());
                 countdownHandler.postDelayed(checker[0], Math.min(delay, 500L));
             }
         };
@@ -310,19 +330,20 @@ public final class EpisodeExoPlaybackController {
     }
 
     public void stopExoPlayerEndChecker() {
-        countdownHandler.removeCallbacksAndMessages(null);
+        countdownHandler.clear();
         nextExoEndCheckTime = 0L;
     }
 
     public void invalidateTiming() {
         currentGeneration++;
+        mainHandler.clear();
         stopExoPlayerEndChecker();
         cancelBlankVideoWatchdog();
     }
 
     private void cancelBlankVideoWatchdog() {
         if (blankVideoWatchdog != null) {
-            mainHandler.removeCallbacks(blankVideoWatchdog);
+            mainHandler.remove(blankVideoWatchdog);
             blankVideoWatchdog = null;
         }
     }
@@ -336,6 +357,7 @@ public final class EpisodeExoPlaybackController {
     }
 
     public void release() {
+        released = true;
         invalidateTiming();
         if (activePlayer != null && playerListener != null) {
             try {
@@ -344,5 +366,20 @@ public final class EpisodeExoPlaybackController {
             activePlayer = null;
             playerListener = null;
         }
+    }
+
+    private boolean isCurrent(Player player, long generation) {
+        return !released && player != null && player == activePlayer && generation == currentGeneration;
+    }
+
+    private void postForCurrent(Runnable task) {
+        final Player player = activePlayer;
+        final long generation = currentGeneration;
+        mainHandler.post(() -> { if (isCurrent(player, generation)) task.run(); });
+    }
+
+    private boolean canRecover(String url) {
+        return !playbackState.isActivityPaused() && !playbackState.isUserPaused()
+                && java.util.Objects.equals(url, callback.getCurrentExoVideoUrl());
     }
 }

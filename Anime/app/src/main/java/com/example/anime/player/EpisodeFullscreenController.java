@@ -88,7 +88,7 @@ public class EpisodeFullscreenController {
         long minInterval = callback.isUltraStableWebViewMode()
                 ? EpisodeWebTimingCoordinator.WEB_JS_MIN_INTERVAL_ULTRA_MS
                 : EpisodeWebTimingCoordinator.WEB_JS_MIN_INTERVAL_MS;
-        return webJsExecutionGate.tryAcquireToken(System.currentTimeMillis(), minInterval);
+        return webJsExecutionGate.tryAcquireToken(minInterval);
     }
 
     public void bindViews(

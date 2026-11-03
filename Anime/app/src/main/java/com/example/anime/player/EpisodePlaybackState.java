@@ -7,16 +7,35 @@ package com.example.anime.player;
  */
 public final class EpisodePlaybackState {
     private boolean playing;
+    private boolean webPlaybackStarting;
     private boolean userPaused;
     private boolean seeking;
     private boolean activityPaused;
     private long recoveryPositionMs;
     private boolean playingBeforePause;
+    private WebPlaybackStartTracker webStart = new WebPlaybackStartTracker();
+    private double webRestoreTargetSec;
+
+    public void beginWebPlayback(long savedMs) {
+        webStart = new WebPlaybackStartTracker();
+        webRestoreTargetSec = Math.max(0L, savedMs) / 1000.0;
+        webPlaybackStarting = false;
+    }
+
+    public boolean isWebRestoreReady(double seconds) {
+        return Double.isFinite(seconds) && seconds >= Math.max(0, webRestoreTargetSec - 0.75);
+    }
+
+    public boolean observeWebPlaybackStart(double seconds, boolean candidate, long nowMs) {
+        return webStart.observe(seconds, candidate && isWebRestoreReady(seconds), nowMs);
+    }
 
     public boolean isPlaying() { return playing; }
-    public void setPlaying(boolean playing) { this.playing = playing; }
+    public void setPlaying(boolean playing) { this.playing = playing; webPlaybackStarting = false; }
+    public boolean isWebPlaybackStarting() { return webPlaybackStarting; }
+    public void setWebPlaybackStarting(boolean starting) { webPlaybackStarting = starting; }
     public boolean isUserPaused() { return userPaused; }
-    public void setUserPaused(boolean paused) { userPaused = paused; }
+    public void setUserPaused(boolean paused) { userPaused = paused; if (paused) webPlaybackStarting = false; }
     public boolean isSeeking() { return seeking; }
     public void setSeeking(boolean seeking) { this.seeking = seeking; }
     public boolean isActivityPaused() { return activityPaused; }

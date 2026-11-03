@@ -40,6 +40,7 @@ public final class DirectVideoStreamExtractor {
     @Nullable
     public static String extractDirectVideoUrl(@Nullable String embedUrl) {
         try {
+            if (CancelableNetworkTask.isCancellationRequested()) return null;
             if (embedUrl != null) {
                 String lower = embedUrl.toLowerCase();
                 if ((lower.contains("filemoon") || lower.contains("moonplayer")) &&
@@ -54,6 +55,7 @@ public final class DirectVideoStreamExtractor {
                             }
                         }
                     } catch (Exception fmEx) {
+                        if (CancelableNetworkTask.isCancellationRequested()) return null;
                         Log.w(TAG, "FileMoon dedicated extraction failed: " + fmEx.getMessage());
                     }
                 }
@@ -72,6 +74,7 @@ public final class DirectVideoStreamExtractor {
                             }
                         }
                     } catch (Exception mpEx) {
+                        if (CancelableNetworkTask.isCancellationRequested()) return null;
                         Log.w(TAG, "Mp4Upload dedicated extraction failed: " + mpEx.getMessage());
                     }
                 }
@@ -88,14 +91,13 @@ public final class DirectVideoStreamExtractor {
 
             Log.d(TAG, "Extrayendo video directo de: " + embedUrl);
 
-            Document doc = HumanRequestExecutor.executeJsoup(embedUrl, () ->
+            Document doc = HumanRequestExecutor.getDocument(embedUrl, () ->
                     HumanRequestExecutor.buildConnection(embedUrl, USER_AGENT, TIMEOUT_MS, BASE_URL)
                             .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
                             .header("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
                             .header("Origin", (embedUrl != null && (embedUrl.contains("animeav1") || embedUrl.contains("uns.bio") || embedUrl.contains("zilla"))) ? "https://animeav1.com" : "https://jkanime.net")
                             .timeout(TIMEOUT_MS)
-                            .ignoreContentType(true))
-                    .parse();
+                            .ignoreContentType(true));
 
             String html = doc.html();
 

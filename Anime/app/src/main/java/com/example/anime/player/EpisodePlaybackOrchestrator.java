@@ -8,6 +8,7 @@ import androidx.annotation.Nullable;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.models.Server;
 import com.example.anime.network.JKAnimeScraper;
+import com.example.anime.network.CancelableNetworkTask;
 
 import java.util.List;
 import java.util.ArrayList;
@@ -91,7 +92,7 @@ public final class EpisodePlaybackOrchestrator {
     private final Map<Server, Boolean> serverSources = new LinkedHashMap<>();
     private long catalogGeneration;
     private boolean additionalJkLoading;
-    private java.util.concurrent.FutureTask<Void> extractionTask;
+    private CancelableNetworkTask extractionTask, sourceTask, additionalTask;
 
     public EpisodePlaybackOrchestrator(Callback callback, ExecutorService executor, EpisodePlaybackState playbackState,
             Selection selection, Supplier<EpisodeServerUiCoordinator> serverUi, EpisodeServerTimeoutController timeout) {
@@ -167,6 +168,8 @@ public final class EpisodePlaybackOrchestrator {
     }
 
     private void allServersFailed() {
+        if (extractionTask != null) extractionTask.cancel(true);
+        if (sourceTask != null) sourceTask.cancel(true);
         timeout.cancelTimeout();
         selection.invalidate();
         if (serverUi.get() != null) serverUi.get().showAllServersFailedUi();
@@ -200,6 +203,7 @@ public final class EpisodePlaybackOrchestrator {
     }
 
     public void onEpisodeDataApplied(List<Server> servers) {
+        if (additionalTask != null) additionalTask.cancel(true);
         catalogGeneration++;
         additionalJkLoading = false;
         serverSources.clear();
@@ -244,7 +248,7 @@ public final class EpisodePlaybackOrchestrator {
         final long generation = selection.getGeneration();
         additionalJkLoading = true;
         if (serverUi.get() != null) serverUi.get().setAdditionalJkState(EpisodeServerUiCoordinator.AdditionalJkState.LOADING);
-        executor.execute(() -> {
+        additionalTask = new CancelableNetworkTask(() -> {
             List<Server> extra = new ArrayList<>();
             try {
                 JKAnimeScraper.EpisodeData data = catalog == catalogGeneration && isCurrent(generation)
@@ -275,10 +279,12 @@ public final class EpisodePlaybackOrchestrator {
                 if (serverUi.get() != null) serverUi.get().onAdditionalServersAppended(start, servers.size() - start);
             });
         });
+        executor.execute(additionalTask);
     }
 
     public void playServer(int position) {
         if (extractionTask != null) extractionTask.cancel(true);
+        if (sourceTask != null) sourceTask.cancel(true);
         if (released || callback.isHostFinishing() || callback.isHostDestroyed()) return;
         List<Server> servers = callback.getServerList();
         if (servers == null || position < 0 || position >= servers.size() || servers.get(position) == null) {
@@ -336,7 +342,7 @@ public final class EpisodePlaybackOrchestrator {
         });
 
         // 3. En paralelo en segundo plano, intentar extraer stream directo para mejorar a ExoPlayer si está disponible
-        extractionTask = new java.util.concurrent.FutureTask<>(() -> {
+        extractionTask = new CancelableNetworkTask(() -> {
             if (!isCurrent(generation)) return;
             String embed = rawEmbedUrl.toLowerCase();
             boolean isLatinoTeraOnePhp = embed.contains("latinoyt.com/new/play/one.php");
@@ -361,7 +367,7 @@ public final class EpisodePlaybackOrchestrator {
                     callback.playWithExoPlayer(finalDirectUrl);
                 });
             }
-        }, null);
+        });
         executor.execute(extractionTask);
     }
 
@@ -409,6 +415,7 @@ public final class EpisodePlaybackOrchestrator {
 
     private void attemptRuntimeSource(boolean av1) {
         if (released) return;
+        if (extractionTask != null) extractionTask.cancel(true);
         final long generation = selection.getGeneration();
         sourceSwitchGeneration = generation;
 
@@ -420,7 +427,7 @@ public final class EpisodePlaybackOrchestrator {
         trace.accept(Log.INFO, "Switching episode source to " + (av1 ? "AnimeAV1" : "JKAnime"));
         if (serverUi.get() != null) serverUi.get().showConnectingBackupServerUi();
 
-        executor.execute(() -> {
+        sourceTask = new CancelableNetworkTask(() -> {
             try {
                 if (!isCurrent(generation)) return;
                 JKAnimeScraper.EpisodeData jkData = (av1 ? primarySource : backupSource).fetch(currentEpUrl, animeItem);
@@ -455,6 +462,7 @@ public final class EpisodePlaybackOrchestrator {
                 }));
             }
         });
+        executor.execute(sourceTask);
     }
 
     public void fallbackToWebView() {
@@ -584,6 +592,8 @@ public final class EpisodePlaybackOrchestrator {
     public void release() {
         released = true;
         if (extractionTask != null) extractionTask.cancel(true);
+        if (sourceTask != null) sourceTask.cancel(true);
+        if (additionalTask != null) additionalTask.cancel(true);
         catalogGeneration++;
         serverSources.clear();
         foregroundCompletion = null;

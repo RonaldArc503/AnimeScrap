@@ -2,8 +2,6 @@ package com.example.anime.player;
 
 import android.annotation.SuppressLint;
 import android.graphics.Bitmap;
-import android.os.Handler;
-import android.os.Looper;
 import android.util.Log;
 import android.view.View;
 import android.webkit.JsResult;
@@ -34,6 +32,8 @@ import java.util.List;
 public final class EpisodeWebViewSetupHelper {
 
     private static final String TAG = "EpisodeWebViewSetup";
+    private static final long STARTUP_POLL_MS = 250L;
+    private static final long STARTUP_WINDOW_MS = 12000L;
 
     public interface Callback {
         boolean isActivityFinishingOrDestroyed();
@@ -43,6 +43,7 @@ public final class EpisodeWebViewSetupHelper {
         boolean isJKAnimeDirectUrl(@Nullable String url);
         void onServerLoadFailed();
         void onServerLoadSuccess();
+        default void onWebVideoReady() { }
         default void onWebPlaybackUnconfirmed() { }
         boolean hasAnimeItem();
         long getSavedProgressMs();
@@ -75,21 +76,29 @@ public final class EpisodeWebViewSetupHelper {
     private final EpisodePlaybackState playbackState;
     private final EpisodePlaybackOrchestrator.Selection selection;
     private final WebJsExecutionGate webJsExecutionGate;
-    private final Handler mainHandler;
+    private final EpisodePlayerScheduler mainHandler;
+    private final java.util.function.LongSupplier clock;
+    private boolean released;
 
     public EpisodeWebViewSetupHelper(@NonNull Callback callback, @NonNull WebJsExecutionGate webJsExecutionGate, EpisodePlaybackState playbackState, EpisodePlaybackOrchestrator.Selection selection) {
-        this.callback = callback;
-        this.playbackState = playbackState;
-        this.selection = selection;
-        this.webJsExecutionGate = webJsExecutionGate;
-        this.mainHandler = new Handler(Looper.getMainLooper());
+        this(callback, webJsExecutionGate, playbackState, selection, EpisodePlayerScheduler.mainThread(), android.os.SystemClock::uptimeMillis);
     }
 
-    private long acquireWebJsSlot() {
-        long minInterval = callback.isUltraStableWebViewMode()
+    EpisodeWebViewSetupHelper(Callback callback, WebJsExecutionGate gate, EpisodePlaybackState state,
+            EpisodePlaybackOrchestrator.Selection selection, EpisodePlayerScheduler scheduler, java.util.function.LongSupplier clock) {
+        this.callback = callback;
+        this.playbackState = state;
+        this.selection = selection;
+        this.webJsExecutionGate = gate;
+        this.mainHandler = scheduler;
+        this.clock = clock;
+    }
+
+    private long acquireWebJsSlot(boolean startup) {
+        long minInterval = startup ? STARTUP_POLL_MS : callback.isUltraStableWebViewMode()
                 ? EpisodeWebTimingCoordinator.WEB_JS_MIN_INTERVAL_ULTRA_MS
                 : EpisodeWebTimingCoordinator.WEB_JS_MIN_INTERVAL_MS;
-        return webJsExecutionGate.tryAcquireToken(System.currentTimeMillis(), minInterval);
+        return webJsExecutionGate.tryAcquireToken(minInterval);
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -180,6 +189,8 @@ public final class EpisodeWebViewSetupHelper {
         webViewPlayer.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                callback.incrementWebBootstrapGeneration();
+                playbackState.beginWebPlayback(callback.hasAnimeItem() ? callback.getSavedProgressMs() : 0L);
                 EpisodeWebPolicyManager.injectAggressiveAdBlock(view, url);
                 super.onPageStarted(view, url, favicon);
             }
@@ -187,6 +198,9 @@ public final class EpisodeWebViewSetupHelper {
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
+                if (released || !callback.isWebViewValid(view) || (url != null && !url.equals(view.getUrl()))) return;
+                final long page = callback.incrementWebBootstrapGeneration();
+                final long attempt = selection.getGeneration();
                 if (!callback.isJKAnimeDirectUrl(url)) {
                     EpisodeWebPolicyManager.injectJavaScriptToKillMessages(view);
                 } else {
@@ -198,6 +212,7 @@ public final class EpisodeWebViewSetupHelper {
                 view.evaluateJavascript(WebPlayerScriptProvider.SCRIPT_VIEWPORT_AND_FULLSCREEN_PROTECTION, null);
                 view.evaluateJavascript(WebPlayerScriptProvider.SCRIPT_DETECT_DEAD_PAGE, r -> {
                     if (r != null && r.contains("dead")) {
+                        if (!isCurrentPage(view, page, attempt)) return;
                         Log.w(TAG, "Server page content indicates dead/deleted file, switching server");
                         callback.runOnUiThread(callback::onServerLoadFailed);
                     }
@@ -206,6 +221,7 @@ public final class EpisodeWebViewSetupHelper {
                     long savedMs = callback.getSavedProgressMs();
                     double savedTime = savedMs / 1000.0;
                     view.postDelayed(() -> {
+                        if (!isCurrentPage(view, page, attempt) || playbackState.isUserPaused()) return;
                         if (savedMs > 0) {
                             view.evaluateJavascript(WebPlayerScriptProvider.buildResumeProgressScript(savedTime), null);
                             if (savedMs >= 5000) {
@@ -214,35 +230,11 @@ public final class EpisodeWebViewSetupHelper {
                         } else {
                             view.evaluateJavascript(WebPlayerScriptProvider.SCRIPT_INITIAL_MUTE_AUTOPLAY, null);
                         }
-                    }, 1500);
+                    }, savedMs > 0 ? 1500L : 0L);
                 }
                 callback.setPageLoadedSuccessfully(true);
-                callback.forceWebAutoplayLoop(view);
-                ensureWebPlaybackStarts(view);
-                final int pageLoadServerIndex = selection.getCurrentServerIndex();
-                mainHandler.postDelayed(() -> {
-                    List<Server> servers = callback.getServerList();
-                    if (!playbackState.isPlaying()
-                            && selection.getCurrentServerIndex() == pageLoadServerIndex
-                            && pageLoadServerIndex >= 0
-                            && servers != null
-                            && pageLoadServerIndex < servers.size()) {
-                        view.evaluateJavascript(WebPlayerScriptProvider.SCRIPT_CHECK_PLAYING_OR_PAUSED, r -> {
-                            if (!playbackState.isPlaying() && selection.getCurrentServerIndex() == pageLoadServerIndex) {
-                                String clean = r == null ? "" : r.replace("\"", "").toLowerCase();
-                                if ("paused".equals(clean) || "no-video".equals(clean)) {
-                                    callback.forceWebAutoplayLoop(view);
-                                    if (!playbackState.isPlaying()) {
-                                        callback.simulateUserTapOnWebViewCenter(false);
-                                    }
-                                } else if ("playing".equals(clean)) {
-                                    Log.d(TAG, "Page loaded and playing: " + clean + ", completing load");
-                                    callback.onServerLoadSuccess();
-                                }
-                            }
-                        });
-                    }
-                }, 4500);
+                if (isCurrentPage(view, page, attempt) && !playbackState.isUserPaused()) callback.forceWebAutoplayLoop(view);
+                ensureWebPlaybackStarts(view, page, attempt);
                 if (callback.isFullscreenMode()) {
                     callback.scheduleFullscreenReapply();
                 }
@@ -312,38 +304,64 @@ public final class EpisodeWebViewSetupHelper {
 
     public void ensureWebPlaybackStarts(@NonNull WebView view) {
         final long currentGen = callback.incrementWebBootstrapGeneration();
+        ensureWebPlaybackStarts(view, currentGen, selection.getGeneration());
+    }
+
+    private void ensureWebPlaybackStarts(WebView view, long currentGen, long attempt) {
         final int pageServerIndex = selection.getCurrentServerIndex();
+        final long startupDeadline = clock.getAsLong() + STARTUP_WINDOW_MS;
+        final long[] lastAutoplayAt = {clock.getAsLong() - callback.getWebBootstrapVerifyIntervalMs()};
         final WebBootstrapBudget budget = new WebBootstrapBudget(
-                callback.isLatinoYTSource() ? 4 : 14, android.os.SystemClock.uptimeMillis());
+                callback.isLatinoYTSource() ? 4 : 14, clock.getAsLong());
         final boolean[] resolved = {false};
+        final boolean[] revealed = {false};
         final Runnable[] verifier = {null};
         verifier[0] = () -> {
-            if (resolved[0] || currentGen != callback.getWebBootstrapGeneration()
+            if (resolved[0] || !isCurrentPage(view, currentGen, attempt)
                     || selection.getCurrentServerIndex() != pageServerIndex) return;
             if (callback.isActivityFinishingOrDestroyed() || !callback.isWebViewValid(view)
                     || pageServerIndex < 0 || playbackState.isPlaying()
                     || playbackState.isUserPaused() || playbackState.isActivityPaused()) return;
-            if (!budget.canRetry(android.os.SystemClock.uptimeMillis())) {
+            if (!budget.canRetry(clock.getAsLong())) {
                 resolved[0] = true;
                 callback.onServerLoadFailed();
                 return;
             }
-            final long jsToken = acquireWebJsSlot();
+            boolean startup = clock.getAsLong() < startupDeadline;
+            final long nextDelay = startup ? STARTUP_POLL_MS : callback.getWebBootstrapVerifyIntervalMs();
+            final long jsToken = acquireWebJsSlot(startup);
             if (jsToken == 0L) {
-                mainHandler.postDelayed(verifier[0], callback.getWebBootstrapVerifyIntervalMs());
+                mainHandler.postDelayed(verifier[0], nextDelay);
                 return;
             }
-            budget.evaluationSent();
+            final boolean autoplayDue = clock.getAsLong() - lastAutoplayAt[0] >= callback.getWebBootstrapVerifyIntervalMs();
+            // Fast startup reads are passive; autoplay retains its original cadence and budget.
+            if (autoplayDue) {
+                lastAutoplayAt[0] = clock.getAsLong();
+                budget.evaluationSent();
+            }
             try {
-                view.evaluateJavascript(WebPlayerScriptProvider.SCRIPT_BOOTSTRAP_AUTOPLAY, result -> {
+                view.evaluateJavascript(autoplayDue ? WebPlayerScriptProvider.SCRIPT_BOOTSTRAP_AUTOPLAY
+                        : WebPlayerScriptProvider.SCRIPT_WEB_START_FRAME_PROBE, result -> {
                     webJsExecutionGate.release(jsToken);
-                    if (resolved[0] || currentGen != callback.getWebBootstrapGeneration()
+                    if (resolved[0] || !isCurrentPage(view, currentGen, attempt)
                             || selection.getCurrentServerIndex() != pageServerIndex) return;
                     if (callback.isActivityFinishingOrDestroyed() || !callback.isWebViewValid(view)
                             || playbackState.isPlaying() || playbackState.isUserPaused()
                             || playbackState.isActivityPaused()) return;
-                    String state = result == null ? "" : result.replace("\"", "").toLowerCase(java.util.Locale.ROOT);
-                    if (state.equals("playing")) {
+                    String[] sample = (result == null ? "" : result.replace("\"", "").toLowerCase(java.util.Locale.ROOT)).split(",", 3);
+                    String state = sample[0];
+                    double current = Double.NaN;
+                    try { if (sample.length > 1) current = Double.parseDouble(sample[1]); }
+                    catch (NumberFormatException ignored) { }
+                    boolean candidate = state.equals("playing");
+                    playbackState.setWebPlaybackStarting(candidate || state.equals("seeking"));
+                    if (!revealed[0] && candidate && sample.length > 2 && sample[2].equals("1")
+                            && playbackState.isWebRestoreReady(current)) {
+                        revealed[0] = true;
+                        callback.onWebVideoReady();
+                    }
+                    if (playbackState.observeWebPlaybackStart(current, candidate, clock.getAsLong())) {
                         resolved[0] = true;
                         callback.cancelTimeout();
                         callback.onServerLoadSuccess();
@@ -351,17 +369,17 @@ public final class EpisodeWebViewSetupHelper {
                         callback.startWebViewEndDetector();
                         return;
                     }
-                    if (state.equals("iframe-ready")) {
+                    if (autoplayDue && state.equals("iframe-ready")) {
                         callback.cancelTimeout();
                         callback.onWebPlaybackUnconfirmed();
                     }
-                    callback.forceWebAutoplayLoop(view);
-                    if (state.equals("iframe-ready") || (state.equals("ready-paused") && budget.attempts() >= 2)) {
+                    if (autoplayDue && !candidate && !state.equals("seeking")) callback.forceWebAutoplayLoop(view);
+                    if (autoplayDue && (state.equals("iframe-ready") || (state.equals("ready-paused") && budget.attempts() >= 2))) {
                         callback.dispatchCenterTap();
                     }
-                    if (callback.isJKAnimeNativePlayer() && budget.attempts() <= 4) forceJKAnimeAutoplay(view);
-                    if (budget.canRetry(android.os.SystemClock.uptimeMillis())) {
-                        mainHandler.postDelayed(verifier[0], callback.getWebBootstrapVerifyIntervalMs());
+                    if (autoplayDue && callback.isJKAnimeNativePlayer() && budget.attempts() <= 4) forceJKAnimeAutoplay(view);
+                    if (budget.canRetry(clock.getAsLong())) {
+                        mainHandler.postDelayed(verifier[0], nextDelay);
                     } else {
                         resolved[0] = true;
                         if (state.equals("iframe-ready") || state.equals("ready-paused")) {
@@ -383,14 +401,23 @@ public final class EpisodeWebViewSetupHelper {
     }
 
     public void release() {
+        released = true;
         callback.incrementWebBootstrapGeneration();
-        mainHandler.removeCallbacksAndMessages(null);
+        mainHandler.clear();
     }
 
     public void forceJKAnimeAutoplay(@Nullable WebView view) {
-        if (view == null) return;
+        if (view == null || released || playbackState.isUserPaused() || playbackState.isActivityPaused()
+                || playbackState.isWebPlaybackStarting()
+                || !callback.isWebViewValid(view) || view.getVisibility() != View.VISIBLE) return;
         view.evaluateJavascript(
                 WebPlayerScriptProvider.SCRIPT_JKANIME_AUTOPLAY,
                 result -> Log.d(TAG, "forceJKAnimeAutoplay: " + result));
+    }
+
+    private boolean isCurrentPage(WebView view, long page, long attempt) {
+        return !released && page == callback.getWebBootstrapGeneration() && attempt == selection.getGeneration()
+                && !playbackState.isActivityPaused() && !callback.isActivityFinishingOrDestroyed()
+                && callback.isWebViewValid(view) && view.getVisibility() == View.VISIBLE;
     }
 }

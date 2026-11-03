@@ -61,11 +61,25 @@ public final class HumanRequestExecutor {
     }
 
     public static Document getDocument(String url, String userAgent, int timeoutMs) throws IOException {
-        return executeJsoup(url, () -> buildConnection(url, userAgent, timeoutMs, null)).parse();
+        return getDocument(url, () -> buildConnection(url, userAgent, timeoutMs, null));
     }
 
     public static Document getDocument(String url, String userAgent, int timeoutMs, String referer) throws IOException {
-        return executeJsoup(url, () -> buildConnection(url, userAgent, timeoutMs, referer)).parse();
+        return getDocument(url, () -> buildConnection(url, userAgent, timeoutMs, referer));
+    }
+
+    public static Document getDocument(String url, JsoupRequestFactory requestFactory) throws IOException {
+        CancelableNetworkTask.checkCanceled();
+        if (!CancelableNetworkTask.isActive()) return executeJsoup(url, requestFactory).parse();
+        Connection connection = requestFactory.create();
+        if (connection == null) throw new IOException("Jsoup request factory returned null");
+        return CancelableHtmlRequest.get(connection, true);
+    }
+
+    /** Existing direct GETs retain their original single-attempt policy. */
+    public static Document getDocument(Connection connection) throws IOException {
+        CancelableNetworkTask.checkCanceled();
+        return CancelableNetworkTask.isActive() ? CancelableHtmlRequest.get(connection, false) : connection.get();
     }
 
     public static Connection buildConnection(String url, String userAgent, int timeoutMs, String referer) {
@@ -92,6 +106,7 @@ public final class HumanRequestExecutor {
         IOException lastIo = null;
 
         for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+            CancelableNetworkTask.checkCanceled();
             awaitTurn(host);
             acquireGlobalSlot();
 
@@ -113,6 +128,7 @@ public final class HumanRequestExecutor {
                 registerSuccess(host, status);
                 return response;
             } catch (IOException io) {
+                CancelableNetworkTask.checkCanceled();
                 lastIo = io;
                 if (attempt >= MAX_ATTEMPTS) {
                     registerFailure(host, RETRY_BASE_MS);
@@ -137,11 +153,12 @@ public final class HumanRequestExecutor {
         IOException lastIo = null;
 
         for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+            CancelableNetworkTask.checkCanceled();
             awaitTurn(host);
             acquireGlobalSlot();
 
             try {
-                Response response = client.newCall(request).execute();
+                Response response = CancelableNetworkTask.execute(client.newCall(request));
                 int status = response.code();
 
                 if (shouldRetryStatus(status) && attempt < MAX_ATTEMPTS) {
@@ -154,6 +171,7 @@ public final class HumanRequestExecutor {
                 registerSuccess(host, status);
                 return response;
             } catch (IOException io) {
+                CancelableNetworkTask.checkCanceled();
                 lastIo = io;
                 if (attempt >= MAX_ATTEMPTS) {
                     registerFailure(host, RETRY_BASE_MS);

@@ -114,6 +114,7 @@ public final class EpisodePlaybackActionCoordinator implements
         } else {
             WebView webViewPlayer = views.webViewPlayer;
             if (webViewPlayer != null && webViewPlayer.getVisibility() == View.VISIBLE) {
+                playbackState.setUserPaused(playbackState.isPlaying() || playbackState.isWebPlaybackStarting());
                 final WebView activeWebView = webViewPlayer;
                 final long generation = time.getPlaybackTimingGeneration();
                 activeWebView.evaluateJavascript(
@@ -124,7 +125,7 @@ public final class EpisodePlaybackActionCoordinator implements
                             }
                             time.applyWebTimingResult(result, true);
                         });
-                if (!playbackState.isPlaying()) {
+                if (!playbackState.isPlaying() && !playbackState.isUserPaused()) {
                     callback.simulateUserTapOnWebViewCenter(false);
                 }
             }

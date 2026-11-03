@@ -1276,6 +1276,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public boolean isJKAnimeDirectUrl(@Nullable String url) { return EpisodeDetailActivity.this.isJKAnimeDirectUrl(url); }
             @Override public void onServerLoadFailed() { EpisodeDetailActivity.this.onServerLoadFailed(); }
             @Override public void onServerLoadSuccess() { EpisodeDetailActivity.this.onServerLoadSuccess(); }
+            @Override public void onWebVideoReady() { hideLoadingOverlayNow(); }
             @Override public void onWebPlaybackUnconfirmed() {
                 hideLoadingOverlayNow();
                 if (tvCurrentServer != null) tvCurrentServer.setText(R.string.web_playback_unconfirmed);
@@ -1429,9 +1430,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public void triggerWebVideoFullscreenIfPossible() { EpisodeDetailActivity.this.triggerWebVideoFullscreenIfPossible(); }
             @Override public void syncPlayPauseIconFromCurrentPlayer() { EpisodeDetailActivity.this.syncPlayPauseIconFromCurrentPlayer(); }
             @Override public void forceWebAudioUnmuteOnce() { EpisodeDetailActivity.this.forceWebAudioUnmuteOnce(); }
-            @Override public void postDelayedRevealPlayback(long delayMs) {
+            @Override public void revealPlayback() {
                 mainHandler.removeCallbacks(revealPlaybackRunnable);
-                mainHandler.postDelayed(revealPlaybackRunnable, delayMs);
+                hideLoadingOverlayNow();
             }
             @Override public long getPlayPauseSyncDelayMs() { return EpisodeDetailActivity.this.getPlayPauseSyncDelayMs(); }
         };

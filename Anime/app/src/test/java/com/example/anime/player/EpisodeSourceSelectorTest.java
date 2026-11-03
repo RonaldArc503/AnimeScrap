@@ -102,6 +102,42 @@ public class EpisodeSourceSelectorTest {
             assertEquals(2, count.get()); release.countDown(); old.get(2, java.util.concurrent.TimeUnit.SECONDS);
         } finally { release.countDown(); workers.shutdownNow(); }
     }
+    @Test public void waiterRetriesWhenTheOwnerIsCanceledDuringBackupWithoutPoisoningThatSource() throws Exception {
+        java.util.concurrent.CountDownLatch entered = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicInteger backupCalls = new java.util.concurrent.atomic.AtomicInteger();
+        EpisodeSourceSelector concurrent = new EpisodeSourceSelector(new EpisodeSourceSelector.Backend() {
+            public String resolveAv1(String url, AnimeItem item) { return url; }
+            public String resolveJk(String url, AnimeItem item) { return url; }
+            public JKAnimeScraper.EpisodeData av1(String url) throws Exception { throw new IOException("offline"); }
+            public JKAnimeScraper.EpisodeData jk(String url, boolean fresh) throws Exception {
+                if (backupCalls.incrementAndGet() == 1) {
+                    entered.countDown(); release.await(); throw new java.io.InterruptedIOException("canceled socket");
+                }
+                return data("backup");
+            }
+        }, policy);
+        java.util.concurrent.ExecutorService workers = java.util.concurrent.Executors.newFixedThreadPool(2);
+        com.example.anime.network.CancelableNetworkTask owner = new com.example.anime.network.CancelableNetworkTask(() -> {
+            try { concurrent.fetch("canceled-backup/1", null, false); }
+            catch (Exception expected) { }
+        });
+        java.util.concurrent.atomic.AtomicReference<Thread> waitingThread = new java.util.concurrent.atomic.AtomicReference<>();
+        try {
+            workers.execute(owner); assertTrue(entered.await(2, java.util.concurrent.TimeUnit.SECONDS));
+            java.util.concurrent.Future<EpisodeDataLoader.EpisodeFetchResult> waiter = workers.submit(() -> {
+                waitingThread.set(Thread.currentThread()); return concurrent.fetch("canceled-backup/1", null, false);
+            });
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
+            while ((waitingThread.get() == null || waitingThread.get().getState() != Thread.State.WAITING)
+                    && System.nanoTime() < deadline) Thread.sleep(5);
+            assertNotNull(waitingThread.get()); assertEquals(Thread.State.WAITING, waitingThread.get().getState());
+            owner.cancel(false); release.countDown();
+            assertFalse(waiter.get(2, java.util.concurrent.TimeUnit.SECONDS).usedAnimeAv1);
+            assertEquals(2, backupCalls.get());
+            assertEquals(SourceAvailabilityPolicy.State.AVAILABLE, policy.state("canceled-backup/1", false));
+        } finally { owner.cancel(true); release.countDown(); workers.shutdownNow(); }
+    }
     private static JKAnimeScraper.EpisodeData data(String name) {
         JKAnimeScraper.EpisodeData data = new JKAnimeScraper.EpisodeData();
         data.servers = Arrays.asList(new Server(name, "https://example.test/video.mp4"));

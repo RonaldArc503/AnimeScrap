@@ -43,7 +43,7 @@ public class EpisodeServerUiCoordinator {
         void triggerWebVideoFullscreenIfPossible();
         void syncPlayPauseIconFromCurrentPlayer();
         void forceWebAudioUnmuteOnce();
-        void postDelayedRevealPlayback(long delayMs);
+        void revealPlayback();
         long getPlayPauseSyncDelayMs();
     }
 
@@ -192,10 +192,7 @@ public class EpisodeServerUiCoordinator {
         }
         saveSuccessfulServerPreference();
 
-        View loadingOverlay = views.loadingOverlay;
-        if (loadingOverlay != null) loadingOverlay.setVisibility(View.VISIBLE);
-
-        callback.postDelayedRevealPlayback(300L);
+        callback.revealPlayback();
 
         ServerAdapter serverAdapter = callback.getServerAdapter();
         if (serverAdapter != null) serverAdapter.setActive(currentServerIndex);

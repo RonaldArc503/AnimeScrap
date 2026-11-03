@@ -39,6 +39,13 @@ public final class EpisodeWebPlaybackProbeCallback implements WebPlaybackProbeCo
         return playbackState.isUserPaused();
     }
 
+    @Override public boolean isActivityPaused() { return playbackState.isActivityPaused(); }
+    @Override public boolean isWebPlaybackStarting() { return playbackState.isWebPlaybackStarting(); }
+    @Override public void onPlaybackCandidate(boolean starting) { playbackState.setWebPlaybackStarting(starting); }
+    @Override public boolean observePlaybackStart(double seconds, boolean candidate, long nowMs) {
+        return playbackState.observeWebPlaybackStart(seconds, candidate, nowMs);
+    }
+
     @Override
     public boolean isLastKnownWebPaused() {
         EpisodeWebTimingCoordinator timing = webTiming.get();

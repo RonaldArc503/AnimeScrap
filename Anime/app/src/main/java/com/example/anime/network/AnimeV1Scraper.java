@@ -600,7 +600,7 @@ public class AnimeV1Scraper {
      * @param episodeUrl URL completa del episodio (/ver/...)
      */
     public static JKAnimeScraper.EpisodeData getEpisodeData(String episodeUrl) throws IOException {
-        Document doc = connect(episodeUrl).header("Referer", BASE_URL).get();
+        Document doc = HumanRequestExecutor.getDocument(connect(episodeUrl).header("Referer", BASE_URL));
 
         JKAnimeScraper.EpisodeData data = new JKAnimeScraper.EpisodeData();
 

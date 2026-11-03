@@ -7,11 +7,18 @@ package com.example.anime.player;
  */
 public final class WebJsExecutionGate {
     private static final long STALE_TIMEOUT_MS = 2500L;
+    private final java.util.function.LongSupplier clock;
 
     private boolean inFlight;
     private long token;
     private long startedAtMs;
     private long lastExecutionTimeMs;
+
+    public WebJsExecutionGate() { this(() -> java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime())); }
+
+    WebJsExecutionGate(java.util.function.LongSupplier clock) { this.clock = clock; }
+
+    public long tryAcquireToken(long minIntervalMs) { return tryAcquireToken(clock.getAsLong(), minIntervalMs); }
 
     public long tryAcquireToken(long nowMs, long minIntervalMs) {
         if (inFlight) {

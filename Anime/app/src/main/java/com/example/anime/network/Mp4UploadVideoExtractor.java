@@ -47,10 +47,9 @@ public class Mp4UploadVideoExtractor {
                             ? "https://animeav1.com/"
                             : "https://jkanime.net/");
 
-            Document doc = HumanRequestExecutor.executeJsoup(finalFetchUrl, () ->
+            Document doc = HumanRequestExecutor.getDocument(finalFetchUrl, () ->
                     HumanRequestExecutor.buildConnection(finalFetchUrl, USER_AGENT, TIMEOUT_MS, finalFetchUrl)
-                            .header("Referer", finalReferer))
-                    .parse();
+                            .header("Referer", finalReferer));
 
             String html = doc.html();
 

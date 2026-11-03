@@ -340,10 +340,9 @@ public class JKAnimeScraper implements AnimeSource {
             }
         }
 
-        Document doc = configureConnection(episodeUrl)
+        Document doc = HumanRequestExecutor.getDocument(configureConnection(episodeUrl)
                 .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-                .header("Referer", BASE_URL)
-                .get();
+                .header("Referer", BASE_URL));
 
         EpisodeData data = new EpisodeData();
 

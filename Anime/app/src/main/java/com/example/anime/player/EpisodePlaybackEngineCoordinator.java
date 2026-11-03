@@ -96,6 +96,8 @@ public class EpisodePlaybackEngineCoordinator {
     private final EpisodePlaybackOrchestrator.Selection selection;
     private final EpisodeUiInitializer.Views views;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private long surfaceGeneration;
+    private boolean released;
 
     public EpisodePlaybackEngineCoordinator(@NonNull Host host, @NonNull EpisodeUiInitializer.Views views, EpisodePlaybackState playbackState, EpisodePlaybackOrchestrator.Selection selection) {
         this.host = host;
@@ -105,6 +107,8 @@ public class EpisodePlaybackEngineCoordinator {
     }
 
     public void release() {
+        released = true;
+        surfaceGeneration++;
         mainHandler.removeCallbacksAndMessages(null);
         releaseExoPlayerForFallback();
     }
@@ -124,6 +128,10 @@ public class EpisodePlaybackEngineCoordinator {
     }
 
     public void playWithWebView(@NonNull String embedUrl) {
+        if (released) return;
+        final long surface = ++surfaceGeneration;
+        final long attempt = selection.getGeneration();
+        mainHandler.removeCallbacksAndMessages(null);
         host.ensureWebPlayerView();
         host.invalidatePlaybackTiming();
         host.stopExoStallMonitor();
@@ -146,6 +154,8 @@ public class EpisodePlaybackEngineCoordinator {
 
         WebView webViewPlayer = views.webViewPlayer;
         if (webViewPlayer == null) return;
+        java.util.function.BooleanSupplier canKick = () -> isCurrentWeb(webViewPlayer, surface, attempt)
+                && !playbackState.isUserPaused() && !playbackState.isPlaying() && !playbackState.isWebPlaybackStarting();
 
         host.incrementWebBootstrapGeneration();
         try {
@@ -154,6 +164,7 @@ public class EpisodePlaybackEngineCoordinator {
         } catch (Exception ignored) {}
         webViewPlayer.setInitialScale(0);
         webViewPlayer.setVisibility(View.VISIBLE);
+        playbackState.beginWebPlayback(host.getSavedProgressMs());
 
         try {
             Uri u = Uri.parse(embedUrl);
@@ -171,38 +182,41 @@ public class EpisodePlaybackEngineCoordinator {
         webViewPlayer.loadUrl(EpisodeUrlHelper.prepareEmbedUrlForAutoplay(embedUrl), headers);
 
         webViewPlayer.postDelayed(() -> {
-            if (!playbackState.isPlaying()) host.simulateUserTapOnWebViewCenter(true);
+            if (canKick.getAsBoolean()) host.simulateUserTapOnWebViewCenter(true);
         }, 1200);
 
         if (embedUrl.contains("byse")) {
-            webViewPlayer.postDelayed(() -> { if (!playbackState.isPlaying()) host.dispatchCenterTap(); }, 600);
-            webViewPlayer.postDelayed(() -> { if (!playbackState.isPlaying()) host.dispatchCenterTap(); }, 1400);
-            webViewPlayer.postDelayed(() -> { if (!playbackState.isPlaying()) host.dispatchCenterTap(); }, 2400);
-            webViewPlayer.postDelayed(() -> { if (!playbackState.isPlaying()) host.dispatchCenterTap(); }, 3500);
+            webViewPlayer.postDelayed(() -> { if (canKick.getAsBoolean()) host.dispatchCenterTap(); }, 600);
+            webViewPlayer.postDelayed(() -> { if (canKick.getAsBoolean()) host.dispatchCenterTap(); }, 1400);
+            webViewPlayer.postDelayed(() -> { if (canKick.getAsBoolean()) host.dispatchCenterTap(); }, 2400);
+            webViewPlayer.postDelayed(() -> { if (canKick.getAsBoolean()) host.dispatchCenterTap(); }, 3500);
         }
         if (embedUrl.contains("uns.bio") || embedUrl.contains("upnshare")) {
-            webViewPlayer.postDelayed(() -> { if (!playbackState.isPlaying() && webViewPlayer != null) host.forceWebAutoplayLoop(webViewPlayer); }, 1500);
-            webViewPlayer.postDelayed(() -> { if (!playbackState.isPlaying() && webViewPlayer != null) { host.forceWebAutoplayLoop(webViewPlayer); host.dispatchCenterTap(); } }, 2500);
-            webViewPlayer.postDelayed(() -> { if (!playbackState.isPlaying() && webViewPlayer != null) { host.forceWebAutoplayLoop(webViewPlayer); host.dispatchCenterTap(); } }, 3500);
+            webViewPlayer.postDelayed(() -> { if (canKick.getAsBoolean()) host.forceWebAutoplayLoop(webViewPlayer); }, 1500);
+            webViewPlayer.postDelayed(() -> { if (canKick.getAsBoolean()) { host.forceWebAutoplayLoop(webViewPlayer); host.dispatchCenterTap(); } }, 2500);
+            webViewPlayer.postDelayed(() -> { if (canKick.getAsBoolean()) { host.forceWebAutoplayLoop(webViewPlayer); host.dispatchCenterTap(); } }, 3500);
         }
 
         boolean isJKNativeEmbed = host.isJKAnimeDirectUrl(embedUrl);
         if (isJKNativeEmbed) {
             webViewPlayer.postDelayed(() -> {
-                if (!playbackState.isPlaying()) {
+                if (canKick.getAsBoolean()) {
                     host.simulateUserTapOnWebViewCenter(false);
                     if (webViewPlayer != null) host.forceJKAnimeAutoplay(webViewPlayer);
                 }
             }, 1500);
             webViewPlayer.postDelayed(() -> {
-                if (!playbackState.isPlaying()) {
+                if (canKick.getAsBoolean()) {
                     host.simulateUserTapOnWebViewCenter(false);
                     if (webViewPlayer != null) host.forceJKAnimeAutoplay(webViewPlayer);
                 }
             }, 3000);
         }
 
-        webViewPlayer.postDelayed(() -> webViewPlayer.evaluateJavascript(WebPlayerScriptProvider.SCRIPT_RESIZE_CONTAIN_VIDEO, null), 800);
+        webViewPlayer.postDelayed(() -> {
+            if (isCurrentWeb(webViewPlayer, surface, attempt))
+                webViewPlayer.evaluateJavascript(WebPlayerScriptProvider.SCRIPT_RESIZE_CONTAIN_VIDEO, null);
+        }, 800);
 
         host.startTimeout();
         host.startWebPlaybackProbe();
@@ -210,6 +224,9 @@ public class EpisodePlaybackEngineCoordinator {
     }
 
     public void playWithExoPlayer(@NonNull String videoUrl) {
+        if (released) return;
+        surfaceGeneration++;
+        mainHandler.removeCallbacksAndMessages(null);
         host.ensureNativePlayerView();
         host.invalidatePlaybackTiming();
         host.cancelTimeout();
@@ -349,5 +366,11 @@ public class EpisodePlaybackEngineCoordinator {
         host.syncPlayPauseIconFromCurrentPlayer();
         mainHandler.postDelayed(host::syncPlayPauseIconFromCurrentPlayer, host.getPlayPauseSyncDelayMs());
         host.startProgressAutoSave();
+    }
+
+    private boolean isCurrentWeb(WebView view, long surface, long attempt) {
+        return !released && surfaceGeneration == surface && selection.getGeneration() == attempt
+                && views.webViewPlayer == view && view.getVisibility() == View.VISIBLE
+                && !playbackState.isActivityPaused();
     }
 }

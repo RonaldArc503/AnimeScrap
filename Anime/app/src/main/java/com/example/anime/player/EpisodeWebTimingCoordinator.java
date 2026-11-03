@@ -101,7 +101,7 @@ public final class EpisodeWebTimingCoordinator {
 
     private long acquireWebJsSlot() {
         long minInterval = ultraStableWebViewMode ? WEB_JS_MIN_INTERVAL_ULTRA_MS : WEB_JS_MIN_INTERVAL_MS;
-        return webJsExecutionGate.tryAcquireToken(System.currentTimeMillis(), minInterval);
+        return webJsExecutionGate.tryAcquireToken(minInterval);
     }
 
     public boolean isUltraStableWebViewMode() {

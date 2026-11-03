@@ -12,9 +12,9 @@ import com.example.anime.models.AnimeItem;
 import com.example.anime.network.AnimeAV1Scraper;
 import com.example.anime.network.AnimeV1Scraper;
 import com.example.anime.network.JKAnimeScraper;
+import com.example.anime.network.CancelableNetworkTask;
 
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Future;
 import java.util.Locale;
 
 /**
@@ -55,7 +55,8 @@ public class EpisodeDataLoader {
     private volatile boolean released;
     private boolean foreground = true;
     private Runnable pendingDelivery;
-    private Future<?> pendingLoad;
+    private CancelableNetworkTask pendingLoad;
+    private CancelableNetworkTask pendingPrefetch;
     private String prefetchedUrl;
 
     public EpisodeDataLoader(
@@ -182,9 +183,11 @@ public class EpisodeDataLoader {
         if (released) return;
         final long request = ++generation;
         if (pendingLoad != null) pendingLoad.cancel(true);
+        if (pendingPrefetch != null) pendingPrefetch.cancel(true);
+        prefetchedUrl = null;
         pendingDelivery = null;
         callback.onLoadStarted();
-        pendingLoad = backgroundExecutor.submit(() -> {
+        pendingLoad = new CancelableNetworkTask(() -> {
             try {
                 if (!isCurrent(request)) return;
                 if (fresh) EpisodeCacheManager.invalidate(context, episodeUrl);
@@ -211,6 +214,7 @@ public class EpisodeDataLoader {
                 });
             }
         });
+        backgroundExecutor.execute(pendingLoad);
     }
 
     private boolean isCurrent(long request) {
@@ -236,6 +240,7 @@ public class EpisodeDataLoader {
         released = true;
         generation++;
         if (pendingLoad != null) pendingLoad.cancel(true);
+        if (pendingPrefetch != null) pendingPrefetch.cancel(true);
         pendingDelivery = null;
         mainHandler.clear();
     }
@@ -248,7 +253,8 @@ public class EpisodeDataLoader {
         prefetchedUrl = nextUrl;
         final long request = generation;
 
-        AnimeApp.APP_IO.execute(() -> {
+        if (pendingPrefetch != null) pendingPrefetch.cancel(true);
+        pendingPrefetch = new CancelableNetworkTask(() -> {
             try {
                 if (!isCurrent(request) || getCachedEpisodeData(nextUrl, animeItem) != null) return;
                 EpisodeFetchResult nextFetch = fetchEpisodeDataBySource(nextUrl, animeItem);
@@ -259,5 +265,6 @@ public class EpisodeDataLoader {
                 Log.d(TAG, "Prefetch no next ep (" + nextUrl + "): " + e.getMessage());
             }
         });
+        AnimeApp.APP_IO.execute(pendingPrefetch);
     }
 }

@@ -11,6 +11,28 @@ import java.util.Map;
 
 /** Dobles limitados al reloj/cola y a los contratos externos del reproductor. */
 final class EpisodeControlsTestSupport {
+    static final class Web extends android.webkit.WebView {
+        int visibility = android.view.View.VISIBLE, touches, visibilityReads;
+        boolean attached = true;
+        String url = "https://qa.invalid/embed";
+        final List<String> scripts = new ArrayList<>();
+        final List<android.webkit.ValueCallback<String>> results = new ArrayList<>();
+        final List<Runnable> posted = new ArrayList<>();
+        Web() { super(null); }
+        @Override public int getVisibility() { visibilityReads++; return visibility; }
+        @Override public void setVisibility(int value) { visibility = value; }
+        @Override public boolean isAttachedToWindow() { return attached; }
+        @Override public String getUrl() { return url; }
+        @Override public void loadUrl(String value, Map<String, String> headers) { url = value; }
+        @Override public android.os.Handler getHandler() { return new android.os.Handler(android.os.Looper.getMainLooper()); }
+        @Override public void evaluateJavascript(String script, android.webkit.ValueCallback<String> callback) {
+            scripts.add(script); if (callback != null) results.add(callback);
+        }
+        @Override public boolean postDelayed(Runnable task, long delay) { posted.add(task); return true; }
+        @Override public boolean onTouchEvent(android.view.MotionEvent event) { touches++; return true; }
+        void reply(String result) { results.remove(0).onReceiveValue(result); }
+    }
+
     static EpisodeProgressSyncCoordinator progress(Runnable save, java.util.function.Consumer<Boolean> sync, Runnable stop) {
         return new EpisodeProgressSyncCoordinator(null, null, new EpisodePlaybackState(), null,
                 new Scheduler(), new Scheduler(), new Work(), () -> 0L, (level, message) -> {}) {

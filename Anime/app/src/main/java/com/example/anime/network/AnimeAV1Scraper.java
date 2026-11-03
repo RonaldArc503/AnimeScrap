@@ -490,7 +490,7 @@ public class AnimeAV1Scraper implements AnimeSource {
     public static EpisodeData getEpisodeData(String episodeUrl) throws IOException {
         Log.d(TAG, "getEpisodeData: " + episodeUrl);
 
-        Document doc = connect(episodeUrl).get();
+        Document doc = HumanRequestExecutor.getDocument(connect(episodeUrl));
 
         EpisodeData data = new EpisodeData();
 

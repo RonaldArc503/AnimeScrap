@@ -2,6 +2,7 @@ package com.example.anime.player;
 
 import com.example.anime.models.AnimeItem;
 import com.example.anime.network.JKAnimeScraper;
+import com.example.anime.network.CancelableNetworkTask;
 import java.io.IOException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -50,7 +51,9 @@ final class EpisodeSourceSelector {
             pending.complete(result);
             return result;
         } catch (Exception failure) {
-            pending.completeExceptionally(failure);
+            pending.completeExceptionally(CancelableNetworkTask.isCancellationRequested()
+                    || failure instanceof InterruptedException
+                    ? new InterruptedException("Episode load cancelled") : failure);
             throw failure;
         } finally { IN_FLIGHT.remove(key, pending); }
     }
@@ -60,7 +63,7 @@ final class EpisodeSourceSelector {
         try {
             return new EpisodeDataLoader.EpisodeFetchResult(fetchSource(url, item, true, fresh), true);
         } catch (Exception error) { primaryError = error; }
-        if (Thread.currentThread().isInterrupted()) throw new InterruptedException("Episode load cancelled");
+        if (CancelableNetworkTask.isCancellationRequested()) throw new InterruptedException("Episode load cancelled");
         try {
             return new EpisodeDataLoader.EpisodeFetchResult(fetchSource(url, item, false, fresh), false);
         } catch (Exception error) {
@@ -71,11 +74,11 @@ final class EpisodeSourceSelector {
     }
 
     JKAnimeScraper.EpisodeData fetchSource(String url, AnimeItem item, boolean av1, boolean fresh) throws Exception {
-        if (Thread.currentThread().isInterrupted()) throw new InterruptedException("Episode load cancelled");
+        if (CancelableNetworkTask.isCancellationRequested()) throw new InterruptedException("Episode load cancelled");
         if (!fresh && !availability.canAttempt(url, av1)) throw new IOException("Episode source cooling down");
         try {
             String resolved = av1 ? backend.resolveAv1(url, item) : backend.resolveJk(url, item);
-            if (Thread.currentThread().isInterrupted()) throw new InterruptedException("Episode load cancelled");
+            if (CancelableNetworkTask.isCancellationRequested()) throw new InterruptedException("Episode load cancelled");
             if (resolved == null || resolved.isEmpty()) throw new IOException("Episode match unavailable");
             JKAnimeScraper.EpisodeData data = av1 ? backend.av1(resolved) : backend.jk(resolved, fresh);
             if (data == null || data.servers == null || data.servers.isEmpty()) {
@@ -85,7 +88,7 @@ final class EpisodeSourceSelector {
             return data;
         } catch (Exception error) {
             if (error instanceof InterruptedException) Thread.currentThread().interrupt();
-            if (Thread.currentThread().isInterrupted() || error instanceof InterruptedException) throw error;
+            if (CancelableNetworkTask.isCancellationRequested() || error instanceof InterruptedException) throw error;
             availability.failed(url, av1, error instanceof HttpStatusException
                     && ((HttpStatusException) error).getStatusCode() == 404);
             throw error;

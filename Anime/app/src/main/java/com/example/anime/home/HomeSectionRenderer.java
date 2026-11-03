@@ -77,6 +77,7 @@ public final class HomeSectionRenderer extends RecyclerView.Adapter<HomeSectionR
         recycler.setPadding(dp(12), 0, dp(12), 0); recycler.setClipToPadding(false); recycler.setItemAnimator(null);
         LinearLayoutManager horizontal = new LinearLayoutManager(context, RecyclerView.HORIZONTAL, false);
         horizontal.setInitialPrefetchItemCount(3);
+        horizontal.setRecycleChildrenOnDetach(true);
         recycler.setLayoutManager(horizontal);
         recycler.setRecycledViewPool(pool); section.addView(recycler);
         View divider = new View(context); divider.setBackgroundColor(0xFF2A2A45);
@@ -136,6 +137,8 @@ public final class HomeSectionRenderer extends RecyclerView.Adapter<HomeSectionR
         });
     }
     @Override public void onViewAttachedToWindow(@NonNull Binding binding) {
+        if (binding.row != null && binding.row.scroll != null && binding.recycler.getChildCount() == 0)
+            binding.recycler.getLayoutManager().onRestoreInstanceState(binding.row.scroll);
         if (!attached.contains(binding)) attached.add(binding); animate(binding); requestVisible(binding);
     }
     @Override public void onViewDetachedFromWindow(@NonNull Binding binding) {
@@ -145,7 +148,9 @@ public final class HomeSectionRenderer extends RecyclerView.Adapter<HomeSectionR
         remember(binding); attached.remove(binding); binding.row = null; if (binding.shimmer != null) binding.shimmer.stopShimmer();
     }
     private void remember(Binding binding) {
-        if (binding.row != null) binding.row.scroll = binding.recycler.getLayoutManager().onSaveInstanceState();
+        // A detached horizontal list has already returned its cards to the shared pool.
+        if (binding.row != null && binding.recycler.getChildCount() > 0)
+            binding.row.scroll = binding.recycler.getLayoutManager().onSaveInstanceState();
     }
     private Row find(HomeSectionsRepository.Section spec) {
         for (Row row : rows) if (row.spec.cacheKey.equals(spec.cacheKey)) return row;

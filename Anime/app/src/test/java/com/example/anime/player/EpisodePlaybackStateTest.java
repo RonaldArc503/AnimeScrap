@@ -4,6 +4,27 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class EpisodePlaybackStateTest {
+    @Test public void anotherWebSurfaceCannotReuseThePreviousStartProof() {
+        EpisodePlaybackState state = new EpisodePlaybackState();
+        state.beginWebPlayback(0);
+        assertFalse(state.observeWebPlaybackStart(24, true, 5000));
+        state.beginWebPlayback(0);
+        assertFalse(state.observeWebPlaybackStart(24.25, true, 5250));
+        assertTrue(state.observeWebPlaybackStart(24.5, true, 5500));
+    }
+
+    @Test public void advancementBeforeTheSavedPositionDoesNotConfirmRestoration() {
+        EpisodePlaybackState state = new EpisodePlaybackState();
+        state.beginWebPlayback(120_000);
+        assertFalse(state.observeWebPlaybackStart(0, true, 5000));
+        assertFalse(state.observeWebPlaybackStart(0.25, true, 5250));
+        assertFalse(state.observeWebPlaybackStart(120, true, 5500));
+        assertTrue(state.observeWebPlaybackStart(120.25, true, 5750));
+        state.beginWebPlayback(0);
+        assertTrue(state.isWebRestoreReady(0));
+        assertFalse(state.isWebRestoreReady(Double.NaN));
+    }
+
     @Test public void defaultsMatchFormerActivityFields() {
         EpisodePlaybackState state = new EpisodePlaybackState();
         assertFalse(state.isPlaying());

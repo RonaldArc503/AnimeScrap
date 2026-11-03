@@ -123,6 +123,17 @@ public class PlaybackPerformanceDeviceTest {
                 horizontal = (androidx.recyclerview.widget.LinearLayoutManager) cards.getLayoutManager();
                 assertEquals(position, horizontal.findFirstVisibleItemPosition());
                 assertEquals(offset, horizontal.getDecoratedLeft(horizontal.findViewByPosition(position)));
+                host.setItemViewCacheSize(10);
+                View cachedRow = host.findViewHolderForAdapterPosition(0).itemView;
+                host.scrollToPosition(4); layout(host, width, height);
+                assertNull(host.findViewHolderForAdapterPosition(0));
+                assertEquals("Detached rows must return their cards to the shared pool", 0,
+                        nestedRecycler(cachedRow).getChildCount());
+                host.scrollToPosition(0); layout(host, width, height);
+                assertSame(cachedRow, host.findViewHolderForAdapterPosition(0).itemView);
+                horizontal = (androidx.recyclerview.widget.LinearLayoutManager) nestedRecycler(cachedRow).getLayoutManager();
+                assertEquals(position, horizontal.findFirstVisibleItemPosition());
+                assertEquals(offset, horizontal.getDecoratedLeft(horizontal.findViewByPosition(position)));
             } finally { renderer.destroy(); host.setAdapter(null); }
         });
     }
