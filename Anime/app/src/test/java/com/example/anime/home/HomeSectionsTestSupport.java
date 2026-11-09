@@ -63,6 +63,7 @@ final class HomeSectionsTestSupport {
         @Override public List<AnimeItem> genre(boolean av1, String slug) throws Exception {
             return load((av1 ? "av1:" : "v1:") + slug);
         }
+        @Override public List<AnimeItem> category(String slug) throws Exception { return load("category:" + slug); }
     }
 
     static final class Fixture {

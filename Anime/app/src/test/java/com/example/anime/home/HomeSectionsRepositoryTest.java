@@ -54,8 +54,8 @@ public class HomeSectionsRepositoryTest {
         assertEquals(0xFFAB87FF, sections.get(1).accentColor);
         assertEquals(0xFF00ACC1, sections.get(2).accentColor);
         assertEquals(0xFF26A69A, sections.get(3).accentColor);
-        assertEquals(0xFFEF5350, sections.get(4).accentColor);
-        for (int i = 5; i < sections.size(); i++) assertEquals(0xFF4CAF50, sections.get(i).accentColor);
+        assertEquals(0xFFEF5350, sections.get(7).accentColor);
+        for (int i = 8; i < sections.size(); i++) assertEquals(0xFF4CAF50, sections.get(i).accentColor);
     }
 
     @Test public void genreResultsDoNotAcquireDynamicModuleFiltering() throws Exception {
@@ -63,7 +63,7 @@ public class HomeSectionsRepositoryTest {
         AnimeItem first = item("same");
         AnimeItem second = item("same");
         f.sources.items = Arrays.asList(first, second);
-        assertEquals(2, f.repository.fetchFresh(f.sections.get(5)).size());
+        assertEquals(2, f.repository.fetchFresh(f.sections.get(8)).size());
     }
 
     @Test public void activeDefinitionsKeepOrderTitlesAndGenres() {
@@ -71,9 +71,9 @@ public class HomeSectionsRepositoryTest {
         List<String> titles = new ArrayList<>();
         for (HomeSectionsRepository.Section section : sections) titles.add(section.title);
         assertEquals(Arrays.asList("Lo mas popular", "Doblajes", "Nuestras recomendaciones", "Animes de Temporada",
-                "Lo que muchos buscan", "Romance", "Acción", "Aventura", "Comedia", "Fantasía", "Drama"), titles);
+                "Películas", "Especiales", "ONAs", "Lo que muchos buscan", "Romance", "Acción", "Aventura", "Comedia", "Fantasía", "Drama"), titles);
         List<String> slugs = new ArrayList<>();
-        for (int i = 5; i < sections.size(); i++) {
+        for (int i = 8; i < sections.size(); i++) {
             assertEquals(HomeSectionsRepository.Kind.AV1_GENRE, sections.get(i).kind);
             slugs.add(sections.get(i).genreSlug);
         }
@@ -86,7 +86,7 @@ public class HomeSectionsRepositoryTest {
         assertEquals("home:dubbed_v1", sections.get(1).cacheKey);
         assertEquals("home:recommendations", sections.get(2).cacheKey);
         assertEquals("home:season_now", sections.get(3).cacheKey);
-        assertEquals("home:season_spring_2024", sections.get(4).cacheKey);
+        assertEquals("home:season_spring_2024", sections.get(7).cacheKey);
         assertEquals(2 * 60 * 60 * 1000L, sections.get(0).ttlMs);
         assertEquals(DubbedCatalogRepository.MIN_REFRESH_MS, sections.get(1).ttlMs);
         assertEquals(45 * 60 * 1000L, sections.get(2).ttlMs);
@@ -94,8 +94,8 @@ public class HomeSectionsRepositoryTest {
         assertEquals("home_dubbed", sections.get(1).moduleType);
         assertEquals("home_recommendations", sections.get(2).moduleType);
         assertFalse(sections.get(3).hasSeeMore());
-        assertFalse(sections.get(4).hasSeeMore());
-        for (int i = 5; i < sections.size(); i++) {
+        assertFalse(sections.get(7).hasSeeMore());
+        for (int i = 8; i < sections.size(); i++) {
             assertEquals("animeav1:" + sections.get(i).genreSlug, sections.get(i).cacheKey);
             assertEquals(6 * 60 * 60 * 1000L, sections.get(i).ttlMs);
             assertTrue(sections.get(i).hasSeeMore());
@@ -107,7 +107,32 @@ public class HomeSectionsRepositoryTest {
         HashSet<String> keys = new HashSet<>();
         for (HomeSectionsRepository.Section section : first) assertTrue(keys.add(section.cacheKey));
         first.clear();
-        assertEquals(11, HomeSectionsRepository.activeSections().size());
+        assertEquals(14, HomeSectionsRepository.activeSections().size());
+    }
+
+    @Test public void categoriesHaveSeparateFiltersCachesAndSeeMore() throws Exception {
+        Fixture f = new Fixture();
+        String[] slugs = {"pelicula", "especial", "ona"};
+        for (int i = 0; i < slugs.length; i++) {
+            HomeSectionsRepository.Section section = f.sections.get(4 + i);
+            assertEquals(HomeSectionsRepository.Kind.AV1_CATEGORY, section.kind);
+            assertEquals(slugs[i], section.categorySlug);
+            assertNull(section.genreSlug);
+            assertNull(section.moduleType);
+            assertTrue(section.hasSeeMore());
+            assertEquals("animeav1:category:" + slugs[i], section.cacheKey);
+            assertEquals(6 * 60 * 60 * 1000L, section.ttlMs);
+            f.sources.items.clear();
+            f.sources.items.add(item(slugs[i]));
+            f.repository.saveFresh(section, f.repository.fetchFresh(section));
+        }
+        assertEquals(Arrays.asList("category:pelicula", "category:especial", "category:ona"), f.sources.calls);
+        for (int i = 0; i < slugs.length; i++) {
+            HomeSectionsRepository.CachedResult cached = f.repository.readCache(f.sections.get(4 + i), false, true);
+            assertTrue(cached.fresh);
+            assertEquals(slugs[i], cached.items.get(0).getTitulo());
+            assertEquals("animeav1", cached.items.get(0).getFuente());
+        }
     }
 
     @Test public void inactiveV1ConfigurationIsNotScheduled() {
@@ -266,14 +291,14 @@ public class HomeSectionsRepositoryTest {
 
     @Test public void dynamicModulesRouteToTheSameSources() throws Exception {
         Fixture f = new Fixture();
-        for (int i = 0; i < 5; i++) f.repository.fetchFresh(f.sections.get(i));
+        for (int i : new int[]{0, 1, 2, 3, 7}) f.repository.fetchFresh(f.sections.get(i));
         assertEquals(Arrays.asList("popular", "dubbed", "recommendations", "current", "searched"), f.sources.calls);
     }
 
     @Test public void av1GenresKeepTheirSourceAndRemoveDubFlag() throws Exception {
         Fixture f = new Fixture();
         f.sources.items.get(0).setDublado(true);
-        AnimeItem loaded = f.repository.fetchFresh(f.sections.get(5)).get(0);
+        AnimeItem loaded = f.repository.fetchFresh(f.sections.get(8)).get(0);
         assertEquals(Arrays.asList("av1:romance"), f.sources.calls);
         assertEquals("animeav1", loaded.getFuente());
         assertFalse(loaded.isDublado());

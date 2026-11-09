@@ -45,6 +45,30 @@ public class ContinueWatchingTrackerTest {
     }
 
     @Test
+    public void defersLatestWorkUntilTheLastPlaybackSessionCloses() {
+        List<String> ran = new ArrayList<>();
+        assertFalse(ContinueWatchingTracker.deferDuringPlayback("projection", () -> ran.add("unexpected")));
+        ContinueWatchingTracker.setPlaybackSessionActive(true);
+        ContinueWatchingTracker.setPlaybackSessionActive(true);
+        assertTrue(ContinueWatchingTracker.deferDuringPlayback("projection", () -> ran.add("old")));
+        assertTrue(ContinueWatchingTracker.deferDuringPlayback("projection", () -> ran.add("latest")));
+        assertTrue(ContinueWatchingTracker.deferDuringPlayback("push", () -> ran.add("push")));
+        ContinueWatchingTracker.setPlaybackSessionActive(false);
+        assertTrue(ran.isEmpty());
+        ContinueWatchingTracker.setPlaybackSessionActive(false);
+        ContinueWatchingTracker.setPlaybackSessionActive(false);
+        assertEquals(java.util.Arrays.asList("latest", "push"), ran);
+    }
+
+    @Test
+    public void cancelledFollowedScanIsDistinctFromAnEmptyList() {
+        assertNull(ContinueWatchingTracker.getFollowedAnimes(null, () -> true));
+        assertTrue(ContinueWatchingTracker.getFollowedAnimes(null, () -> false).isEmpty());
+        ContinueWatchingTracker.setPlaybackSessionActive(true);
+        assertNull(ContinueWatchingTracker.getFollowedAnimes(null, () -> false));
+    }
+
+    @Test
     public void testFollowedAnimeStructure() {
         ContinueWatchingTracker.FollowedAnime fa = new ContinueWatchingTracker.FollowedAnime(
                 "dandadan",

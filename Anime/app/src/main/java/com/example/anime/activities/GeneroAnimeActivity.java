@@ -49,6 +49,7 @@ public class GeneroAnimeActivity extends AppCompatActivity {
     public static final String EXTRA_GENERO_SLUG = "genero_slug";
     public static final String EXTRA_GENERO_NOMBRE = "genero_nombre";
     public static final String EXTRA_MODULE_TYPE = "module_type";
+    public static final String EXTRA_CATEGORY_SLUG = "category_slug";
 
     public static final String MODULE_POPULAR = "home_popular";
     public static final String MODULE_RECOMMENDATIONS = "home_recommendations";
@@ -64,6 +65,7 @@ public class GeneroAnimeActivity extends AppCompatActivity {
     private final List<AnimeItem> animeList = new ArrayList<>();
 
     private String generoSlug;
+    private String categorySlug;
     private String moduleType;
     private int currentPage = 1;
     private int totalPages = 1;
@@ -93,6 +95,7 @@ public class GeneroAnimeActivity extends AppCompatActivity {
         applySystemBarInsets();
 
         generoSlug = getIntent().getStringExtra(EXTRA_GENERO_SLUG);
+        categorySlug = getIntent().getStringExtra(EXTRA_CATEGORY_SLUG);
         moduleType = getIntent().getStringExtra(EXTRA_MODULE_TYPE);
 
         String nombre = getIntent().getStringExtra(EXTRA_GENERO_NOMBRE);
@@ -232,8 +235,9 @@ public class GeneroAnimeActivity extends AppCompatActivity {
                     return;
                 }
 
-                int pages = AnimeAV1Scraper.getTotalPages(generoSlug);
-                List<AnimeItem> items = AnimeAV1Scraper.fetchByGenre(generoSlug, 1, 30);
+                int pages = categorySlug != null ? AnimeAV1Scraper.getCategoryTotalPages(categorySlug)
+                        : AnimeAV1Scraper.getTotalPages(generoSlug);
+                List<AnimeItem> items = fetchCatalogPage(1);
                 for (AnimeItem item : items) item.setFuente("animeav1");
 
                 postIfAlive(() -> {
@@ -326,7 +330,7 @@ public class GeneroAnimeActivity extends AppCompatActivity {
 
         executor.execute(() -> {
             try {
-                List<AnimeItem> items = AnimeAV1Scraper.fetchByGenre(generoSlug, page, 30);
+                List<AnimeItem> items = fetchCatalogPage(page);
                 for (AnimeItem item : items) item.setFuente("animeav1");
 
                 postIfAlive(() -> {
@@ -342,6 +346,11 @@ public class GeneroAnimeActivity extends AppCompatActivity {
                 });
             }
         });
+    }
+
+    private List<AnimeItem> fetchCatalogPage(int page) throws java.io.IOException {
+        return categorySlug != null ? AnimeAV1Scraper.fetchByCategory(categorySlug, page, 30)
+                : AnimeAV1Scraper.fetchByGenre(generoSlug, page, 30);
     }
 
     private void setupPopularStatus() {

@@ -25,7 +25,7 @@ public final class HomeSectionsRepository {
     private static final long SEASON_TTL = 2 * 60 * 60 * 1000L;
     private static final MemoryCache SHARED_MEMORY = new MemoryCache();
 
-    public enum Kind { POPULAR, DUBBED, RECOMMENDATIONS, CURRENT_SEASON, SEARCHED_SEASON, AV1_GENRE, V1_GENRE }
+    public enum Kind { POPULAR, DUBBED, RECOMMENDATIONS, CURRENT_SEASON, SEARCHED_SEASON, AV1_CATEGORY, AV1_GENRE, V1_GENRE }
 
     public static final class Section {
         public final Kind kind;
@@ -35,9 +35,10 @@ public final class HomeSectionsRepository {
         public final long ttlMs;
         public final String moduleType;
         public final String genreSlug;
+        public final String categorySlug;
 
         Section(Kind kind, String title, int accentColor, String cacheKey, long ttlMs,
-                String moduleType, String genreSlug) {
+                String moduleType, String genreSlug, String categorySlug) {
             this.kind = kind;
             this.title = title;
             this.accentColor = accentColor;
@@ -45,23 +46,27 @@ public final class HomeSectionsRepository {
             this.ttlMs = ttlMs;
             this.moduleType = moduleType;
             this.genreSlug = genreSlug;
+            this.categorySlug = categorySlug;
         }
 
-        public boolean hasSeeMore() { return moduleType != null || genreSlug != null; }
+        public boolean hasSeeMore() { return moduleType != null || genreSlug != null || categorySlug != null; }
     }
 
     public static List<Section> activeSections() {
         List<Section> sections = new ArrayList<>(Arrays.asList(
                 new Section(Kind.POPULAR, "Lo mas popular", 0xFFFF9800, "home:popular",
-                        SEASON_TTL, GeneroAnimeActivity.MODULE_POPULAR, null),
+                        SEASON_TTL, GeneroAnimeActivity.MODULE_POPULAR, null, null),
                 new Section(Kind.DUBBED, "Doblajes", 0xFFAB87FF, "home:dubbed_v1",
-                        DubbedCatalogRepository.MIN_REFRESH_MS, GeneroAnimeActivity.MODULE_DUBBED, null),
+                        DubbedCatalogRepository.MIN_REFRESH_MS, GeneroAnimeActivity.MODULE_DUBBED, null, null),
                 new Section(Kind.RECOMMENDATIONS, "Nuestras recomendaciones", 0xFF00ACC1,
-                        "home:recommendations", 45 * 60 * 1000L, GeneroAnimeActivity.MODULE_RECOMMENDATIONS, null),
+                        "home:recommendations", 45 * 60 * 1000L, GeneroAnimeActivity.MODULE_RECOMMENDATIONS, null, null),
                 new Section(Kind.CURRENT_SEASON, "Animes de Temporada", 0xFF26A69A,
-                        "home:season_now", SEASON_TTL, null, null),
+                        "home:season_now", SEASON_TTL, null, null, null),
+                category("Películas", "pelicula"),
+                category("Especiales", "especial"),
+                category("ONAs", "ona"),
                 new Section(Kind.SEARCHED_SEASON, "Lo que muchos buscan", 0xFFEF5350,
-                        "home:season_spring_2024", SEASON_TTL, null, null)));
+                        "home:season_spring_2024", SEASON_TTL, null, null, null)));
         String[][] genres = {{"Romance", "romance"}, {"Acción", "accion"}, {"Aventura", "aventura"},
                 {"Comedia", "comedia"}, {"Fantasía", "fantasia"}, {"Drama", "drama"}};
         for (String[] genre : genres) sections.add(genre(Kind.AV1_GENRE, genre[0], genre[1]));
@@ -80,7 +85,12 @@ public final class HomeSectionsRepository {
     private static Section genre(Kind kind, String title, String slug) {
         boolean av1 = kind == Kind.AV1_GENRE;
         return new Section(kind, title, av1 ? 0xFF4CAF50 : 0xFFFF4500,
-                (av1 ? "animeav1:" : "animev1:") + slug, GENRE_TTL, null, slug);
+                (av1 ? "animeav1:" : "animev1:") + slug, GENRE_TTL, null, slug, null);
+    }
+
+    private static Section category(String title, String slug) {
+        return new Section(Kind.AV1_CATEGORY, title, 0xFF4CAF50,
+                "animeav1:category:" + slug, GENRE_TTL, null, null, slug);
     }
 
     interface Sources {
@@ -90,6 +100,7 @@ public final class HomeSectionsRepository {
         List<AnimeItem> currentSeason() throws Exception;
         List<AnimeItem> searchedSeason() throws Exception;
         List<AnimeItem> genre(boolean av1, String slug) throws Exception;
+        List<AnimeItem> category(String slug) throws Exception;
         default Result discovery(Kind kind, boolean forceRefresh) throws Exception {
             switch (kind) {
                 case POPULAR: return new Result(popular(), "");
@@ -231,6 +242,7 @@ public final class HomeSectionsRepository {
         switch (section.kind) {
             case DUBBED: items = sources.dubbed(forceRefresh); break;
             case RECOMMENDATIONS: items = sources.recommendations(); break;
+            case AV1_CATEGORY: items = sources.category(section.categorySlug); break;
             case AV1_GENRE:
             case V1_GENRE:
                 boolean av1 = section.kind == Kind.AV1_GENRE;
@@ -378,6 +390,9 @@ public final class HomeSectionsRepository {
         @Override public List<AnimeItem> genre(boolean av1, String slug) throws Exception {
             return av1 ? AnimeAV1Scraper.fetchByGenre(slug, 1, 16)
                     : AnimeV1Scraper.fetchByGenreSlug(slug, 1, 16);
+        }
+        @Override public List<AnimeItem> category(String slug) throws Exception {
+            return AnimeAV1Scraper.fetchByCategory(slug, 1, HOME_MODULE_ITEMS);
         }
     }
 }

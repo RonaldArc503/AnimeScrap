@@ -168,16 +168,21 @@ public class EpisodeProgressSyncCoordinatorTest {
         assertEquals(Long.valueOf(70_000), store.values.get(url(2)));
         assertEquals(1, cloud.tasks.size());
     }
-    @Test public void bridgeKeepsOriginalMetadataAndDoesNotBridgeForeignUrl() {
-        progress.saveProgressMs(60_000); assertSame(host.item, host.bridged.get(0));
-        progress.saveProgressMsForUrl(70_000, url(2)); assertEquals(1, host.bridged.size());
+    @Test public void webSampleQueuesOneRoomRecordForTheCurrentEpisode() {
+        progress.saveProgressMsForUrl(60_000, url(1));
+        progress.saveProgressMsForUrl(60_000, url(1));
+        progress.saveProgressMsForUrl(70_000, url(2));
+        assertEquals(1, store.rows.size());
+        Row row = store.rows.get(0);
+        assertEquals(url(1), row.episode.url);
+        assertEquals(60_000, row.progress);
+        assertFalse(row.force);
     }
     @Test public void autosaveAfterWatchedThresholdKeepsProgressWithoutBridgingOutgoingEpisode() {
         host.marked = 1; state.setPlaying(true);
         source.duration = 1_200_000; source.position = 1_080_000; // 90%
         progress.startProgressAutoSave(8_000); saves.runNext();
         source.position += 8_000; saves.runNext();
-        assertTrue(host.bridged.isEmpty());
         assertEquals(Long.valueOf(1_088_000), store.values.get(url(1)));
         assertEquals(2, store.rows.size());
     }
@@ -185,19 +190,24 @@ public class EpisodeProgressSyncCoordinatorTest {
         host.marked = 1; source.duration = 1_200_000; source.position = 1_080_000;
         progress.persistProgressAndFinish();
         progress.saveCurrentProgressSnapshot(); // onPause/onStop
-        assertTrue(host.bridged.isEmpty());
         assertEquals(Long.valueOf(1_080_000), store.values.get(url(1)));
         assertEquals(1, host.finished);
         assertEquals(1, host.marked);
         assertEquals(1, store.rows.size());
     }
-    @Test public void webExitAfterWatchedThresholdDoesNotBridgeOutgoingEpisode() {
+    @Test public void webExitSavesFinalSampleBeforeLifecycleCanOverwriteIt() {
         host.marked = 1; source.nativeActive = false; source.webActive = true;
         source.webPosition = 1_080f; source.duration = 1_200_000;
+        state.setPlaying(true);
+        progress.startProgressAutoSave(10_000);
         progress.persistProgressAndFinish();
         source.answer.onReceiveValue("\"1082000,1200000,0\"");
-        assertTrue(host.bridged.isEmpty());
+        progress.saveCurrentProgressSnapshot(); // WebView's cached position is older on onPause/onStop.
+        saves.runNext();
         assertEquals(Long.valueOf(1_082_000), store.values.get(url(1)));
+        assertEquals(1, store.rows.size());
+        assertEquals(1_082_000, store.rows.get(0).progress);
+        assertTrue(store.rows.get(0).force);
         assertEquals(1, host.finished);
         assertEquals(1, host.marked);
     }
@@ -280,12 +290,6 @@ public class EpisodeProgressSyncCoordinatorTest {
         cloud.closed = false; clock.addAndGet(2_000); progress.syncCloudPlaybackProgress(true);
         assertEquals(1, cloud.tasks.size()); cloud.runNext(); assertEquals(1, store.syncs);
     }
-    @Test public void historyBridgeKeepsTimeAndProgressDeltaLimits() {
-        progress.saveProgressMs(60_000); progress.saveProgressMs(61_000);
-        assertEquals(1, host.bridged.size());
-        progress.saveProgressMs(72_000); assertEquals(2, host.bridged.size());
-        clock.addAndGet(25_000); progress.saveProgressMs(73_000); assertEquals(3, host.bridged.size());
-    }
     private void webFinish() {
         source.nativeActive = false; source.webActive = true; source.webPosition = 30f;
         progress.persistProgressAndFinish();
@@ -297,13 +301,11 @@ public class EpisodeProgressSyncCoordinatorTest {
     }
     static final class Host implements EpisodeProgressSyncCoordinator.SyncCallback {
         AnimeItem item = item(1); int number = 1, marked, threshold, finished; boolean replay;
-        final List<AnimeItem> bridged = new ArrayList<>();
         @Override public AnimeItem getAnimeItem() { return item; }
         @Override public int getCurrentEpisodeNumber() { return number; }
         @Override public boolean isManagersInitialized() { return true; }
         @Override public boolean isReplayFromStartRequested() { return replay; }
         @Override public boolean isEpisodeMarkedWatched() { return marked > 0; }
-        @Override public void onBridgeToHistory(AnimeItem item) { bridged.add(item); }
         @Override public void onThreshold5PercentReached() { threshold++; }
         @Override public void onMarkEpisodeWatched() { marked++; }
         @Override public boolean isActivityFinishingOrDestroyed() { return false; }

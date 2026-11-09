@@ -48,25 +48,21 @@ public class EpisodePlaybackStorageHelper {
         @Override public void sync() { com.example.anime.data.sync.SyncEngine.getInstance(context).processQueue(); }
 
         @Override public void enqueue(EpisodeProgressSnapshot snapshot, long progressMs, boolean forceCloudSync, Runnable afterSave) {
-            AnimeItem animeItem = snapshot.toAnimeItem();
-            String episodeUrl = snapshot.url;
-            String cleanEpisodeUrl = WatchedManager.cleanUrl(episodeUrl);
-            String animeBaseUrl = EpisodeUrlHelper.getAnimeBaseUrl(cleanEpisodeUrl);
-            String canonicalId = com.example.anime.tracking.WatchTrackingRepository.get(context).identity(animeItem.getTitulo(), cleanEpisodeUrl);
-            String animeId = !canonicalId.isEmpty() ? canonicalId
-                    : LocalPersistenceManager.normalizeUrlToId(animeBaseUrl);
-            boolean legacyWatched = WatchedManager.isWatched(context, cleanEpisodeUrl);
-
-            long durationMs = snapshot.durationMs;
-            if (durationMs <= 0L) {
-                durationMs = ContinueWatchingManager.getSavedDurationMs(context, cleanEpisodeUrl);
-            }
-            EpisodeProgressSnapshot.Records records = snapshot.records(animeId, progressMs, durationMs, System.currentTimeMillis());
-            if (durationMs > 0L) ContinueWatchingManager.saveDurationMs(context, cleanEpisodeUrl, durationMs);
-            if (local != null) {
-                local.executeAsync(() -> {
-                    boolean alreadyWatched = legacyWatched
-                            || local.isEpisodeWatched(cleanEpisodeUrl);
+            if (local == null) return;
+            long capturedAt = System.currentTimeMillis();
+            local.executeAsync(() -> {
+                android.os.Trace.beginSection("Episode.progress.room");
+                try {
+                    String cleanEpisodeUrl = WatchedManager.cleanUrl(snapshot.url);
+                    String canonicalId = com.example.anime.tracking.WatchTrackingRepository.get(context)
+                            .identity(snapshot.title, cleanEpisodeUrl);
+                    String animeId = !canonicalId.isEmpty() ? canonicalId
+                            : LocalPersistenceManager.normalizeUrlToId(EpisodeUrlHelper.getAnimeBaseUrl(cleanEpisodeUrl));
+                    long durationMs = snapshot.durationMs > 0L ? snapshot.durationMs
+                            : ContinueWatchingManager.getSavedDurationMs(context, cleanEpisodeUrl);
+                    EpisodeProgressSnapshot.Records records = snapshot.records(animeId, progressMs, durationMs, capturedAt);
+                    if (durationMs > 0L) ContinueWatchingManager.saveDurationMs(context, cleanEpisodeUrl, durationMs);
+                    boolean alreadyWatched = WatchedManager.isWatched(context, cleanEpisodeUrl);
                     local.saveProgress(records.history, forceCloudSync);
                     local.updateEpisodeHistoryProgress(cleanEpisodeUrl, progressMs);
                     if (alreadyWatched) {
@@ -75,9 +71,12 @@ public class EpisodePlaybackStorageHelper {
                         local.saveContinueWatching(records.continuing, forceCloudSync);
                     }
                     afterSave.run();
-                });
-            }
-
+                } catch (Exception e) {
+                    Log.w(TAG, "Error saving playback snapshot", e);
+                } finally {
+                    android.os.Trace.endSection();
+                }
+            });
         }
     }
 

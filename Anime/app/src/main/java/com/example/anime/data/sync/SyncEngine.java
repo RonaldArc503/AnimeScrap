@@ -230,10 +230,22 @@ public class SyncEngine {
         // Tracking changes can alter badges even when the local playback row wins.
         // Receiving the same documents again does not require rebuilding every projection.
         if (stats.roomApplied == 0 && !stats.trackingChanged) return;
+        projectPlaybackChanges();
+    }
+
+    private void projectPlaybackChanges() {
         com.example.anime.data.local.LocalPersistenceManager persistence =
                 com.example.anime.data.local.LocalPersistenceManager.getInstance(context);
-        persistence.refreshMemoryCacheSync();
-        SyncPreferencesRestorer.restoreFromRoom(context, persistence);
+        // The final playback snapshot must reach Room before rebuilding preferences from it.
+        if (com.example.anime.ContinueWatchingTracker.deferDuringPlayback("sync.playback.projection",
+                () -> persistence.executeAsync(this::projectPlaybackChanges))) return;
+        android.os.Trace.beginSection("Episode.sync.projection");
+        try {
+            persistence.refreshMemoryCacheSync();
+            SyncPreferencesRestorer.restoreFromRoom(context, persistence);
+        } finally {
+            android.os.Trace.endSection();
+        }
         notifySyncComplete();
     }
 

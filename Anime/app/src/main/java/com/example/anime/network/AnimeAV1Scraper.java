@@ -176,49 +176,32 @@ public class AnimeAV1Scraper implements AnimeSource {
     //  1. Fetch por genero
     // ================================================================
     public static List<AnimeItem> fetchByGenre(String genreSlug, int page, int maxItems) throws IOException {
+        return fetchCatalog(catalogUrl(genreSlug, null, page), maxItems);
+    }
+
+    public static List<AnimeItem> fetchByCategory(String categorySlug, int page, int maxItems) throws IOException {
+        return fetchCatalog(catalogUrl(null, categorySlug, page), maxItems);
+    }
+
+    static String catalogUrl(String genreSlug, String categorySlug, int page) {
+        okhttp3.HttpUrl.Builder url = okhttp3.HttpUrl.get(CATALOGO_URL).newBuilder();
+        if (genreSlug != null && !genreSlug.isEmpty()) url.addQueryParameter("genre", genreSlug);
+        if (categorySlug != null && !categorySlug.isEmpty()) url.addQueryParameter("category", categorySlug);
+        if (page > 1) url.addQueryParameter("page", String.valueOf(page));
+        return url.build().toString();
+    }
+
+    private static List<AnimeItem> fetchCatalog(String url, int maxItems) throws IOException {
+        return parseCatalogItems(connect(url).ignoreHttpErrors(false).get(), maxItems);
+    }
+
+    static List<AnimeItem> parseCatalogItems(Document doc, int maxItems) {
         List<AnimeItem> items = new ArrayList<>();
-
-        String url = CATALOGO_URL;
-        if (genreSlug != null && !genreSlug.isEmpty()) {
-            url += "?genre=" + genreSlug;
-            if (page > 1) url += "&page=" + page;
-        } else if (page > 1) {
-            url += "?page=" + page;
-        }
-
-        Log.d(TAG, "fetchByGenre: " + url);
-
-        Document doc = connect(url).get();
-
-        Elements articles = doc.select("article.group\\/item");
-
-        for (Element article : articles) {
+        for (Element article : doc.select("article.group\\/item")) {
             if (items.size() >= maxItems) break;
-
-            Element link = article.selectFirst("a.absolute.inset-0");
-            if (link == null) continue;
-
-            String detailUrl = link.absUrl("href");
-            if (detailUrl.isEmpty()) continue;
-
-            Element img = article.selectFirst("img.aspect-poster");
-            String imageUrl = null;
-            if (img != null) {
-                imageUrl = img.attr("src");
-                if (imageUrl.isEmpty()) imageUrl = img.attr("data-src");
-            }
-
-            Element titleEl = article.selectFirst("h3.line-clamp-2");
-            String titulo = titleEl != null ? titleEl.text().trim() : "";
-            if (titulo.isEmpty()) continue;
-
-            AnimeItem item = new AnimeItem(titulo, "", imageUrl, detailUrl, 0);
-            item.setAnime(true);
-            item.setFuente(FUENTE);
-            items.add(item);
+            AnimeItem item = parseCatalogItem(article);
+            if (item != null) items.add(item);
         }
-
-        Log.d(TAG, "fetchByGenre total: " + items.size());
         return items;
     }
 
@@ -932,11 +915,14 @@ public class AnimeAV1Scraper implements AnimeSource {
     }
 
     public static int getTotalPages(String genreSlug) throws IOException {
-        String url = CATALOGO_URL;
-        if (genreSlug != null && !genreSlug.isEmpty()) url += "?genre=" + genreSlug;
+        return parseTotalPages(connect(catalogUrl(genreSlug, null, 1)).ignoreHttpErrors(false).get());
+    }
 
-        Document doc = connect(url).get();
+    public static int getCategoryTotalPages(String categorySlug) throws IOException {
+        return parseTotalPages(connect(catalogUrl(null, categorySlug, 1)).ignoreHttpErrors(false).get());
+    }
 
+    static int parseTotalPages(Document doc) {
         int maxPage = 1;
         Elements pageLinks = doc.select("a[href*='page=']");
         for (Element link : pageLinks) {

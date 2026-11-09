@@ -40,20 +40,37 @@ public final class EpisodePushRegistrationWorker extends Worker {
         android.app.NotificationChannel channel = manager == null ? null : manager.getNotificationChannel(SyncNotificationHelper.CHANNEL_ID_NEW_EPISODES);
         if (channel != null && channel.getImportance() == android.app.NotificationManager.IMPORTANCE_NONE) enabled = false;
         if (!enabled && !state.contains("registered_uid")) return Result.success();
+        Runnable registerAfterPlayback = () -> EpisodePushRegistration.schedule(app);
+        if (enabled && ContinueWatchingTracker.deferDuringPlayback("push.registration", registerAfterPlayback)) {
+            return Result.retry();
+        }
         HttpURLConnection connection = null;
         try {
             String token = Tasks.await(FirebaseMessaging.getInstance().getToken(), 25, TimeUnit.SECONDS);
             JSONArray followed = new JSONArray();
             WatchTrackingRepository repository = WatchTrackingRepository.get(app);
-            if (enabled) for (ContinueWatchingTracker.FollowedAnime anime : ContinueWatchingTracker.getFollowedAnimes(app)) {
-                WatchTrackingState tracking = repository.state(anime.animeId);
-                JSONArray sources = new JSONArray();
-                for (String source : new java.util.TreeSet<>(tracking.sources.values())) sources.put(source);
-                if (sources.length() == 0) sources.put(WatchedManager.getAnimeBaseUrl(anime.detailUrl));
-                followed.put(new JSONObject().put("id", anime.animeId).put("sources", sources)
-                        .put("baseline", Math.max(anime.maxWatchedEpisode, Math.max(tracking.maxAvailable(),
-                                WatchedManager.getLastKnownEpisodeCount(app, anime.detailUrl)))));
-                if (followed.length() >= 150) break;
+            if (enabled) {
+                java.util.List<ContinueWatchingTracker.FollowedAnime> candidates =
+                        ContinueWatchingTracker.getFollowedAnimes(app, this::isStopped);
+                if (candidates == null) {
+                    if (isStopped()) return Result.success();
+                    ContinueWatchingTracker.deferDuringPlayback("push.registration", registerAfterPlayback);
+                    return Result.retry();
+                }
+                for (ContinueWatchingTracker.FollowedAnime anime : candidates) {
+                    if (isStopped()) return Result.success();
+                    if (ContinueWatchingTracker.deferDuringPlayback("push.registration", registerAfterPlayback)) {
+                        return Result.retry();
+                    }
+                    WatchTrackingState tracking = repository.state(anime.animeId);
+                    JSONArray sources = new JSONArray();
+                    for (String source : new java.util.TreeSet<>(tracking.sources.values())) sources.put(source);
+                    if (sources.length() == 0) sources.put(WatchedManager.getAnimeBaseUrl(anime.detailUrl));
+                    followed.put(new JSONObject().put("id", anime.animeId).put("sources", sources)
+                            .put("baseline", Math.max(anime.maxWatchedEpisode, Math.max(tracking.maxAvailable(),
+                                    WatchedManager.getLastKnownEpisodeCount(app, anime.detailUrl)))));
+                    if (followed.length() >= 150) break;
+                }
             }
             JSONObject body = new JSONObject().put("token", token).put("enabled", enabled).put("followed", followed);
             String fingerprint = user.getUid() + ":" + hex(MessageDigest.getInstance("SHA-256")

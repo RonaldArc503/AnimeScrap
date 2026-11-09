@@ -99,13 +99,24 @@ public class EpisodePlaybackLifecycleCoordinatorTest {
     }
 
     @Test public void stopCapturesCurrentMotorStateAndSavesWithoutChangingOrder() {
+        lifecycle.onStart();
+        events.clear();
         motor.position = 140_000;
         motor.playing = false;
         lifecycle.onStop();
-        assertEquals("session:false", events.get(0));
+        assertTrue(events.indexOf("syncCloudPlaybackProgress") < events.indexOf("session:false"));
         assertEquals(140_000, state.getRecoveryPositionMs());
         assertFalse(state.wasPlayingBeforePause());
         assertEquals(140_000, saves.get(0).positionMs);
+    }
+
+    @Test public void stopAndCloseReleaseTheSameSessionOnlyOnce() {
+        lifecycle.onStart();
+        lifecycle.onStart();
+        lifecycle.onStop();
+        lifecycle.close();
+        assertEquals(1, events.stream().filter("session:true"::equals).count());
+        assertEquals(1, events.stream().filter("session:false"::equals).count());
     }
 
     @Test public void startUsesRecoveryIntentWithoutRecreatingExistingPlayer() {

@@ -1,7 +1,9 @@
 package com.example.anime.player;
 
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Trace;
 import android.util.Log;
 import android.view.View;
 import android.webkit.WebView;
@@ -272,8 +274,10 @@ public final class EpisodeWebTimingCoordinator {
                     progressHandler.removeCallbacksAndMessages(null);
                     return;
                 }
-                activeWebView.evaluateJavascript(
-                        WebPlayerScriptProvider.SCRIPT_WEB_PROGRESS_MONITOR,
+                boolean traceVideo = Build.VERSION.SDK_INT >= 29 && Trace.isEnabled();
+                activeWebView.evaluateJavascript(traceVideo
+                                ? WebPlayerScriptProvider.SCRIPT_WEB_PROGRESS_MONITOR_TRACE
+                                : WebPlayerScriptProvider.SCRIPT_WEB_PROGRESS_MONITOR,
                         result -> {
                             webJsExecutionGate.release(jsToken);
                             if (generation != currentGeneration || monitor != monitorGeneration || callback.isActivityPaused()) return;
@@ -285,6 +289,12 @@ public final class EpisodeWebTimingCoordinator {
                                         float current = Float.parseFloat(parts[0]);
                                         float duration = Float.parseFloat(parts[1]);
                                         boolean paused = parts.length >= 3 && "1".equals(parts[2]);
+                                        if (traceVideo && Build.VERSION.SDK_INT >= 29 && parts.length == 6) {
+                                            Trace.setCounter("Episode.web.positionMs", (long) (current * 1000f));
+                                            Trace.setCounter("Episode.web.bufferAheadMs", Long.parseLong(parts[3]));
+                                            Trace.setCounter("Episode.web.readyState", Long.parseLong(parts[4]));
+                                            Trace.setCounter("Episode.web.droppedFrames", Long.parseLong(parts[5]));
+                                        }
                                         if (duration > 0 && current >= 0) {
                                             applyRealWebViewTiming(current, duration, paused, true);
                                             callback.onSaveDuration((long) (duration * 1000f));

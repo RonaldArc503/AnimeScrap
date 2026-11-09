@@ -350,6 +350,8 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         Intent intent = new Intent(requireContext(), com.example.anime.activities.GeneroAnimeActivity.class);
         if (section.moduleType != null) {
             intent.putExtra(com.example.anime.activities.GeneroAnimeActivity.EXTRA_MODULE_TYPE, section.moduleType);
+        } else if (section.categorySlug != null) {
+            intent.putExtra(com.example.anime.activities.GeneroAnimeActivity.EXTRA_CATEGORY_SLUG, section.categorySlug);
         } else {
             intent.putExtra(com.example.anime.activities.GeneroAnimeActivity.EXTRA_GENERO_SLUG, section.genreSlug);
         }

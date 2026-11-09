@@ -46,7 +46,6 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.bumptech.glide.Glide;
 import com.example.anime.AnimeDetailActivity;
-import com.example.anime.ContinueWatchingTracker;
 import com.example.anime.ContinueWatchingManager;
 import com.example.anime.HomeFragment;
 import com.example.anime.MainActivity;
@@ -1795,11 +1794,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
             }
 
             @Override
-            public void onBridgeToHistory(@NonNull AnimeItem item) {
-                HomeFragment.saveToHistory(EpisodeDetailActivity.this, item);
-            }
-
-            @Override
             public void onThreshold5PercentReached() {
                 checkAndMarkPendingWatchedEpisode();
             }
@@ -1998,7 +1992,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
         if (webViewSetupHelper != null) webViewSetupHelper.release();
         playbackState.setActivityPaused(true);
         playbackState.setSeeking(false);
-        ContinueWatchingTracker.setPlaybackSessionActive(false);
         stopLoadingAnimation();
         if (progressCoordinator != null) progressCoordinator.stopProgressAutoSave();
         if (playbackActionCoordinator != null) playbackActionCoordinator.destroy();

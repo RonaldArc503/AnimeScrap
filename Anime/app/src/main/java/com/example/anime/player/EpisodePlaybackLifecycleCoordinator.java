@@ -61,6 +61,7 @@ public class EpisodePlaybackLifecycleCoordinator {
     private final EpisodeUiInitializer.Views views;
     private final WebJsExecutionGate webJsExecutionGate;
     private final Consumer<Boolean> setPlaybackSessionActive;
+    private boolean ownsPlaybackSession;
     private boolean suspended, restoredIntent, closed;
     private boolean webResumeRequested;
     private Runnable pendingWebResume;
@@ -200,16 +201,19 @@ public class EpisodePlaybackLifecycleCoordinator {
 
     public void onStop() {
         cancelWebResume();
-        setPlaybackSessionActive.accept(false);
         captureBeforeSystemPause();
         progress.saveCurrentProgressSnapshot();
         progress.syncCloudPlaybackProgress(true);
         host.releaseAudioFocus();
+        releasePlaybackSession();
     }
 
     public void onStart() {
         if (closed) return;
-        setPlaybackSessionActive.accept(true);
+        if (!ownsPlaybackSession) {
+            ownsPlaybackSession = true;
+            setPlaybackSessionActive.accept(true);
+        }
         ExoPlayer exoPlayer = webVisible() ? null : host.getExoPlayer();
         boolean wasPlaying = playbackState.wasPlayingBeforePause();
         int serverIndex = selection.getCurrentServerIndex();
@@ -282,5 +286,16 @@ public class EpisodePlaybackLifecycleCoordinator {
         if (pendingWebResume != null) resumeScheduler.remove(pendingWebResume);
         pendingWebResume = null;
     }
-    public void close() { closed = true; webResumeRequested = false; cancelWebResume(); }
+    private void releasePlaybackSession() {
+        if (!ownsPlaybackSession) return;
+        ownsPlaybackSession = false;
+        setPlaybackSessionActive.accept(false);
+    }
+
+    public void close() {
+        closed = true;
+        webResumeRequested = false;
+        cancelWebResume();
+        releasePlaybackSession();
+    }
 }
