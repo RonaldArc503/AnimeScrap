@@ -17,6 +17,7 @@
 local.properties
 *.class
 scratch/
+backend/registration/node_modules/
 scratch_*.html
 /keystore.properties
 *.jks

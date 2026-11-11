@@ -7,27 +7,35 @@ import com.example.anime.ContinueWatchingManager;
 import com.example.anime.CompletedManager;
 import com.example.anime.DismissedContinueWatchingManager;
 import com.example.anime.WatchedManager;
+import com.example.anime.data.ContinueWatchingHistoryManager;
 import com.example.anime.data.local.AppDatabase;
 import com.example.anime.data.local.LocalPersistenceManager;
 import com.example.anime.data.local.entity.ContinueWatchingEntity;
 import com.example.anime.data.local.entity.WatchTrackingEntity;
 import com.example.anime.data.sync.SyncEngine;
 import com.example.anime.data.sync.SyncOperation;
+import com.example.anime.database.entities.CachedAnimeDetail;
 import com.example.anime.models.AnimeDetail;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.models.Episode;
 import com.example.anime.models.Season;
+import com.example.anime.repository.CacheRepository;
 import com.example.anime.utils.CanonicalAnimeUtil;
 import com.example.anime.utils.GsonInstance;
+import com.google.firebase.auth.FirebaseAuth;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
 /** Room owns tracking. All mutations run off the UI thread and serialize with Room transactions. */
 public final class WatchTrackingRepository {
+    private static final Pattern PUSH_EPISODE_URL = Pattern.compile(
+            "https://(?:jkanime\\.net/|animeav1\\.com/media/)[a-z0-9][a-z0-9-]*/[0-9]{1,12}/?");
     private static volatile WatchTrackingRepository instance;
     private final Context context;
     private final AppDatabase db;
@@ -288,56 +296,7 @@ public final class WatchTrackingRepository {
                 int baseline = WatchedManager.getLastKnownEpisodeCount(context, url);
                 state.observe(source, incoming, seen, baseline, observedAt, pending);
                 for (int ep : seen) state.consume(ep, observedAt);
-                // Never displace a partially watched episode when a later release appears.
-                ContinueWatchingEntity partial = null;
-                for (ContinueWatchingEntity cw : LocalPersistenceManager.getInstance(context).getContinueWatching()) {
-                    if (cw != null && CanonicalAnimeUtil.isSameTrackedAnime(title, url, cw.getTitulo(), cw.getEpisodeUrl())
-                            && cw.getProgressMs() >= WatchTrackingState.MEANINGFUL_PROGRESS_MS
-                            && !seen.contains(cw.getEpisodeNumber())
-                            && (partial == null || cw.getLastWatchedAt() > partial.getLastWatchedAt())) partial = cw;
-                }
-                int candidate = state.selectContinueEpisode(seen, partial == null ? 0 : partial.getEpisodeNumber());
-                if (candidate > 0 && !seen.isEmpty() && !CompletedManager.isCompleted(context, url)
-                        && !DismissedContinueWatchingManager.isDismissed(context, title, url)) {
-                    String selectedUrl = partial == null ? null : partial.getEpisodeUrl();
-                    String selectedSource = partial == null ? state.preferredSource : partial.getFuente();
-                    if (selectedUrl == null) {
-                        Map<Integer, String> preferred = state.episodeUrls.get(selectedSource);
-                        if (preferred != null) selectedUrl = preferred.get(candidate);
-                        if (selectedUrl == null) for (Map.Entry<String, Map<Integer, String>> entry : state.episodeUrls.entrySet())
-                            if (entry.getValue() != null && entry.getValue().containsKey(candidate)) { selectedSource = entry.getKey(); selectedUrl = entry.getValue().get(candidate); break; }
-                    }
-                    if (selectedUrl != null) {
-                        AnimeItem item = new AnimeItem(row.title, "Episodio " + candidate, row.poster, selectedUrl, 0);
-                        item.setFuente(selectedSource);
-                        item.setAnimePosterUrl(row.poster);
-                        if (partial != null && partial.getPreviewUrl() != null && !partial.getPreviewUrl().isEmpty()) {
-                            item.setEpisodeThumbnailUrl(partial.getPreviewUrl());
-                        }
-                        if (detail != null && detail.getSeasons() != null) {
-                            for (Season s : detail.getSeasons()) {
-                                if (s != null && s.getEpisodes() != null) {
-                                    for (Episode epObj : s.getEpisodes()) {
-                                        if (epObj != null && epObj.getEpisodeNumberInt() == candidate) {
-                                            if (epObj.getThumbnail() != null && !epObj.getThumbnail().isEmpty()) {
-                                                item.setEpisodeThumbnailUrl(epObj.getThumbnail());
-                                            }
-                                            break;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        item.setLastWatchedAt(state.lastPlayedAt);
-                        if (partial != null) { item.setProgressMs(partial.getProgressMs()); item.setDurationMs(partial.getDurationMs()); }
-                        boolean isNew = state.isNew(candidate, item.getProgressMs(), false, System.currentTimeMillis());
-                        item.setNewEpisode(isNew);
-                        if (isNew) {
-                            item.setNewEpisodeDetectedAt(System.currentTimeMillis());
-                        }
-                        chosen[0] = item;
-                    }
-                }
+                chosen[0] = selectContinueItem(row, state, seen, title, url, detail);
                 save(row, state);
             });
         } catch (Exception e) {
@@ -345,6 +304,140 @@ public final class WatchTrackingRepository {
         }
         return chosen[0];
     }
+
+    /** Applies a verified batch without refreshing the provider's full-list TTL. */
+    public boolean applyPublishedEpisodes(String uid, String id, Map<Integer, String> reported, long detectedAt) {
+        try {
+            return db.runInTransaction(() -> {
+                if (!uid.equals(FirebaseAuth.getInstance().getUid())) return false;
+                WatchTrackingEntity row = db.watchTrackingDao().get(id);
+                if (row == null) return false;
+                if (CompletedManager.isCompleted(context, row.detailUrl)
+                        || DismissedContinueWatchingManager.isDismissed(context, row.title, row.detailUrl)) return true;
+                WatchTrackingState state = decode(row.stateJson);
+                Set<Integer> seen = watched(row.title, row.detailUrl, state);
+                if (seen.isEmpty()) return false;
+                int lastWatched = java.util.Collections.max(seen);
+                int baseline = Math.max(lastWatched, WatchedManager.getLastKnownEpisodeCount(context, row.detailUrl));
+                Map<Integer, String> confirmed = new TreeMap<>();
+                for (Map.Entry<Integer, String> event : reported.entrySet()) {
+                    int episode = event.getKey();
+                    if (seen.contains(episode)) continue;
+                    String url = confirmedUrl(row, state, episode, event.getValue());
+                    if (url == null) return false;
+                    confirmed.put(episode, url);
+                }
+                if (confirmed.isEmpty()) return true;
+                if (!state.observePublished(confirmed.keySet(), seen, baseline, detectedAt)) return false;
+                for (Map.Entry<Integer, String> episode : confirmed.entrySet()) {
+                    String url = episode.getValue();
+                    state.episodeUrls.computeIfAbsent(source(url), ignored -> new TreeMap<>()).put(episode.getKey(), url);
+                }
+                AnimeItem item = selectContinueItem(row, state, seen, row.title, row.detailUrl, null);
+                boolean saveCard = item != null && item.getProgressMs() < WatchTrackingState.MEANINGFUL_PROGRESS_MS
+                        && WatchedManager.extractEpisodeNumber(item.getDetailUrl()) == lastWatched + 1
+                        && confirmed.containsKey(lastWatched + 1);
+                if (saveCard && !ContinueWatchingHistoryManager.isValidContinueItem(item)) {
+                    CachedAnimeDetail cached = CacheRepository.getInstance(context).peekAnimeDetail(row.detailUrl);
+                    if (cached == null || cached.posterUrl == null) return false;
+                    item.setImagenUrl(cached.posterUrl);
+                    item.setAnimePosterUrl(cached.posterUrl);
+                    if (!ContinueWatchingHistoryManager.isValidContinueItem(item)) return false;
+                }
+                if (!uid.equals(FirebaseAuth.getInstance().getUid())) return false;
+                save(row, state);
+                if (saveCard) {
+                    ContinueWatchingEntity existing = db.continueWatchingDao().getById(id);
+                    boolean alreadyProjected = existing != null
+                            && WatchedManager.normalize(existing.getEpisodeUrl()).equals(WatchedManager.normalize(item.getDetailUrl()))
+                            && existing.isHasNewEpisode() == item.isNewEpisode()
+                            && existing.getNewEpisodeDetectedAt() == item.getNewEpisodeDetectedAt()
+                            && !existing.getEffectiveImageUrl().isEmpty();
+                    if (!alreadyProjected && !ContinueWatchingHistoryManager.saveContinueWatchingInRoom(context, id, item)) {
+                        throw new IllegalStateException("Unable to persist published episode");
+                    }
+                }
+                return true;
+            });
+        } catch (RuntimeException error) {
+            android.util.Log.w("WatchTrackingRepository", "Published episodes remain pending", error);
+            reload();
+            return false;
+        }
+    }
+
+    @Nullable private String confirmedUrl(WatchTrackingEntity row, WatchTrackingState state, int episode, String url) {
+        if (isTrackedEpisodeUrl(row, state, episode, url)) return url;
+        for (Map<Integer, String> urls : state.episodeUrls.values()) {
+            String knownUrl = urls.get(episode);
+            if (isTrackedEpisodeUrl(row, state, episode, knownUrl)) return knownUrl;
+        }
+        return null;
+    }
+
+    private boolean isTrackedEpisodeUrl(WatchTrackingEntity row, WatchTrackingState state, int episode, String url) {
+        if (url == null || !PUSH_EPISODE_URL.matcher(url).matches()
+                || WatchedManager.extractEpisodeNumber(url) != episode) return false;
+        String base = WatchedManager.getAnimeBaseUrl(url);
+        return base.equals(WatchedManager.getAnimeBaseUrl(row.detailUrl))
+                || base.equals(WatchedManager.getAnimeBaseUrl(state.sources.get(source(url))));
+    }
+
+    @Nullable private AnimeItem selectContinueItem(WatchTrackingEntity row, WatchTrackingState state,
+                                                  Set<Integer> seen, String title, String url, @Nullable AnimeDetail detail) {
+        // Never displace a partially watched episode when a later release appears.
+        ContinueWatchingEntity partial = null;
+        for (ContinueWatchingEntity cw : LocalPersistenceManager.getInstance(context).getContinueWatching()) {
+            if (cw != null && CanonicalAnimeUtil.isSameTrackedAnime(title, url, cw.getTitulo(), cw.getEpisodeUrl())
+                    && cw.getProgressMs() >= WatchTrackingState.MEANINGFUL_PROGRESS_MS
+                    && !seen.contains(cw.getEpisodeNumber())
+                    && (partial == null || cw.getLastWatchedAt() > partial.getLastWatchedAt())) partial = cw;
+        }
+        int candidate = state.selectContinueEpisode(seen, partial == null ? 0 : partial.getEpisodeNumber());
+        if (candidate > 0 && !seen.isEmpty() && !CompletedManager.isCompleted(context, url)
+                && !DismissedContinueWatchingManager.isDismissed(context, title, url)) {
+            String selectedUrl = partial == null ? null : partial.getEpisodeUrl();
+            String selectedSource = partial == null ? state.preferredSource : partial.getFuente();
+            if (selectedUrl == null) {
+                Map<Integer, String> preferred = state.episodeUrls.get(selectedSource);
+                if (preferred != null) selectedUrl = preferred.get(candidate);
+                if (selectedUrl == null) for (Map.Entry<String, Map<Integer, String>> entry : state.episodeUrls.entrySet())
+                    if (entry.getValue() != null && entry.getValue().containsKey(candidate)) { selectedSource = entry.getKey(); selectedUrl = entry.getValue().get(candidate); break; }
+            }
+            if (selectedUrl != null) {
+                AnimeItem item = new AnimeItem(row.title, "Episodio " + candidate, row.poster, selectedUrl, 0);
+                item.setFuente(selectedSource);
+                item.setAnimePosterUrl(row.poster);
+                if (partial != null && partial.getPreviewUrl() != null && !partial.getPreviewUrl().isEmpty()) {
+                    item.setEpisodeThumbnailUrl(partial.getPreviewUrl());
+                }
+                if (detail != null && detail.getSeasons() != null) {
+                    for (Season s : detail.getSeasons()) {
+                        if (s != null && s.getEpisodes() != null) {
+                            for (Episode epObj : s.getEpisodes()) {
+                                if (epObj != null && epObj.getEpisodeNumberInt() == candidate) {
+                                    if (epObj.getThumbnail() != null && !epObj.getThumbnail().isEmpty()) {
+                                        item.setEpisodeThumbnailUrl(epObj.getThumbnail());
+                                    }
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                item.setLastWatchedAt(state.lastPlayedAt);
+                if (partial != null) { item.setProgressMs(partial.getProgressMs()); item.setDurationMs(partial.getDurationMs()); }
+                boolean isNew = state.isNew(candidate, item.getProgressMs(), false, System.currentTimeMillis());
+                item.setNewEpisode(isNew);
+                if (isNew) {
+                    item.setNewEpisodeDetectedAt(state.novelty.get(candidate).detectedAt);
+                }
+                return item;
+            }
+        }
+        return null;
+    }
+
     public static String source(String url) {
         if (url != null && url.contains("animeav1.com")) return "animeav1";
         if (url != null && url.contains("animev1.com")) return "animev1";

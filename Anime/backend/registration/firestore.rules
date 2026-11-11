@@ -1,0 +1,46 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Public status only. Maintenance may be read before login; only Admin SDK can write.
+    match /adminConfig/maintenance {
+      allow get: if true;
+    }
+    // Configuración y estado de registro públicos para comprobación de cupos y admisión en la app.
+    match /adminConfig/registration {
+      allow read: if true;
+    }
+    match /adminRuntime/registration {
+      allow read: if true;
+    }
+
+    // A valid session can receive its own ban reason, including after Auth is disabled.
+    // No client can list notices, read another account's reason, or change moderation.
+    match /adminModeration/{uid} {
+      // Deleted accounts lose Auth. Their tombstone contains only a generic removal notice,
+      // so a former installation can finish wiping even after its token has expired.
+      allow get: if (request.auth != null && request.auth.uid == uid)
+        || resource.data.get('deleted', false) == true || resource.data.get('deleting', false) == true;
+    }
+    // Old tokens and queued sync operations must not recreate a deleted account's data.
+    match /users/{uid} {
+      allow read: if !exists(/databases/$(database)/documents/adminModeration/$(uid))
+        || get(/databases/$(database)/documents/adminModeration/$(uid)).data.get('banned', false) != true;
+      allow update: if request.auth != null && request.auth.uid == uid
+        && (!exists(/databases/$(database)/documents/adminModeration/$(uid))
+          || get(/databases/$(database)/documents/adminModeration/$(uid)).data.get('banned', false) != true)
+        && !request.resource.data.diff(resource.data).affectedKeys()
+          .hasAny(['uid', 'displayName', 'username', 'usernameKey', 'legacyDisplayName']);
+    }
+    match /users/{uid}/{collection}/{document=**} {
+      allow read, write: if !exists(/databases/$(database)/documents/adminModeration/$(uid))
+        || get(/databases/$(database)/documents/adminModeration/$(uid)).data.get('banned', false) != true;
+    }
+    // Preserve the app's existing access behavior outside the new admin namespaces.
+    // This is deliberately NOT a complete security audit of the Android app.
+    match /{collection}/{document=**} {
+      allow read, write: if !(collection in [
+        'adminConfig', 'adminRuntime', 'adminAdmissions', 'adminModeration', 'adminUsernames', 'users'
+      ]);
+    }
+  }
+}

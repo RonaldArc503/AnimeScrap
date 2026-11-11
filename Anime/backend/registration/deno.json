@@ -1,0 +1,10 @@
+{
+  "imports": {
+    "firebase-admin/app": "npm:firebase-admin@14.5.0/app",
+    "firebase-admin/auth": "npm:firebase-admin@14.5.0/auth",
+    "firebase-admin/firestore": "npm:firebase-admin@14.5.0/firestore",
+    "jose": "npm:jose@6.2.1"
+  },
+  "compilerOptions": { "strict": true },
+  "nodeModulesDir": "auto"
+}

@@ -113,4 +113,10 @@
     <string name="settings_clear_cache_label">Limpiar caché</string>
     <string name="settings_cache_cleared">Caché limpiado correctamente</string>
     <string name="settings_privacy_label">Privacidad</string>
+    <string name="registration_username_hint">Nombre de usuario</string>
+    <string name="registration_generate_username">Generar otro usuario</string>
+    <string name="registration_username_help">Puedes editarlo o generar otro. Máximo 20 caracteres.</string>
+    <string name="registration_username_loading">Buscando un usuario disponible…</string>
+    <string name="registration_username_available">Usuario disponible. Puedes editarlo o generar otro.</string>
+    <string name="registration_username_required">Ingresa un usuario o genera uno con el botón de al lado</string>
 </resources>

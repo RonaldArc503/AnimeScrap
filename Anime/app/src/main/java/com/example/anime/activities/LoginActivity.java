@@ -5,6 +5,8 @@ import android.content.Intent;
 import android.graphics.Rect;
 import android.os.Bundle;
 import android.text.TextUtils;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.text.method.HideReturnsTransformationMethod;
 import android.text.method.PasswordTransformationMethod;
 import android.util.Log;
@@ -17,6 +19,7 @@ import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.ImageView;
+import android.widget.ImageButton;
 import androidx.core.widget.NestedScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -26,6 +29,8 @@ import androidx.appcompat.app.AppCompatActivity;
 import com.example.anime.R;
 import com.example.anime.auth.FirebaseAuthService;
 import com.example.anime.auth.RegistrationPolicyManager;
+import com.example.anime.auth.UsernamePolicy;
+import com.example.anime.auth.SupabaseRegistrationGateway;
 import com.example.anime.models.User;
 
 public class LoginActivity extends AppCompatActivity {
@@ -47,6 +52,12 @@ public class LoginActivity extends AppCompatActivity {
     private EditText etRegEmail;
     private EditText etRegPassword;
     private EditText etRegConfirm;
+    private ImageButton btnGenerateUsername;
+    private TextView tvUsernameSuggestion;
+    private SupabaseRegistrationGateway registrationGateway;
+    private boolean suggestionLoading;
+    private boolean registrationLoading;
+    private int usernameEditVersion;
 
     private ImageView ivEyeLogin;
     private ImageView ivEyeReg;
@@ -76,12 +87,16 @@ public class LoginActivity extends AppCompatActivity {
         setContentView(R.layout.activity_login);
 
         authService = FirebaseAuthService.getInstance(this);
+        registrationGateway = new SupabaseRegistrationGateway(this);
         policyManager = RegistrationPolicyManager.getInstance();
 
         initViews();
         setupTabs();
         setupListeners();
         setupKeyboardFocusInteractions();
+        if (savedInstanceState != null) {
+            etRegUser.setText(savedInstanceState.getString("registration_username", ""));
+        }
         if (savedInstanceState != null && savedInstanceState.getBoolean("register_panel", false)) {
             showRegisterPanel();
         } else {
@@ -105,6 +120,8 @@ public class LoginActivity extends AppCompatActivity {
         etRegEmail = findViewById(R.id.etRegEmail);
         etRegPassword = findViewById(R.id.etRegPassword);
         etRegConfirm = findViewById(R.id.etRegConfirm);
+        btnGenerateUsername = findViewById(R.id.btnGenerateUsername);
+        tvUsernameSuggestion = findViewById(R.id.tvUsernameSuggestion);
 
         ivEyeLogin = findViewById(R.id.ivEyeLogin);
         ivEyeReg = findViewById(R.id.ivEyeReg);
@@ -135,6 +152,15 @@ public class LoginActivity extends AppCompatActivity {
     private void setupListeners() {
         btnLogin.setOnClickListener(v -> handleLogin());
         btnRegister.setOnClickListener(v -> handleRegister());
+        btnGenerateUsername.setOnClickListener(v -> generateUsername());
+        etRegUser.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                usernameEditVersion++;
+                tvUsernameSuggestion.setText(R.string.registration_username_help);
+            }
+            @Override public void afterTextChanged(Editable s) {}
+        });
 
         tvForgot.setOnClickListener(v -> handleForgotPassword());
         findViewById(R.id.tvTermsPrivacy).setOnClickListener(v ->
@@ -300,6 +326,34 @@ public class LoginActivity extends AppCompatActivity {
         tabRegister.setTextColor(getColor(R.color.auth_white));
         tabLogin.setBackground(null);
         tabLogin.setTextColor(getColor(R.color.auth_tab_inactive));
+        etRegUser.post(() -> { if (etRegUser.length() == 0) generateUsername(); });
+    }
+
+    private void generateUsername() {
+        if (suggestionLoading || registrationLoading || !policyManager.isRegistrationAllowed()) return;
+        suggestionLoading = true;
+        btnGenerateUsername.setEnabled(false);
+        tvUsernameSuggestion.setText(R.string.registration_username_loading);
+        int requestedAtVersion = usernameEditVersion;
+        registrationGateway.suggestUsername(etRegUser.getText().toString(), new SupabaseRegistrationGateway.Result() {
+            @Override public void onReady(String username) {
+                if (isFinishing() || isDestroyed()) return;
+                suggestionLoading = false;
+                setRegisterLoading(registrationLoading);
+                // Keep edits made while the network request was in flight.
+                if (usernameEditVersion != requestedAtVersion || registrationLoading) return;
+                etRegUser.setText(username);
+                etRegUser.setSelection(username.length());
+                etRegUser.setError(null);
+                tvUsernameSuggestion.setText(R.string.registration_username_available);
+            }
+            @Override public void onError(String error) {
+                if (isFinishing() || isDestroyed()) return;
+                suggestionLoading = false;
+                setRegisterLoading(registrationLoading);
+                if (usernameEditVersion == requestedAtVersion) tvUsernameSuggestion.setText(error);
+            }
+        });
     }
 
     private void setPasswordVisibility(EditText editText, ImageView eye, boolean visible) {
@@ -352,7 +406,7 @@ public class LoginActivity extends AppCompatActivity {
             return;
         }
 
-        String name = etRegUser.getText().toString().trim();
+        String name = etRegUser.getText().toString();
         String email = etRegEmail.getText().toString().trim();
         String password = etRegPassword.getText().toString().trim();
         String confirmPassword = etRegConfirm.getText().toString().trim();
@@ -374,6 +428,9 @@ public class LoginActivity extends AppCompatActivity {
             @Override
             public void onError(String error) {
                 setRegisterLoading(false);
+                if (error != null && error.toLowerCase(java.util.Locale.ROOT).contains("usuario")) {
+                    etRegUser.setError(error);
+                }
                 Toast.makeText(LoginActivity.this, "Error: " + error, Toast.LENGTH_SHORT).show();
                 Log.e(TAG, "Signup error: " + error);
             }
@@ -405,15 +462,11 @@ public class LoginActivity extends AppCompatActivity {
     }
 
     private void setRegisterLoading(boolean loading) {
+        registrationLoading = loading;
         boolean canRegister = policyManager.isRegistrationAllowed();
         btnRegister.setEnabled(!loading && canRegister);
         btnRegister.setAlpha((!loading && !canRegister) ? 0.45f : 1.0f);
-        etRegUser.setEnabled(!loading && canRegister);
-        etRegEmail.setEnabled(!loading && canRegister);
-        etRegPassword.setEnabled(!loading && canRegister);
-        etRegConfirm.setEnabled(!loading && canRegister);
-        ivEyeReg.setEnabled(!loading && canRegister);
-        cbTerms.setEnabled(!loading && canRegister);
+        setRegisterInputsEnabled(!loading && canRegister);
         if (loading) {
             btnRegister.setText("Creando...");
         } else if (!canRegister) {
@@ -442,10 +495,6 @@ public class LoginActivity extends AppCompatActivity {
             if (bannerRegistrationClosed != null) {
                 bannerRegistrationClosed.setVisibility(View.GONE);
             }
-            btnRegister.setEnabled(true);
-            btnRegister.setAlpha(1.0f);
-            btnRegister.setText("Crear Cuenta");
-            setRegisterInputsEnabled(true);
         } else {
             if (bannerRegistrationClosed != null) {
                 bannerRegistrationClosed.setVisibility(View.VISIBLE);
@@ -453,11 +502,9 @@ public class LoginActivity extends AppCompatActivity {
                     tvRegistrationClosedMessage.setText(message);
                 }
             }
-            btnRegister.setEnabled(false);
-            btnRegister.setAlpha(0.45f);
-            btnRegister.setText(capacityReached ? "Cupos Llenos" : "Registro Cerrado");
-            setRegisterInputsEnabled(false);
         }
+        setRegisterLoading(registrationLoading);
+        if (allowed && panelRegister.getVisibility() == View.VISIBLE && etRegUser.length() == 0) generateUsername();
     }
 
     private void setRegisterInputsEnabled(boolean enabled) {
@@ -468,6 +515,7 @@ public class LoginActivity extends AppCompatActivity {
         ivEyeReg.setEnabled(enabled);
         ivEyeRegConfirm.setEnabled(enabled);
         cbTerms.setEnabled(enabled);
+        btnGenerateUsername.setEnabled(enabled && !suggestionLoading);
     }
 
     private void clearAuthErrors() {
@@ -501,7 +549,13 @@ public class LoginActivity extends AppCompatActivity {
 
     private boolean validateRegisterInput(String name, String email, String password, String confirmPassword) {
         if (TextUtils.isEmpty(name)) {
-            etRegUser.setError("Por favor ingresa tu usuario");
+            etRegUser.setError(getString(R.string.registration_username_required));
+            etRegUser.requestFocus();
+            return false;
+        }
+        if (!UsernamePolicy.isValid(name)) {
+            etRegUser.setError(UsernamePolicy.ERROR);
+            etRegUser.requestFocus();
             return false;
         }
         if (TextUtils.isEmpty(email)) {
@@ -556,6 +610,7 @@ public class LoginActivity extends AppCompatActivity {
     @Override
     protected void onSaveInstanceState(Bundle outState) {
         outState.putBoolean("register_panel", panelRegister.getVisibility() == View.VISIBLE);
+        outState.putString("registration_username", etRegUser.getText().toString());
         super.onSaveInstanceState(outState);
     }
 

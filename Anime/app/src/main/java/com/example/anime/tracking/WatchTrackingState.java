@@ -28,19 +28,39 @@ public final class WatchTrackingState {
     /** Returns newly discovered releases; stale/repeated observations cannot renew a badge. */
     public Set<Integer> observe(String source, Set<Integer> episodes, Set<Integer> watched,
                                 int legacyBaseline, long observedAt, boolean wasPending) {
+        if (source == null) return new TreeSet<>();
+        return observeEpisodes(source, episodes, watched, legacyBaseline, observedAt, wasPending);
+    }
+
+    /** A push confirms specific episodes without checking a provider's entire episode list. */
+    boolean observePublished(Set<Integer> episodes, Set<Integer> watched, int legacyBaseline, long observedAt) {
+        int latest = initialized ? maxAvailable() : Math.max(maxAvailable(), legacyBaseline);
+        for (int episode : watched) latest = Math.max(latest, episode);
+        for (int episode : new TreeSet<>(episodes)) {
+            if (episode > latest + 1) return false;
+            latest = Math.max(latest, episode);
+        }
+        observeEpisodes(null, episodes, watched, legacyBaseline, observedAt, false);
+        return true;
+    }
+
+    private Set<Integer> observeEpisodes(String source, Set<Integer> episodes, Set<Integer> watched,
+                                         int legacyBaseline, long observedAt, boolean wasPending) {
         Set<Integer> releases = new TreeSet<>();
-        if (source == null || episodes == null) return releases;
+        if (episodes == null) return releases;
         if (checkedAt == null) checkedAt = new TreeMap<>();
         if (available == null) available = new TreeSet<>();
         if (novelty == null) novelty = new TreeMap<>();
         long lastCheck = 0L;
-        if (checkedAt.containsKey(source)) {
+        if (source != null && checkedAt.containsKey(source)) {
             Object chk = checkedAt.get(source);
             if (chk instanceof Number) lastCheck = ((Number) chk).longValue();
         }
         if (observedAt < lastCheck) return releases;
         int previousMax = maxAvailable();
-        if (!initialized) previousMax = Math.max(previousMax, legacyBaseline);
+        if (!initialized || (source == null && previousMax == 0)) {
+            previousMax = Math.max(previousMax, legacyBaseline);
+        }
         boolean caughtUp = previousMax > 0;
         Set<Integer> safeWatched = watched != null ? watched : new TreeSet<>();
         if (initialized) {
@@ -54,11 +74,15 @@ public final class WatchTrackingState {
         // A watched latest release is enough to follow future premieres, without
         // marking earlier gaps as watched or treating an existing backlog as new.
         boolean latestKnownWatched = !finished && previousMax > 0 && safeWatched.contains(previousMax);
+        Novelty previousPremiere = novelty.get(previousMax);
+        boolean continuingPremiere = source == null && !finished && previousPremiere != null
+                && previousPremiere.detectedAt > 0 && observedAt >= previousPremiere.detectedAt
+                && observedAt - previousPremiere.detectedAt < BADGE_TTL_MS;
         for (Object obj : episodes) {
             int ep = obj instanceof Number ? ((Number) obj).intValue() : -1;
             if (ep <= 0) continue;
             if (!available.contains(ep) && !safeWatched.contains(ep)
-                    && (((caughtUp || latestKnownWatched) && ep > previousMax) || wasPending)) {
+                    && (((caughtUp || latestKnownWatched || continuingPremiere) && ep > previousMax) || wasPending)) {
                 Novelty event = novelty.get(ep);
                 if (event == null) {
                     event = new Novelty();
@@ -70,8 +94,7 @@ public final class WatchTrackingState {
             available.add(ep);
         }
         initialized = true;
-        long prevSource = (checkedAt.containsKey(source) && checkedAt.get(source) != null) ? checkedAt.get(source) : 0L;
-        checkedAt.put(source, Math.max(observedAt, prevSource));
+        if (source != null) checkedAt.put(source, Math.max(observedAt, lastCheck));
         return releases;
     }
 

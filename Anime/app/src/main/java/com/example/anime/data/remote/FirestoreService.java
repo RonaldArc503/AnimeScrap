@@ -159,8 +159,18 @@ public class FirestoreService {
         if (uid == null) return Tasks.forException(new Exception("No authenticated user"));
         if (profile.getUid() == null) profile.setUid(uid);
 
+        Map<String, Object> data = new HashMap<>();
+        data.put("uid", uid);
+        if (profile.getDisplayName() != null) data.put("displayName", profile.getDisplayName());
+        if (profile.getEmail() != null) data.put("email", profile.getEmail());
+        if (profile.getProfileImageUrl() != null) data.put("profileImageUrl", profile.getProfileImageUrl());
+        if (profile.getBannerUrl() != null) data.put("bannerUrl", profile.getBannerUrl());
+        if (profile.getCreatedAt() > 0) data.put("createdAt", profile.getCreatedAt());
+        if (profile.getLastLoginAt() > 0) data.put("lastLoginAt", profile.getLastLoginAt());
+        data.put("preferences", profile.getPreferences());
+        // Identity fields are assigned only by the registration service.
         return profileRef(uid)
-                .set(profile, SetOptions.merge())
+                .set(data, SetOptions.merge())
                 .addOnSuccessListener(unused ->
                         Log.d(TAG, "Profile saved: " + uid))
                 .addOnFailureListener(e ->
@@ -231,6 +241,7 @@ public class FirestoreService {
 
         return profileRef(uid).get()
                 .continueWith(task -> {
+                    if (!task.isSuccessful()) throw task.getException();
                     if (task.isSuccessful()) {
                         DocumentSnapshot doc = task.getResult();
                         if (doc != null && doc.exists()) {

@@ -38,7 +38,17 @@ public final class SupabaseRegistrationGateway {
         pending = context.getApplicationContext().getSharedPreferences("registration_gateway", Context.MODE_PRIVATE);
     }
 
-    public interface Result { void onReady(); void onError(String message); }
+    public interface Result { void onReady(String username); void onError(String message); }
+
+    public void suggestUsername(String exclude, Result result) {
+        try {
+            JSONObject body = new JSONObject();
+            body.put("exclude", exclude);
+            post("suggest-username", body, result);
+        } catch (Exception ignored) {
+            result.onError("No se pudo generar un usuario. Vuelve a intentarlo.");
+        }
+    }
 
     private String pendingKey(String email) {
         return "email_" + AuthSecurityUtils.hashPassword(email, email.trim().toLowerCase(java.util.Locale.ROOT));
@@ -65,6 +75,16 @@ public final class SupabaseRegistrationGateway {
 
     public void acknowledgeEmail(String email) {
         pending.edit().remove(pendingKey(email)).apply();
+    }
+
+    public void ensureUsername(String firebaseIdToken, Result result) {
+        try {
+            JSONObject body = new JSONObject();
+            body.put("idToken", firebaseIdToken);
+            post("profile", body, result);
+        } catch (Exception ignored) {
+            result.onError("No se pudo comprobar tu identificador de usuario.");
+        }
     }
 
     public void ensureGoogleAccount(String idToken, Result result) {
@@ -94,14 +114,20 @@ public final class SupabaseRegistrationGateway {
                 .post(RequestBody.create(body.toString(), JSON)).build();
         CLIENT.newCall(request).enqueue(new Callback() {
             @Override public void onFailure(@NonNull Call call, @NonNull IOException error) {
-                main.post(() -> result.onError("No se pudo conectar con el registro. Reintenta con los mismos datos."));
+                main.post(() -> result.onError("suggest-username".equals(path)
+                        ? "No se pudo generar un usuario. Revisa tu conexión y vuelve a intentarlo."
+                        : "No se pudo conectar con el registro. Reintenta con los mismos datos."));
             }
             @Override public void onResponse(@NonNull Call call, @NonNull Response response) {
                 try (Response safeResponse = response) {
                     ResponseBody responseBody = safeResponse.body();
                     JSONObject data = new JSONObject(responseBody != null ? responseBody.string() : "{}");
                     if (safeResponse.isSuccessful() && data.optBoolean("ok", false)) {
-                        main.post(result::onReady);
+                        String username = data.optString("username", "");
+                        if ("suggest-username".equals(path) && !UsernamePolicy.isValid(username)) {
+                            throw new IOException("Invalid username suggestion");
+                        }
+                        main.post(() -> result.onReady(username));
                     } else {
                         String message = data.optString("error", "No se pudo completar el registro. Inténtalo más tarde.");
                         main.post(() -> result.onError(message));

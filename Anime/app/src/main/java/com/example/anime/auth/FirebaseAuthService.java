@@ -69,23 +69,25 @@ public class FirebaseAuthService {
 
     public void registerWithEmail(String email, String password, String displayName,
                                    OnAuthCompleteListener listener) {
+        if (displayName == null || (!displayName.isEmpty() && !UsernamePolicy.isValid(displayName))) {
+            listener.onError(UsernamePolicy.ERROR);
+            return;
+        }
         String securePassword = AuthSecurityUtils.hashPassword(email, password);
         registrationGateway.registerEmail(email, securePassword, displayName, new SupabaseRegistrationGateway.Result() {
-            @Override public void onReady() {
+            @Override public void onReady(String ignoredUsername) {
                 firebaseAuth.signInWithEmailAndPassword(email, securePassword)
                 .addOnCompleteListener(task -> {
                     if (task.isSuccessful()) {
                         FirebaseUser firebaseUser = firebaseAuth.getCurrentUser();
                         if (firebaseUser != null) {
-                            User user = new User(firebaseUser.getUid(), email, displayName);
-                            saveUserToFirestore(user, success -> {
-                                if (success) {
+                            loadUserFromFirestore(firebaseUser.getUid(), new OnAuthCompleteListener() {
+                                @Override public void onSuccess(User user) {
                                     registrationGateway.acknowledgeEmail(email);
                                     Log.d(TAG, "User registered successfully: " + email);
                                     listener.onSuccess(user);
-                                } else {
-                                    listener.onError("Failed to save user data");
                                 }
+                                @Override public void onError(String error) { listener.onError(error); }
                             });
                         }
                     } else {
@@ -182,27 +184,6 @@ public class FirebaseAuthService {
                                     new OnAuthCompleteListener() {
                                 @Override
                                 public void onSuccess(User user) {
-                                    if (user == null) {
-                                        User newUser = new User(
-                                                firebaseUser.getUid(),
-                                                firebaseUser.getEmail(),
-                                                firebaseUser.getDisplayName() != null ?
-                                                        firebaseUser.getDisplayName() : "Usuario"
-                                        );
-                                        if (firebaseUser.getPhotoUrl() != null) {
-                                            newUser.profileImageUrl =
-                                                    firebaseUser.getPhotoUrl().toString();
-                                        }
-                                        saveUserToFirestore(newUser, success -> {
-                                            if (success) {
-                                                Log.d(TAG, "User created from Google: "
-                                                        + firebaseUser.getEmail());
-                                                listener.onSuccess(newUser);
-                                            } else {
-                                                listener.onError("Failed to save user data");
-                                            }
-                                        });
-                                    } else {
                                         user.lastLoginAt = System.currentTimeMillis();
                                         updateUserLastLogin(user.uid, success -> {
                                             if (success) {
@@ -213,7 +194,6 @@ public class FirebaseAuthService {
                                                 listener.onError("Failed to update user data");
                                             }
                                         });
-                                    }
                                 }
 
                                 @Override
@@ -227,7 +207,7 @@ public class FirebaseAuthService {
                         Exception e = task.getException();
                         if (!gatewayRetried && isSignupRestricted(e)) {
                             registrationGateway.ensureGoogleAccount(idToken, new SupabaseRegistrationGateway.Result() {
-                                @Override public void onReady() {
+                                @Override public void onReady(String ignoredUsername) {
                                     signInGoogleCredential(credential, idToken, listener, true);
                                 }
                                 @Override public void onError(String message) { listener.onError(message); }
@@ -255,30 +235,33 @@ public class FirebaseAuthService {
     // ============================================================
 
     /**
-     * Guarda usuario en Firestore usando FirestoreService.
-     * Reemplaza el método saveUserToDatabase() que usaba Realtime Database.
-     */
-    private void saveUserToFirestore(User user, OnDbOperationListener listener) {
-        UserProfile profile = user.toUserProfile();
-        firestoreService.saveProfile(profile)
-                .addOnSuccessListener(unused -> {
-                    Log.d(TAG, "User saved to Firestore: " + user.uid);
-                    cacheUserProfile(profile);
-                    if (listener != null) listener.onSuccess(true);
-                })
-                .addOnFailureListener(e -> {
-                    Log.e(TAG, "Failed to save user to Firestore: " + e.getMessage());
-                    if (listener != null) listener.onSuccess(false);
-                });
-    }
-
-    /**
      * Carga usuario desde Firestore usando FirestoreService.
      * Reemplaza loadUserFromDatabase() que usaba Realtime Database.
      */
     public void loadUserFromFirestore(String uid, OnAuthCompleteListener listener) {
+        loadUserFromFirestore(uid, listener, false);
+    }
+
+    private void loadUserFromFirestore(String uid, OnAuthCompleteListener listener, boolean identityEnsured) {
         firestoreService.loadProfile()
                 .addOnSuccessListener(profile -> {
+                    FirebaseUser session = getCurrentUser();
+                    if (session == null || !uid.equals(session.getUid())) {
+                        listener.onError("La sesión cambió. Inicia sesión de nuevo.");
+                        return;
+                    }
+                    if (profile == null || !UsernamePolicy.isValid(profile.getUsername())) {
+                        if (identityEnsured) {
+                            listener.onError("No se pudo cargar tu identificador de usuario. Reintenta.");
+                            return;
+                        }
+                        session.getIdToken(false).addOnSuccessListener(token ->
+                                registrationGateway.ensureUsername(token.getToken(), new SupabaseRegistrationGateway.Result() {
+                                    @Override public void onReady(String ignoredUsername) { loadUserFromFirestore(uid, listener, true); }
+                                    @Override public void onError(String error) { listener.onError(error); }
+                                })).addOnFailureListener(error -> listener.onError("No se pudo verificar la sesión. Reintenta."));
+                        return;
+                    }
                     if (profile != null) {
                         FirebaseUser current = getCurrentUser();
                         if ((profile.getEmail() == null || profile.getEmail().trim().isEmpty())
@@ -458,6 +441,8 @@ public class FirebaseAuthService {
 
     public boolean isUserProfileCacheFresh(String uid, long maxAgeMs) {
         if (uid == null || uid.trim().isEmpty()) return false;
+        User cachedUser = getCachedUserProfile(uid);
+        if (cachedUser != null && !UsernamePolicy.isValid(cachedUser.username)) return false;
         LocalJsonCacheManager cache = LocalJsonCacheManager.getInstance(context);
         if (cache.isFresh(profileLookupKey(uid))) return true;
         com.example.anime.utils.LocalJsonCacheManager.CacheEntry entry =

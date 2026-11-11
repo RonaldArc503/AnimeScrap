@@ -128,6 +128,9 @@ public class MainActivity extends AppCompatActivity {
         if (intent != null && intent.getBooleanExtra(EXTRA_SHOW_NEW_EPISODES, false) && bottomNav != null) {
             intent.removeExtra(EXTRA_SHOW_NEW_EPISODES);
             bottomNav.setSelectedItemId(R.id.nav_home);
+            if (homeFragment instanceof HomeFragment) {
+                ((HomeFragment) homeFragment).refreshContinueWatchingFromNotification();
+            }
         }
     }
 

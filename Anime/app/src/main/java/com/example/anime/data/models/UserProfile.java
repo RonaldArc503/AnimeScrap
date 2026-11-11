@@ -17,6 +17,7 @@ public class UserProfile {
 
     private String uid;
     private String displayName;
+    private String username;
     private String email;
     private String profileImageUrl;
     private String bannerUrl;
@@ -53,6 +54,9 @@ public class UserProfile {
 
     public String getDisplayName() { return displayName; }
     public void setDisplayName(String displayName) { this.displayName = displayName; }
+
+    public String getUsername() { return username; }
+    public void setUsername(String username) { this.username = username; }
 
     public String getEmail() { return email; }
     public void setEmail(String email) { this.email = email; }

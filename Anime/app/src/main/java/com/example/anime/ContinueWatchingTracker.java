@@ -347,7 +347,7 @@ public final class ContinueWatchingTracker {
             }
         } catch (Exception error) { Log.w(TAG, "Source resolution failed for " + anime.animeId); }
     }
-    @Nullable private static AnimeDetail fetchAnimeDetail(Context ctx, String url, String source) {
+    @Nullable public static AnimeDetail fetchAnimeDetail(Context ctx, String url, String source) {
         try {
             JKAnimeScraper.invalidateDetailCache(url);
             AnimeDetail detail = "animeav1".equals(source) ? AnimeAV1Scraper.getAnimeDetail(url)

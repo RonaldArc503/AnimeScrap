@@ -187,9 +187,13 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         recentsLoader = new HomeDataLoader<>(HomeIo.cache(), executor, mainHandler::post);
         startupReported = false;
         recentUpdates = new HomeListUpdates();
-        HomeContinueWatchingRepository continueRepository = new HomeContinueWatchingRepository(requireContext());
+        Context app = requireContext().getApplicationContext();
+        HomeContinueWatchingRepository continueRepository = new HomeContinueWatchingRepository(app);
         continueRefresh = new HomeSnapshotLoader<>(HomeIo.continueWatching(), mainHandler::post,
-                continueRepository::prepare, new HomeSnapshotLoader.View<HomeContinueWatchingRepository.Snapshot>() {
+                () -> {
+                    com.example.anime.ui.notifications.EpisodePushInbox.applyPending(app);
+                    return continueRepository.prepare();
+                }, new HomeSnapshotLoader.View<HomeContinueWatchingRepository.Snapshot>() {
                     @Override public void apply(HomeContinueWatchingRepository.Snapshot snapshot) {
                         applyContinueWatching(snapshot);
                     }
@@ -697,6 +701,11 @@ public static final long NEW_EPISODE_BADGE_TTL_MS = ContinueWatchingHistoryManag
 
     private void refreshContinueWatchingSection() {
         if (!isAdded()) return;
+        loadContinueWatching();
+    }
+
+    void refreshContinueWatchingFromNotification() {
+        if (continueRefresh != null) continueRefresh.invalidate();
         loadContinueWatching();
     }
 

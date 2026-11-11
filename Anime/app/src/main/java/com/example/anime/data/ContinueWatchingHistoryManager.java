@@ -352,13 +352,25 @@ public final class ContinueWatchingHistoryManager {
     }
 
     public static void bridgeContinueWatchingToRoom(Context context, AnimeItem item, String cleanUrl, String animeBaseUrl) {
+        writeContinueWatchingToRoom(context, item, cleanUrl, animeBaseUrl, null);
+    }
+
+    /** Used by the push reconciler on a Room worker before Home reads the projection. */
+    public static boolean saveContinueWatchingInRoom(Context context, String animeId, AnimeItem item) {
+        String url = WatchedManager.cleanUrl(item.getDetailUrl());
+        return writeContinueWatchingToRoom(context, item, url, WatchedManager.getAnimeBaseUrl(url), animeId);
+    }
+
+    private static boolean writeContinueWatchingToRoom(Context context, AnimeItem item, String cleanUrl,
+                                                       String animeBaseUrl, @Nullable String trackedId) {
         if (!isValidContinueItem(item)) {
             Log.d(TAG, "Bridge skipped: invalid item (no title/image) for: " + cleanUrl);
-            return;
+            return false;
         }
         try {
             LocalPersistenceManager lpm = LocalPersistenceManager.getInstance(context);
-            String canonicalAnimeId = com.example.anime.tracking.WatchTrackingRepository.get(context).identity(item.getTitulo(), cleanUrl);
+            String canonicalAnimeId = trackedId != null ? trackedId
+                    : com.example.anime.tracking.WatchTrackingRepository.get(context).identity(item.getTitulo(), cleanUrl);
             String animeId = !canonicalAnimeId.isEmpty() ? canonicalAnimeId
                     : LocalPersistenceManager.normalizeUrlToId(animeBaseUrl);
 
@@ -385,7 +397,7 @@ public final class ContinueWatchingHistoryManager {
             long lastWatched = item.getLastWatchedAt();
             entity.setLastWatchedAt(lastWatched);
             entity.setHasNewEpisode(com.example.anime.tracking.WatchTrackingRepository.get(context).isNew(item.getTitulo(), cleanUrl, progressMs));
-            lpm.executeAsync(() -> {
+            Runnable write = () -> {
                 ContinueWatchingEntity existing = lpm.getContinueWatchingEntry(animeId);
                 String preview = item.getPreviewUrl();
                 String poster = item.getPosterUrl();
@@ -413,10 +425,13 @@ public final class ContinueWatchingHistoryManager {
                 }
 
                 lpm.saveContinueWatching(entity);
-            });
+            };
+            if (trackedId != null) write.run(); else lpm.executeAsync(write);
             Log.d(TAG, "Bridge ContinueWatching to Room: " + cleanUrl);
+            return true;
         } catch (Exception e) {
             Log.w(TAG, "Bridge ContinueWatching to Room failed: " + e.getMessage());
+            return false;
         }
     }
 

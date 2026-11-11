@@ -80,6 +80,41 @@ public class WatchTrackingPremiereTest {
         assertFalse(state.isNew(6, 0, true, NOW + 3));
     }
 
+    @Test public void pushBatchKeepsResumeAndDoesNotRefreshTheDetailTtlOrRenewItsBadge() {
+        WatchTrackingState state = latestOnly();
+        state.observePublished(set(6, 7), set(5), 5, NOW + 1);
+        assertEquals(3, state.selectContinueEpisode(set(5), 3));
+        assertEquals(6, state.selectContinueEpisode(set(5), 0));
+        assertEquals(7, state.selectContinueEpisode(set(5, 6), 0));
+        assertTrue(state.isNew(6, 0, false, NOW + 2));
+        state.observePublished(set(6, 7), set(5), 5, NOW + 50);
+        assertEquals(NOW + 1, state.novelty.get(6).detectedAt);
+        assertEquals(Long.valueOf(NOW), state.checkedAt.get("jk"));
+    }
+
+    @Test public void pushDoesNotPromoteABacklogAsAPremiere() {
+        WatchTrackingState state = latestOnly();
+        state.observePublished(set(6), set(4), 5, NOW + 1);
+        assertFalse(state.isNew(6, 0, false, NOW + 2));
+        assertEquals(1, state.selectContinueEpisode(set(4), 0));
+    }
+
+    @Test public void separatePushMessagesKeepSuccessivePremieresAheadOfOldGaps() {
+        WatchTrackingState state = latestOnly();
+        state.observePublished(set(6), set(5), 5, NOW + 1);
+        state.observePublished(set(7), set(5), 5, NOW + 2);
+        assertEquals(6, state.selectContinueEpisode(set(5), 0));
+        assertEquals(7, state.selectContinueEpisode(set(5, 6), 0));
+    }
+
+    @Test public void outOfOrderPushWaitsForAVerifiedPredecessor() {
+        WatchTrackingState state = latestOnly();
+        assertFalse(state.observePublished(set(7), set(5), 5, NOW + 1));
+        assertFalse(state.available.contains(7));
+        assertTrue(state.observePublished(set(6, 7), set(5), 5, NOW + 2));
+        assertEquals(6, state.selectContinueEpisode(set(5), 0));
+    }
+
     @Test public void expiredBadgeDoesNotLosePremierePriorityAfterReload() {
         Gson gson = new Gson();
         WatchTrackingState state = gson.fromJson(gson.toJson(released()), WatchTrackingState.class);

@@ -19,6 +19,7 @@ public class User implements Serializable {
     public String uid;
     public String email;
     public String displayName;
+    public String username;
     public String profileImageUrl;
     public String bannerUrl;
     public long createdAt;
@@ -43,6 +44,7 @@ public class User implements Serializable {
      */
     public UserProfile toUserProfile() {
         UserProfile profile = new UserProfile(uid, email, displayName);
+        profile.setUsername(username);
         profile.setProfileImageUrl(profileImageUrl);
         profile.setBannerUrl(bannerUrl);
         profile.setCreatedAt(createdAt);
@@ -68,6 +70,7 @@ public class User implements Serializable {
             } catch (Exception ignored) {}
         }
         User user = new User(profile.getUid(), email, profile.getDisplayName());
+        user.username = profile.getUsername();
         user.profileImageUrl = profile.getProfileImageUrl();
         user.bannerUrl = profile.getBannerUrl();
         user.createdAt = profile.getCreatedAt();
@@ -82,6 +85,7 @@ public class User implements Serializable {
         map.put("uid", uid);
         map.put("email", email);
         map.put("displayName", displayName);
+        map.put("username", username);
         map.put("profileImageUrl", profileImageUrl);
         map.put("bannerUrl", bannerUrl);
         map.put("createdAt", createdAt);

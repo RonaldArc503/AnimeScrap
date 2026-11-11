@@ -2,7 +2,7 @@ import { cert, initializeApp } from 'npm:firebase-admin@14.5.0/app';
 import { getAuth } from 'npm:firebase-admin@14.5.0/auth';
 import { getFirestore, FieldValue } from 'npm:firebase-admin@14.5.0/firestore';
 import { getMessaging } from 'npm:firebase-admin@14.5.0/messaging';
-import { newEvents, parseReleases, sourceUrl, validateFollows, type Follow, type Release } from './policy.ts';
+import { eventBatches, newEvents, parseReleases, sourceUrl, validateFollows, type Follow, type Release } from './policy.ts';
 
 const PROJECT = 'animelatinorc';
 const MAX_DEVICES = 250;
@@ -147,11 +147,10 @@ async function poll() {
       }
       if (!users.get(uid)) { await device.ref.update({ enabled: false }); continue; }
       const events = newEvents(device.get('followed'), device.get('watermarks') || {}, releases);
-      // Each payload stays below FCM's 4 KiB limit, including long canonical IDs.
-      for (let i = 0; i < events.length; i += 10) {
-        const chunk = events.slice(i, i + 10);
+      for (const { chunk, data } of eventBatches(uid, events)) {
+        if (Date.now() > state.get('leaseUntil') - 15000) break;
         try {
-          await messaging.send({ token: device.get('token'), data: { type: 'new_episodes', uid, events: JSON.stringify(chunk) },
+          await messaging.send({ token: device.get('token'), data,
             android: { priority: 'high', ttl: 24 * 60 * 60 * 1000 } });
           // A failed send must never advance the watermark. Transactions preserve concurrent registration.
           await db.runTransaction(async tx => {
@@ -167,6 +166,8 @@ async function poll() {
           const code = (error as { code?: string }).code;
           if (code === 'messaging/registration-token-not-registered' || code === 'messaging/invalid-registration-token')
             await device.ref.update({ enabled: false, invalidToken: true });
+          // A later batch must not advance past episodes in this failed batch.
+          break;
         }
       }
     }

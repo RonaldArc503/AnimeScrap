@@ -256,16 +256,38 @@
                                 android:layout_width="match_parent"
                                 android:layout_height="match_parent"
                                 android:background="@null"
-                                android:hint="tu_usuario"
+                                android:hint="@string/registration_username_hint"
+                                android:layout_marginRight="48dp"
                                 android:textColorHint="@color/auth_hint_color"
                                 android:textColor="@color/auth_text_primary"
                                 android:textSize="14sp"
                                 android:paddingLeft="40dp"
                                 android:paddingRight="14dp"
-                                android:inputType="textPersonName"
+                                android:inputType="textVisiblePassword"
+                                android:maxLength="20"
                                 android:maxLines="1"
                                 android:imeOptions="actionNext" />
+                            <ImageButton
+                                android:id="@+id/btnGenerateUsername"
+                                android:layout_width="48dp"
+                                android:layout_height="match_parent"
+                                android:layout_gravity="end|center_vertical"
+                                android:background="?attr/selectableItemBackgroundBorderless"
+                                android:padding="12dp"
+                                android:src="@drawable/ic_refresh"
+                                android:contentDescription="@string/registration_generate_username"
+                                app:tint="@color/auth_icon_color" />
                         </FrameLayout>
+
+                        <TextView
+                            android:id="@+id/tvUsernameSuggestion"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:text="@string/registration_username_help"
+                            android:textColor="@color/auth_hint_color"
+                            android:textSize="11sp"
+                            android:accessibilityLiveRegion="polite" />
 
                         <TextView style="@style/LabelStyle" android:text="CORREO ELECTRONICO" android:layout_marginTop="16dp" />
                         <FrameLayout
