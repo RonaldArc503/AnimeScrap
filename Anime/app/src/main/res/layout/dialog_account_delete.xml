@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent" android:layout_height="wrap_content" android:fillViewport="false"
+    android:scrollbars="none" android:background="@drawable/bg_account_delete_dialog">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="vertical" android:padding="24dp">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="horizontal" android:gravity="center_vertical">
+            <FrameLayout android:layout_width="56dp" android:layout_height="56dp" android:background="@drawable/bg_icon_circle_purple"
+                android:backgroundTint="?attr/colorPrimary">
+                <ImageView android:layout_width="26dp" android:layout_height="26dp" android:layout_gravity="center"
+                    android:src="@drawable/ic_trash" app:tint="?attr/colorOnPrimary" android:importantForAccessibility="no" />
+            </FrameLayout>
+            <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                android:layout_marginStart="12dp" android:gravity="end" android:text="@string/account_delete_permanent"
+                android:textSize="11sp" android:textStyle="bold" android:letterSpacing="0.06" android:textColor="@color/purple_200" />
+        </LinearLayout>
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="22dp"
+            android:text="@string/account_delete_confirm_title" android:textColor="?android:attr/textColorPrimary" android:textSize="24sp"
+            android:textStyle="bold" android:accessibilityHeading="true" />
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp"
+            android:text="@string/account_delete_confirm_description" android:textColor="?android:attr/textColorSecondary" android:textSize="14sp"
+            android:lineSpacingExtra="3dp" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="vertical" android:padding="16dp" android:layout_marginTop="20dp" android:background="@drawable/bg_card_settings">
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="@string/account_delete_data_title" android:textColor="?android:attr/textColorPrimary" android:textSize="14sp" android:textStyle="bold" />
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp"
+                android:text="@string/account_delete_data_description" android:textColor="?android:attr/textColorSecondary" android:textSize="13sp" android:lineSpacingExtra="3dp" />
+        </LinearLayout>
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="18dp"
+            android:drawableStart="@drawable/ic_shield" android:drawablePadding="10dp" android:drawableTint="@color/purple_200"
+            android:text="@string/account_delete_verification_notice" android:textColor="?android:attr/textColorSecondary" android:textSize="12sp" android:lineSpacingExtra="2dp" />
+        <com.google.android.material.button.MaterialButton android:id="@+id/confirmAccountDeletion"
+            android:layout_width="match_parent" android:layout_height="56dp" android:layout_marginTop="24dp"
+            android:text="@string/account_delete_confirm_button" android:textColor="?attr/colorOnPrimary" android:textSize="14sp"
+            android:textStyle="bold" android:insetTop="0dp" android:insetBottom="0dp" app:cornerRadius="16dp"
+            app:backgroundTint="?attr/colorPrimary" />
+        <com.google.android.material.button.MaterialButton android:id="@+id/cancelAccountDeletion"
+            style="@style/Widget.Material3.Button.OutlinedButton" android:layout_width="match_parent" android:layout_height="52dp"
+            android:layout_marginTop="10dp" android:text="@string/account_delete_cancel" android:textColor="?android:attr/textColorPrimary"
+            android:textSize="14sp" android:insetTop="0dp" android:insetBottom="0dp" app:cornerRadius="16dp"
+            app:strokeColor="@color/divider" app:strokeWidth="1dp" />
+    </LinearLayout>
+</ScrollView>

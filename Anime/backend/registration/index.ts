@@ -4,8 +4,9 @@ import { loadCredential, storeCredential } from './vault.ts';
 import { admissionDecision, emailRequest, GatewayError, hash } from './policy.ts';
 import { ensureUsername, reserveUsername, suggestUsername } from './usernames.ts';
 import type { Firestore } from 'firebase-admin/firestore';
+import { deleteAccount, requireRecentLogin, updateAccount, usernameAvailable } from './account.ts';
 
-const VERSION = 'supabase-gateway-v4-username-suggestions';
+const VERSION = 'supabase-gateway-v5-account';
 const GOOGLE_AUDIENCE = '29170251041-4gai79vradfc815fbhqauaotvk172e71.apps.googleusercontent.com';
 const googleKeys = createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'));
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), {
@@ -31,13 +32,16 @@ async function adminToken(request: Request) {
 
 async function rateLimit(request: Request, db: Firestore) {
   const ip = request.headers.get('x-forwarded-for')?.split(',').pop()?.trim() || 'unknown';
-  const bucket = new URL(request.url).pathname.endsWith('/suggest-username') ? 'usernameRate_' : 'rate_';
+  const path = new URL(request.url).pathname;
+  const checkingUsername = path.endsWith('/username-available');
+  const bucket = checkingUsername ? 'usernameCheckRate_' : path.endsWith('/account') ? 'accountRate_'
+    : path.endsWith('/suggest-username') ? 'usernameRate_' : 'rate_';
   const rateRef = db.doc('adminRuntime/' + bucket + (await hash(ip)).slice(0, 32));
   await db.runTransaction(async tx => {
     const rate = (await tx.get(rateRef)).data();
     const window = Math.floor(Date.now() / 60000);
     const count = rate?.window === window ? Number(rate.count || 0) : 0;
-    if (count >= 20) throw new GatewayError('RATE_LIMITED', 'Demasiados intentos. Espera un minuto.', 429);
+    if (count >= (checkingUsername ? 60 : 20)) throw new GatewayError('RATE_LIMITED', 'Demasiados intentos. Espera un minuto.', 429);
     tx.set(rateRef, { window, count: count + 1, expiresAt: new Date(Date.now() + 86400000) });
   });
 }
@@ -63,11 +67,44 @@ Deno.serve(async request => {
       await storeCredential(key);
       return response({ ok: true, configured: true, version: VERSION });
     }
-    if (!['email', 'google', 'profile', 'suggest-username'].includes(path || '')) return response({ error: 'Ruta no encontrada.' }, 404);
+    if (!['email', 'google', 'profile', 'suggest-username', 'account', 'username-available', 'delete-account'].includes(path || '')) return response({ error: 'Ruta no encontrada.' }, 404);
     const data = await body(request);
     const key = await loadCredential();
     if (!key) throw new GatewayError('NOT_CONFIGURED', 'El registro está en mantenimiento. Inténtalo más tarde.', 503);
     const { auth, db } = services(key);
+    if (['account', 'username-available', 'delete-account'].includes(path || '')) {
+      if (typeof data.idToken !== 'string' || data.idToken.length > 12000) throw new GatewayError('UNAUTHORIZED', 'Se requiere iniciar sesión.', 401);
+      let token;
+      try { token = await auth.verifyIdToken(data.idToken); }
+      catch { throw new GatewayError('UNAUTHORIZED', 'La sesión no es válida. Inicia sesión de nuevo.', 401); }
+      const moderation = (await db.doc('adminModeration/' + token.uid).get()).data();
+      if (path === 'delete-account') {
+        requireRecentLogin(token);
+        // A verified, recent original token can finish an interrupted deletion after revocation.
+        if (!moderation?.deleting && !moderation?.deleted) await auth.verifyIdToken(data.idToken, true);
+        const deletion = (async () => {
+          for (let attempt = 0; ; attempt++) {
+            try { await deleteAccount(db, auth, token.uid); return; }
+            catch (error) {
+              if (error instanceof GatewayError || attempt >= 2) throw error;
+              await new Promise(resolve => setTimeout(resolve, (attempt + 1) * 1000));
+            }
+          }
+        })();
+        // Keep cleanup alive if Android clears local storage as soon as it receives the tombstone.
+        const runtime = (globalThis as unknown as { EdgeRuntime?: { waitUntil: (job: Promise<unknown>) => void } }).EdgeRuntime;
+        runtime?.waitUntil(deletion.catch(() => { console.error('Account cleanup requires retry'); }));
+        await deletion;
+        return response({ ok: true });
+      }
+      await auth.verifyIdToken(data.idToken, true);
+      if (moderation?.banned || moderation?.deleted || moderation?.deleting) throw new GatewayError('ACCOUNT_UNAVAILABLE', 'La cuenta no está disponible.', 403);
+      await rateLimit(request, db);
+      if (path === 'username-available') return response({ ok: true, available: await usernameAvailable(db, token.uid, data.username), username: data.username });
+      const updated = await updateAccount(db, token.uid, data);
+      await auth.updateUser(token.uid, { displayName: updated.displayName });
+      return response({ ok: true, ...updated });
+    }
     if (path === 'suggest-username') {
       await rateLimit(request, db);
       const exclude = typeof data.exclude === 'string' ? data.exclude.slice(0, 20) : '';

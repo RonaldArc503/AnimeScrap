@@ -88,8 +88,11 @@
         <!-- Detalle del episodio: sinopsis + servidores -->
         <activity
             android:name="com.example.anime.activities.EpisodeDetailActivity"
+            android:theme="@style/Theme.Anime.Player"
             android:parentActivityName=".AnimeDetailActivity"
-            android:configChanges="orientation|screenSize|keyboardHidden" />
+            android:supportsPictureInPicture="true"
+            android:resizeableActivity="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden" />
 
         <activity
             android:name=".AnimeDetailActivity"

@@ -96,12 +96,14 @@ public final class AniListApiClient {
     public static class TitleAliases {
         public String romaji = "";
         public String english = "";
+        public String nativeTitle = "";
         public List<String> synonyms = new ArrayList<>();
 
         public List<String> getAllTitles() {
             List<String> list = new ArrayList<>();
             if (romaji != null && !romaji.trim().isEmpty()) list.add(romaji.trim());
             if (english != null && !english.trim().isEmpty() && !list.contains(english.trim())) list.add(english.trim());
+            if (nativeTitle != null && !nativeTitle.trim().isEmpty() && !list.contains(nativeTitle.trim())) list.add(nativeTitle.trim());
             if (synonyms != null) {
                 for (String s : synonyms) {
                     if (s != null && !s.trim().isEmpty() && !list.contains(s.trim())) list.add(s.trim());
@@ -356,7 +358,7 @@ public final class AniListApiClient {
             return ALIASES_CACHE.get(cacheKey);
         }
 
-        String query = "query ($search: String) { Media (search: $search, type: ANIME) { title { romaji english } synonyms } }";
+        String query = "query ($search: String) { Media (search: $search, type: ANIME) { title { romaji english native } synonyms } }";
         JsonObject variables = new JsonObject();
         variables.addProperty("search", cleanTitle);
 
@@ -384,6 +386,7 @@ public final class AniListApiClient {
                             TitleAliases aliases = new TitleAliases();
                             if (media.has("title") && media.get("title").isJsonObject()) {
                                 JsonObject t = media.getAsJsonObject("title");
+                                if (t.has("native") && !t.get("native").isJsonNull()) aliases.nativeTitle = t.get("native").getAsString().trim();
                                 if (t.has("romaji") && !t.get("romaji").isJsonNull()) {
                                     aliases.romaji = t.get("romaji").getAsString().trim();
                                 }

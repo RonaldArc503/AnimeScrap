@@ -26,7 +26,7 @@ import java.util.regex.Pattern;
 public final class SmartSearchQueryResolver {
 
     private static final Pattern DIACRITICS_PATTERN = Pattern.compile("\\p{InCombiningDiacriticalMarks}+");
-    private static final Pattern SPECIAL_CHARS_PATTERN = Pattern.compile("[^a-z0-9\\s]");
+    private static final Pattern SPECIAL_CHARS_PATTERN = Pattern.compile("[^\\p{L}\\p{N}\\s]");
 
     // Diccionario de Siglas y Acrónimos -> Título expandido
     private static final Map<String, String> ACRONYM_MAP = new LinkedHashMap<>();
@@ -205,7 +205,7 @@ public final class SmartSearchQueryResolver {
         }
         try {
             AniListApiClient.TitleAliases aliases = AniListApiClient.fetchTitleAliases(query);
-            if (aliases != null) {
+            if (aliases != null && aliasesMatch(query, aliases.getAllTitles())) {
                 Set<String> result = new LinkedHashSet<>();
                 if (aliases.romaji != null && !aliases.romaji.trim().isEmpty()) {
                     result.add(normalizeText(aliases.romaji));
@@ -213,6 +213,7 @@ public final class SmartSearchQueryResolver {
                 if (aliases.english != null && !aliases.english.trim().isEmpty()) {
                     result.add(normalizeText(aliases.english));
                 }
+                if (aliases.nativeTitle != null && !aliases.nativeTitle.trim().isEmpty()) result.add(normalizeText(aliases.nativeTitle));
                 if (aliases.synonyms != null) {
                     for (String syn : aliases.synonyms) {
                         String cleanSyn = normalizeText(syn);
@@ -221,10 +222,23 @@ public final class SmartSearchQueryResolver {
                         }
                     }
                 }
-                return new ArrayList<>(result);
+                result.remove("");
+                return new ArrayList<>(result).subList(0, Math.min(5, result.size()));
             }
         } catch (Exception ignored) {}
         return Collections.emptyList();
+    }
+
+    /** A fuzzy API's first hit is not proof that two unrelated titles are translations. */
+    public static boolean aliasesMatch(String query, List<String> titles) {
+        String normalized = normalizeText(query);
+        if (normalized.length() < 3) return false;
+        for (String title : titles) {
+            String candidate = normalizeText(title);
+            if (candidate.equals(normalized) || candidate.startsWith(normalized + " ") || candidate.endsWith(" " + normalized)
+                    || SearchFuzzyMatcher.getSimilarity(normalized, candidate) >= 75f) return true;
+        }
+        return false;
     }
 
     /**

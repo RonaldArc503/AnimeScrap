@@ -944,6 +944,19 @@
 
         </LinearLayout>
 
+        <LinearLayout android:id="@+id/accountDeletionBlock" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:orientation="vertical" android:padding="16dp"
+            android:layout_marginBottom="20dp" android:background="@drawable/bg_card_settings" android:visibility="gone">
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="@string/account_delete_title" android:textColor="#FF9B9B" android:textSize="16sp" android:textStyle="bold" />
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp"
+                android:text="@string/account_delete_description" android:textColor="#BEBEF0" android:textSize="13sp" />
+            <TextView android:id="@+id/accountDeletionStatus" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="8dp" android:textColor="#BEBEF0" android:accessibilityLiveRegion="polite" />
+            <com.google.android.material.button.MaterialButton android:id="@+id/accountDelete" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:text="@string/account_delete_button" android:textColor="#FF9B9B" />
+        </LinearLayout>
+
         <!-- FOOTER: Privacidad -->
         <TextView
             android:id="@+id/openTermsPrivacy"

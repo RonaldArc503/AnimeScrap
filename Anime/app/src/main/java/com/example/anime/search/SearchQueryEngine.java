@@ -15,19 +15,34 @@ public final class SearchQueryEngine {
     private void check(BooleanSupplier current) { if (!current.getAsBoolean() || Thread.currentThread().isInterrupted()) throw new CancellationException(); }
     public List<AnimeItem> run(String query, BooleanSupplier current) {
         check(current); List<String> candidates=aliases.initial(query); check(current);
+        List<AnimeItem> fallback = new ArrayList<>();
         for (String provider : Arrays.asList("animeav1", "jkanime")) for (String candidate : candidates) {
-            List<AnimeItem> result=attempt(query,candidate,provider,current); if (!result.isEmpty()) return result;
+            List<AnimeItem> result=attempt(query,candidate,provider,current);
+            if (strongMatch(candidate, result)) return result;
+            if (fallback.isEmpty() && !result.isEmpty()) fallback = result;
         }
         if (query.length()>=3) {
             check(current); List<String> dynamic=aliases.dynamic(query); check(current);
             for (String alias : dynamic) {
                 if (candidates.contains(alias)) continue;
                 for (String provider : Arrays.asList("animeav1", "jkanime")) {
-                    List<AnimeItem> result=attempt(query,alias,provider,current); if (!result.isEmpty()) return result;
+                    List<AnimeItem> result=attempt(query,alias,provider,current);
+                    if (strongMatch(alias, result)) return result;
+                    if (fallback.isEmpty() && !result.isEmpty()) fallback = result;
                 }
             }
         }
-        return new ArrayList<>();
+        return fallback;
+    }
+    private boolean strongMatch(String candidate, List<AnimeItem> results) {
+        String normalized = SmartSearchQueryResolver.normalizeText(candidate);
+        if (normalized.isEmpty()) return false;
+        for (AnimeItem item : results) {
+            String title = SmartSearchQueryResolver.normalizeText(item.getTitulo());
+            if (title.equals(normalized) || title.startsWith(normalized + " ") || title.endsWith(" " + normalized)
+                    || normalized.length() >= 3 && !normalized.contains(" ") && title.startsWith(normalized)) return true;
+        }
+        return false;
     }
     private List<AnimeItem> attempt(String query,String candidate,String provider,BooleanSupplier current) {
         check(current); List<AnimeItem> found=source.search(provider,candidate); check(current);

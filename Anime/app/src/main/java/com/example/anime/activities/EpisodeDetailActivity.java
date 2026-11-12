@@ -140,6 +140,18 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private MaterialButton btnPrevEpisode;
     private MaterialButton btnNextEpisode;
+    private boolean enteringPictureInPicture;
+    private int picturePlayerHeight;
+    private final Map<View, Integer> pictureVisibility = new HashMap<>();
+    private final android.content.BroadcastReceiver pictureAction = new android.content.BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (isInPictureInPictureMode() && exoPlayer != null) {
+                boolean play = !exoPlayer.getPlayWhenReady(); playbackState.setUserPaused(!play);
+                exoPlayer.setPlayWhenReady(play); updatePictureParams();
+            }
+        }
+    };
+    private boolean pictureReceiverRegistered;
     private int currentEpisodeNumber = -1;
     private String animeBaseUrl = "";
     private String animeEpisodeUrlSuffix = "/";
@@ -476,6 +488,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public void onAnimeDetailClicked() { openAnimeDetail(); }
         });
         assignViewsFromHolder(uiViews);
+        findViewById(R.id.btnPictureInPicture).setOnClickListener(v -> enterPicturePlayer());
+        androidx.core.content.ContextCompat.registerReceiver(this, pictureAction,
+                new android.content.IntentFilter(getPackageName() + ".PIP_TOGGLE"), androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);
+        pictureReceiverRegistered = true;
         initPlaybackMonitors();
         updateFullscreenButtonIcon();
     }
@@ -561,6 +577,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void checkAndNavigateNext(boolean isAutomatic) {
+        if (enteringPictureInPicture || isInPictureInPictureMode()) return;
         if (navigationCoordinator != null) {
             navigationCoordinator.checkAndNavigateNext(isAutomatic);
         }
@@ -668,6 +685,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void setPlayPauseIcon(boolean isPlayingNow) {
+        if (isInPictureInPictureMode()) updatePictureParams();
         if (btnPlayPause == null) return;
         btnPlayPause.setImageResource(isPlayingNow ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play);
     }
@@ -860,6 +878,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void ensurePlaybackView(boolean web) {
+        View picture = findViewById(R.id.btnPictureInPicture);
+        if (picture != null) picture.setVisibility(!web && getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE) ? View.VISIBLE : View.GONE);
         if (web && webViewPlayer == null) {
             webViewPlayer = (WebView) ((android.view.ViewStub) findViewById(R.id.webPlayerStub)).inflate();
             uiViews.webViewPlayer = webViewPlayer;
@@ -1498,6 +1518,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private EpisodePlaybackLifecycleCoordinator.Host createLifecycleHost() {
         return new EpisodePlaybackLifecycleCoordinator.Host() {
+            @Override public boolean isInPictureInPicture() { return enteringPictureInPicture || isInPictureInPictureMode(); }
             @Nullable @Override public androidx.media3.exoplayer.ExoPlayer getExoPlayer() { return EpisodeDetailActivity.this.exoPlayer; }
             @Nullable @Override public AnimeItem getAnimeItem() { return EpisodeDetailActivity.this.animeItem; }
             @Override public void setAnimeItem(@Nullable AnimeItem item) { EpisodeDetailActivity.this.animeItem = item; }
@@ -1911,7 +1932,93 @@ public class EpisodeDetailActivity extends AppCompatActivity
         });
     }
 
+    private boolean canUsePicturePlayer() {
+        return !isFinishing() && !isDestroyed() && exoPlayer != null && exoPlayerView != null
+                && exoPlayerView.getVisibility() == View.VISIBLE
+                && (webViewPlayer == null || webViewPlayer.getVisibility() != View.VISIBLE)
+                && exoPlayer.getPlaybackState() == androidx.media3.common.Player.STATE_READY
+                && exoPlayer.getVideoSize().width > 0
+                && getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE);
+    }
+
+    private android.app.PictureInPictureParams pictureParams() {
+        androidx.media3.common.VideoSize size = exoPlayer.getVideoSize();
+        float ratio = size.height > 0 ? (size.width * size.pixelWidthHeightRatio) / size.height : 16f / 9;
+        if (ratio < 1f / 2.39f || ratio > 2.39f) ratio = 16f / 9;
+        android.app.PictureInPictureParams.Builder params = new android.app.PictureInPictureParams.Builder()
+                .setAspectRatio(new android.util.Rational(Math.round(ratio * 1000), 1000));
+        android.graphics.Rect source = new android.graphics.Rect();
+        if (exoPlayerView.getGlobalVisibleRect(source)) params.setSourceRectHint(source);
+        boolean playing = exoPlayer.getPlayWhenReady();
+        android.app.PendingIntent toggle = android.app.PendingIntent.getBroadcast(this, 1,
+                new Intent(getPackageName() + ".PIP_TOGGLE").setPackage(getPackageName()),
+                android.app.PendingIntent.FLAG_IMMUTABLE | android.app.PendingIntent.FLAG_UPDATE_CURRENT);
+        android.app.RemoteAction action = new android.app.RemoteAction(android.graphics.drawable.Icon.createWithResource(this,
+                playing ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play),
+                playing ? "Pausar" : "Reproducir", playing ? "Pausar" : "Reproducir", toggle);
+        return params.setActions(java.util.Collections.singletonList(action)).build();
+    }
+
+    private void updatePictureParams() {
+        if (exoPlayer == null || exoPlayerView == null) return;
+        try { setPictureInPictureParams(pictureParams()); } catch (IllegalStateException | IllegalArgumentException ignored) { }
+    }
+
+    private void enterPicturePlayer() {
+        if (isInPictureInPictureMode()) return;
+        if (!canUsePicturePlayer()) {
+            Toast.makeText(this, "La ventana flotante estará disponible cuando el video nativo esté listo.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        enteringPictureInPicture = true;
+        try {
+            if (!enterPictureInPictureMode(pictureParams())) {
+                enteringPictureInPicture = false;
+                Toast.makeText(this, "Android no permitió abrir la ventana flotante. Comprueba el permiso de Picture-in-Picture.", Toast.LENGTH_LONG).show();
+            }
+        } catch (IllegalStateException | IllegalArgumentException error) {
+            enteringPictureInPicture = false;
+            Toast.makeText(this, "La ventana flotante no está disponible. Comprueba el permiso de Picture-in-Picture en los ajustes de Android.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if (canUsePicturePlayer() && exoPlayer.isPlaying()) enterPicturePlayer();
+    }
+
+    @Override public void onPictureInPictureModeChanged(boolean active, Configuration config) {
+        super.onPictureInPictureModeChanged(active, config);
+        enteringPictureInPicture = false;
+        if (active) {
+            picturePlayerHeight = playerContainer.getLayoutParams().height;
+            pictureVisibility.clear();
+            pictureVisibility.put(toolbar, toolbar.getVisibility()); pictureVisibility.put(scrollContent, scrollContent.getVisibility());
+            toolbar.setVisibility(View.GONE); scrollContent.setVisibility(View.GONE);
+            for (int i = 0; i < playerContainer.getChildCount(); i++) {
+                View child = playerContainer.getChildAt(i);
+                if (child != exoPlayerView) { pictureVisibility.put(child, child.getVisibility()); child.setVisibility(View.GONE); }
+            }
+            playerContainer.getLayoutParams().height = ViewGroup.LayoutParams.MATCH_PARENT;
+            if (playbackActionCoordinator != null) playbackActionCoordinator.pauseInteraction();
+            if (nextOverlayController != null) nextOverlayController.stopCountdownTicker();
+        } else {
+            for (Map.Entry<View, Integer> entry : pictureVisibility.entrySet()) entry.getKey().setVisibility(entry.getValue());
+            pictureVisibility.clear();
+            playerContainer.getLayoutParams().height = picturePlayerHeight;
+            if (fullscreenController != null) fullscreenController.handleConfigurationChanged(config);
+        }
+        playerContainer.requestLayout();
+    }
+
     @Override protected void onPause() {
+        if (enteringPictureInPicture || isInPictureInPictureMode()) {
+            if (playbackActionCoordinator != null) playbackActionCoordinator.pauseInteraction();
+            if (gestureController != null) gestureController.cancelPendingSingleTap();
+            if (lifecycleCoordinator != null) lifecycleCoordinator.onPause();
+            super.onPause();
+            return;
+        }
         if (playbackOrchestrator != null) playbackOrchestrator.setForeground(false);
         if (sourceRecovery != null) sourceRecovery.setForeground(false);
         if (dataLoader != null) dataLoader.setForeground(false);
@@ -1950,6 +2057,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
 @Override public void onConfigurationChanged(Configuration newConfig) {
     super.onConfigurationChanged(newConfig);
+    if (enteringPictureInPicture || isInPictureInPictureMode()) return;
     adjustControlSizesForOrientation();
     if (fullscreenController != null) {
         fullscreenController.handleConfigurationChanged(newConfig);
@@ -1968,6 +2076,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     @Override protected void onStop() {
         super.onStop();
+        if (playbackOrchestrator != null) playbackOrchestrator.setForeground(false);
+        if (sourceRecovery != null) sourceRecovery.setForeground(false);
+        if (dataLoader != null) dataLoader.setForeground(false);
         if (lifecycleCoordinator != null) {
             lifecycleCoordinator.onStop();
         }
@@ -1986,6 +2097,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     @Override protected void onDestroy() {
+        if (pictureReceiverRegistered) unregisterReceiver(pictureAction);
         if (lifecycleCoordinator != null) lifecycleCoordinator.close();
         if (sourceRecovery != null) sourceRecovery.release();
         if (dataLoader != null) dataLoader.release();

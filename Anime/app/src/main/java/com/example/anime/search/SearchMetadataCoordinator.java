@@ -29,21 +29,27 @@ public final class SearchMetadataCoordinator implements AutoCloseable {
     public SearchMetadataCoordinator(Loader loader, Executor publish) { this(loader, publish, 12_000L); }
     SearchMetadataCoordinator(Loader loader, Executor publish, long budgetMs) { this.loader = loader; this.publish = publish; this.budgetMs = budgetMs; }
     public void start(List<AnimeItem> items, int status, String genre, BooleanSupplier current, Consumer<Update> listener) {
-        cancel(); session = new Session(new ArrayList<>(items), status, genre, current, listener);
+        start(items, status, genre, 0, null, false, current, listener);
+    }
+    public void start(List<AnimeItem> items, int status, String genre, int year, String format, boolean yearOrder,
+            BooleanSupplier current, Consumer<Update> listener) {
+        cancel(); session = new Session(new ArrayList<>(items), status, genre, year, format, yearOrder, current, listener);
         session.start();
     }
     public void cancel() { if (session != null) { session.cancel(); session = null; } }
     @Override public void close() { cancel(); workers.shutdownNow(); timer.shutdownNow(); }
     private final class Session {
         final List<AnimeItem> items; final int status; final String genre;
+        final int year; final String format; final boolean yearOrder;
         final BooleanSupplier current; final Consumer<Update> listener;
         final List<Runnable> cancellations = new ArrayList<>();
         final Map<String,SearchMetadata> data = new HashMap<>(); final Set<String> errors = new HashSet<>();
         final AtomicInteger next = new AtomicInteger();
         final long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(budgetMs);
         boolean active = true; int completed;
-        Session(List<AnimeItem> items, int status, String genre, BooleanSupplier current, Consumer<Update> listener) {
+        Session(List<AnimeItem> items, int status, String genre, int year, String format, boolean yearOrder, BooleanSupplier current, Consumer<Update> listener) {
             this.items = items; this.status = status; this.genre = genre; this.current = current; this.listener = listener;
+            this.year = year; this.format = format; this.yearOrder = yearOrder;
         }
         synchronized boolean current() { return active && current.getAsBoolean(); }
         synchronized void track(Runnable cancel) { if (current()) cancellations.add(cancel); else cancel.run(); }
@@ -60,7 +66,7 @@ public final class SearchMetadataCoordinator implements AutoCloseable {
                 AnimeItem item = items.get(index); SearchMetadata metadata = null; boolean failed = false;
                 try {
                     metadata = loader.cached(item);
-                    if (metadata == null || metadata.decide(status, genre) == SearchMetadata.Decision.UNKNOWN) {
+                    if (metadata == null || metadata.decide(status, genre, year, format) == SearchMetadata.Decision.UNKNOWN || yearOrder && metadata.year == 0) {
                         long remaining = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
                         if (!current() || remaining <= 0) return;
                         metadata = loader.fetch(item, (int)Math.max(1, Math.min(5000, remaining)), this::current, this::track);

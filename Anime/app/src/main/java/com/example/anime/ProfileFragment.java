@@ -173,6 +173,15 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         btnLogout = view.findViewById(R.id.btnLogout);
         tvUserEmail = view.findViewById(R.id.tvUserEmail);
         tvUserName = view.findViewById(R.id.tvUserName);
+        tvUserName.setOnClickListener(v -> {
+            if (authService.isLoggedIn() && getParentFragmentManager().findFragmentByTag("edit_username") == null)
+                new com.example.anime.ui.profile.UsernameEditBottomSheet().show(getParentFragmentManager(), "edit_username");
+        });
+        getParentFragmentManager().setFragmentResultListener(com.example.anime.ui.profile.UsernameEditBottomSheet.RESULT,
+                getViewLifecycleOwner(), (key, result) -> {
+                    FirebaseUser current = authService.getCurrentUser();
+                    if (current != null && current.getUid().equals(result.getString("uid"))) updateAuthenticationUI();
+                });
         tvAvatarInitial = view.findViewById(R.id.tvAvatarInitial);
 
         ivProfileBanner = view.findViewById(R.id.ivProfileBanner);
@@ -330,7 +339,8 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
 
             User cachedUser = authService.getCachedUserProfile(firebaseUser.getUid());
             if (cachedUser != null) {
-                bindUserData(cachedUser.displayName, cachedUser.email, cachedUser.profileImageUrl, cachedUser.bannerUrl);
+                bindUserData(com.example.anime.auth.UsernamePolicy.isValid(cachedUser.username) ? cachedUser.username : cachedUser.displayName,
+                        cachedUser.email, cachedUser.profileImageUrl, cachedUser.bannerUrl);
             }
 
             if (!authService.isUserProfileCacheFresh(firebaseUser.getUid(), FirebaseAuthService.USER_PROFILE_CACHE_TTL_MS)
@@ -345,7 +355,8 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
                         if (!isAdded() || getView() == null || current == null
                                 || !firebaseUser.getUid().equals(current.getUid())) return;
                         if (user != null) {
-                            bindUserData(user.displayName, user.email, user.profileImageUrl, user.bannerUrl);
+                            bindUserData(com.example.anime.auth.UsernamePolicy.isValid(user.username) ? user.username : user.displayName,
+                                    user.email, user.profileImageUrl, user.bannerUrl);
                         }
                     }
 

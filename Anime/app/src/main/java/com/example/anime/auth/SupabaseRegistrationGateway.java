@@ -38,7 +38,21 @@ public final class SupabaseRegistrationGateway {
         pending = context.getApplicationContext().getSharedPreferences("registration_gateway", Context.MODE_PRIVATE);
     }
 
-    public interface Result { void onReady(String username); void onError(String message); }
+    public interface Result {
+        void onReady(String username);
+        void onError(String message);
+        default void onUsernameTaken() { onError("Este usuario ya está en uso. Elige otro."); }
+    }
+
+    public void account(String path, String idToken, String username, String displayName, Result result) {
+        try {
+            JSONObject body = new JSONObject();
+            body.put("idToken", idToken);
+            if (username != null) body.put("username", username);
+            if (displayName != null) body.put("displayName", displayName);
+            post(path, body, result);
+        } catch (Exception error) { result.onError("No se pudo preparar la operación de cuenta."); }
+    }
 
     public void suggestUsername(String exclude, Result result) {
         try {
@@ -116,19 +130,27 @@ public final class SupabaseRegistrationGateway {
             @Override public void onFailure(@NonNull Call call, @NonNull IOException error) {
                 main.post(() -> result.onError("suggest-username".equals(path)
                         ? "No se pudo generar un usuario. Revisa tu conexión y vuelve a intentarlo."
-                        : "No se pudo conectar con el registro. Reintenta con los mismos datos."));
+                        : "No se pudo confirmar la operación. Revisa tu conexión y vuelve a intentarlo."));
             }
             @Override public void onResponse(@NonNull Call call, @NonNull Response response) {
                 try (Response safeResponse = response) {
                     ResponseBody responseBody = safeResponse.body();
                     JSONObject data = new JSONObject(responseBody != null ? responseBody.string() : "{}");
                     if (safeResponse.isSuccessful() && data.optBoolean("ok", false)) {
+                        if ("username-available".equals(path) && !data.optBoolean("available", false)) {
+                            main.post(result::onUsernameTaken);
+                            return;
+                        }
                         String username = data.optString("username", "");
                         if ("suggest-username".equals(path) && !UsernamePolicy.isValid(username)) {
                             throw new IOException("Invalid username suggestion");
                         }
                         main.post(() -> result.onReady(username));
                     } else {
+                        if ("USERNAME_TAKEN".equals(data.optString("code"))) {
+                            main.post(result::onUsernameTaken);
+                            return;
+                        }
                         String message = data.optString("error", "No se pudo completar el registro. Inténtalo más tarde.");
                         main.post(() -> result.onError(message));
                     }

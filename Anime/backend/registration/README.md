@@ -2,7 +2,7 @@
 
 Fuente de `animerx-registration`, proyecto Supabase `xqschticrucpmzlydrbt`, Firebase `animelatinorc`.
 Se recuperó la versión desplegada antes de añadir la validación; las credenciales siguen en Vault.
-Los cambios de `index.ts`, `policy.ts` y `usernames.ts` también se sincronizaron con
+Los cambios de `index.ts`, `policy.ts`, `usernames.ts` y `account.ts` también se sincronizaron con
 `C:/Users/HP VICTUS/Desktop/Animerx Panel/supabase/functions/animerx-registration`.
 
 - Usuario escrito por el usuario: de 1 a 20 caracteres ASCII, solo `A-Z`, `a-z`, `0-9`.
@@ -32,6 +32,51 @@ Los cambios de `index.ts`, `policy.ts` y `usernames.ts` también se sincronizaro
   Las ediciones normales de perfil requieren la sesión del propietario.
   Las reglas del resto de colecciones conservan el comportamiento previo.
 - Los nombres de cuentas eliminadas permanecen reservados para evitar reutilizar su identidad.
+
+## Usuario y eliminación (Android)
+
+El perfil abre un bloque al tocar el usuario, con un único campo, disponibilidad automática
+(verde: disponible; rojo: ocupado o inválido), generación de nombres y «Actualizar usuario».
+No existe pantalla «Mi cuenta» ni campo separado para el nombre visible. El cliente envía el nuevo
+usuario también como `displayName`, de modo que perfil e identidad se actualizan juntos.
+La eliminación está en Configuración, debajo de Donaciones y antes del enlace de privacidad.
+
+- `/username-available`: recibe `idToken` de Firebase y `username`; devuelve `available`.
+  Exige una sesión válida, comprueba moderación y no reserva el nombre.
+- `/account`: recibe `idToken`, `username` y `displayName`. El nombre visible admite
+  de 1 a 40 caracteres, incluidos espacios; el usuario único conserva su política existente.
+  Reserva y cambia la identidad en una transacción, liberando el usuario anterior cuando cambia.
+  Actualiza también el nombre visible en Firebase Auth. No cambia UID, correo, historial ni favoritos.
+  `/profile` conserva el nombre visible elegido por el usuario.
+- `/delete-account`: recibe únicamente el `idToken` del propietario. Exige autenticación
+  realizada hace como máximo cinco minutos; Android vuelve a verificar contraseña o Google.
+  Primero marca la cuenta como `deleting` y bloqueada, revoca sesiones y elimina recursivamente
+  `users/{uid}`, sus informes de `appFeedback`, `appFeedbackState` y dispositivos de episodios push.
+  Después elimina Firebase Auth y actualiza admisión y cupo una sola vez.
+  Conserva avisos genéricos de eliminación y la reserva del usuario para impedir recreación o suplantación.
+  La reserva pasa a contener solo `retired: true`, sin UID ni nombre de perfil asociados.
+  Los tokens originales recientes permiten repetir una eliminación interrumpida tras revocar sesiones.
+  `EdgeRuntime.waitUntil` mantiene la limpieza al desconectarse Android, con tres intentos.
+  Si los tres fallan, queda un marcador `deleting` para revisión y reintento administrativo;
+  Android muestra eliminación en curso y no declara que se completó.
+- Las reglas añadidas bloquean también informes que lleguen después de iniciar la eliminación.
+  El resto del comportamiento de permisos se conserva; no es una auditoría general de seguridad.
+
+La función se publicó como versión 6 en Supabase y se verificaron su estado `ready` y el rechazo
+de tokens inválidos con HTTP 401. La copia anterior coincidía con la base local antes de publicar.
+Las reglas adicionales de informes siguen preparadas localmente; no se publicaron cambios de reglas
+de Firebase. La eliminación utiliza además la marca `banned` del mecanismo existente para bloquear
+la sincronización de `users/{uid}` durante el borrado.
+Las comprobaciones de disponibilidad tienen un límite independiente de 60 solicitudes por minuto;
+los cambios de usuario conservan 20 por minuto y no consumen el límite de registro.
+
+Pruebas de cuenta, exclusivamente con emulador Firestore y Auth simulado:
+
+```powershell
+$env:FIRESTORE_EMULATOR_HOST='127.0.0.1:8185'
+npx --yes deno test --allow-env --allow-read --allow-net --allow-sys --config backend/registration/deno.json backend/registration/usernames_test.ts backend/registration/account_test.ts
+node backend/registration/rules_test.mjs
+```
 
 ## Verificación local
 

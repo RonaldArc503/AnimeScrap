@@ -36,6 +36,28 @@ public final class SearchMetadataParser {
             if (!genre.isEmpty() && !result.genres.contains(genre)) result.genres.add(genre);
         }
         result.genresKnown = !result.genres.isEmpty();
+        Element facts = "animeav1".equals(source) ? scope : doc.selectFirst(".anime__details__widget, .anime__details__content, .anime_info");
+        if (facts != null) {
+            for (Element fact : facts.select("li, span, time, a[href]")) {
+                String text = fact.ownText().trim();
+                String value = SearchMetadata.format(text);
+                if (!value.isEmpty() && result.format == null) result.format = value;
+                String date = fact.tagName().equals("time") ? fact.attr("datetime") : text;
+                if (date.matches("(?:19|20)\\d{2}(?:-\\d{2}(?:-\\d{2})?)?")) result.year = Integer.parseInt(date.substring(0, 4));
+                Element label = fact.selectFirst("span");
+                if (fact.tagName().equals("li") && label != null) {
+                    String caption = label.text().toLowerCase(java.util.Locale.ROOT);
+                    String content = fact.text().substring(label.text().length()).replaceFirst("^\\s*:\\s*", "").trim();
+                    if (caption.matches(".*(?:año|ano|estreno|emisi[oó]n|lanzamiento).*")) {
+                        java.util.regex.Matcher match = java.util.regex.Pattern.compile("\\b((?:19|20)\\d{2})\\b").matcher(content);
+                        if (match.find()) result.year = Integer.parseInt(match.group(1));
+                    }
+                    if (caption.contains("tipo") || caption.contains("formato")) {
+                        String normalized = SearchMetadata.format(content); if (!normalized.isEmpty()) result.format = normalized;
+                    }
+                }
+            }
+        }
         return result;
     }
 }

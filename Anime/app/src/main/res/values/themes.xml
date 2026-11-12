@@ -15,6 +15,11 @@
 
     <style name="Theme.Anime" parent="Base.Theme.Anime" />
 
+    <style name="Theme.Anime.Player" parent="Theme.Anime">
+        <item name="windowActionBar">false</item>
+        <item name="windowNoTitle">true</item>
+    </style>
+
     <style name="Theme.SplashActivity" parent="Theme.AppCompat.NoActionBar">
         <item name="android:windowBackground">@color/splash_background</item>
         <item name="android:windowFullscreen">true</item>

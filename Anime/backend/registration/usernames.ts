@@ -53,15 +53,19 @@ export async function reserveUsername(db: Firestore, tx: Transaction, uid: strin
 export async function ensureUsername(db: Firestore, uid: string, fallback: string, email?: string, photoURL?: string) {
   return db.runTransaction(async tx => {
     const ref = db.doc('users/' + uid);
-    const profile = (await tx.get(ref)).data();
+    const [current, moderation] = await Promise.all([tx.get(ref), tx.get(db.doc('adminModeration/' + uid))]);
+    if (moderation.get('banned') || moderation.get('deleted') || moderation.get('deleting'))
+      throw new GatewayError('ACCOUNT_UNAVAILABLE', 'La cuenta no está disponible.', 403);
+    const profile = current.data();
     const name = await usernameSource(profile, uid, fallback);
     const username = await reserveUsername(db, tx, uid, name, true);
-    const data: Record<string, unknown> = { uid, username, usernameKey: username.toLowerCase(), displayName: username };
+    const data: Record<string, unknown> = { uid, username, usernameKey: username.toLowerCase(),
+      displayName: validUsername(profile?.username) && profile?.displayName ? profile.displayName : username };
     if (email) data.email = email;
     if (!profile?.createdAt) data.createdAt = Date.now();
     if (!profile?.lastLoginAt) data.lastLoginAt = Date.now();
     if (photoURL && !profile?.profileImageUrl) data.profileImageUrl = photoURL;
-    if (profile?.displayName && profile.displayName !== username && !profile.legacyDisplayName) data.legacyDisplayName = profile.displayName;
+    if (!validUsername(profile?.username) && profile?.displayName && profile.displayName !== username && !profile.legacyDisplayName) data.legacyDisplayName = profile.displayName;
     tx.set(ref, data, { merge: true });
     return username;
   });

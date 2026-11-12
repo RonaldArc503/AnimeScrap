@@ -17,6 +17,21 @@ public final class SearchMetadata {
     public boolean genresKnown;
     public long observedAt;
     public String origin;
+    public int year;
+    public String format;
+
+    public static String format(String value) {
+        String v = value == null ? "" : value.trim().toUpperCase(Locale.ROOT);
+        switch (v) {
+            case "TV": case "SERIE": case "SERIES": case "ANIME": return "TV";
+            case "MOVIE": case "PELÍCULA": case "PELICULA": case "PELICULAS": return "MOVIE";
+            case "OVA": case "OVAS": return "OVA";
+            case "ONA": case "ONAS": return "ONA";
+            case "SPECIAL": case "ESPECIAL": case "ESPECIALES": case "TV_SPECIAL": return "SPECIAL";
+            case "TV_SHORT": case "CORTO": return "TV_SHORT";
+            default: return "";
+        }
+    }
 
     public static String key(AnimeItem item) { return key(item.getFuente(), item.getDetailUrl()); }
     public static String key(String source, String url) {
@@ -48,6 +63,16 @@ public final class SearchMetadata {
         if (statusIndex > 0 && status != null && status != Status.UNKNOWN && status != wanted) return Decision.REJECT;
         if (genre != null && genresKnown && genres != null && !genres.contains(genre(genre))) return Decision.REJECT;
         if (statusIndex > 0 && (status == null || status == Status.UNKNOWN) || genre != null && (!genresKnown || genres == null)) return Decision.UNKNOWN;
+        return Decision.MATCH;
+    }
+    public Decision decide(int statusIndex, String genre, int wantedYear, String wantedFormat) {
+        Decision base = decide(statusIndex, genre);
+        if (base == Decision.REJECT) return base;
+        if (wantedYear > 0 && year > 0 && wantedYear != year) return Decision.REJECT;
+        String actualFormat = format(format);
+        if (wantedFormat != null && !actualFormat.isEmpty() && !wantedFormat.equals(actualFormat)) return Decision.REJECT;
+        if (base == Decision.UNKNOWN || wantedYear > 0 && year <= 0
+                || wantedFormat != null && actualFormat.isEmpty()) return Decision.UNKNOWN;
         return Decision.MATCH;
     }
     public boolean fresh(long now) {

@@ -59,6 +59,21 @@ public final class AccountModerationMonitor implements Application.ActivityLifec
         return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
+    public static void onSelfDeleted(Context context, String uid) {
+        if (instance == null) return;
+        FirebaseUser current = instance.auth.getCurrentUser();
+        if (canCleanDeletedAccount(uid, current == null ? null : current.getUid(),
+                instance.prefs.getString("uid", ""), instance.prefs.getString("last_uid", "")))
+            instance.restrict(uid, "Has eliminado tu cuenta. Se limpiarán los datos de esta instalación.", true);
+    }
+
+    static boolean canCleanDeletedAccount(String deletedUid, String signedInUid, String noticeUid, String lastUid) {
+        if (deletedUid == null || deletedUid.isEmpty()) return false;
+        if (signedInUid != null) return deletedUid.equals(signedInUid);
+        if (noticeUid != null && !noticeUid.isEmpty()) return deletedUid.equals(noticeUid);
+        return deletedUid.equals(lastUid);
+    }
+
     public static void onNetworkAvailable() {
         if (instance != null && instance.foreground) {
             instance.startListening();
@@ -94,7 +109,7 @@ public final class AccountModerationMonitor implements Application.ActivityLifec
                     prefs.edit().putString("last_uid", uid).apply();
                     // Never discard an unfinished deletion of this same account after a process restart.
                     if (!uid.equals(prefs.getString("uid", "")))
-                        prefs.edit().remove("pending").remove("deleted").remove("uid").apply();
+                        prefs.edit().remove("pending").remove("deleted").remove("deleting").remove("uid").apply();
                     redirecting = false;
                 } else if (previous != null && !expectedSignOut && !prefs.getBoolean("pending", false)) {
                     prefs.edit().putString("uid", previous).putBoolean("deleted", false).apply();
@@ -140,8 +155,8 @@ public final class AccountModerationMonitor implements Application.ActivityLifec
                     // A cached ban may predate an unban. Only the server decides a new restriction.
                     if (snapshot != null && !snapshot.getMetadata().isFromCache()
                             && Boolean.TRUE.equals(snapshot.getBoolean("banned"))) {
-                        restrict(uid, snapshot.getString("reason"), Boolean.TRUE.equals(snapshot.getBoolean("deleted"))
-                                || Boolean.TRUE.equals(snapshot.getBoolean("deleting")));
+                        restrict(uid, snapshot.getString("reason"), Boolean.TRUE.equals(snapshot.getBoolean("deleted")),
+                                Boolean.TRUE.equals(snapshot.getBoolean("deleting")));
                     }
                 });
     }
@@ -158,8 +173,8 @@ public final class AccountModerationMonitor implements Application.ActivityLifec
                     && Boolean.TRUE.equals(task.getResult().getBoolean("banned"))) {
                 checking = false;
                 restrict(uid, task.getResult().getString("reason"),
-                        Boolean.TRUE.equals(task.getResult().getBoolean("deleted"))
-                                || Boolean.TRUE.equals(task.getResult().getBoolean("deleting")));
+                        Boolean.TRUE.equals(task.getResult().getBoolean("deleted")),
+                        Boolean.TRUE.equals(task.getResult().getBoolean("deleting")));
                 return;
             }
             user.reload().addOnCompleteListener(reloaded -> {
@@ -179,10 +194,14 @@ public final class AccountModerationMonitor implements Application.ActivityLifec
     }
 
     private void restrict(String uid, String reason, boolean deleted) {
-        String title = deleted ? "Cuenta eliminada" : "Cuenta baneada";
+        restrict(uid, reason, deleted, false);
+    }
+
+    private void restrict(String uid, String reason, boolean deleted, boolean deleting) {
+        String title = deleted ? "Cuenta eliminada" : deleting ? "Eliminando cuenta" : "Cuenta baneada";
         if (prefs.getBoolean("pending", false) && uid.equals(prefs.getString("uid", ""))
                 && title.equals(prefs.getString("title", ""))) return;
-        prefs.edit().putString("uid", uid).putBoolean("deleted", deleted).apply();
+        prefs.edit().putString("uid", uid).putBoolean("deleted", deleted).putBoolean("deleting", deleting && !deleted).apply();
         saveNotice(title,
                 reason != null && !reason.trim().isEmpty() ? reason.trim()
                         : deleted ? "Esta cuenta ha sido eliminada por el administrador."
@@ -208,7 +227,8 @@ public final class AccountModerationMonitor implements Application.ActivityLifec
                     || Boolean.TRUE.equals(task.getResult().getBoolean("deleting")))) {
                 // This public tombstone contains no email, profile, or private ban reason.
                 redirecting = false;
-                restrict(uid, task.getResult().getString("reason"), true);
+                restrict(uid, task.getResult().getString("reason"), Boolean.TRUE.equals(task.getResult().getBoolean("deleted")),
+                        Boolean.TRUE.equals(task.getResult().getBoolean("deleting")));
             }
         });
     }

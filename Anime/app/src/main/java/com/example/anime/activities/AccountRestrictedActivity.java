@@ -17,6 +17,7 @@ import com.example.anime.auth.AccountModerationMonitor;
 
 /** The old task is cleared, including playback; Back cannot restore the suspended session. */
 public class AccountRestrictedActivity extends AppCompatActivity {
+    private com.google.firebase.firestore.ListenerRegistration deletion;
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         if (getSupportActionBar() != null) getSupportActionBar().hide();
@@ -32,6 +33,15 @@ public class AccountRestrictedActivity extends AppCompatActivity {
             // Android clears this application's private data and stops its process, like Settings > Clear storage.
             // The persistent notice retries after reopening if the process is stopped before this runs.
             new Handler(Looper.getMainLooper()).postDelayed(() -> clearDeletedAccountData(login), 2500L);
+        } else if (notice.getBoolean("deleting", false)) {
+            ((TextView) findViewById(R.id.restrictionDescription)).setText("La eliminación está en curso en el servidor. Cuando finalice se limpiarán los datos de esta instalación. Puedes cerrar y volver a abrir la app para consultar su estado.");
+            login.setText("Eliminación en curso…"); login.setEnabled(false);
+            String uid = notice.getString("uid", "");
+            deletion = com.google.firebase.firestore.FirebaseFirestore.getInstance().collection("adminModeration").document(uid)
+                    .addSnapshotListener((snapshot, error) -> {
+                        if (snapshot != null && !snapshot.getMetadata().isFromCache() && Boolean.TRUE.equals(snapshot.getBoolean("deleted")))
+                            AccountModerationMonitor.onSelfDeleted(this, uid);
+                    });
         } else login.setOnClickListener(view -> {
             notice.edit().remove("pending").apply();
             startActivity(new Intent(this, LoginActivity.class)
@@ -40,6 +50,11 @@ public class AccountRestrictedActivity extends AppCompatActivity {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override public void handleOnBackPressed() { finishAndRemoveTask(); }
         });
+    }
+
+    @Override protected void onDestroy() {
+        if (deletion != null) deletion.remove();
+        super.onDestroy();
     }
 
     private void clearDeletedAccountData(MaterialButton button) {

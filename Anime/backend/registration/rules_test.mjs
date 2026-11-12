@@ -18,6 +18,7 @@ async function request(path, method, data, bearer) {
   return response.status;
 }
 const identity = { uid: 'alice', displayName: 'Alice123', username: 'Alice123', usernameKey: 'alice123', legacyDisplayName: 'Alice_-', bannerUrl: 'old' };
+assert.equal(await request('adminModeration/alice', 'PATCH', { banned: false, deleted: false, deleting: false }, 'owner'), 200);
 assert.equal(await request('users/alice', 'PATCH', identity, 'owner'), 200);
 assert.equal(await request('adminUsernames/alice123', 'PATCH', { uid: 'alice', username: 'Alice123' }, 'owner'), 200);
 assert.equal(await request('users/alice', 'PATCH', { ...identity, bannerUrl: 'new' }, token('alice')), 200);
@@ -34,4 +35,11 @@ assert.equal(await request('adminUsernames/alice123', 'DELETE', undefined, token
 assert.equal(await request('users/alice/data/favorites/items/test', 'PATCH', { title: 'Keep working' }, token('alice')), 200);
 assert.equal(await request('adminModeration/alice', 'PATCH', { banned: true }, 'owner'), 200);
 assert.equal(await request('users/alice', 'PATCH', identity, token('alice')), 403);
-console.log('Passed 16 Firestore rule checks (local emulator).');
+assert.equal(await request('adminModeration/alice', 'PATCH', { banned: true, deleting: true }, 'owner'), 200);
+assert.equal(await request('users/alice/data/favorites/items/resurrected', 'PATCH', { title: 'Old queued write' }, token('alice')), 403);
+assert.equal(await request('appFeedback/late', 'PATCH', { userId: 'alice', message: 'Queued report' }, token('alice')), 403);
+assert.equal(await request('appFeedbackState/alice', 'PATCH', { lastVersionCode: '13' }, token('alice')), 403);
+assert.equal(await request('adminModeration/alice', 'PATCH', { banned: true, deleted: true }, 'owner'), 200);
+assert.equal(await request('adminModeration/alice', 'GET'), 200);
+assert.equal(await request('users/alice/data/favorites/items/resurrected', 'PATCH', { title: 'Old queued write' }, token('alice')), 403);
+console.log('Passed 23 Firestore rule checks (local emulator).');

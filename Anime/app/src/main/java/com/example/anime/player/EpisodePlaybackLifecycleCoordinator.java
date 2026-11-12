@@ -52,6 +52,7 @@ public class EpisodePlaybackLifecycleCoordinator {
         @Nullable String getCurrentServerDirectUrl();
         void playWithExoPlayer(@NonNull String videoUrl);
         default boolean isHostFinishingOrDestroyed() { return false; }
+        default boolean isInPictureInPicture() { return false; }
     }
 
     private final Host host;
@@ -64,6 +65,7 @@ public class EpisodePlaybackLifecycleCoordinator {
     private boolean ownsPlaybackSession;
     private boolean suspended, restoredIntent, closed;
     private boolean webResumeRequested;
+    private boolean pictureInPicturePlayback;
     private Runnable pendingWebResume;
     private int webResumeGeneration;
     private final EpisodePlayerScheduler resumeScheduler;
@@ -109,6 +111,13 @@ public class EpisodePlaybackLifecycleCoordinator {
     }
 
     public void onPause() {
+        if (host.isInPictureInPicture() && !webVisible() && host.getExoPlayer() != null) {
+            pictureInPicturePlayback = true;
+            capturePictureInPicture();
+            host.stopCountdownTicker();
+            progress.saveCurrentProgressSnapshot();
+            return;
+        }
         cancelWebResume();
         playbackState.setActivityPaused(true);
         host.stopLoadingAnimation();
@@ -136,6 +145,13 @@ public class EpisodePlaybackLifecycleCoordinator {
 
     public void onResume() {
         if (closed) return;
+        if (pictureInPicturePlayback && !suspended) {
+            pictureInPicturePlayback = false;
+            playbackState.setActivityPaused(false);
+            host.notifyOverlayResume(false);
+            return;
+        }
+        pictureInPicturePlayback = false;
         cancelWebResume();
         final boolean preserveCapturedIntent = suspended || restoredIntent;
         playbackState.setActivityPaused(false);
@@ -200,6 +216,7 @@ public class EpisodePlaybackLifecycleCoordinator {
     }
 
     public void onStop() {
+        pictureInPicturePlayback = false;
         cancelWebResume();
         captureBeforeSystemPause();
         progress.saveCurrentProgressSnapshot();
@@ -236,6 +253,7 @@ public class EpisodePlaybackLifecycleCoordinator {
     }
 
     public void onSaveInstanceState(@NonNull Bundle outState) {
+        if (pictureInPicturePlayback) capturePictureInPicture();
         EpisodePlaybackState.RecoverySnapshot recovery = playbackState.recoverySnapshot();
         outState.putLong("exoPlayerPosition", recovery.positionMs);
         outState.putBoolean("wasExoPlayerPlaying", recovery.wasPlaying);
@@ -264,6 +282,13 @@ public class EpisodePlaybackLifecycleCoordinator {
     }
 
     private boolean webVisible() { return views.webViewPlayer != null && views.webViewPlayer.getVisibility() == View.VISIBLE; }
+    private void capturePictureInPicture() {
+        ExoPlayer player = host.getExoPlayer();
+        if (player != null) {
+            playbackState.setRecoveryPositionMs(player.getCurrentPosition());
+            playbackState.setPlayingBeforePause(player.getPlayWhenReady() && !playbackState.isUserPaused());
+        }
+    }
     private void captureBeforeSystemPause() {
         ExoPlayer player = host.getExoPlayer();
         if (!suspended) {

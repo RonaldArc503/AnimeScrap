@@ -1,0 +1,31 @@
+<resources>
+    <string name="username_edit_title">Cambiar usuario</string>
+    <string name="username_edit_label">Nuevo nombre de usuario</string>
+    <string name="username_edit_hint">Escribe tu nuevo usuario</string>
+    <string name="username_edit_help">De 1 a 20 letras A-Z o números, sin espacios ni símbolos.</string>
+    <string name="username_update">Actualizar usuario</string>
+    <string name="username_checking">Comprobando disponibilidad…</string>
+    <string name="username_available">Usuario disponible</string>
+    <string name="username_taken">Este usuario ya está en uso</string>
+    <string name="username_generating">Generando usuario…</string>
+    <string name="username_saving">Actualizando usuario…</string>
+    <string name="username_updated">Usuario actualizado</string>
+    <string name="username_tap_to_edit">Toca para cambiar tu usuario</string>
+    <string name="account_delete_title">Eliminar cuenta</string>
+    <string name="account_delete_description">Se eliminarán permanentemente tu perfil, favoritos, historial, progreso y datos asociados. También se limpiarán los datos de esta app en este dispositivo.</string>
+    <string name="account_delete_button">Eliminar mi cuenta</string>
+    <string name="account_delete_permanent">ACCIÓN PERMANENTE</string>
+    <string name="account_delete_confirm_title">¿Eliminar tu cuenta?</string>
+    <string name="account_delete_confirm_description">Esta acción no se puede deshacer. Tu información se eliminará de forma permanente.</string>
+    <string name="account_delete_data_title">Perfil, favoritos e historial</string>
+    <string name="account_delete_data_description">También se borrarán tu progreso y los datos de la app en este dispositivo.</string>
+    <string name="account_delete_verification_notice">Antes de eliminarla, tendrás que verificar tu identidad.</string>
+    <string name="account_delete_confirm_button">Verificar y eliminar</string>
+    <string name="account_delete_cancel">Cancelar</string>
+    <string name="account_identity_title">Verifica tu identidad</string>
+    <string name="account_identity_description">Por seguridad, introduce tu contraseña actual para confirmar que esta cuenta te pertenece.</string>
+    <string name="account_identity_password">Contraseña actual</string>
+    <string name="account_identity_warning">Al confirmar se eliminará tu cuenta permanentemente. Esta acción no se puede deshacer.</string>
+    <string name="account_identity_confirm">Eliminar definitivamente</string>
+    <string name="account_identity_password_required">Introduce tu contraseña.</string>
+</resources>

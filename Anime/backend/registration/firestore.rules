@@ -1,6 +1,12 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    function unavailable(uid) {
+      return exists(/databases/$(database)/documents/adminModeration/$(uid))
+        && (get(/databases/$(database)/documents/adminModeration/$(uid)).data.get('banned', false) == true
+          || get(/databases/$(database)/documents/adminModeration/$(uid)).data.get('deleted', false) == true
+          || get(/databases/$(database)/documents/adminModeration/$(uid)).data.get('deleting', false) == true);
+    }
     // Public status only. Maintenance may be read before login; only Admin SDK can write.
     match /adminConfig/maintenance {
       allow get: if true;
@@ -23,23 +29,29 @@ service cloud.firestore {
     }
     // Old tokens and queued sync operations must not recreate a deleted account's data.
     match /users/{uid} {
-      allow read: if !exists(/databases/$(database)/documents/adminModeration/$(uid))
-        || get(/databases/$(database)/documents/adminModeration/$(uid)).data.get('banned', false) != true;
+      allow read: if !unavailable(uid);
       allow update: if request.auth != null && request.auth.uid == uid
-        && (!exists(/databases/$(database)/documents/adminModeration/$(uid))
-          || get(/databases/$(database)/documents/adminModeration/$(uid)).data.get('banned', false) != true)
+        && !unavailable(uid)
         && !request.resource.data.diff(resource.data).affectedKeys()
           .hasAny(['uid', 'displayName', 'username', 'usernameKey', 'legacyDisplayName']);
     }
     match /users/{uid}/{collection}/{document=**} {
-      allow read, write: if !exists(/databases/$(database)/documents/adminModeration/$(uid))
-        || get(/databases/$(database)/documents/adminModeration/$(uid)).data.get('banned', false) != true;
+      allow read, write: if !unavailable(uid);
+    }
+    match /appFeedback/{document} {
+      allow read: if true;
+      allow create, update: if !unavailable(request.resource.data.userId);
+      allow delete: if !unavailable(resource.data.userId);
+    }
+    match /appFeedbackState/{uid} {
+      allow read: if true;
+      allow write: if !unavailable(uid);
     }
     // Preserve the app's existing access behavior outside the new admin namespaces.
     // This is deliberately NOT a complete security audit of the Android app.
     match /{collection}/{document=**} {
       allow read, write: if !(collection in [
-        'adminConfig', 'adminRuntime', 'adminAdmissions', 'adminModeration', 'adminUsernames', 'users'
+        'adminConfig', 'adminRuntime', 'adminAdmissions', 'adminModeration', 'adminUsernames', 'users', 'appFeedback', 'appFeedbackState'
       ]);
     }
   }

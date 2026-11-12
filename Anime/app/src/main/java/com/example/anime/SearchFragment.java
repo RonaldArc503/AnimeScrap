@@ -74,6 +74,11 @@ public class SearchFragment extends Fragment implements
     private TextView chipLatino;
     private TextView chipStatus;
     private TextView chipGenreFilter;
+    private TextView chipYear, chipFormat, chipOrder;
+    private int filterYear, filterFormatIndex, sortOrder;
+    private static final String[] FORMAT_VALUES = {null, "TV", "MOVIE", "OVA", "ONA", "SPECIAL", "TV_SHORT"};
+    private static final String[] FORMAT_NAMES = {"Todos", "Serie", "Película", "OVA", "ONA", "Especial", "Corto"};
+    private static final String[] ORDER_NAMES = {"Relevancia", "Nombre A–Z", "Año más reciente", "Año más antiguo"};
 
     // Containers
     private View llGenresContainer;
@@ -173,6 +178,9 @@ public class SearchFragment extends Fragment implements
             filterStatusIndex = savedInstanceState.getInt("search_status", 0);
             selectedGenreFilterSlug = savedInstanceState.getString("search_genre");
             selectedGenreFilterName = savedInstanceState.getString("search_genre_name", "Todos");
+            filterYear = savedInstanceState.getInt("search_year", 0);
+            filterFormatIndex = Math.max(0, Math.min(FORMAT_VALUES.length - 1, savedInstanceState.getInt("search_format", 0)));
+            sortOrder = Math.max(0, Math.min(ORDER_NAMES.length - 1, savedInstanceState.getInt("search_order", 0)));
         }
         historyManager = SearchHistoryManager.getInstance(requireContext());
 
@@ -182,6 +190,16 @@ public class SearchFragment extends Fragment implements
         chipLatino = view.findViewById(R.id.chipLatino);
         chipStatus = view.findViewById(R.id.chipStatus);
         chipGenreFilter = view.findViewById(R.id.chipGenreFilter);
+        chipYear = view.findViewById(R.id.chipYear); chipFormat = view.findViewById(R.id.chipFormat); chipOrder = view.findViewById(R.id.chipOrder);
+        chipYear.setOnClickListener(v -> showYearFilter());
+        chipFormat.setOnClickListener(v -> new com.google.android.material.dialog.MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Formato").setSingleChoiceItems(FORMAT_NAMES, filterFormatIndex, (dialog, index) -> {
+                    filterFormatIndex = index; updateFilterChips(); filtersChanged(); dialog.dismiss();
+                }).setNegativeButton("Cancelar", null).show());
+        chipOrder.setOnClickListener(v -> new com.google.android.material.dialog.MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Ordenar resultados").setSingleChoiceItems(ORDER_NAMES, sortOrder, (dialog, index) -> {
+                    sortOrder = index; updateFilterChips(); filtersChanged(); dialog.dismiss();
+                }).setNegativeButton("Cancelar", null).show());
 
         llGenresContainer = view.findViewById(R.id.llGenresContainer);
         llHistoryContainer = view.findViewById(R.id.llHistoryContainer);
@@ -497,6 +515,9 @@ public class SearchFragment extends Fragment implements
     }
 
     private void updateFilterChips() {
+        chipYear.setText(filterYear == 0 ? "Año: Todos" : "Año: " + filterYear);
+        chipYear.setSelected(filterYear > 0); chipFormat.setSelected(filterFormatIndex > 0); chipOrder.setSelected(sortOrder > 0);
+        chipFormat.setText("Formato: " + FORMAT_NAMES[filterFormatIndex]); chipOrder.setText(ORDER_NAMES[sortOrder]);
         chipLatino.setSelected(filterOnlyLatino);
         chipLatino.setText(filterOnlyLatino ? "✓ 🎙️ Solo Latino" : "🎙️ Solo Latino");
         chipLatino.setTextColor(filterOnlyLatino ? Color.WHITE : Color.parseColor("#D0D0FF"));
@@ -506,6 +527,23 @@ public class SearchFragment extends Fragment implements
         chipGenreFilter.setSelected(selectedGenreFilterSlug != null);
         chipGenreFilter.setText(selectedGenreFilterSlug == null ? "🏷️ Género: Todos" : "🏷️ " + selectedGenreFilterName);
         chipGenreFilter.setTextColor(selectedGenreFilterSlug != null ? Color.WHITE : Color.parseColor("#D0D0FF"));
+    }
+
+    private void showYearFilter() {
+        EditText year = new EditText(requireContext()); year.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        year.setHint("Año de estreno, por ejemplo 2024"); year.setSingleLine(true);
+        year.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(4)});
+        if (filterYear > 0) year.setText(String.valueOf(filterYear));
+        androidx.appcompat.app.AlertDialog dialog = new com.google.android.material.dialog.MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Año de estreno").setView(year).setNegativeButton("Cancelar", null)
+                .setNeutralButton("Todos", (d, which) -> { filterYear = 0; updateFilterChips(); filtersChanged(); })
+                .setPositiveButton("Aplicar", null).create();
+        dialog.setOnShowListener(d -> dialog.getButton(-1).setOnClickListener(v -> {
+            int value; try { value = Integer.parseInt(year.getText().toString()); } catch (NumberFormatException invalid) { value = 0; }
+            int max = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR) + 2;
+            if (value < 1900 || value > max) { year.setError("Introduce un año entre 1900 y " + max); return; }
+            filterYear = value; updateFilterChips(); filtersChanged(); dialog.dismiss();
+        })); dialog.show();
     }
 
     private void doSearch(String q) {
@@ -554,13 +592,14 @@ public class SearchFragment extends Fragment implements
     }
 
     private void startMetadata(int token) {
-        metadataErrors.clear(); metadataDone = filterStatusIndex == 0 && selectedGenreFilterSlug == null;
+        metadataErrors.clear(); metadataDone = filterStatusIndex == 0 && selectedGenreFilterSlug == null
+                && filterYear == 0 && filterFormatIndex == 0 && sortOrder < 2;
         applyFiltersAndRefreshUI();
         if (metadataDone) return;
         List<AnimeItem> candidates = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         for (AnimeItem item : rawItems) if (item != null && passesAudio(item) && seen.add(SearchMetadata.key(item))) candidates.add(item);
-        metadataCoordinator.start(candidates, filterStatusIndex, selectedGenreFilterSlug, () -> requests.current(token), update -> {
+        metadataCoordinator.start(candidates, filterStatusIndex, selectedGenreFilterSlug, filterYear, FORMAT_VALUES[filterFormatIndex], sortOrder >= 2, () -> requests.current(token), update -> {
             if (!requests.current(token)) return;
             metadata.putAll(update.metadata); metadataErrors.clear(); metadataErrors.addAll(update.errors);
             metadataDone = update.done; applyFiltersAndRefreshUI();
@@ -608,20 +647,22 @@ public class SearchFragment extends Fragment implements
 
     private void applyFiltersAndRefreshUI() {
         displayItems.clear(); int unknown = 0;
-        boolean filtered = filterStatusIndex > 0 || selectedGenreFilterSlug != null;
+        boolean filtered = filterStatusIndex > 0 || selectedGenreFilterSlug != null || filterYear > 0 || filterFormatIndex > 0;
         for (AnimeItem item : rawItems) {
             if (item == null || !passesAudio(item)) continue;
             if (filtered) {
                 SearchMetadata info = metadata.get(SearchMetadata.key(item));
                 if (info != null && !info.fresh(System.currentTimeMillis())) info = null;
-                SearchMetadata.Decision decision = SearchFilters.decide(item, info, filterOnlyLatino, filterStatusIndex, selectedGenreFilterSlug);
+                SearchMetadata.Decision decision = SearchFilters.decide(item, info, filterOnlyLatino, filterStatusIndex, selectedGenreFilterSlug, filterYear, FORMAT_VALUES[filterFormatIndex]);
                 if (decision == SearchMetadata.Decision.REJECT) continue;
                 if (decision == SearchMetadata.Decision.UNKNOWN) { unknown++; continue; }
             }
             displayItems.add(item);
+            if (sortOrder >= 2) { SearchMetadata info = metadata.get(SearchMetadata.key(item)); if (info == null || info.year == 0) unknown++; }
         }
+        SearchFilters.sort(displayItems, metadata, sortOrder);
         resultsAdapter.submitItems(displayItems);
-        boolean incomplete = filtered && (!metadataDone || unknown > 0);
+        boolean incomplete = (filtered || sortOrder >= 2) && (!metadataDone || unknown > 0);
         tvFilterInfo.setVisibility(incomplete ? View.VISIBLE : View.GONE);
         tvFilterInfo.setClickable(metadataDone && unknown > 0);
         tvFilterInfo.setFocusable(metadataDone && unknown > 0);
@@ -680,6 +721,7 @@ public class SearchFragment extends Fragment implements
     @Override public void onSaveInstanceState(@NonNull Bundle state) {
         state.putBoolean("search_latino", filterOnlyLatino); state.putInt("search_status", filterStatusIndex);
         state.putString("search_genre", selectedGenreFilterSlug); state.putString("search_genre_name", selectedGenreFilterName);
+        state.putInt("search_year", filterYear); state.putInt("search_format", filterFormatIndex); state.putInt("search_order", sortOrder);
         super.onSaveInstanceState(state);
     }
 
@@ -693,6 +735,7 @@ public class SearchFragment extends Fragment implements
         loadedQuery = ""; rawItems.clear(); displayItems.clear(); metadata.clear();
         etQuery = null; ibClear = null; tvFilterInfo = null;
         chipLatino = null; chipStatus = null; chipGenreFilter = null;
+        chipYear = null; chipFormat = null; chipOrder = null;
         llGenresContainer = null; llHistoryContainer = null; flResultsContainer = null;
         rvResults = null; rvHistory = null; rvGenres = null;
         resultsAdapter = null; historyAdapter = null; genreCardAdapter = null;

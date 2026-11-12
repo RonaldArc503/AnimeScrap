@@ -81,6 +81,7 @@ public class SettingsActivity extends AppCompatActivity {
     private boolean updatingNotificationsSwitch;
     private boolean awaitingSystemNotificationSettings;
     private com.example.anime.updates.AppUpdateController appUpdates;
+    private AccountDeletionController accountDeletion;
 
     private final ActivityResultLauncher<String> notificationPermissionLauncher =
             registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
@@ -139,6 +140,8 @@ public class SettingsActivity extends AppCompatActivity {
         connectionStatusText = findViewById(R.id.connection_status_text);
         connectionStatusDot = findViewById(R.id.connection_status_dot);
         autoQualityText = findViewById(R.id.auto_quality_text);
+
+        accountDeletion = new AccountDeletionController(this);
 
         // Privacidad
         View btnPrivacy = findViewById(R.id.openTermsPrivacy);
@@ -711,6 +714,7 @@ public class SettingsActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        if (accountDeletion != null) accountDeletion.destroy();
         if (appUpdates != null) appUpdates.destroy();
         super.onDestroy();
     }

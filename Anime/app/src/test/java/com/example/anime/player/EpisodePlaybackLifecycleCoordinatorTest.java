@@ -18,11 +18,13 @@ public class EpisodePlaybackLifecycleCoordinatorTest {
     private List<Server> servers;
     private final EpisodePlaybackOrchestrator.Selection selection = new EpisodePlaybackOrchestrator.Selection();
     private String directUrl;
+    private boolean pictureInPicture;
     private final EpisodePlaybackLifecycleCoordinator.Host host =
             (EpisodePlaybackLifecycleCoordinator.Host) Proxy.newProxyInstance(
                     EpisodePlaybackLifecycleCoordinator.Host.class.getClassLoader(),
                     new Class<?>[] { EpisodePlaybackLifecycleCoordinator.Host.class }, (proxy, method, args) -> {
                         switch (method.getName()) {
+                            case "isInPictureInPicture": return pictureInPicture;
                             case "getExoPlayer": return motor.player;
                             case "getServerList": return servers;
                             case "getCurrentServerDirectUrl": return directUrl;
@@ -40,6 +42,24 @@ public class EpisodePlaybackLifecycleCoordinatorTest {
             EpisodeControlsTestSupport.progress(
                     () -> { saves.add(state.recoverySnapshot()); events.add("saveCurrentProgressSnapshot"); },
                     force -> events.add("syncCloudPlaybackProgress"), () -> events.add("stopProgressAutoSave")));
+
+    @Test public void pictureInPictureKeepsPlayingAndReturningDoesNotRestoreStalePosition() {
+        pictureInPicture = true; motor.position = 130_000;
+        lifecycle.onPause();
+        assertTrue(motor.playing); assertFalse(state.isActivityPaused());
+        assertEquals(130_000, state.getRecoveryPositionMs()); assertTrue(state.wasPlayingBeforePause());
+        assertFalse(events.contains("stopProgressAutoSave")); assertFalse(events.contains("releaseAudioFocus"));
+        motor.position = 160_000; pictureInPicture = false;
+        lifecycle.onResume();
+        assertTrue(motor.playing); assertEquals(160_000, motor.position);
+    }
+
+    @Test public void closingPictureInPicturePausesAndSavesLatestPosition() {
+        lifecycle.onStart(); pictureInPicture = true; lifecycle.onPause();
+        motor.position = 180_000; lifecycle.onStop();
+        assertFalse(motor.playing); assertEquals(180_000, state.getRecoveryPositionMs());
+        assertTrue(events.contains("releaseAudioFocus")); assertTrue(events.contains("session:false"));
+    }
 
     @Test public void pauseCapturesRealPositionBeforePlayerPauseAndSaving() {
         motor.position = 123_000;

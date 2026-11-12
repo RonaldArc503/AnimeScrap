@@ -13,6 +13,8 @@
 -keep class com.example.anime.MyAppGlideModule { *; }
 
 # Keep all models for Gson serialization/deserialization
+-keep class com.example.anime.search.SearchMetadata { *; }
+-keep enum com.example.anime.search.SearchMetadata$Status { *; }
 -keep class com.example.anime.models.** { *; }
 -keep class com.example.anime.manga.models.** { *; }
 -keepclassmembers class com.example.anime.manga.models.** { *; }

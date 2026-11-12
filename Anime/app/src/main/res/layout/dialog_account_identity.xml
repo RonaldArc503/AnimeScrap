@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent" android:layout_height="wrap_content" android:fillViewport="false"
+    android:scrollbars="none" android:background="@drawable/bg_account_delete_dialog"
+    android:importantForAutofill="noExcludeDescendants">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="vertical" android:padding="24dp">
+        <FrameLayout android:layout_width="56dp" android:layout_height="56dp" android:background="@drawable/bg_icon_circle_purple"
+            android:backgroundTint="?attr/colorPrimary">
+            <ImageView android:layout_width="28dp" android:layout_height="28dp" android:layout_gravity="center"
+                android:src="@drawable/ic_shield" app:tint="?attr/colorOnPrimary" android:importantForAccessibility="no" />
+        </FrameLayout>
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="22dp"
+            android:text="@string/account_identity_title" android:textColor="?android:attr/textColorPrimary" android:textSize="24sp"
+            android:textStyle="bold" android:accessibilityHeading="true" />
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp"
+            android:text="@string/account_identity_description" android:textColor="?android:attr/textColorSecondary"
+            android:textSize="14sp" android:lineSpacingExtra="3dp" />
+        <com.google.android.material.textfield.TextInputLayout android:id="@+id/accountDeletionPasswordLayout"
+            style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+            android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="24dp"
+            android:hint="@string/account_identity_password" android:textColorHint="@color/text_secondary"
+            app:hintTextColor="@color/purple_200" app:boxStrokeColor="@color/purple_200"
+            app:boxBackgroundColor="@color/card_dark" app:boxCornerRadiusTopStart="14dp"
+            app:boxCornerRadiusTopEnd="14dp" app:boxCornerRadiusBottomStart="14dp" app:boxCornerRadiusBottomEnd="14dp"
+            app:endIconMode="password_toggle" app:endIconTint="@color/purple_200">
+            <com.google.android.material.textfield.TextInputEditText android:id="@+id/accountDeletionPassword"
+                android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp"
+                android:inputType="textPassword" android:singleLine="true" android:imeOptions="actionDone"
+                android:textColor="?android:attr/textColorPrimary" android:textSize="16sp"
+                android:saveEnabled="false" android:importantForAutofill="no" />
+        </com.google.android.material.textfield.TextInputLayout>
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="14dp"
+            android:text="@string/account_identity_warning" android:textColor="?android:attr/textColorSecondary"
+            android:textSize="12sp" android:lineSpacingExtra="2dp" />
+        <com.google.android.material.button.MaterialButton android:id="@+id/confirmAccountIdentity"
+            android:layout_width="match_parent" android:layout_height="56dp" android:layout_marginTop="24dp"
+            android:text="@string/account_identity_confirm" android:textColor="?attr/colorOnPrimary" android:textSize="14sp"
+            android:textStyle="bold" android:insetTop="0dp" android:insetBottom="0dp" app:cornerRadius="16dp"
+            app:backgroundTint="?attr/colorPrimary" />
+        <com.google.android.material.button.MaterialButton android:id="@+id/cancelAccountIdentity"
+            style="@style/Widget.Material3.Button.OutlinedButton" android:layout_width="match_parent" android:layout_height="52dp"
+            android:layout_marginTop="10dp" android:text="@string/account_delete_cancel" android:textColor="?android:attr/textColorPrimary"
+            android:textSize="14sp" android:insetTop="0dp" android:insetBottom="0dp" app:cornerRadius="16dp"
+            app:strokeColor="@color/divider" app:strokeWidth="1dp" />
+    </LinearLayout>
+</ScrollView>

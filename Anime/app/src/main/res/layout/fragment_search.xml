@@ -117,6 +117,18 @@
                 android:clickable="true"
                 android:focusable="true" />
 
+            <TextView android:id="@+id/chipYear" android:layout_width="wrap_content" android:layout_height="40dp"
+                android:background="@drawable/bg_filter_chip" android:text="Año: Todos" android:textColor="#D0D0FF"
+                android:textSize="12sp" android:gravity="center" android:paddingHorizontal="14dp" android:layout_marginStart="8dp"
+                android:clickable="true" android:focusable="true" />
+            <TextView android:id="@+id/chipFormat" android:layout_width="wrap_content" android:layout_height="40dp"
+                android:background="@drawable/bg_filter_chip" android:text="Formato: Todos" android:textColor="#D0D0FF"
+                android:textSize="12sp" android:gravity="center" android:paddingHorizontal="14dp" android:layout_marginStart="8dp"
+                android:clickable="true" android:focusable="true" />
+            <TextView android:id="@+id/chipOrder" android:layout_width="wrap_content" android:layout_height="40dp"
+                android:background="@drawable/bg_filter_chip" android:text="Relevancia" android:textColor="#D0D0FF"
+                android:textSize="12sp" android:gravity="center" android:paddingHorizontal="14dp" android:layout_marginStart="8dp"
+                android:clickable="true" android:focusable="true" />
         </LinearLayout>
     </HorizontalScrollView>
 
