@@ -331,6 +331,12 @@ public class EpisodeDetailActivity extends AppCompatActivity
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        videoSettingsManager = new VideoSettingsManager(this);
+        if (EpisodePlaybackLifecycleCoordinator.isBackgroundSessionExpired(savedInstanceState,
+                videoSettingsManager.isPictureInPictureEnabled())) {
+            returnToHomeAfterBackground();
+            return;
+        }
         getOnBackPressedDispatcher().addCallback(this, new com.example.anime.player.EpisodeBackCallback(
                 () -> fullscreenController != null && fullscreenController.handleBackPressedCustomView(),
                 this::persistProgressAndFinish));
@@ -402,6 +408,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 serverSelection, () -> playbackOrchestrator, timeoutController);
         playbackEngineCoordinator = new EpisodePlaybackEngineCoordinator(createPlaybackEngineHost(), uiViews, playbackState, serverSelection);
         lifecycleCoordinator = new EpisodePlaybackLifecycleCoordinator(createLifecycleHost(), webJsExecutionGate, uiViews, playbackState, serverSelection, progressCoordinator);
+        lifecycleCoordinator.onRestoreInstanceState(savedInstanceState);
         episodeDataPresenter = new EpisodeDataPresenter(createDataPresenterHost(), uiViews, playbackOrchestrator, serverSelection);
         sessionTransitionCoordinator = new EpisodeSessionTransitionCoordinator(createSessionTransitionHost(), playbackState, serverSelection, progressCoordinator);
 
@@ -413,7 +420,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
             // Inicializar gestor de idioma de audio y ajustes de video
             SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
             languageManager = new PlayerLanguageManager(EpisodeDetailActivity.this);
-            videoSettingsManager = new VideoSettingsManager(EpisodeDetailActivity.this);
             languageManager.setOnLanguageChangeListener((newLangCode, needsServerReload) -> {
                 if (needsServerReload && (isAnimeAV1Source() || isCurrentEpisodeAv1Playback())) {
                     reloadServersByLanguage(newLangCode);
@@ -878,8 +884,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void ensurePlaybackView(boolean web) {
-        View picture = findViewById(R.id.btnPictureInPicture);
-        if (picture != null) picture.setVisibility(!web && getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE) ? View.VISIBLE : View.GONE);
         if (web && webViewPlayer == null) {
             webViewPlayer = (WebView) ((android.view.ViewStub) findViewById(R.id.webPlayerStub)).inflate();
             uiViews.webViewPlayer = webViewPlayer;
@@ -891,6 +895,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         }
         fullscreenController.bindViews(playerContainer, btnFullscreen, toolbar, scrollContent,
                 btnPlayerBack, webViewPlayer, exoPlayerView);
+        updatePicturePlayerButton(!web);
     }
 
     private void ensureWebPlaybackStarts(WebView view) {
@@ -1518,6 +1523,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private EpisodePlaybackLifecycleCoordinator.Host createLifecycleHost() {
         return new EpisodePlaybackLifecycleCoordinator.Host() {
+            @Override public boolean isPictureInPictureEnabled() { return videoSettingsManager.isPictureInPictureEnabled(); }
+            @Override public void startProgressAutoSave() { progressCoordinator.startProgressAutoSave(getProgressAutosaveIntervalMs()); }
+            @Override public void returnToHome() { returnToHomeAfterBackground(); }
             @Override public boolean isInPictureInPicture() { return enteringPictureInPicture || isInPictureInPictureMode(); }
             @Nullable @Override public androidx.media3.exoplayer.ExoPlayer getExoPlayer() { return EpisodeDetailActivity.this.exoPlayer; }
             @Nullable @Override public AnimeItem getAnimeItem() { return EpisodeDetailActivity.this.animeItem; }
@@ -1933,12 +1941,21 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private boolean canUsePicturePlayer() {
-        return !isFinishing() && !isDestroyed() && exoPlayer != null && exoPlayerView != null
+        return videoSettingsManager.isPictureInPictureEnabled()
+                && !isFinishing() && !isDestroyed() && exoPlayer != null && exoPlayerView != null
                 && exoPlayerView.getVisibility() == View.VISIBLE
                 && (webViewPlayer == null || webViewPlayer.getVisibility() != View.VISIBLE)
                 && exoPlayer.getPlaybackState() == androidx.media3.common.Player.STATE_READY
                 && exoPlayer.getVideoSize().width > 0
                 && getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE);
+    }
+
+    private void updatePicturePlayerButton(boolean nativePlayback) {
+        View picture = findViewById(R.id.btnPictureInPicture);
+        if (picture != null) picture.setVisibility(videoSettingsManager.isPictureInPictureEnabled()
+                && nativePlayback
+                && getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)
+                ? View.VISIBLE : View.GONE);
     }
 
     private android.app.PictureInPictureParams pictureParams() {
@@ -2033,6 +2050,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     @Override protected void onResume() {
         super.onResume();
+        if (isFinishing()) return;
+        updatePicturePlayerButton(exoPlayerView != null && exoPlayerView.getVisibility() == View.VISIBLE
+                && (webViewPlayer == null || webViewPlayer.getVisibility() != View.VISIBLE));
         if (lifecycleCoordinator != null) {
             lifecycleCoordinator.onResume();
         }
@@ -2048,11 +2068,11 @@ public class EpisodeDetailActivity extends AppCompatActivity
         }
     }
 
-    @Override protected void onRestoreInstanceState(Bundle savedInstanceState) {
-        super.onRestoreInstanceState(savedInstanceState);
-        if (lifecycleCoordinator != null) {
-            lifecycleCoordinator.onRestoreInstanceState(savedInstanceState);
-        }
+    private void returnToHomeAfterBackground() {
+        startActivity(new Intent(this, MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(MainActivity.EXTRA_SHOW_HOME, true));
+        finish();
     }
 
 @Override public void onConfigurationChanged(Configuration newConfig) {

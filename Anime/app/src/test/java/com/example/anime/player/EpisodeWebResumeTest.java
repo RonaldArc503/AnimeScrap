@@ -13,11 +13,15 @@ public class EpisodeWebResumeTest {
     private final Web web = new Web();
     private long now = 5000;
     private int monitors;
+    private int nativeStarts;
+    private int serverReads;
     private final WebJsExecutionGate gate = new WebJsExecutionGate(() -> now);
     private final EpisodePlaybackLifecycleCoordinator.Host host = (EpisodePlaybackLifecycleCoordinator.Host) Proxy.newProxyInstance(
             getClass().getClassLoader(), new Class[]{EpisodePlaybackLifecycleCoordinator.Host.class}, (p, method, args) -> {
                 switch (method.getName()) {
-                    case "getServerList": return java.util.Collections.emptyList();
+                    case "getServerList": serverReads++; return java.util.Arrays.asList((com.example.anime.models.Server) null);
+                    case "getCurrentServerDirectUrl": return "https://qa.invalid/embed";
+                    case "playWithExoPlayer": nativeStarts++; return null;
                     case "isUltraStableWebViewMode": return true;
                     case "startWebViewProgressMonitor": monitors++; return null;
                 }
@@ -26,6 +30,17 @@ public class EpisodeWebResumeTest {
     private final EpisodePlaybackLifecycleCoordinator lifecycle = new EpisodePlaybackLifecycleCoordinator(host, gate, views,
             state, active -> {}, selection, progress(() -> {}, force -> {}, () -> {}), queue, () -> now);
     { views.webViewPlayer = web; state.setPlayingBeforePause(true); lifecycle.onPause(); }
+
+    @Test public void returningToAnExistingWebVideoDoesNotOpenItsEmbedInExoPlayer() {
+        selection.setCurrentServerIndex(0);
+        lifecycle.onStop(); now += 30_000;
+        lifecycle.onStart(); lifecycle.onResume();
+        assertEquals(0, nativeStarts);
+        assertEquals(0, serverReads);
+        now += 800; queue.runNext();
+        assertEquals(1, monitors);
+        assertTrue(web.scripts.get(web.scripts.size() - 1).contains("v.play();"));
+    }
 
     @Test public void busyGateRequeuesAndResumesOnceItIsAvailable() {
         long token = gate.tryAcquireToken(0L); lifecycle.onResume();

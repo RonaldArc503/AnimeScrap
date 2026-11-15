@@ -30,6 +30,21 @@ public class VideoSettingsManagerTest {
             });
     private final VideoSettingsManager settings = new VideoSettingsManager(prefs);
 
+    @Test public void pictureInPictureIsOffForNewAndExistingUsersWithoutAPreference() {
+        assertFalse(settings.isPictureInPictureEnabled());
+        saved.put(VideoSettingsManager.KEY_AUTO_NEXT_AT_END, false);
+        assertFalse(new VideoSettingsManager(prefs).isPictureInPictureEnabled());
+    }
+
+    @Test public void pictureInPictureCanBeEnabledAndDisabledAcrossReopeningSettings() {
+        settings.setPictureInPictureEnabled(true);
+        assertTrue(new VideoSettingsManager(prefs).isPictureInPictureEnabled());
+        settings.setPictureInPictureEnabled(false);
+        assertFalse(new VideoSettingsManager(prefs).isPictureInPictureEnabled());
+        assertTrue(settings.isAutoNextAtEndEnabled());
+        assertFalse(settings.isAutoNext90sEnabled());
+    }
+
     @Test public void defaultKeepsAutoplayAtEndAndDoesNotEnableEarlySkip() {
         assertTrue(settings.isAutoNextAtEndEnabled());
         assertFalse(settings.isAutoNext90sEnabled());

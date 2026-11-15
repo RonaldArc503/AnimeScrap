@@ -26,6 +26,8 @@ import java.util.function.Consumer;
  */
 @UnstableApi
 public class EpisodePlaybackLifecycleCoordinator {
+    private static final String STATE_BACKGROUNDED_AT = "playbackBackgroundedAt";
+    private static final long BACKGROUND_TIMEOUT_MS = 60_000L;
 
     public interface Host {
         @Nullable ExoPlayer getExoPlayer();
@@ -37,6 +39,9 @@ public class EpisodePlaybackLifecycleCoordinator {
         void stopLoadingAnimation();
         void stopTimeUpdater();
         void startTimeUpdater();
+        void startProgressAutoSave();
+        void returnToHome();
+        boolean isPictureInPictureEnabled();
         void stopCountdownTicker();
         void stopExoStallMonitor();
         void startExoStallMonitor();
@@ -66,6 +71,7 @@ public class EpisodePlaybackLifecycleCoordinator {
     private boolean suspended, restoredIntent, closed;
     private boolean webResumeRequested;
     private boolean pictureInPicturePlayback;
+    private long backgroundedAtMs = -1L;
     private Runnable pendingWebResume;
     private int webResumeGeneration;
     private final EpisodePlayerScheduler resumeScheduler;
@@ -80,7 +86,7 @@ public class EpisodePlaybackLifecycleCoordinator {
             EpisodeUiInitializer.Views views, EpisodePlaybackState playbackState,
             Consumer<Boolean> setPlaybackSessionActive, EpisodePlaybackOrchestrator.Selection selection, EpisodeProgressSyncCoordinator progress) {
         this(host, webJsExecutionGate, views, playbackState, setPlaybackSessionActive, selection, progress,
-                EpisodePlayerScheduler.mainThread(), android.os.SystemClock::uptimeMillis);
+                EpisodePlayerScheduler.mainThread(), android.os.SystemClock::elapsedRealtime);
     }
 
     EpisodePlaybackLifecycleCoordinator(Host host, WebJsExecutionGate gate, EpisodeUiInitializer.Views views,
@@ -167,6 +173,7 @@ public class EpisodePlaybackLifecycleCoordinator {
             }
             if (wasPlaying) {
                 playbackState.setUserPaused(false);
+                if (exoPlayer.getPlaybackState() == androidx.media3.common.Player.STATE_IDLE) exoPlayer.prepare();
                 exoPlayer.play();
                 host.startExoStallMonitor();
             } else {
@@ -212,10 +219,15 @@ public class EpisodePlaybackLifecycleCoordinator {
         }
 
         suspended = false; restoredIntent = false;
+        if (exoPlayer != null || webVisible()) host.startProgressAutoSave();
         host.notifyOverlayResume(false);
     }
 
     public void onStop() {
+        if (closed) return;
+        if (host.isPictureInPictureEnabled()) backgroundedAtMs = -1L;
+        else if (backgroundedAtMs < 0L) backgroundedAtMs = clock.getAsLong();
+        playbackState.setActivityPaused(true);
         pictureInPicturePlayback = false;
         cancelWebResume();
         captureBeforeSystemPause();
@@ -227,11 +239,19 @@ public class EpisodePlaybackLifecycleCoordinator {
 
     public void onStart() {
         if (closed) return;
+        if (!host.isPictureInPictureEnabled() && hasBackgroundTimedOut(backgroundedAtMs, clock.getAsLong())) {
+            close();
+            host.returnToHome();
+            return;
+        }
+        backgroundedAtMs = -1L;
         if (!ownsPlaybackSession) {
             ownsPlaybackSession = true;
             setPlaybackSessionActive.accept(true);
         }
-        ExoPlayer exoPlayer = webVisible() ? null : host.getExoPlayer();
+        // A visible WebView already owns the video; its embed URL is not a native stream.
+        if (webVisible()) return;
+        ExoPlayer exoPlayer = host.getExoPlayer();
         boolean wasPlaying = playbackState.wasPlayingBeforePause();
         int serverIndex = selection.getCurrentServerIndex();
         List<Server> serverList = host.getServerList();
@@ -253,6 +273,9 @@ public class EpisodePlaybackLifecycleCoordinator {
     }
 
     public void onSaveInstanceState(@NonNull Bundle outState) {
+        // Older Android versions can save before onPause/onStop.
+        outState.putLong(STATE_BACKGROUNDED_AT, host.isPictureInPictureEnabled() ? -1L
+                : backgroundedAtMs >= 0L ? backgroundedAtMs : clock.getAsLong());
         if (pictureInPicturePlayback) capturePictureInPicture();
         EpisodePlaybackState.RecoverySnapshot recovery = playbackState.recoverySnapshot();
         outState.putLong("exoPlayerPosition", recovery.positionMs);
@@ -268,6 +291,7 @@ public class EpisodePlaybackLifecycleCoordinator {
 
     public void onRestoreInstanceState(@Nullable Bundle savedInstanceState) {
         if (savedInstanceState == null) return;
+        backgroundedAtMs = savedInstanceState.getLong(STATE_BACKGROUNDED_AT, -1L);
         playbackState.restoreRecovery(new EpisodePlaybackState.RecoverySnapshot(
                 savedInstanceState.getLong("exoPlayerPosition", 0),
                 savedInstanceState.getBoolean("wasExoPlayerPlaying", false)));
@@ -279,6 +303,15 @@ public class EpisodePlaybackLifecycleCoordinator {
             host.setAnimeItem(saved);
         }
         host.setReplayFromStartRequested(savedInstanceState.getBoolean(ContinueWatchingManager.EXTRA_REPLAY_FROM_START, false));
+    }
+
+    public static boolean isBackgroundSessionExpired(@Nullable Bundle savedState, boolean pictureInPictureEnabled) {
+        return !pictureInPictureEnabled && savedState != null && hasBackgroundTimedOut(savedState.getLong(STATE_BACKGROUNDED_AT, -1L),
+                android.os.SystemClock.elapsedRealtime());
+    }
+
+    static boolean hasBackgroundTimedOut(long backgroundedAtMs, long nowMs) {
+        return backgroundedAtMs >= 0L && (nowMs < backgroundedAtMs || nowMs - backgroundedAtMs >= BACKGROUND_TIMEOUT_MS);
     }
 
     private boolean webVisible() { return views.webViewPlayer != null && views.webViewPlayer.getVisibility() == View.VISIBLE; }

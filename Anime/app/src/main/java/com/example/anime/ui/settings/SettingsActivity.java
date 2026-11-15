@@ -31,6 +31,7 @@ import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
 
 import com.example.anime.R;
+import com.example.anime.player.VideoSettingsManager;
 import com.example.anime.ui.notifications.SyncNotificationHelper;
 import com.example.anime.video.NativeBufferPolicy;
 import com.example.anime.video.VideoQualityManager;
@@ -64,6 +65,7 @@ public class SettingsActivity extends AppCompatActivity {
     private RadioButton radio1080p;
 
     private Switch preloadSwitch;
+    private Switch pictureInPictureSwitch;
     private Switch notificationsSwitch;
     private SeekBar preloadSizeBar;
     private TextView preloadSizeText;
@@ -77,6 +79,7 @@ public class SettingsActivity extends AppCompatActivity {
     private TextView textCacheSize;
 
     private VideoQualityManager qualityManager;
+    private VideoSettingsManager videoSettingsManager;
     private SharedPreferences sharedPreferences;
     private boolean updatingNotificationsSwitch;
     private boolean awaitingSystemNotificationSettings;
@@ -103,6 +106,7 @@ public class SettingsActivity extends AppCompatActivity {
 
         // Inicializar Managers
         qualityManager = new VideoQualityManager(this);
+        videoSettingsManager = new VideoSettingsManager(this);
         sharedPreferences = getSharedPreferences("anime_settings", Context.MODE_PRIVATE);
         if (savedInstanceState != null) {
             awaitingSystemNotificationSettings = savedInstanceState.getBoolean("awaiting_notification_settings", false);
@@ -133,6 +137,7 @@ public class SettingsActivity extends AppCompatActivity {
 
         // Controles de Precarga y Notificaciones
         preloadSwitch = findViewById(R.id.preload_switch);
+        pictureInPictureSwitch = findViewById(R.id.switch_picture_in_picture);
         notificationsSwitch = findViewById(R.id.switch_notifications_new_episodes);
         preloadSizeBar = findViewById(R.id.preload_size_bar);
         preloadSizeText = findViewById(R.id.preload_size_text);
@@ -182,6 +187,7 @@ public class SettingsActivity extends AppCompatActivity {
      * Carga configuración guardada
      */
     private void loadSettings() {
+        pictureInPictureSwitch.setChecked(videoSettingsManager.isPictureInPictureEnabled());
         String selectedQuality = sharedPreferences.getString("selected_quality", "auto");
 
         switch (selectedQuality.toLowerCase(Locale.US)) {
@@ -233,6 +239,8 @@ public class SettingsActivity extends AppCompatActivity {
      * Configura listeners para cambios
      */
     private void setupListeners() {
+        pictureInPictureSwitch.setOnCheckedChangeListener((button, checked) ->
+                videoSettingsManager.setPictureInPictureEnabled(checked));
         // Clicks en las 4 tarjetas modernas de calidad
         if (cardQualityAuto != null) {
             cardQualityAuto.setOnClickListener(v -> onQualitySelected(R.id.radio_auto));

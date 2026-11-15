@@ -465,7 +465,7 @@ public class WebPlayerScriptProvider {
         return "(function(){try{" +
                 "document.querySelectorAll('div').forEach(function(el){if(!el.querySelector('video')){var c=window.getComputedStyle(el);if((c.position==='fixed'||c.position==='absolute')&&(c.backgroundColor.includes('rgba(0,0,0,')||c.backgroundColor.includes('rgb(0,0,0)'))&&parseInt(c.zIndex)>100){el.remove();}}});" +
                 "document.querySelectorAll('video').forEach(function(v){v.removeAttribute('controls');v.controls=false;});" +
-                "var v=document.querySelector('video');if(v){if(" + tMs + ">0){v.currentTime=" + t + ";}" + action + "}else{" + fallbackAction + "}" +
+                "var v=document.querySelector('video');if(v){if(" + tMs + ">0&&v.currentTime<0.1){v.currentTime=" + t + ";}" + action + "}else{" + fallbackAction + "}" +
                 "}catch(e){}})();";
     }
 

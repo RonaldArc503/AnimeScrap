@@ -12,6 +12,88 @@ import static org.junit.Assert.*;
 
 @RunWith(AndroidJUnit4.class)
 public class PlaybackLifecycleDeviceTest {
+    @Test public void enabledPreferenceIgnoresSavedTimeoutWithoutRequiringAVisibleFloatingWindow() {
+        for (boolean web : new boolean[]{false, true}) {
+            Intent intent = new Intent(InstrumentationRegistry.getInstrumentation().getTargetContext(), PlaybackLifecycleTestActivity.class).putExtra("web", web);
+            try (ActivityScenario<PlaybackLifecycleTestActivity> scenario = ActivityScenario.launch(intent)) {
+                if (web) waitWeb(scenario, false); else waitPlaying(scenario);
+                scenario.moveToState(Lifecycle.State.CREATED);
+                scenario.onActivity(a -> {
+                    android.os.Bundle saved = new android.os.Bundle();
+                    a.coordinator().onSaveInstanceState(saved);
+                    saved.putLong("playbackBackgroundedAt", SystemClock.elapsedRealtime() - 60_001);
+                    a.pictureInPictureEnabled = true;
+                    a.coordinator().onRestoreInstanceState(saved);
+                    android.os.Bundle updated = new android.os.Bundle();
+                    a.coordinator().onSaveInstanceState(updated);
+                    assertEquals(-1, updated.getLong("playbackBackgroundedAt"));
+                });
+                scenario.moveToState(Lifecycle.State.RESUMED);
+                if (web) waitWeb(scenario, false); else waitPlaying(scenario);
+                scenario.onActivity(a -> assertFalse(a.returnedHome));
+            }
+        }
+    }
+
+    @Test public void nativeQuickReturnReusesThePlayerAndPreparesItsExistingSourceWhenIdle() {
+        Intent intent = new Intent(InstrumentationRegistry.getInstrumentation().getTargetContext(), PlaybackLifecycleTestActivity.class);
+        java.util.concurrent.atomic.AtomicReference<androidx.media3.exoplayer.ExoPlayer> original = new java.util.concurrent.atomic.AtomicReference<>();
+        try (ActivityScenario<PlaybackLifecycleTestActivity> scenario = ActivityScenario.launch(intent)) {
+            waitPlaying(scenario);
+            scenario.onActivity(a -> original.set(a.player));
+            scenario.moveToState(Lifecycle.State.CREATED);
+            scenario.onActivity(a -> a.player.stop());
+            scenario.moveToState(Lifecycle.State.RESUMED);
+            waitPlaying(scenario);
+            scenario.onActivity(a -> { assertSame(original.get(), a.player); assertFalse(a.returnedHome); });
+        }
+    }
+
+    @Test public void savedBackgroundTimeoutPreventsNativeAndWebPlaybackFromRestarting() {
+        for (boolean web : new boolean[]{false, true}) {
+            Intent intent = new Intent(InstrumentationRegistry.getInstrumentation().getTargetContext(), PlaybackLifecycleTestActivity.class).putExtra("web", web);
+            try (ActivityScenario<PlaybackLifecycleTestActivity> scenario = ActivityScenario.launch(intent)) {
+                if (web) waitWeb(scenario, false); else waitPlaying(scenario);
+                scenario.onActivity(a -> {
+                    android.os.Bundle savedBeforePause = new android.os.Bundle();
+                    a.coordinator().onSaveInstanceState(savedBeforePause);
+                    assertTrue("Saving before onPause must also retain the timeout timestamp",
+                            savedBeforePause.getLong("playbackBackgroundedAt", -1) >= 0);
+                });
+                scenario.moveToState(Lifecycle.State.CREATED);
+                scenario.onActivity(a -> {
+                    android.os.Bundle saved = new android.os.Bundle();
+                    a.coordinator().onSaveInstanceState(saved);
+                    assertFalse(EpisodePlaybackLifecycleCoordinator.isBackgroundSessionExpired(saved, false));
+                    saved.putLong("playbackBackgroundedAt", SystemClock.elapsedRealtime() - 60_001);
+                    assertTrue(EpisodePlaybackLifecycleCoordinator.isBackgroundSessionExpired(saved, false));
+                    assertFalse(EpisodePlaybackLifecycleCoordinator.isBackgroundSessionExpired(saved, true));
+                    a.coordinator().onRestoreInstanceState(saved);
+                });
+                scenario.moveToState(Lifecycle.State.RESUMED);
+                scenario.onActivity(a -> { assertTrue(a.returnedHome); if (!web) assertFalse(a.player.getPlayWhenReady()); });
+                if (web) waitWeb(scenario, true);
+            }
+        }
+    }
+
+    @Test public void webResumeKeepsTheLivePositionInsteadOfSeekingToAnOlderSavedPosition() {
+        Intent intent = new Intent(InstrumentationRegistry.getInstrumentation().getTargetContext(), PlaybackLifecycleTestActivity.class).putExtra("web", true);
+        try (ActivityScenario<PlaybackLifecycleTestActivity> scenario = ActivityScenario.launch(intent)) {
+            waitWeb(scenario, false);
+            AtomicBoolean checked = new AtomicBoolean();
+            scenario.onActivity(a -> {
+                String script = "var before=document.querySelector('video').currentTime;"
+                        + WebPlayerScriptProvider.buildResumeOnResumeScript(1, 0.001, true)
+                        + ";document.querySelector('video').currentTime>=before";
+                a.web.evaluateJavascript(script, value -> checked.set("true".equals(value)));
+            });
+            long deadline = SystemClock.uptimeMillis() + 3000;
+            while (!checked.get() && SystemClock.uptimeMillis() < deadline) SystemClock.sleep(50);
+            assertTrue("Returning should keep the live video position", checked.get());
+        }
+    }
+
     @Test public void nativeFullLifecycleKeepsIntentAndResumesTheActualDecoder() {
         Intent intent = new Intent(InstrumentationRegistry.getInstrumentation().getTargetContext(),PlaybackLifecycleTestActivity.class);
         try(ActivityScenario<PlaybackLifecycleTestActivity> scenario=ActivityScenario.launch(intent)) {

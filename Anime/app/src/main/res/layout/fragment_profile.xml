@@ -181,6 +181,8 @@
                     android:layout_height="match_parent"
                     android:orientation="horizontal"
                     android:gravity="center_vertical"
+                    android:clipChildren="false"
+                    android:clipToPadding="false"
                     android:paddingHorizontal="16dp">
 
                     <!-- Avatar circular con botón lápiz -->
@@ -188,19 +190,23 @@
                         android:id="@+id/layoutAvatarContainer"
                         android:layout_width="68dp"
                         android:layout_height="68dp"
+                        android:clipChildren="false"
                         android:clickable="true"
                         android:focusable="true">
 
                         <View
                             android:id="@+id/viewAvatarBg"
-                            android:layout_width="68dp"
-                            android:layout_height="68dp"
+                            android:layout_width="88dp"
+                            android:layout_height="88dp"
+                            android:layout_gravity="center"
+                            android:importantForAccessibility="no"
                             android:background="@drawable/avatar_gradient_bg" />
 
                         <com.google.android.material.imageview.ShapeableImageView
                             android:id="@+id/ivUserAvatar"
-                            android:layout_width="68dp"
-                            android:layout_height="68dp"
+                            android:layout_width="62dp"
+                            android:layout_height="62dp"
+                            android:layout_gravity="center"
                             android:scaleType="centerCrop"
                             app:shapeAppearanceOverlay="@style/ShapeAppearance.Material3.Corner.Full"
                             android:visibility="gone"
@@ -208,8 +214,10 @@
 
                         <TextView
                             android:id="@+id/tvAvatarInitial"
-                            android:layout_width="match_parent"
-                            android:layout_height="match_parent"
+                            android:layout_width="62dp"
+                            android:layout_height="62dp"
+                            android:layout_gravity="center"
+                            android:background="@drawable/avatar_gradient_bg"
                             android:gravity="center"
                             android:text="U"
                             android:textColor="@android:color/white"

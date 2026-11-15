@@ -19,11 +19,14 @@ public class EpisodePlaybackLifecycleCoordinatorTest {
     private final EpisodePlaybackOrchestrator.Selection selection = new EpisodePlaybackOrchestrator.Selection();
     private String directUrl;
     private boolean pictureInPicture;
+    private boolean pictureInPictureEnabled;
+    private long now = 5_000L;
     private final EpisodePlaybackLifecycleCoordinator.Host host =
             (EpisodePlaybackLifecycleCoordinator.Host) Proxy.newProxyInstance(
                     EpisodePlaybackLifecycleCoordinator.Host.class.getClassLoader(),
                     new Class<?>[] { EpisodePlaybackLifecycleCoordinator.Host.class }, (proxy, method, args) -> {
                         switch (method.getName()) {
+                            case "isPictureInPictureEnabled": return pictureInPictureEnabled;
                             case "isInPictureInPicture": return pictureInPicture;
                             case "getExoPlayer": return motor.player;
                             case "getServerList": return servers;
@@ -41,7 +44,91 @@ public class EpisodePlaybackLifecycleCoordinatorTest {
             active -> events.add("session:" + active), selection,
             EpisodeControlsTestSupport.progress(
                     () -> { saves.add(state.recoverySnapshot()); events.add("saveCurrentProgressSnapshot"); },
-                    force -> events.add("syncCloudPlaybackProgress"), () -> events.add("stopProgressAutoSave")));
+                    force -> events.add("syncCloudPlaybackProgress"), () -> events.add("stopProgressAutoSave")),
+            new Scheduler(), () -> now);
+
+    @Test public void quickReturnKeepsTheSamePlayerPositionAndRestartsAutosave() {
+        lifecycle.onStart();
+        motor.position = 123_000;
+        lifecycle.onPause(); lifecycle.onStop();
+        events.clear();
+        now += 59_999;
+        lifecycle.onStart(); lifecycle.onResume();
+        assertEquals(123_000, motor.position);
+        assertTrue(motor.playing);
+        assertTrue(events.contains("startProgressAutoSave"));
+        assertFalse(events.contains("returnToHome"));
+        assertFalse(events.contains("playWithExoPlayer"));
+    }
+
+    @Test public void minuteInBackgroundReturnsHomeBeforeRestartingPlayback() {
+        lifecycle.onStart(); lifecycle.onPause(); lifecycle.onStop();
+        events.clear(); motor.events.clear();
+        now += 60_000;
+        lifecycle.onStart(); lifecycle.onResume();
+        assertEquals(Arrays.asList("returnToHome"), events);
+        assertTrue(motor.events.isEmpty());
+        assertFalse(motor.playing);
+    }
+
+    @Test public void enabledPictureInPictureDisablesTimeoutEvenWhenNoFloatingWindowIsVisible() {
+        pictureInPictureEnabled = true;
+        lifecycle.onStart(); lifecycle.onPause(); lifecycle.onStop();
+        now += 300_000;
+        lifecycle.onStart(); lifecycle.onResume();
+        assertFalse(events.contains("returnToHome"));
+        assertTrue(motor.playing);
+    }
+
+    @Test public void enablingPictureInPictureIgnoresAnAlreadyExpiredBackgroundVisit() {
+        lifecycle.onStart(); lifecycle.onPause(); lifecycle.onStop();
+        now += 90_000;
+        pictureInPictureEnabled = true;
+        lifecycle.onStart(); lifecycle.onResume();
+        assertFalse(events.contains("returnToHome"));
+        assertTrue(motor.playing);
+    }
+
+    @Test public void disablingPictureInPictureRestoresTimeoutForTheNextBackgroundVisit() {
+        pictureInPictureEnabled = true;
+        lifecycle.onStart(); lifecycle.onPause(); lifecycle.onStop(); now += 90_000;
+        lifecycle.onStart(); lifecycle.onResume();
+        pictureInPictureEnabled = false;
+        lifecycle.onPause(); lifecycle.onStop(); now += 60_000;
+        lifecycle.onStart(); lifecycle.onResume();
+        assertTrue(events.contains("returnToHome"));
+        assertFalse(motor.playing);
+    }
+
+    @Test public void eachBackgroundVisitGetsItsOwnMinute() {
+        lifecycle.onPause(); lifecycle.onStop(); now += 59_000;
+        lifecycle.onStart(); lifecycle.onResume();
+        lifecycle.onPause(); lifecycle.onStop(); now += 59_000;
+        lifecycle.onStart(); lifecycle.onResume();
+        assertFalse(events.contains("returnToHome"));
+        assertTrue(motor.playing);
+    }
+
+    @Test public void pauseWithoutHidingThePlayerDoesNotExpireTheSession() {
+        lifecycle.onPause(); now += 90_000;
+        lifecycle.onResume();
+        assertTrue(motor.playing);
+        assertFalse(events.contains("returnToHome"));
+    }
+
+    @Test public void visiblePictureInPictureDoesNotExpireTheSession() {
+        lifecycle.onStart(); pictureInPicture = true; lifecycle.onPause(); now += 90_000;
+        pictureInPicture = false; lifecycle.onResume();
+        assertTrue(motor.playing);
+        assertFalse(events.contains("returnToHome"));
+    }
+
+    @Test public void timeoutHandlesNewSessionsTheBoundaryAndDeviceReboots() {
+        assertFalse(EpisodePlaybackLifecycleCoordinator.hasBackgroundTimedOut(-1, 100_000));
+        assertFalse(EpisodePlaybackLifecycleCoordinator.hasBackgroundTimedOut(5_000, 64_999));
+        assertTrue(EpisodePlaybackLifecycleCoordinator.hasBackgroundTimedOut(5_000, 65_000));
+        assertTrue(EpisodePlaybackLifecycleCoordinator.hasBackgroundTimedOut(5_000, 500));
+    }
 
     @Test public void pictureInPictureKeepsPlayingAndReturningDoesNotRestoreStalePosition() {
         pictureInPicture = true; motor.position = 130_000;

@@ -40,6 +40,7 @@ public class MainActivity extends AppCompatActivity {
     private static final String TAG_MANGA = "tab_manga";
     private static final String TAG_PROFILE = "tab_profile";
     public static final String EXTRA_SHOW_NEW_EPISODES = "show_new_episodes";
+    public static final String EXTRA_SHOW_HOME = "show_home";
 
     private Fragment homeFragment;
     private Fragment searchFragment;
@@ -100,7 +101,7 @@ public class MainActivity extends AppCompatActivity {
             switchToFragment(target);
             return true;
         });
-        openNewEpisodesFromNotification(getIntent());
+        handleHomeIntent(getIntent());
         WebViewPrewarmer.prewarmOnIdle(this);
     }
 
@@ -108,7 +109,7 @@ public class MainActivity extends AppCompatActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        openNewEpisodesFromNotification(intent);
+        handleHomeIntent(intent);
     }
 
     private void setupNavigationInsets() {
@@ -124,11 +125,13 @@ public class MainActivity extends AppCompatActivity {
         ViewCompat.requestApplyInsets(root);
     }
 
-    private void openNewEpisodesFromNotification(Intent intent) {
-        if (intent != null && intent.getBooleanExtra(EXTRA_SHOW_NEW_EPISODES, false) && bottomNav != null) {
+    private void handleHomeIntent(Intent intent) {
+        boolean newEpisodes = intent != null && intent.getBooleanExtra(EXTRA_SHOW_NEW_EPISODES, false);
+        if (intent != null && bottomNav != null && (newEpisodes || intent.getBooleanExtra(EXTRA_SHOW_HOME, false))) {
             intent.removeExtra(EXTRA_SHOW_NEW_EPISODES);
+            intent.removeExtra(EXTRA_SHOW_HOME);
             bottomNav.setSelectedItemId(R.id.nav_home);
-            if (homeFragment instanceof HomeFragment) {
+            if (newEpisodes && homeFragment instanceof HomeFragment) {
                 ((HomeFragment) homeFragment).refreshContinueWatchingFromNotification();
             }
         }

@@ -21,6 +21,8 @@ public class PlaybackLifecycleTestActivity extends Activity {
     public long webPositionMs;
     public long savedWebPositionMs;
     public int monitorStarts;
+    public boolean returnedHome;
+    public boolean pictureInPictureEnabled;
     public EpisodePlaybackLifecycleCoordinator coordinator() { return lifecycle; }
     public final EpisodePlaybackState state = new EpisodePlaybackState();
     public final List<EpisodePlaybackState.RecoverySnapshot> snapshots = new ArrayList<>();
@@ -58,8 +60,12 @@ public class PlaybackLifecycleTestActivity extends Activity {
         EpisodePlaybackLifecycleCoordinator.Host host = (EpisodePlaybackLifecycleCoordinator.Host) Proxy.newProxyInstance(
                 EpisodePlaybackLifecycleCoordinator.Host.class.getClassLoader(), new Class<?>[]{EpisodePlaybackLifecycleCoordinator.Host.class}, (proxy,method,args)-> {
                     switch(method.getName()) {
+                        case "isPictureInPictureEnabled": return pictureInPictureEnabled;
                         case "getExoPlayer": return player;
-                        case "getServerList": return Collections.emptyList();
+                        case "getServerList": return Collections.singletonList(null);
+                        case "getCurrentServerDirectUrl": return "file:///android_asset/phase5-video.mp4";
+                        case "playWithExoPlayer": throw new AssertionError("An existing WebView must not restart through native playback");
+                        case "returnToHome": returnedHome = true; return null;
                         case "isLastKnownWebPaused": return lastKnownWebPaused;
                         case "isHostFinishingOrDestroyed": return isFinishing() || isDestroyed();
                         case "startWebViewEndDetector": monitorStarts++; return null;
@@ -67,7 +73,9 @@ public class PlaybackLifecycleTestActivity extends Activity {
                     if(method.getReturnType()==boolean.class)return false;
                     return null;
                 });
-        lifecycle = new EpisodePlaybackLifecycleCoordinator(host,new WebJsExecutionGate(),views,state,active->{},new EpisodePlaybackOrchestrator.Selection(),progress);
+        EpisodePlaybackOrchestrator.Selection selection = new EpisodePlaybackOrchestrator.Selection();
+        selection.setCurrentServerIndex(0);
+        lifecycle = new EpisodePlaybackLifecycleCoordinator(host,new WebJsExecutionGate(),views,state,active->{},selection,progress);
         if(saved!=null) {
             lifecycle.onRestoreInstanceState(saved); webPositionMs = saved.getLong("qa_web_position", 0);
             savedWebPositionMs = webPositionMs;

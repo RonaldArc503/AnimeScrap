@@ -1,5 +1,6 @@
 package com.example.anime;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
@@ -11,6 +12,7 @@ import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.animation.LinearInterpolator;
 import android.widget.Button;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
@@ -57,6 +59,7 @@ import com.example.anime.data.repository.ProfileMediaRepository;
 import com.example.anime.models.ProfileMediaItem;
 import com.example.anime.ui.profile.ProfileBannerPickerBottomSheet;
 import com.example.anime.ui.profile.ProfileAvatarPickerBottomSheet;
+import com.example.anime.ui.profile.ProfileGradientDrawable;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -101,6 +104,7 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
     private FrameLayout btnEditAvatar;
     private String currentAvatarUrl;
     private String currentBannerUrl;
+    private ValueAnimator profileGradientAnimator;
 
     // ─── Tabs UI ───
     private LinearLayout tabBtnHistorial, tabBtnFavoritos, tabBtnTerminados;
@@ -189,6 +193,7 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         btnChangeBanner = view.findViewById(R.id.btnChangeBanner);
         layoutAvatarContainer = view.findViewById(R.id.layoutAvatarContainer);
         btnEditAvatar = view.findViewById(R.id.btnEditAvatar);
+        setupProfileGradientAnimation(view);
 
         if (btnChangeBanner != null) {
             btnChangeBanner.setOnClickListener(v -> openBannerPicker());
@@ -319,13 +324,54 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
             updateAuthenticationUI();
             scheduleLoad();
         }
+        updateProfileGradientAnimation();
+    }
+
+    @Override public void onPause() {
+        if (profileGradientAnimator != null && profileGradientAnimator.isStarted()) {
+            profileGradientAnimator.pause();
+        }
+        super.onPause();
     }
 
     @Override
     public void onDestroyView() {
         SyncEngine.getInstance(requireContext()).removeSyncCompleteListener(historySyncListener);
         cancelPendingLoad();
+        if (profileGradientAnimator != null) {
+            profileGradientAnimator.cancel();
+            profileGradientAnimator.removeAllUpdateListeners();
+            profileGradientAnimator = null;
+        }
         super.onDestroyView();
+    }
+
+    private void setupProfileGradientAnimation(View view) {
+        float density = getResources().getDisplayMetrics().density;
+        ProfileGradientDrawable avatar = new ProfileGradientDrawable(density, true);
+        ProfileGradientDrawable member = new ProfileGradientDrawable(density, false);
+        view.findViewById(R.id.viewAvatarBg).setBackground(avatar);
+        view.findViewById(R.id.badgeMember).setBackground(member);
+        profileGradientAnimator = ValueAnimator.ofFloat(0f, 1f);
+        profileGradientAnimator.setDuration(6000L);
+        profileGradientAnimator.setInterpolator(new LinearInterpolator());
+        profileGradientAnimator.setRepeatCount(ValueAnimator.INFINITE);
+        profileGradientAnimator.setRepeatMode(ValueAnimator.RESTART);
+        profileGradientAnimator.addUpdateListener(animation -> {
+            float progress = (float) animation.getAnimatedValue();
+            avatar.setProgress(progress);
+            member.setProgress(progress);
+        });
+    }
+
+    private void updateProfileGradientAnimation() {
+        if (profileGradientAnimator == null) return;
+        if (isResumed() && !isHidden() && authService.isLoggedIn() && ValueAnimator.areAnimatorsEnabled()) {
+            if (profileGradientAnimator.isPaused()) profileGradientAnimator.resume();
+            else if (!profileGradientAnimator.isStarted()) profileGradientAnimator.start();
+        } else if (profileGradientAnimator.isStarted()) {
+            profileGradientAnimator.pause();
+        }
     }
 
     /**
@@ -380,6 +426,7 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         userProfileSection.setVisibility(View.VISIBLE);
         profileContentSection.setVisibility(View.VISIBLE);
         setActiveSection(activeSection);
+        updateProfileGradientAnimation();
     }
 
     private void showLoggedOutState() {
@@ -390,6 +437,7 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         if (profileItemsRecycler != null) profileItemsRecycler.setVisibility(View.GONE);
         if (tvUserEmail != null) tvUserEmail.setText("");
         if (tvUserName != null) tvUserName.setText("Usuario");
+        updateProfileGradientAnimation();
     }
 
     private void bindUserFallback(FirebaseUser firebaseUser) {
