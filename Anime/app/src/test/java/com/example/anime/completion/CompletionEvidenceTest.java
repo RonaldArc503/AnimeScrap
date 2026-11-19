@@ -24,6 +24,15 @@ public class CompletionEvidenceTest {
     @Test public void partialCatalogCannotComplete() {
         assertEquals(UNKNOWN, proof("Finalizado", 3, false, "1", "2", "3").evaluate(url -> true));
     }
+    @Test public void partialCatalogCannotRevokeCompletionWhenWatchedMarkersAreMissing() {
+        assertEquals(UNKNOWN, proof("Finalizado", 3, false, "1", "2").evaluate(url -> false));
+        assertEquals(UNKNOWN, proof("Finalizado", 12, true, "1", "2", "3").evaluate(url -> false));
+        assertEquals(UNKNOWN, proof("Finalizado", 0, true, "1").evaluate(url -> false));
+    }
+    @Test public void malformedCatalogIsUnknownBeforeCheckingWatchedMarkers() {
+        assertEquals(UNKNOWN, proof("Finalizado", 2, true, "1", "").evaluate(url -> false));
+        assertEquals(UNKNOWN, proof("Finalizado", 2, true, "1", "1").evaluate(url -> false));
+    }
     @Test public void emptyOrUnknownCatalogCannotComplete() {
         assertEquals(UNKNOWN, proof("Finalizado", 0, true).evaluate(url -> true));
         assertEquals(UNKNOWN, proof("", 1, true, "1").evaluate(url -> true));

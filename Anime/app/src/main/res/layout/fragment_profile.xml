@@ -188,16 +188,16 @@
                     <!-- Avatar circular con botón lápiz -->
                     <FrameLayout
                         android:id="@+id/layoutAvatarContainer"
-                        android:layout_width="68dp"
-                        android:layout_height="68dp"
+                        android:layout_width="72dp"
+                        android:layout_height="72dp"
                         android:clipChildren="false"
                         android:clickable="true"
                         android:focusable="true">
 
                         <View
                             android:id="@+id/viewAvatarBg"
-                            android:layout_width="88dp"
-                            android:layout_height="88dp"
+                            android:layout_width="92dp"
+                            android:layout_height="92dp"
                             android:layout_gravity="center"
                             android:importantForAccessibility="no"
                             android:background="@drawable/avatar_gradient_bg" />

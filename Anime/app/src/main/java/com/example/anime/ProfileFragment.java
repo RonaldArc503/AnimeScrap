@@ -749,7 +749,14 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         List<WatchedEpisodeEntity> roomWatchedEpisodes = persistence.getWatchedEpisodes();
         List<EpisodeHistoryEntity> episodeHistory = persistence.getEpisodeHistory();
         List<WatchedHistoryManager.WatchedEntry> spHistory = WatchedHistoryManager.getWatchedHistory(context);
-        List<AnimeItem> completed = CompletedManager.getCompleted(context);
+        List<AnimeItem> completed = new ArrayList<>();
+        for (WatchHistoryEntity row : roomHistory) {
+            if (!CompletedManager.hasValidatedCompletion(context, row)) continue;
+            AnimeItem item = new AnimeItem(row.getTitulo(), "Completado", row.getImagenUrl(), row.getDetailUrl(), 0);
+            item.setFuente(row.getFuente());
+            item.setAnime(true);
+            completed.add(item);
+        }
 
         List<AnimeItem> favorites = new ArrayList<>();
         if (roomFavorites != null) {

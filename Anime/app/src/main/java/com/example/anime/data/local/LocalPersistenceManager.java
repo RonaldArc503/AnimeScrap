@@ -1001,12 +1001,16 @@ public class LocalPersistenceManager {
 
     public List<WatchHistoryEntity> getInProgressWatchHistory() {
         if (isMainThread()) return new ArrayList<>();
-        return consolidateWatchHistory(database.watchHistoryDao().getInProgress());
+        List<WatchHistoryEntity> history = getWatchHistory();
+        history.removeIf(WatchHistoryEntity::isCompleted);
+        return history;
     }
 
     public List<WatchHistoryEntity> getCompletedHistory() {
         if (isMainThread()) return new ArrayList<>();
-        return consolidateWatchHistory(database.watchHistoryDao().getCompleted());
+        List<WatchHistoryEntity> history = getWatchHistory();
+        history.removeIf(row -> !row.isCompleted());
+        return history;
     }
 
     public static List<WatchHistoryEntity> consolidateWatchHistory(List<WatchHistoryEntity> rawList) {
@@ -1020,10 +1024,8 @@ public class LocalPersistenceManager {
                 if (existing != null && com.example.anime.utils.CanonicalAnimeUtil.isSameTrackedAnime(
                         existing.getTitulo(), existing.getDetailUrl(), item.getTitulo(), item.getDetailUrl())) {
                     duplicateFound = true;
-                    if (item.getWatchedAt() > existing.getWatchedAt()
-                            || item.getEpisodeNumber() > existing.getEpisodeNumber()) {
-                        consolidated.set(i, item);
-                    }
+                    consolidated.set(i, com.example.anime.data.sync.ConflictResolver
+                            .resolveWatchHistory(existing, item).resolved);
                     break;
                 }
             }

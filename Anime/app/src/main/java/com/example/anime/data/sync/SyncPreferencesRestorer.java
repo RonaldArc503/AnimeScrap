@@ -36,8 +36,6 @@ public class SyncPreferencesRestorer {
 
     private static final String PREFS_WATCHED_EPISODES = "watched_episodes";
     private static final String KEY_WATCHED_URLS = "watched_urls";
-    private static final String KEY_WATCHED_CANONICAL = "watched_canonical_episodes";
-    private static final String KEY_BACKFILL_V2 = "canonical_backfill_done_v2";
 
     private static final String PREFS_CONTINUE = "watch_history";
     private static final String KEY_CONTINUE = "history_urls";
@@ -304,12 +302,7 @@ public class SyncPreferencesRestorer {
                 }
             }
         }
-        context.getSharedPreferences(PREFS_WATCHED_EPISODES, Context.MODE_PRIVATE)
-                .edit()
-                .putStringSet(KEY_WATCHED_URLS, urls)
-                .putStringSet(KEY_WATCHED_CANONICAL, canonicalKeys)
-                .putBoolean(KEY_BACKFILL_V2, !urls.isEmpty())
-                .apply();
+        WatchedManager.replaceWatchedUrls(context, urls, canonicalKeys);
     }
 
     private static void restoreProgress(Context context,

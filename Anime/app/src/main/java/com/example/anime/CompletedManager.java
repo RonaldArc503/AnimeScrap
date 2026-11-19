@@ -62,6 +62,8 @@ public final class CompletedManager {
                 apply(context, persistence, copy, cached);
                 long ttl = "Finalizado".equals(cached.status) ? 86_400_000L : 300_000L;
                 if (System.currentTimeMillis() - cached.checkedAt < ttl
+                        && (cached.evaluate(url -> WatchedManager.isWatched(context, url, copy.getTitulo()))
+                                == CompletionEvidence.Verdict.COMPLETE || !"Finalizado".equals(cached.status))
                         && (snapshot == null || snapshot.getCatalogFetchedAt() <= cached.checkedAt)) {
                     IN_FLIGHT.remove(key);
                     return;
@@ -95,6 +97,8 @@ public final class CompletedManager {
         // Playback callbacks may supply no artwork; retain the series metadata already in Room.
         for (WatchHistoryEntity row : persistence.getWatchHistory()) {
             if (!CanonicalAnimeUtil.isSameTrackedAnime(row.getTitulo(), row.getDetailUrl(), item.getTitulo(), item.getDetailUrl())) continue;
+            // Missing/restoring watched markers cannot undo a persisted completion of the same catalog.
+            if (verdict == CompletionEvidence.Verdict.NOT_COMPLETE && shouldKeepValidatedCompletion(row, evidence)) return;
             if (item.getImagenUrl() == null || item.getImagenUrl().isEmpty()) item.setImagenUrl(row.getImagenUrl());
             if (item.getFuente() == null || item.getFuente().isEmpty()) item.setFuente(row.getFuente());
             break;
@@ -119,7 +123,8 @@ public final class CompletedManager {
         LocalPersistenceManager persistence = LocalPersistenceManager.getInstance(context);
         persistence.executeAsync(() -> {
             List<AnimeItem> candidates = getCandidates(context);
-            for (WatchHistoryEntity row : persistence.getCompletedHistory()) {
+            for (WatchHistoryEntity row : persistence.getWatchHistory()) {
+                if (!isValidationCandidate(row)) continue;
                 AnimeItem item = new AnimeItem(row.getTitulo(), "Completado", row.getImagenUrl(), row.getDetailUrl(), 0);
                 item.setFuente(row.getFuente());
                 if (row.getCompletionEvidenceJson() != null) prefs(context).edit()
@@ -161,7 +166,7 @@ public final class CompletedManager {
         List<AnimeItem> result = new ArrayList<>();
         for (AnimeItem item : getCandidates(ctx)) {
             CompletionEvidence proof = CompletionEvidence.fromJson(prefs(ctx).getString("proof_" + id(item), ""));
-            if (proof != null && proof.evaluate(url -> WatchedManager.isWatched(ctx, url, item.getTitulo()))
+            if (proof != null && proof.evaluate(url -> true)
                     == CompletionEvidence.Verdict.COMPLETE) result.add(item);
         }
         return result;
@@ -170,8 +175,20 @@ public final class CompletedManager {
     public static boolean hasValidatedCompletion(Context context, WatchHistoryEntity row) {
         if (row == null || !row.isCompleted()) return false;
         CompletionEvidence proof = CompletionEvidence.fromJson(row.getCompletionEvidenceJson());
-        return proof != null && proof.evaluate(url -> WatchedManager.isWatched(context, url, row.getTitulo()))
+        // The stored decision already validated watched episodes; explicit unwatch persists a revocation.
+        return proof != null && proof.evaluate(url -> true)
                 == CompletionEvidence.Verdict.COMPLETE;
+    }
+
+    static boolean shouldKeepValidatedCompletion(WatchHistoryEntity row, CompletionEvidence observed) {
+        if (!hasValidatedCompletion(null, row) || !"Finalizado".equals(observed.status)) return false;
+        CompletionEvidence previous = CompletionEvidence.fromJson(row.getCompletionEvidenceJson());
+        return observed.expectedEpisodes <= previous.expectedEpisodes;
+    }
+
+    static boolean isValidationCandidate(WatchHistoryEntity row) {
+        return row != null && (row.isCompleted()
+                || CompletionEvidence.fromJson(row.getCompletionEvidenceJson()) != null);
     }
 
     private static List<AnimeItem> getCandidates(Context ctx) {

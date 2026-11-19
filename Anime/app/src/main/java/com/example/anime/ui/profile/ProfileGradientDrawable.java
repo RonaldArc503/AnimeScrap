@@ -67,13 +67,21 @@ public final class ProfileGradientDrawable extends Drawable {
         paint.setStyle(Paint.Style.STROKE);
         paint.setColor(0xFFFFFFFF);
         if (avatar) {
-            float pulse = 0.85f - 0.15f * (float) Math.cos(progress * Math.PI * 2);
+            float pulse = 0.9f - 0.1f * (float) Math.cos(progress * Math.PI * 2);
             // Capas pequeñas evitan desenfoques por software y reutilizan el shader del anillo.
-            for (int layer = 6; layer >= 1; layer--) {
-                paint.setStrokeWidth((3f + layer * 2f * pulse) * density);
-                paint.setAlpha(Math.round(alpha * 0.045f * pulse));
+            for (int layer = 10; layer >= 1; layer--) {
+                paint.setStrokeWidth((3f + layer * 1.3f * pulse) * density);
+                paint.setAlpha(Math.round(alpha * 0.014f * pulse));
                 canvas.drawOval(outline, paint);
             }
+            paint.setShader(null);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0xFF0D0D1A);
+            paint.setAlpha(Math.round(alpha * 0.86f));
+            canvas.drawOval(outline, paint);
+            paint.setShader(gradient);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setColor(0xFFFFFFFF);
             paint.setAlpha(alpha);
             paint.setStrokeWidth(3f * density);
             canvas.drawOval(outline, paint);

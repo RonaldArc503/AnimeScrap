@@ -1,6 +1,7 @@
 package com.example.anime;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -108,5 +109,50 @@ public class CanonicalAnimeUtilTest {
         assertEquals("jkanime_shingeki", consolidated.get(0).getAnimeId());
         assertEquals(5, consolidated.get(0).getEpisodeNumber());
         assertEquals("naruto", consolidated.get(1).getAnimeId());
+    }
+
+    @Test public void consolidationKeepsCompletionWhenNewerDuplicateOnlyHasPlayback() {
+        com.example.anime.data.local.entity.WatchHistoryEntity finished = history("canonical", true, 3000L, 1000L);
+        com.example.anime.data.local.entity.WatchHistoryEntity duplicate = history("legacy", false, 0L, 2000L);
+        duplicate.setEpisodeNumber(13);
+        for (java.util.List<com.example.anime.data.local.entity.WatchHistoryEntity> rows : java.util.Arrays.asList(
+                java.util.Arrays.asList(finished, duplicate), java.util.Arrays.asList(duplicate, finished))) {
+            java.util.List<com.example.anime.data.local.entity.WatchHistoryEntity> result =
+                    com.example.anime.data.local.LocalPersistenceManager.consolidateWatchHistory(rows);
+            assertEquals(1, result.size());
+            assertTrue(result.get(0).isCompleted());
+            assertEquals(3000L, result.get(0).getCompletionUpdatedAt());
+            assertEquals("proof", result.get(0).getCompletionEvidenceJson());
+            assertEquals(13, result.get(0).getEpisodeNumber());
+        }
+    }
+
+    @Test public void consolidationKeepsNewerRevocationEvenWithOlderPlayback() {
+        com.example.anime.data.local.entity.WatchHistoryEntity finished = history("canonical", true, 3000L, 5000L);
+        com.example.anime.data.local.entity.WatchHistoryEntity revoked = history("legacy", false, 4000L, 1000L);
+        revoked.setCompletionEvidenceJson(null);
+        for (java.util.List<com.example.anime.data.local.entity.WatchHistoryEntity> rows : java.util.Arrays.asList(
+                java.util.Arrays.asList(finished, revoked), java.util.Arrays.asList(revoked, finished))) {
+            com.example.anime.data.local.entity.WatchHistoryEntity result =
+                    com.example.anime.data.local.LocalPersistenceManager.consolidateWatchHistory(rows).get(0);
+            assertFalse(result.isCompleted());
+            assertEquals(4000L, result.getCompletionUpdatedAt());
+            assertNull(result.getCompletionEvidenceJson());
+            assertEquals(5000L, result.getWatchedAt());
+        }
+    }
+
+    private com.example.anime.data.local.entity.WatchHistoryEntity history(
+            String id, boolean completed, long decisionAt, long watchedAt) {
+        com.example.anime.data.local.entity.WatchHistoryEntity row =
+                new com.example.anime.data.local.entity.WatchHistoryEntity(id, "Anime de prueba", "poster",
+                        "https://animeav1.com/media/anime-de-prueba", "animeav1");
+        row.setEpisodeNumber(12);
+        row.setCompleted(completed);
+        row.setCompletedAt(completed ? decisionAt : 0L);
+        row.setCompletionUpdatedAt(decisionAt);
+        row.setCompletionEvidenceJson(completed ? "proof" : null);
+        row.setWatchedAt(watchedAt);
+        return row;
     }
 }

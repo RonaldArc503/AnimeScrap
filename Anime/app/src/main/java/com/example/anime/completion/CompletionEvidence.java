@@ -47,11 +47,13 @@ public final class CompletionEvidence {
             return Verdict.UNKNOWN;
         }
         if (!"Finalizado".equals(status)) return Verdict.NOT_COMPLETE;
+        if (!catalogComplete || expectedEpisodes <= 0 || episodeUrls.size() != expectedEpisodes) return Verdict.UNKNOWN;
         for (String url : episodeUrls) {
             if (url == null || url.trim().isEmpty()) return Verdict.UNKNOWN;
+        }
+        for (String url : episodeUrls) {
             if (!watched.test(url)) return Verdict.NOT_COMPLETE;
         }
-        if (!catalogComplete || expectedEpisodes <= 0 || episodeUrls.size() != expectedEpisodes) return Verdict.UNKNOWN;
         return Verdict.COMPLETE;
     }
 

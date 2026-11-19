@@ -313,9 +313,14 @@ public class WatchedManager {
 
     /** Reemplaza el set de episodios vistos con datos remotos y reconstruye claves canónicas. */
     public static void replaceWatchedUrls(Context ctx, Set<String> watchedUrls) {
+        replaceWatchedUrls(ctx, watchedUrls, ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getStringSet(KEY_CANONICAL, new HashSet<>()));
+    }
+
+    /** Publish restored Room markers to both preferences and the process-local lookup together. */
+    public static synchronized void replaceWatchedUrls(Context ctx, Set<String> watchedUrls, Set<String> restoredCanonicalKeys) {
         Set<String> safeSet = watchedUrls == null ? new HashSet<>() : new HashSet<>(watchedUrls);
-        Set<String> canonicalKeys = new HashSet<>(
-                ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getStringSet(KEY_CANONICAL, new HashSet<>()));
+        Set<String> canonicalKeys = restoredCanonicalKeys == null ? new HashSet<>() : new HashSet<>(restoredCanonicalKeys);
         for (String url : safeSet) {
             if (url == null || url.trim().isEmpty()) continue;
             int epNumber = extractEpisodeNumber(url);
