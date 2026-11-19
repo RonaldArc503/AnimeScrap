@@ -137,6 +137,15 @@ public class LocalJsonCacheManager {
         put(key, items == null ? new ArrayList<>() : items, ttlMs);
     }
 
+    /** Preserve the observation time; downloading old content must not make it fresh again. */
+    public boolean putAnimeItemListAt(String key, List<AnimeItem> items, long ttlMs, long observedAt) {
+        return prefs.edit()
+                .putString(KEY_JSON_PREFIX + key, GsonInstance.getInstance().toJson(items))
+                .putLong(KEY_SAVED_AT_PREFIX + key, observedAt)
+                .putLong(KEY_TTL_PREFIX + key, ttlMs)
+                .commit();
+    }
+
     @Nullable
     public List<AnimeItem> getAnimeItemList(String key) {
         return get(key, ANIME_ITEM_LIST_TYPE);

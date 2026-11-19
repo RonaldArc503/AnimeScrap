@@ -227,10 +227,14 @@ public class JKAnimeScraper implements AnimeSource {
     // ================== ÚLTIMOS EPISODIOS ==================
 
     public static List<AnimeItem> fetchLatestEpisodes() throws IOException {
+        return fetchLatestEpisodes(120);
+    }
+
+    public static List<AnimeItem> fetchLatestEpisodes(int maxItems) throws IOException {
         List<AnimeItem> items = new ArrayList<>();
         Set<String> seenUrls = new HashSet<>();
         int MAX_PAGES   = 5;
-        int MAX_ITEMS   = 120;
+        int MAX_ITEMS   = maxItems;
 
         for (int page = 1; page <= MAX_PAGES; page++) {
             try {

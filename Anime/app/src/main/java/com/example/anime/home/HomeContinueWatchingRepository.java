@@ -103,12 +103,12 @@ public final class HomeContinueWatchingRepository {
                 item.setDurationMs(room != null ? room.getDurationMs() : ContinueWatchingManager.readSavedDurationMs(context, url));
                 add(selected, item, tracking);
             }
+            for (Map.Entry<String, AnimeItem> entry : selected.entrySet()) {
+                AnimeItem item = entry.getValue();
+                item.setLastWatchedAt(Math.max(item.getLastWatchedAt(), tracking.lastPlayedAtForIdentity(entry.getKey())));
+            }
             List<AnimeItem> items = new ArrayList<>(selected.values());
-            items.sort((a, b) -> {
-                int order = Long.compare(Math.max(b.getLastWatchedAt(), b.getNewEpisodeDetectedAt()),
-                        Math.max(a.getLastWatchedAt(), a.getNewEpisodeDetectedAt()));
-                return order != 0 ? order : Long.compare(b.getLastWatchedAt(), a.getLastWatchedAt());
-            });
+            items.sort(ContinueWatchingSelection::compareActivity);
             return new Snapshot(items, uid, SystemClock.uptimeMillis() - start);
         } finally { Trace.endSection(); }
     }
@@ -120,8 +120,10 @@ public final class HomeContinueWatchingRepository {
                 || DismissedContinueWatchingManager.isDismissed(context, item.getTitulo(), url)
                 || WatchedManager.isWatched(context, url)) return;
         String identity = tracking.identity(item.getTitulo(), url);
+        long detectedAt = tracking.detectedAtForIdentity(identity, WatchedManager.extractEpisodeNumber(url));
+        if (detectedAt > 0) item.setNewEpisodeDetectedAt(detectedAt);
         item.setNewEpisode(tracking.isNewForIdentity(identity, item.getTitulo(), url, item.getProgressMs()));
-        ContinueWatchingSelection.add(selected, identity.isEmpty() ? url : identity, item, System.currentTimeMillis());
+        ContinueWatchingSelection.add(selected, identity.isEmpty() ? url : identity, item);
     }
 
     private static boolean empty(String value) { return value == null || value.trim().isEmpty(); }

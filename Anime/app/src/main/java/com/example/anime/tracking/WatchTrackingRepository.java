@@ -266,6 +266,17 @@ public final class WatchTrackingRepository {
                 WatchedManager.isWatched(context, url, title), System.currentTimeMillis());
     }
 
+    /** The original event survives badge consumption, expiry, and older cloud card formats. */
+    public long detectedAtForIdentity(String id, int episode) {
+        WatchTrackingSnapshot snapshot = cache.get(id);
+        return snapshot == null ? 0L : snapshot.detectedAt(episode);
+    }
+
+    public long lastPlayedAtForIdentity(String id) {
+        WatchTrackingSnapshot snapshot = cache.get(id);
+        return snapshot == null ? 0L : snapshot.lastPlayedAt();
+    }
+
     /** Fresh details and verified pending episodes use this same transition, never announced totals. */
     @Nullable public AnimeItem reconcile(String title, String poster, String url, String source,
                                          AnimeDetail detail, long observedAt, boolean pending) {
@@ -306,17 +317,17 @@ public final class WatchTrackingRepository {
     }
 
     /** Applies a verified batch without refreshing the provider's full-list TTL. */
-    public boolean applyPublishedEpisodes(String uid, String id, Map<Integer, String> reported, long detectedAt) {
+    @Nullable public List<AnimeItem> applyPublishedEpisodes(String uid, String id, Map<Integer, String> reported, long detectedAt) {
         try {
             return db.runInTransaction(() -> {
-                if (!uid.equals(FirebaseAuth.getInstance().getUid())) return false;
+                if (!uid.equals(FirebaseAuth.getInstance().getUid())) return null;
                 WatchTrackingEntity row = db.watchTrackingDao().get(id);
-                if (row == null) return false;
+                if (row == null) return null;
                 if (CompletedManager.isCompleted(context, row.detailUrl)
-                        || DismissedContinueWatchingManager.isDismissed(context, row.title, row.detailUrl)) return true;
+                        || DismissedContinueWatchingManager.isDismissed(context, row.title, row.detailUrl)) return new ArrayList<>();
                 WatchTrackingState state = decode(row.stateJson);
                 Set<Integer> seen = watched(row.title, row.detailUrl, state);
-                if (seen.isEmpty()) return false;
+                if (seen.isEmpty()) return null;
                 int lastWatched = java.util.Collections.max(seen);
                 int baseline = Math.max(lastWatched, WatchedManager.getLastKnownEpisodeCount(context, row.detailUrl));
                 Map<Integer, String> confirmed = new TreeMap<>();
@@ -324,14 +335,26 @@ public final class WatchTrackingRepository {
                     int episode = event.getKey();
                     if (seen.contains(episode)) continue;
                     String url = confirmedUrl(row, state, episode, event.getValue());
-                    if (url == null) return false;
+                    if (url == null) return null;
                     confirmed.put(episode, url);
                 }
-                if (confirmed.isEmpty()) return true;
-                if (!state.observePublished(confirmed.keySet(), seen, baseline, detectedAt)) return false;
+                if (confirmed.isEmpty()) return new ArrayList<>();
+                if (!state.observePublished(confirmed.keySet(), seen, baseline, detectedAt)) return null;
+                List<AnimeItem> published = new ArrayList<>();
+                String poster = row.poster;
+                if (poster == null || poster.isEmpty() || "null".equalsIgnoreCase(poster)) {
+                    CachedAnimeDetail cached = CacheRepository.getInstance(context).peekAnimeDetail(row.detailUrl);
+                    if (cached != null) poster = cached.posterUrl;
+                }
                 for (Map.Entry<Integer, String> episode : confirmed.entrySet()) {
                     String url = episode.getValue();
                     state.episodeUrls.computeIfAbsent(source(url), ignored -> new TreeMap<>()).put(episode.getKey(), url);
+                    AnimeItem release = new AnimeItem(row.title, "Episodio " + episode.getKey(), poster, url, 0);
+                    release.setFuente(source(url));
+                    release.setAnimePosterUrl(poster);
+                    release.setNewEpisodeDetectedAt(detectedAt);
+                    if (!ContinueWatchingHistoryManager.isValidContinueItem(release)) return null;
+                    published.add(release);
                 }
                 AnimeItem item = selectContinueItem(row, state, seen, row.title, row.detailUrl, null);
                 boolean saveCard = item != null && item.getProgressMs() < WatchTrackingState.MEANINGFUL_PROGRESS_MS
@@ -339,12 +362,12 @@ public final class WatchTrackingRepository {
                         && confirmed.containsKey(lastWatched + 1);
                 if (saveCard && !ContinueWatchingHistoryManager.isValidContinueItem(item)) {
                     CachedAnimeDetail cached = CacheRepository.getInstance(context).peekAnimeDetail(row.detailUrl);
-                    if (cached == null || cached.posterUrl == null) return false;
+                    if (cached == null || cached.posterUrl == null) return null;
                     item.setImagenUrl(cached.posterUrl);
                     item.setAnimePosterUrl(cached.posterUrl);
-                    if (!ContinueWatchingHistoryManager.isValidContinueItem(item)) return false;
+                    if (!ContinueWatchingHistoryManager.isValidContinueItem(item)) return null;
                 }
-                if (!uid.equals(FirebaseAuth.getInstance().getUid())) return false;
+                if (!uid.equals(FirebaseAuth.getInstance().getUid())) return null;
                 save(row, state);
                 if (saveCard) {
                     ContinueWatchingEntity existing = db.continueWatchingDao().getById(id);
@@ -357,12 +380,12 @@ public final class WatchTrackingRepository {
                         throw new IllegalStateException("Unable to persist published episode");
                     }
                 }
-                return true;
+                return published;
             });
         } catch (RuntimeException error) {
             android.util.Log.w("WatchTrackingRepository", "Published episodes remain pending", error);
             reload();
-            return false;
+            return null;
         }
     }
 
@@ -429,9 +452,8 @@ public final class WatchTrackingRepository {
                 if (partial != null) { item.setProgressMs(partial.getProgressMs()); item.setDurationMs(partial.getDurationMs()); }
                 boolean isNew = state.isNew(candidate, item.getProgressMs(), false, System.currentTimeMillis());
                 item.setNewEpisode(isNew);
-                if (isNew) {
-                    item.setNewEpisodeDetectedAt(state.novelty.get(candidate).detectedAt);
-                }
+                WatchTrackingState.Novelty event = state.novelty.get(candidate);
+                if (event != null) item.setNewEpisodeDetectedAt(event.detectedAt);
                 return item;
             }
         }

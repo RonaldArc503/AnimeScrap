@@ -2,6 +2,13 @@ package com.example.anime.ui.notifications;
 
 import android.util.Log;
 import androidx.annotation.NonNull;
+import androidx.work.Constraints;
+import androidx.work.Data;
+import androidx.work.ExistingWorkPolicy;
+import androidx.work.NetworkType;
+import androidx.work.OneTimeWorkRequest;
+import androidx.work.WorkManager;
+import com.example.anime.data.sync.SyncWorker;
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseUser;
 import com.google.firebase.messaging.FirebaseMessagingService;
@@ -23,10 +30,19 @@ public final class EpisodeMessagingService extends FirebaseMessagingService {
             JSONArray events = new JSONArray(message.getData().getOrDefault("events", "[]"));
             Set<String> keys = EpisodePushInbox.record(this, user.getUid(), events);
             if (keys.isEmpty()) return;
-            EpisodeNotificationStore.publish(this, keys);
+            EpisodePushWorker.schedule(this, user.getUid(), true);
+            EpisodePushInbox.applyPending(this, user.getUid(), false, () -> false);
             Log.i("EpisodePush", "Episode push processed; events=" + keys.size());
         } catch (Exception error) {
             Log.w("EpisodePush", "Invalid episode push payload");
         }
+    }
+
+    @Override public void onDeletedMessages() {
+        WorkManager.getInstance(this).enqueueUniqueWork("episode_push_recovery", ExistingWorkPolicy.KEEP,
+                new OneTimeWorkRequest.Builder(SyncWorker.class)
+                        .setInputData(new Data.Builder().putBoolean(SyncWorker.INPUT_REFRESH_EPISODES, true).build())
+                        .setConstraints(new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                        .build());
     }
 }

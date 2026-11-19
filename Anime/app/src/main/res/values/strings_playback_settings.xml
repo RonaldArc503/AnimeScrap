@@ -1,7 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="player_picture_in_picture_title">Reproducir en ventana flotante al salir</string>
-    <string name="player_picture_in_picture_description">Continúa viendo el video en una ventana pequeña con reproductores compatibles. Activada, no se aplica el regreso a Inicio tras un minuto fuera.</string>
     <string name="player_auto_next_90s_title">Saltar cuando queden 90 segundos</string>
     <string name="player_auto_next_90s_description">Pasa al siguiente capítulo aunque la reproducción automática al finalizar esté desactivada.</string>
     <string name="player_auto_next_at_end_title">Reproducción automática al finalizar</string>

@@ -410,12 +410,11 @@ public final class ContinueWatchingHistoryManager {
                 entity.setPreviewUrl(preview);
                 entity.setPosterUrl(poster);
 
-                long detectedAt = item.getNewEpisodeDetectedAt();
-                if (detectedAt <= 0 && existing != null) {
+                long detectedAt = com.example.anime.tracking.WatchTrackingRepository.get(context)
+                        .detectedAtForIdentity(animeId, epNumber);
+                if (detectedAt <= 0) detectedAt = item.getNewEpisodeDetectedAt();
+                if (detectedAt <= 0 && existing != null && existing.getEpisodeNumber() == epNumber) {
                     detectedAt = existing.getNewEpisodeDetectedAt();
-                }
-                if (detectedAt <= 0 && entity.isHasNewEpisode()) {
-                    detectedAt = System.currentTimeMillis();
                 }
                 entity.setNewEpisodeDetectedAt(detectedAt);
 

@@ -124,7 +124,6 @@ public class FirebaseCatalogService {
         LocalJsonCacheManager localCache = LocalJsonCacheManager.getInstance(appContext);
 
         long ttlCarousel = 60 * 60 * 1000L;
-        long ttlRecents = 30 * 60 * 1000L;
         long ttlGenres = 6 * 60 * 60 * 1000L;
 
         // 1. Guardar Carrusel
@@ -135,29 +134,8 @@ public class FirebaseCatalogService {
 
         // 2. Guardar Recientes
         if (data.recents != null && !data.recents.isEmpty()) {
-            localCache.putAnimeItemList(LocalJsonCacheManager.KEY_HOME_RECENTS, data.recents, ttlRecents);
-
-            // SharedPreferences para compatibilidad con HomeFragment
-            StringBuilder sb = new StringBuilder();
-            for (int i = 0; i < data.recents.size(); i++) {
-                AnimeItem it = data.recents.get(i);
-                if (i > 0) sb.append("||");
-                sb.append(it.getTitulo() != null ? it.getTitulo() : "").append("|");
-                sb.append(it.getEpisodio() != null ? it.getEpisodio() : "").append("|");
-                sb.append(it.getImagenUrl() != null ? it.getImagenUrl() : "").append("|");
-                String detailUrl = it.getDetailUrl() != null ? it.getDetailUrl() : "";
-                String fuente = it.getFuente();
-                if (fuente != null && !fuente.isEmpty()) {
-                    detailUrl = detailUrl + "@@" + fuente;
-                }
-                sb.append(detailUrl);
-            }
-            appContext.getSharedPreferences("watch_history", Context.MODE_PRIVATE)
-                    .edit()
-                    .putString("home_cache_recent", sb.toString())
-                    .putLong("home_cache_recent_ts", System.currentTimeMillis())
-                    .apply();
-
+            new com.example.anime.home.HomeRecentsRepository(appContext, localCache)
+                    .saveSnapshot(data.recents, data.updatedAt);
             preloadImages(appContext, data.recents, 16);
         }
 

@@ -17,6 +17,7 @@ import java.util.concurrent.TimeUnit;
 public class SyncWorker extends Worker {
 
     private static final String TAG = "SyncWorker";
+    public static final String INPUT_REFRESH_EPISODES = "refresh_episodes";
     private static long lastRestorationAt = 0L;
     private static final long RESTORATION_COOLDOWN_MS = 30_000L;
 
@@ -36,8 +37,10 @@ public class SyncWorker extends Worker {
             syncEngine.processQueue();
 
             boolean playbackActive = ContinueWatchingTracker.isPlaybackSessionActive();
+            boolean forceEpisodes = getInputData().getBoolean(INPUT_REFRESH_EPISODES, false);
             if (playbackActive) {
                 Log.d(TAG, "Playback active: skipping restore/tracker in periodic sync");
+                if (forceEpisodes) return Result.retry();
             }
 
             long now = System.currentTimeMillis();
@@ -49,8 +52,15 @@ public class SyncWorker extends Worker {
             }
 
             if (!playbackActive) {
+                com.example.anime.ui.notifications.EpisodePushInbox.applyPending(context);
+                com.example.anime.home.HomeRecentsRepository recents = new com.example.anime.home.HomeRecentsRepository(
+                        context, com.example.anime.utils.LocalJsonCacheManager.getInstance(context));
+                if (forceEpisodes || !recents.readCache().fresh()) {
+                    try { recents.save(recents.fetch()); }
+                    catch (Exception error) { Log.w(TAG, "Background recents refresh remains pending", error); }
+                }
                 CountDownLatch trackingDone = new CountDownLatch(1);
-                ContinueWatchingTracker.runTracking(context, false, trackingDone::countDown);
+                ContinueWatchingTracker.runTracking(context, forceEpisodes, trackingDone::countDown);
                 if (!trackingDone.await(8, TimeUnit.MINUTES)) {
                     Log.w(TAG, "Tracker did not finish within the worker window");
                     return Result.retry();

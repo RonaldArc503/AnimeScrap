@@ -1209,6 +1209,9 @@ public class LocalPersistenceManager {
                 entity.setLastWatchedAt(existing.getLastWatchedAt() > 0L ? existing.getLastWatchedAt() : now);
             }
             if (existing.getEpisodeNumber() == entity.getEpisodeNumber()) {
+                if (entity.getNewEpisodeDetectedAt() <= 0L) {
+                    entity.setNewEpisodeDetectedAt(existing.getNewEpisodeDetectedAt());
+                }
                 if (entity.getDurationMs() <= 0L) {
                     entity.setDurationMs(existing.getDurationMs());
                 } else {

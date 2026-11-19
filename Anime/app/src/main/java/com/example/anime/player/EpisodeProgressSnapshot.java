@@ -9,7 +9,7 @@ public final class EpisodeProgressSnapshot {
     public final String url, title, image, source, episodeText;
     public final String thumbnailUrl, posterUrl;
     public final int episodeNumber, dayOfWeek;
-    public final long durationMs, itemProgressMs;
+    public final long durationMs, itemProgressMs, newEpisodeDetectedAt;
     public final boolean newEpisode, replayFromStart;
 
     public EpisodeProgressSnapshot(AnimeItem item, int episodeNumber, long durationMs, boolean replayFromStart) {
@@ -23,6 +23,7 @@ public final class EpisodeProgressSnapshot {
         this.dayOfWeek = item.getDayOfWeek();
         this.itemProgressMs = item.getProgressMs();
         this.newEpisode = item.isNewEpisode();
+        this.newEpisodeDetectedAt = item.getNewEpisodeDetectedAt();
         this.episodeNumber = episodeNumber;
         this.durationMs = durationMs;
         this.replayFromStart = replayFromStart;
@@ -35,6 +36,7 @@ public final class EpisodeProgressSnapshot {
         item.setPosterUrl(posterUrl);
         item.setProgressMs(itemProgressMs);
         item.setNewEpisode(newEpisode);
+        item.setNewEpisodeDetectedAt(newEpisodeDetectedAt);
         return item;
     }
 
@@ -53,6 +55,7 @@ public final class EpisodeProgressSnapshot {
         continuing.setEpisodeNumber(episodeNumber);
         continuing.setProgressMs(progressMs);
         continuing.setLastWatchedAt(now);
+        continuing.setNewEpisodeDetectedAt(newEpisodeDetectedAt);
         continuing.setPreviewUrl(thumbnailUrl);
         continuing.setPosterUrl(posterUrl);
         if (durationMs > 0L) {

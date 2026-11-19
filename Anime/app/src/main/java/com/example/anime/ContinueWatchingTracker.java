@@ -361,6 +361,8 @@ public final class ContinueWatchingTracker {
         } catch (Exception error) { Log.w(TAG, "Detail observation failed for source " + source); return null; }
     }
     private static void saveCandidate(Context ctx, AnimeItem candidate, List<AnimeItem> newEpisodes) {
+        String id = WatchTrackingRepository.get(ctx).identity(candidate.getTitulo(), candidate.getDetailUrl());
+        if (!com.example.anime.data.ContinueWatchingHistoryManager.saveContinueWatchingInRoom(ctx, id, candidate)) return;
         HomeFragment.saveToHistory(ctx, candidate);
         NextEpisodeValidator.removePendingForEpisodeUrl(ctx, candidate.getDetailUrl());
         if (candidate.isNewEpisode()) {
@@ -421,9 +423,6 @@ public final class ContinueWatchingTracker {
         if (candidate != null) {
             if (preview != null && !preview.isEmpty()) {
                 candidate.setEpisodeThumbnailUrl(preview);
-            }
-            if (candidate.isNewEpisode()) {
-                candidate.setNewEpisodeDetectedAt(System.currentTimeMillis());
             }
             saveCandidate(ctx, candidate, newEpisodes);
         }

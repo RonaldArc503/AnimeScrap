@@ -4,6 +4,10 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import com.example.anime.WatchedManager;
 import com.example.anime.models.AnimeItem;
+import com.example.anime.home.HomeRecentsRepository;
+import com.example.anime.utils.LocalJsonCacheManager;
+import com.google.firebase.auth.FirebaseAuth;
+import java.util.ArrayList;
 import com.example.anime.tracking.WatchTrackingRepository;
 import java.util.Collection;
 import java.util.LinkedHashSet;
@@ -13,14 +17,21 @@ import java.util.Set;
 public final class EpisodeNotificationStore {
     private EpisodeNotificationStore() { }
 
-    public static void publishItems(Context context, Collection<AnimeItem> items) {
+    public static boolean publishItems(Context context, Collection<AnimeItem> items) {
+        if (items.isEmpty()) return publish(context, java.util.Collections.emptySet());
+        String uid = FirebaseAuth.getInstance().getUid();
+        if (uid == null) return false;
         Set<String> keys = new LinkedHashSet<>();
         for (AnimeItem item : items) {
             String id = WatchTrackingRepository.get(context).identity(item.getTitulo(), item.getDetailUrl());
             int episode = WatchedManager.extractEpisodeNumber(item.getDetailUrl());
             if (!id.isEmpty() && episode > 0) keys.add(id + "#ep_" + episode);
         }
-        publish(context, keys);
+        if (!uid.equals(FirebaseAuth.getInstance().getUid())) return false;
+        if (!new HomeRecentsRepository(context, LocalJsonCacheManager.getInstance(context))
+                .addPublished(new ArrayList<>(items), System.currentTimeMillis())) return false;
+        if (!uid.equals(FirebaseAuth.getInstance().getUid())) return false;
+        return publish(context, keys);
     }
 
     public static synchronized boolean publish(Context context, Collection<String> keys) {

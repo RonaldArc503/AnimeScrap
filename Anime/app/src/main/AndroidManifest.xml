@@ -90,8 +90,6 @@
             android:name="com.example.anime.activities.EpisodeDetailActivity"
             android:theme="@style/Theme.Anime.Player"
             android:parentActivityName=".AnimeDetailActivity"
-            android:supportsPictureInPicture="true"
-            android:resizeableActivity="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden" />
 
         <activity

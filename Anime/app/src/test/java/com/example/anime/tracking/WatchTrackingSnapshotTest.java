@@ -72,4 +72,29 @@ public class WatchTrackingSnapshotTest {
         assertFalse(snapshot.hasSource("https://jkanime.net/season-2"));
         assertFalse(snapshot.isNew(3, 0, false, DETECTED_AT));
     }
+
+    @Test public void activityDatesSurviveBadgeConsumptionAndExpiryWithoutBeingRenewedByReads() {
+        WatchTrackingState state = releasedEpisode();
+        state.lastPlayedAt = DETECTED_AT + 100;
+        state.consume(3, DETECTED_AT + 100);
+        WatchTrackingSnapshot snapshot = new WatchTrackingSnapshot(row(state));
+        assertFalse(snapshot.isNew(3, 20_000, false, DETECTED_AT + 200));
+        assertFalse(snapshot.isNew(3, 0, false, DETECTED_AT + WatchTrackingState.BADGE_TTL_MS));
+        assertEquals(DETECTED_AT, snapshot.detectedAt(3));
+        assertEquals(DETECTED_AT, snapshot.detectedAt(3));
+        assertEquals(DETECTED_AT + 100, snapshot.lastPlayedAt());
+        assertEquals(0, snapshot.detectedAt(4));
+    }
+
+    @Test public void olderCloudCardCanRecoverItsReleaseDateFromTrackingJson() {
+        WatchTrackingEntity row = row(releasedEpisode());
+        com.example.anime.data.models.ContinueWatchingEntry cloud = new com.example.anime.data.models.ContinueWatchingEntry();
+        cloud.setTrackingStateJson(row.stateJson);
+        cloud.setEpisodeNumber(3);
+        assertEquals(0, cloud.toEntity().getNewEpisodeDetectedAt());
+        row.stateJson = cloud.getTrackingStateJson();
+        WatchTrackingSnapshot snapshot = new WatchTrackingSnapshot(row);
+        assertEquals(DETECTED_AT, snapshot.detectedAt(cloud.getEpisodeNumber()));
+        assertTrue(snapshot.isNew(3, 0, false, DETECTED_AT + 100));
+    }
 }

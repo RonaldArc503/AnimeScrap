@@ -21,4 +21,11 @@ final class WatchTrackingSnapshot {
     boolean isNew(int episode, long progressMs, boolean watched, long now) {
         return state.isNew(episode, progressMs, watched, now);
     }
+
+    long detectedAt(int episode) {
+        WatchTrackingState.Novelty event = state.novelty.get(episode);
+        return event == null ? 0L : event.detectedAt;
+    }
+
+    long lastPlayedAt() { return state.lastPlayedAt; }
 }

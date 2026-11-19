@@ -9,10 +9,9 @@ import java.util.Map;
 public final class ContinueWatchingSelection {
     private ContinueWatchingSelection() { }
 
-    public static void add(Map<String, AnimeItem> selected, String identity, AnimeItem item, long now) {
+    public static void add(Map<String, AnimeItem> selected, String identity, AnimeItem item) {
         AnimeItem existing = selected.get(identity);
         if (existing == null) {
-            if (item.isNewEpisode() && item.getNewEpisodeDetectedAt() <= 0) item.setNewEpisodeDetectedAt(now);
             selected.put(identity, item);
             return;
         }
@@ -33,15 +32,21 @@ public final class ContinueWatchingSelection {
         if (!replace) return;
         if (empty(item.getPreviewUrl())) item.setPreviewUrl(existing.getPreviewUrl());
         if (empty(item.getPosterUrl())) item.setPosterUrl(existing.getPosterUrl());
-        if (item.getNewEpisodeDetectedAt() <= 0) item.setNewEpisodeDetectedAt(existing.getNewEpisodeDetectedAt());
-        if (item.isNewEpisode() && item.getNewEpisodeDetectedAt() <= 0) item.setNewEpisodeDetectedAt(now);
         if (item.getLastWatchedAt() <= 0) item.setLastWatchedAt(existing.getLastWatchedAt());
         if (episode == previousEpisode) {
+            if (item.getNewEpisodeDetectedAt() <= 0) item.setNewEpisodeDetectedAt(existing.getNewEpisodeDetectedAt());
             if (item.getProgressMs() <= 0) item.setProgressMs(existing.getProgressMs());
             if (item.getDurationMs() <= 0) item.setDurationMs(existing.getDurationMs());
         }
         item.setImagenUrl(item.getEffectiveImageUrl());
         selected.put(identity, item);
+    }
+
+    /** A release moves the series once; later playback can overtake it regardless of its badge. */
+    public static int compareActivity(AnimeItem a, AnimeItem b) {
+        int order = Long.compare(Math.max(b.getLastWatchedAt(), b.getNewEpisodeDetectedAt()),
+                Math.max(a.getLastWatchedAt(), a.getNewEpisodeDetectedAt()));
+        return order != 0 ? order : Long.compare(b.getLastWatchedAt(), a.getLastWatchedAt());
     }
 
     private static boolean empty(String value) { return value == null || value.isEmpty(); }

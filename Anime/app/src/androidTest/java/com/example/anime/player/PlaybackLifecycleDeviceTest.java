@@ -12,29 +12,6 @@ import static org.junit.Assert.*;
 
 @RunWith(AndroidJUnit4.class)
 public class PlaybackLifecycleDeviceTest {
-    @Test public void enabledPreferenceIgnoresSavedTimeoutWithoutRequiringAVisibleFloatingWindow() {
-        for (boolean web : new boolean[]{false, true}) {
-            Intent intent = new Intent(InstrumentationRegistry.getInstrumentation().getTargetContext(), PlaybackLifecycleTestActivity.class).putExtra("web", web);
-            try (ActivityScenario<PlaybackLifecycleTestActivity> scenario = ActivityScenario.launch(intent)) {
-                if (web) waitWeb(scenario, false); else waitPlaying(scenario);
-                scenario.moveToState(Lifecycle.State.CREATED);
-                scenario.onActivity(a -> {
-                    android.os.Bundle saved = new android.os.Bundle();
-                    a.coordinator().onSaveInstanceState(saved);
-                    saved.putLong("playbackBackgroundedAt", SystemClock.elapsedRealtime() - 60_001);
-                    a.pictureInPictureEnabled = true;
-                    a.coordinator().onRestoreInstanceState(saved);
-                    android.os.Bundle updated = new android.os.Bundle();
-                    a.coordinator().onSaveInstanceState(updated);
-                    assertEquals(-1, updated.getLong("playbackBackgroundedAt"));
-                });
-                scenario.moveToState(Lifecycle.State.RESUMED);
-                if (web) waitWeb(scenario, false); else waitPlaying(scenario);
-                scenario.onActivity(a -> assertFalse(a.returnedHome));
-            }
-        }
-    }
-
     @Test public void nativeQuickReturnReusesThePlayerAndPreparesItsExistingSourceWhenIdle() {
         Intent intent = new Intent(InstrumentationRegistry.getInstrumentation().getTargetContext(), PlaybackLifecycleTestActivity.class);
         java.util.concurrent.atomic.AtomicReference<androidx.media3.exoplayer.ExoPlayer> original = new java.util.concurrent.atomic.AtomicReference<>();
@@ -49,31 +26,41 @@ public class PlaybackLifecycleDeviceTest {
         }
     }
 
-    @Test public void savedBackgroundTimeoutPreventsNativeAndWebPlaybackFromRestarting() {
-        for (boolean web : new boolean[]{false, true}) {
-            Intent intent = new Intent(InstrumentationRegistry.getInstrumentation().getTargetContext(), PlaybackLifecycleTestActivity.class).putExtra("web", web);
-            try (ActivityScenario<PlaybackLifecycleTestActivity> scenario = ActivityScenario.launch(intent)) {
-                if (web) waitWeb(scenario, false); else waitPlaying(scenario);
-                scenario.onActivity(a -> {
-                    android.os.Bundle savedBeforePause = new android.os.Bundle();
-                    a.coordinator().onSaveInstanceState(savedBeforePause);
-                    assertTrue("Saving before onPause must also retain the timeout timestamp",
-                            savedBeforePause.getLong("playbackBackgroundedAt", -1) >= 0);
-                });
-                scenario.moveToState(Lifecycle.State.CREATED);
-                scenario.onActivity(a -> {
-                    android.os.Bundle saved = new android.os.Bundle();
-                    a.coordinator().onSaveInstanceState(saved);
-                    assertFalse(EpisodePlaybackLifecycleCoordinator.isBackgroundSessionExpired(saved, false));
-                    saved.putLong("playbackBackgroundedAt", SystemClock.elapsedRealtime() - 60_001);
-                    assertTrue(EpisodePlaybackLifecycleCoordinator.isBackgroundSessionExpired(saved, false));
-                    assertFalse(EpisodePlaybackLifecycleCoordinator.isBackgroundSessionExpired(saved, true));
-                    a.coordinator().onRestoreInstanceState(saved);
-                });
-                scenario.moveToState(Lifecycle.State.RESUMED);
-                scenario.onActivity(a -> { assertTrue(a.returnedHome); if (!web) assertFalse(a.player.getPlayWhenReady()); });
-                if (web) waitWeb(scenario, true);
+    @Test public void savedBackgroundTimeoutPreventsNativeAndWebPlaybackEvenWithLegacyFloatingPreference() {
+        android.content.Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        android.content.SharedPreferences prefs = context.getSharedPreferences("anime_settings", android.content.Context.MODE_PRIVATE);
+        String legacyKey = "picture_in_picture_on_leave";
+        boolean hadPreference = prefs.contains(legacyKey), original = prefs.getBoolean(legacyKey, false);
+        try {
+            assertTrue(prefs.edit().putBoolean(legacyKey, true).commit());
+            for (boolean web : new boolean[]{false, true}) {
+                Intent intent = new Intent(context, PlaybackLifecycleTestActivity.class).putExtra("web", web);
+                try (ActivityScenario<PlaybackLifecycleTestActivity> scenario = ActivityScenario.launch(intent)) {
+                    if (web) waitWeb(scenario, false); else waitPlaying(scenario);
+                    scenario.onActivity(a -> {
+                        android.os.Bundle savedBeforePause = new android.os.Bundle();
+                        a.coordinator().onSaveInstanceState(savedBeforePause);
+                        assertTrue("Saving before onPause must also retain the timeout timestamp",
+                                savedBeforePause.getLong("playbackBackgroundedAt", -1) >= 0);
+                    });
+                    scenario.moveToState(Lifecycle.State.CREATED);
+                    scenario.onActivity(a -> {
+                        android.os.Bundle saved = new android.os.Bundle();
+                        a.coordinator().onSaveInstanceState(saved);
+                        assertFalse(EpisodePlaybackLifecycleCoordinator.isBackgroundSessionExpired(saved));
+                        saved.putLong("playbackBackgroundedAt", SystemClock.elapsedRealtime() - 60_001);
+                        assertTrue(EpisodePlaybackLifecycleCoordinator.isBackgroundSessionExpired(saved));
+                        a.coordinator().onRestoreInstanceState(saved);
+                    });
+                    scenario.moveToState(Lifecycle.State.RESUMED);
+                    scenario.onActivity(a -> { assertTrue(a.returnedHome); if (!web) assertFalse(a.player.getPlayWhenReady()); });
+                    if (web) waitWeb(scenario, true);
+                }
             }
+        } finally {
+            android.content.SharedPreferences.Editor editor = prefs.edit();
+            if (hadPreference) editor.putBoolean(legacyKey, original); else editor.remove(legacyKey);
+            assertTrue(editor.commit());
         }
     }
 

@@ -181,6 +181,13 @@ public class ConflictResolver {
         // Novelty is derived from per-episode tracking events by SyncEngine.
         // Never transfer the previous episode's boolean to another episode.
 
+        if (local.getEpisodeNumber() > 0 && local.getEpisodeNumber() == cloud.getEpisodeNumber()) {
+            long localDetectedAt = local.getNewEpisodeDetectedAt();
+            long cloudDetectedAt = cloud.getNewEpisodeDetectedAt();
+            result.resolved.setNewEpisodeDetectedAt(localDetectedAt > 0 && cloudDetectedAt > 0
+                    ? Math.min(localDetectedAt, cloudDetectedAt) : Math.max(localDetectedAt, cloudDetectedAt));
+        }
+
         // Preservar el updatedAt más reciente
         result.resolved.setUpdatedAt(Math.max(local.getUpdatedAt(), cloud.getUpdatedAt()));
 

@@ -4,6 +4,9 @@ import com.example.anime.ContinueWatchingManager;
 import com.example.anime.models.AnimeItem;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.List;
+import java.util.ArrayList;
+import java.util.Arrays;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
@@ -15,7 +18,7 @@ public class ContinueWatchingSelectionTest {
         item.setProgressMs(progress); item.setLastWatchedAt(at);
         return item;
     }
-    private void add(AnimeItem item) { ContinueWatchingSelection.add(selected, "serie", item, 1000); }
+    private void add(AnimeItem item) { ContinueWatchingSelection.add(selected, "serie", item); }
 
     @Test public void partiallyWatchedEpisodeBeatsUnstartedSuccessorInEitherOrder() {
         AnimeItem current = episode(5, ContinueWatchingManager.MIN_CONTINUE_PROGRESS_MS, 100);
@@ -50,6 +53,59 @@ public class ContinueWatchingSelectionTest {
         AnimeItem next = episode(6, 0, 200); next.setNewEpisode(true);
         add(older); add(next);
         assertEquals(0, next.getDurationMs()); assertEquals(0, next.getProgressMs());
-        assertEquals(1000, next.getNewEpisodeDetectedAt());
+        assertEquals(0, next.getNewEpisodeDetectedAt());
+    }
+
+    @Test public void releasesAndPlaybackTakeTurnsAtTheFrontWithoutPinningNewBadges() {
+        AnimeItem a = episode(1, 0, 100), b = episode(2, 20_000, 150), c = episode(3, 20_000, 140);
+        a.setNewEpisode(true); a.setNewEpisodeDetectedAt(200);
+        List<AnimeItem> items = new ArrayList<>(Arrays.asList(b, c, a));
+        assertOrder(items, a, b, c);
+        b.setLastWatchedAt(300);
+        assertOrder(items, b, a, c);
+        AnimeItem d = episode(4, 0, 50);
+        d.setNewEpisode(true); d.setNewEpisodeDetectedAt(400); items.add(d);
+        assertOrder(items, d, b, a, c);
+        a.setLastWatchedAt(500);
+        assertOrder(items, a, d, b, c);
+        a.setNewEpisode(false);
+        assertOrder(items, a, d, b, c);
+        c.setLastWatchedAt(600);
+        assertOrder(items, c, a, d, b);
+        d.setNewEpisode(false);
+        assertOrder(items, c, a, d, b);
+    }
+
+    @Test public void preparingUnknownOrKnownReleaseDatesDoesNotInventAnActivity() {
+        AnimeItem unknown = episode(6, 0, 100); unknown.setNewEpisode(true);
+        add(unknown);
+        assertEquals(0, unknown.getNewEpisodeDetectedAt());
+        selected.clear();
+        AnimeItem release = episode(6, 0, 100);
+        release.setNewEpisode(true); release.setNewEpisodeDetectedAt(200);
+        add(release); add(release);
+        assertEquals(200, release.getNewEpisodeDetectedAt());
+    }
+
+    @Test public void successorNeverInheritsThePreviousEpisodesReleaseDate() {
+        AnimeItem previous = episode(5, 0, 100); previous.setNewEpisodeDetectedAt(150);
+        AnimeItem next = episode(6, 0, 200); next.setNewEpisode(true);
+        add(previous); add(next);
+        assertSame(next, selected.get("serie"));
+        assertEquals(0, next.getNewEpisodeDetectedAt());
+    }
+
+    @Test public void duplicateOfTheSameEpisodeKeepsItsOriginalReleaseDate() {
+        AnimeItem original = episode(5, 0, 100); original.setNewEpisodeDetectedAt(150);
+        AnimeItem played = episode(5, 20_000, 200);
+        add(original); add(played);
+        assertSame(played, selected.get("serie"));
+        assertEquals(150, played.getNewEpisodeDetectedAt());
+        assertEquals(200, played.getLastWatchedAt());
+    }
+
+    private static void assertOrder(List<AnimeItem> items, AnimeItem... expected) {
+        items.sort(ContinueWatchingSelection::compareActivity);
+        assertEquals(Arrays.asList(expected), items);
     }
 }

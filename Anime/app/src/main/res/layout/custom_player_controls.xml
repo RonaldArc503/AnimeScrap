@@ -132,11 +132,6 @@
             android:contentDescription="Cambiar idioma de audio"
             android:layout_marginEnd="8dp" />
 
-        <ImageButton android:id="@+id/btnPictureInPicture" android:layout_width="38dp" android:layout_height="38dp"
-            android:background="@drawable/btn_player_square_ghost" android:src="@drawable/ic_picture_in_picture"
-            app:tint="#B0B8D8" android:padding="8dp" android:contentDescription="Ver en ventana flotante"
-            android:layout_marginEnd="8dp" android:visibility="gone" />
-
         <!-- Settings -->
         <ImageButton
             android:id="@+id/btnSettings"

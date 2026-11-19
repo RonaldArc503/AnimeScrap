@@ -12,6 +12,9 @@ import com.example.anime.tracking.WatchTrackingRepository;
 import java.lang.reflect.Proxy;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.List;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -20,6 +23,51 @@ import static org.junit.Assert.*;
 /** Reads the existing QA session only; never inserts, deletes or marks playback records. */
 @RunWith(AndroidJUnit4.class)
 public class HomeContinueWatchingDeviceTest {
+    @Test public void newReleasesAndLaterPlaybackMoveToTheFrontAndRepeatedReadsKeepTheirDates() {
+        Context original = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        Context isolated = new ContextWrapper(original) {
+            @Override public Context getApplicationContext() { return this; }
+            @Override public SharedPreferences getSharedPreferences(String name, int mode) {
+                SharedPreferences delegate = super.getSharedPreferences(name, mode);
+                if (!"watch_history".equals(name)) return delegate;
+                return (SharedPreferences) Proxy.newProxyInstance(SharedPreferences.class.getClassLoader(),
+                        new Class<?>[]{SharedPreferences.class}, (proxy, method, args) -> {
+                            if ("edit".equals(method.getName())) throw new AssertionError("Presentation wrote history");
+                            if ("getString".equals(method.getName())) return "";
+                            return method.invoke(delegate, args);
+                        });
+            }
+        };
+        long now = System.currentTimeMillis();
+        ContinueWatchingEntity a = activityRow("a", now - 6000, now - 4000);
+        ContinueWatchingEntity b = activityRow("b", now - 5000, 0);
+        ContinueWatchingEntity c = activityRow("c", now - 7000, 0);
+        List<ContinueWatchingEntity> rows = new ArrayList<>(Arrays.asList(c, b, a));
+        HomeContinueWatchingRepository repository = new HomeContinueWatchingRepository(isolated, () -> rows);
+        assertEquals(a.getEpisodeUrl(), repository.prepare().items.get(0).getDetailUrl());
+        b.setLastWatchedAt(now - 3000);
+        assertEquals(b.getEpisodeUrl(), repository.prepare().items.get(0).getDetailUrl());
+        ContinueWatchingEntity d = activityRow("d", now - 8000, now - 2000);
+        rows.add(d);
+        assertEquals(d.getEpisodeUrl(), repository.prepare().items.get(0).getDetailUrl());
+        c.setLastWatchedAt(now - 1000);
+        assertEquals(c.getEpisodeUrl(), repository.prepare().items.get(0).getDetailUrl());
+        HomeContinueWatchingRepository.Snapshot reopened = repository.prepare();
+        assertEquals(c.getEpisodeUrl(), reopened.items.get(0).getDetailUrl());
+        assertEquals(now - 4000, a.getNewEpisodeDetectedAt());
+        assertEquals(now - 2000, d.getNewEpisodeDetectedAt());
+    }
+
+    private static ContinueWatchingEntity activityRow(String name, long playedAt, long detectedAt) {
+        String url = "https://jkanime.net/qa-activity-" + name + "/1";
+        ContinueWatchingEntity row = new ContinueWatchingEntity("qa-activity-" + name, "QA Activity " + name,
+                "fixture-poster", url, "jkanime");
+        row.setEpisodeUrl(url); row.setEpisodeNumber(1);
+        row.setLastWatchedAt(playedAt); row.setNewEpisodeDetectedAt(detectedAt);
+        row.setHasNewEpisode(detectedAt > 0);
+        return row;
+    }
+
     @Test public void snapshotUsesWorkerAndNeverWritesPlaybackPreferences() {
         Context original = InstrumentationRegistry.getInstrumentation().getTargetContext();
         Context guarded = new ContextWrapper(original) {

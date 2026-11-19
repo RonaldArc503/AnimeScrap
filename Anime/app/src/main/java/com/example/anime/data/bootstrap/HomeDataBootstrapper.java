@@ -35,12 +35,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class HomeDataBootstrapper {
 
     private static final String TAG = "HomeDataBootstrapper";
-    private static final String PREFS_HISTORY = "watch_history";
-    private static final String KEY_RECENT_CACHE = "home_cache_recent";
-    private static final String KEY_RECENT_CACHE_TS = "home_cache_recent_ts";
 
     private static final long HOME_CAROUSEL_CACHE_TTL_MS = 60 * 60 * 1000L;
-    private static final long HOME_RECENT_CACHE_TTL_MS = 20 * 60 * 1000L;
     private static final long HOME_GENRE_CACHE_TTL_MS = 6 * 60 * 60 * 1000L;
 
     public interface BootstrapListener {
@@ -80,9 +76,14 @@ public class HomeDataBootstrapper {
                 FirebaseCatalogService.getInstance().getHomeCatalog(new FirebaseCatalogService.CatalogCallback() {
                     @Override
                     public void onSuccess(FirebaseCatalogService.HomeCatalogData data) {
-                        FirebaseCatalogService.getInstance().applyCatalogToLocalCache(appContext, data);
-                        firestoreSuccess.set(true);
-                        firestoreLatch.countDown();
+                        com.example.anime.AnimeApp.APP_IO.execute(() -> {
+                            try {
+                                FirebaseCatalogService.getInstance().applyCatalogToLocalCache(appContext, data);
+                                firestoreSuccess.set(true);
+                            } catch (RuntimeException error) {
+                                Log.w(TAG, "Shared catalog application failed", error);
+                            } finally { firestoreLatch.countDown(); }
+                        });
                     }
 
                     @Override
@@ -213,37 +214,13 @@ public class HomeDataBootstrapper {
     private static void preloadRecents(Context context) {
         LocalJsonCacheManager cache = LocalJsonCacheManager.getInstance(context);
         try {
-            List<AnimeItem> items = JKAnimeScraper.fetchLatestEpisodes();
+            List<AnimeItem> items = JKAnimeScraper.fetchLatestEpisodes(30);
             if (items != null && !items.isEmpty()) {
                 int count = Math.min(30, items.size());
                 List<AnimeItem> toCache = new ArrayList<>(items.subList(0, count));
 
-                cache.putAnimeItemList(
-                        LocalJsonCacheManager.KEY_HOME_RECENTS,
-                        toCache,
-                        HOME_RECENT_CACHE_TTL_MS
-                );
-
-                StringBuilder sb = new StringBuilder();
-                for (int i = 0; i < toCache.size(); i++) {
-                    AnimeItem it = toCache.get(i);
-                    if (i > 0) sb.append("||");
-                    sb.append(it.getTitulo() != null ? it.getTitulo() : "").append("|");
-                    sb.append(it.getEpisodio() != null ? it.getEpisodio() : "").append("|");
-                    sb.append(it.getImagenUrl() != null ? it.getImagenUrl() : "").append("|");
-                    String detailUrl = it.getDetailUrl() != null ? it.getDetailUrl() : "";
-                    String fuente = it.getFuente();
-                    if (fuente != null && !fuente.isEmpty()) {
-                        detailUrl = detailUrl + "@@" + fuente;
-                    }
-                    sb.append(detailUrl);
-                }
-
-                context.getSharedPreferences(PREFS_HISTORY, Context.MODE_PRIVATE)
-                        .edit()
-                        .putString(KEY_RECENT_CACHE, sb.toString())
-                        .putLong(KEY_RECENT_CACHE_TS, System.currentTimeMillis())
-                        .apply();
+                new com.example.anime.home.HomeRecentsRepository(context, cache)
+                        .saveSnapshot(toCache, System.currentTimeMillis());
 
                 preloadImages(context, toCache, 16);
                 Log.d(TAG, "Recientes precargados exitosamente: " + toCache.size() + " items");

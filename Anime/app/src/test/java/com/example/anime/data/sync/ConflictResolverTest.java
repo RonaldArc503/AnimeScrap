@@ -218,4 +218,32 @@ public class ConflictResolverTest {
         assertTrue("Cloud should win (higher version when tied)", r.cloudWins);
         assertEquals(3, r.resolved.getVersion());
     }
+
+    @Test public void olderCloudFormatKeepsTheOriginalDateForTheSameEpisode() {
+        ContinueWatchingEntity local = new ContinueWatchingEntity("a1", "t", "img", "url", "src");
+        local.setEpisodeNumber(5); local.setProgressMs(30_000); local.setNewEpisodeDetectedAt(100);
+        ContinueWatchingEntity cloud = new ContinueWatchingEntity("a1", "t", "img", "url", "src");
+        cloud.setEpisodeNumber(5); cloud.setProgressMs(90_000);
+        ConflictResolver.MergeResult<ContinueWatchingEntity> result = ConflictResolver.resolveContinueWatching(local, cloud);
+        assertTrue(result.cloudWins);
+        assertEquals(100, result.resolved.getNewEpisodeDetectedAt());
+    }
+
+    @Test public void syncingTheSameReleaseCannotRenewItsOriginalDate() {
+        ContinueWatchingEntity local = new ContinueWatchingEntity("a1", "t", "img", "url", "src");
+        local.setEpisodeNumber(5); local.setProgressMs(30_000); local.setNewEpisodeDetectedAt(100);
+        ContinueWatchingEntity cloud = new ContinueWatchingEntity("a1", "t", "img", "url", "src");
+        cloud.setEpisodeNumber(5); cloud.setProgressMs(90_000); cloud.setNewEpisodeDetectedAt(500);
+        assertEquals(100, ConflictResolver.resolveContinueWatching(local, cloud).resolved.getNewEpisodeDetectedAt());
+    }
+
+    @Test public void differentEpisodesNeverShareTheirReleaseDates() {
+        ContinueWatchingEntity local = new ContinueWatchingEntity("a1", "t", "img", "url", "src");
+        local.setEpisodeNumber(5); local.setLastWatchedAt(100); local.setNewEpisodeDetectedAt(150);
+        ContinueWatchingEntity cloud = new ContinueWatchingEntity("a1", "t", "img", "url", "src");
+        cloud.setEpisodeNumber(6); cloud.setLastWatchedAt(200);
+        ConflictResolver.MergeResult<ContinueWatchingEntity> result = ConflictResolver.resolveContinueWatching(local, cloud);
+        assertTrue(result.cloudWins);
+        assertEquals(0, result.resolved.getNewEpisodeDetectedAt());
+    }
 }

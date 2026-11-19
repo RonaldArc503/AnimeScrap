@@ -4,14 +4,12 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.net.ConnectivityManager;
 import android.net.Uri;
-import android.os.SystemClock;
 import android.util.Log;
-import com.example.anime.AnimeApp;
 import com.example.anime.ContinueWatchingTracker;
 import com.example.anime.WatchedManager;
 import com.example.anime.data.local.AppDatabase;
 import com.example.anime.data.local.entity.WatchTrackingEntity;
-import com.example.anime.data.sync.SyncManager;
+import com.example.anime.models.AnimeItem;
 import com.example.anime.models.AnimeDetail;
 import com.example.anime.models.Episode;
 import com.example.anime.models.Season;
@@ -21,17 +19,17 @@ import com.google.firebase.auth.FirebaseAuth;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.BooleanSupplier;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 /** Durable, per-account observations from FCM. Independent from notification deduplication. */
 public final class EpisodePushInbox {
-    private static final long RETRY_DELAY_MS = 60_000L;
     private static final String SERIES_URL = "https://(?:jkanime\\.net/|animeav1\\.com/media/)[a-z0-9][a-z0-9-]*/?";
-    private static final Map<String, Long> recentLookups = new HashMap<>();
 
     private EpisodePushInbox() { }
 
@@ -60,10 +58,38 @@ public final class EpisodePushInbox {
         return keys;
     }
 
-    /** Called on Home's local worker, immediately before reading Continue Watching. */
+    /** Home only applies local observations; durable work owns network recovery. */
     public static void applyPending(Context app) {
         String uid = FirebaseAuth.getInstance().getUid();
         if (uid == null) return;
+        if (!applyPending(app, uid, false, () -> false)) EpisodePushWorker.schedule(app, uid);
+    }
+
+    static boolean applyPending(Context app, String uid, boolean networkAllowed, BooleanSupplier stopped) {
+        if (!uid.equals(FirebaseAuth.getInstance().getUid())) return true;
+        WatchTrackingRepository tracking = WatchTrackingRepository.get(app);
+        return drain(app, uid, new Delivery() {
+            @Override public boolean active() {
+                return !stopped.getAsBoolean() && uid.equals(FirebaseAuth.getInstance().getUid())
+                        && !ContinueWatchingTracker.deferDuringPlayback("push.inbox", () -> EpisodePushWorker.schedule(app, uid));
+            }
+            @Override public List<AnimeItem> prepare(String id, Batch batch) {
+                List<AnimeItem> applied = tracking.applyPublishedEpisodes(uid, id, batch.urls, batch.detectedAt);
+                return applied == null && networkAllowed ? resolveFromDetail(app, uid, id, batch, stopped) : applied;
+            }
+            @Override public boolean publish(List<AnimeItem> items) {
+                return EpisodeNotificationStore.publishItems(app, items);
+            }
+        });
+    }
+
+    interface Delivery {
+        boolean active();
+        List<AnimeItem> prepare(String id, Batch batch);
+        boolean publish(List<AnimeItem> items);
+    }
+
+    static boolean drain(Context app, String uid, Delivery delivery) {
         Map<String, Batch> batches = new LinkedHashMap<>();
         Map<String, String> expired = new HashMap<>();
         String prefix = prefix(uid);
@@ -91,80 +117,77 @@ public final class EpisodePushInbox {
             }
         }
         remove(app, expired);
-        if (batches.isEmpty()) return;
-        if (ContinueWatchingTracker.deferDuringPlayback("push.inbox",
-                () -> SyncManager.getInstance(app).notifySyncComplete())) return;
-        WatchTrackingRepository tracking = WatchTrackingRepository.get(app);
+        if (batches.isEmpty()) return true;
+        boolean complete = true;
         for (Map.Entry<String, Batch> entry : batches.entrySet()) {
-            if (!uid.equals(FirebaseAuth.getInstance().getUid()) || ContinueWatchingTracker.isPlaybackSessionActive()) return;
+            if (!delivery.active()) return false;
             Batch batch = entry.getValue();
-            if (tracking.applyPublishedEpisodes(uid, entry.getKey(), batch.urls, batch.detectedAt)) {
-                remove(app, batch.entries);
-            } else {
-                resolveFromDetail(app, uid, entry.getKey(), batch);
+            List<AnimeItem> applied = delivery.prepare(entry.getKey(), batch);
+            if (applied == null) {
+                complete = false;
+                continue;
             }
+            if (!delivery.active()) return false;
+            if (!applied.isEmpty() && !delivery.publish(applied)) {
+                complete = false;
+                continue;
+            }
+            if (!remove(app, batch.entries)) complete = false;
         }
+        return complete;
     }
 
-    private static void resolveFromDetail(Context app, String uid, String id, Batch batch) {
+    private static List<AnimeItem> resolveFromDetail(Context app, String uid, String id, Batch batch, BooleanSupplier stopped) {
         ConnectivityManager network = app.getSystemService(ConnectivityManager.class);
-        if (network == null || network.getActiveNetwork() == null) return;
-        String key = prefix(uid) + id;
-        synchronized (recentLookups) {
-            long now = SystemClock.elapsedRealtime();
-            recentLookups.values().removeIf(at -> now - at >= RETRY_DELAY_MS);
-            if (recentLookups.putIfAbsent(key, now) != null) return;
-        }
-        AnimeApp.APP_IO.execute(() -> {
-            try {
-                WatchTrackingEntity row = AppDatabase.getInstance(app).watchTrackingDao().get(id);
-                if (row == null) return;
-                WatchTrackingRepository tracking = WatchTrackingRepository.get(app);
-                WatchTrackingState state = WatchTrackingRepository.decode(row.stateJson);
-                Set<Integer> seen = tracking.watched(row.title, row.detailUrl, state);
-                if (seen.isEmpty()) return;
-                int firstPending = java.util.Collections.max(seen) + 1;
-                Set<String> aliases = new LinkedHashSet<>();
-                aliases.add(row.detailUrl);
-                aliases.addAll(state.sources.values());
-                Map<Integer, String> observed = new TreeMap<>(batch.urls);
-                for (String url : aliases) {
-                    if (!uid.equals(FirebaseAuth.getInstance().getUid()) || ContinueWatchingTracker.isPlaybackSessionActive()) return;
-                    if (url == null || !url.matches(SERIES_URL)) continue;
-                    AnimeDetail detail = ContinueWatchingTracker.fetchAnimeDetail(app, url, WatchTrackingRepository.source(url));
-                    if (detail == null || detail.getSeasons() == null) continue;
-                    String baseUrl = WatchedManager.getAnimeBaseUrl(url);
-                    for (Season season : detail.getSeasons()) {
-                        if (season == null || season.getEpisodes() == null) continue;
-                        for (Episode episode : season.getEpisodes()) {
-                            if (episode == null) continue;
-                            String episodeUrl = WatchedManager.cleanUrl(episode.getDetailUrl());
-                            int number = WatchedManager.extractEpisodeNumber(episodeUrl);
-                            if (number >= firstPending && number <= batch.urls.lastKey()
-                                    && baseUrl.equals(WatchedManager.getAnimeBaseUrl(episodeUrl))) {
-                                observed.put(number, episodeUrl);
-                            }
+        if (network == null || network.getActiveNetwork() == null) return null;
+        try {
+            WatchTrackingEntity row = AppDatabase.getInstance(app).watchTrackingDao().get(id);
+            if (row == null) return null;
+            WatchTrackingRepository tracking = WatchTrackingRepository.get(app);
+            WatchTrackingState state = WatchTrackingRepository.decode(row.stateJson);
+            Set<Integer> seen = tracking.watched(row.title, row.detailUrl, state);
+            if (seen.isEmpty()) return null;
+            int firstPending = java.util.Collections.max(seen) + 1;
+            Set<String> aliases = new LinkedHashSet<>();
+            aliases.add(row.detailUrl);
+            aliases.addAll(state.sources.values());
+            Map<Integer, String> observed = new TreeMap<>(batch.urls);
+            for (String url : aliases) {
+                if (stopped.getAsBoolean() || !uid.equals(FirebaseAuth.getInstance().getUid())
+                        || ContinueWatchingTracker.isPlaybackSessionActive()) return null;
+                if (url == null || !url.matches(SERIES_URL)) continue;
+                AnimeDetail detail = ContinueWatchingTracker.fetchAnimeDetail(app, url, WatchTrackingRepository.source(url));
+                if (detail == null || detail.getSeasons() == null) continue;
+                String baseUrl = WatchedManager.getAnimeBaseUrl(url);
+                for (Season season : detail.getSeasons()) {
+                    if (season == null || season.getEpisodes() == null) continue;
+                    for (Episode episode : season.getEpisodes()) {
+                        if (episode == null) continue;
+                        String episodeUrl = WatchedManager.cleanUrl(episode.getDetailUrl());
+                        int number = WatchedManager.extractEpisodeNumber(episodeUrl);
+                        if (number >= firstPending && number <= batch.urls.lastKey()
+                                && baseUrl.equals(WatchedManager.getAnimeBaseUrl(episodeUrl))) {
+                            observed.put(number, episodeUrl);
                         }
                     }
-                    if (tracking.applyPublishedEpisodes(uid, id, observed, batch.detectedAt)) {
-                        remove(app, batch.entries);
-                        return;
-                    }
                 }
-            } catch (RuntimeException error) {
-                Log.w("EpisodePush", "Targeted detail lookup remains pending", error);
+                List<AnimeItem> applied = tracking.applyPublishedEpisodes(uid, id, observed, batch.detectedAt);
+                if (applied != null) return applied;
             }
-        });
+        } catch (RuntimeException error) {
+            Log.w("EpisodePush", "Targeted detail lookup remains pending", error);
+        }
+        return null;
     }
 
-    private static synchronized void remove(Context app, Map<String, String> applied) {
-        if (applied.isEmpty()) return;
+    private static synchronized boolean remove(Context app, Map<String, String> applied) {
+        if (applied.isEmpty()) return true;
         SharedPreferences prefs = preferences(app);
         SharedPreferences.Editor edit = prefs.edit();
         applied.forEach((key, value) -> {
             if (value.equals(prefs.getString(key, ""))) edit.remove(key);
         });
-        edit.commit();
+        return edit.commit();
     }
 
     private static SharedPreferences preferences(Context app) {
@@ -175,7 +198,7 @@ public final class EpisodePushInbox {
         return Uri.encode(uid) + "|";
     }
 
-    private static final class Batch {
+    static final class Batch {
         final TreeMap<Integer, String> urls = new TreeMap<>();
         final Map<String, String> entries = new HashMap<>();
         long detectedAt = Long.MAX_VALUE;

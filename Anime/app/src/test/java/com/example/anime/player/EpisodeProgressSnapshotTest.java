@@ -41,4 +41,14 @@ public class EpisodeProgressSnapshotTest {
         assertEquals("progress_sec_https://jkanime.net/serie/4", EpisodePlaybackStorageHelper.getProgressSecKey("https://jkanime.net/serie/4/"));
         assertNull(EpisodePlaybackStorageHelper.getProgressMsKey(null));
     }
+
+    @Test public void savingProgressMovesActivityWithoutRenewingOrDroppingTheReleaseDate() {
+        AnimeItem item = item(4); item.setNewEpisodeDetectedAt(100);
+        EpisodeProgressSnapshot snapshot = new EpisodeProgressSnapshot(item, 4, 240_000, false);
+        item.setNewEpisodeDetectedAt(500);
+        EpisodeProgressSnapshot.Records rows = snapshot.records("canon", 20_000, 240_000, 900);
+        assertEquals(100, snapshot.toAnimeItem().getNewEpisodeDetectedAt());
+        assertEquals(100, rows.continuing.getNewEpisodeDetectedAt());
+        assertEquals(900, rows.continuing.getLastWatchedAt());
+    }
 }

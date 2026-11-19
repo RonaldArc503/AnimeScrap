@@ -139,6 +139,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     private HomeSectionsCoordinator sectionsCoordinator;
     private HomeRecentsRepository recentsRepository;
     private HomeDataLoader<HomeRecentsRepository.Cached, List<AnimeItem>> recentsLoader;
+    private HomeSnapshotLoader<HomeRecentsRepository.Cached> recentRefresh;
     private boolean startupReported;
     private HomeSnapshotLoader<HomeContinueWatchingRepository.Snapshot> continueRefresh;
     private HomeSectionRenderer sectionRenderer;
@@ -185,6 +186,15 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         localJsonCache = LocalJsonCacheManager.getInstance(requireContext());
         recentsRepository = new HomeRecentsRepository(requireContext(), localJsonCache);
         recentsLoader = new HomeDataLoader<>(HomeIo.cache(), executor, mainHandler::post);
+        HomeRecentsRepository recentRepository = recentsRepository;
+        recentRefresh = new HomeSnapshotLoader<>(HomeIo.cache(), mainHandler::post, recentRepository::readCache,
+                new HomeSnapshotLoader.View<HomeRecentsRepository.Cached>() {
+                    @Override public void apply(HomeRecentsRepository.Cached snapshot) { applyRecents(snapshot.items); }
+                    @Override public void failed(Exception error) {
+                        Log.w("HomeFragment", "Recent episodes preparation failed", error);
+                    }
+                });
+        HomeRecentsRepository.changes().observe(getViewLifecycleOwner(), ignored -> refreshRecentCache());
         startupReported = false;
         recentUpdates = new HomeListUpdates();
         Context app = requireContext().getApplicationContext();
@@ -540,13 +550,12 @@ public static final long NEW_EPISODE_BADGE_TTL_MS = ContinueWatchingHistoryManag
         }, new HomeDataLoader.View<HomeRecentsRepository.Cached, List<AnimeItem>>() {
             @Override public void cached(HomeRecentsRepository.Cached cached) {
                 if (!isAdded() || getView() == null) return;
-                if (!cached.items.isEmpty()) applyRecents(cached.items);
-                else if (cached.fresh()) applyRecents(cached.items);
+                if (!cached.items.isEmpty() || cached.fresh()) refreshRecentCache();
                 else setRecentLoading(true);
             }
             @Override public void fresh(List<AnimeItem> items) {
                 if (!isAdded() || getView() == null) return;
-                if (!items.isEmpty() || listRecent.isEmpty()) applyRecents(items);
+                if (!items.isEmpty() || listRecent.isEmpty()) refreshRecentCache();
                 else setRecentLoading(false);
                 if (!items.isEmpty()) {
                     preloadRecentImages(items);
@@ -696,7 +705,15 @@ public static final long NEW_EPISODE_BADGE_TTL_MS = ContinueWatchingHistoryManag
     private void syncRecentEpisodesToContinueWatching(List<AnimeItem> recentItems) {
         Context ctx = getContext();
         if (ctx == null || recentItems == null || recentItems.isEmpty()) return;
-        ContinueWatchingTracker.syncRecentEpisodes(ctx, recentItems);
+        List<AnimeItem> observations = new ArrayList<>();
+        for (AnimeItem item : recentItems) if (item.getNewEpisodeDetectedAt() <= 0) observations.add(item);
+        ContinueWatchingTracker.syncRecentEpisodes(ctx, observations);
+    }
+
+    private void refreshRecentCache() {
+        if (recentRefresh == null) return;
+        recentRefresh.invalidate();
+        recentRefresh.request();
     }
 
     private void refreshContinueWatchingSection() {
@@ -707,6 +724,7 @@ public static final long NEW_EPISODE_BADGE_TTL_MS = ContinueWatchingHistoryManag
     void refreshContinueWatchingFromNotification() {
         if (continueRefresh != null) continueRefresh.invalidate();
         loadContinueWatching();
+        refreshRecentCache();
     }
 
     @Override
@@ -769,6 +787,7 @@ public static final long NEW_EPISODE_BADGE_TTL_MS = ContinueWatchingHistoryManag
         homeTrackingActive = false;
         mainHandler.removeCallbacks(recentsRefreshCheck);
         if (continueRefresh != null) continueRefresh.setVisible(false);
+        if (recentRefresh != null) recentRefresh.setVisible(false);
         if (sectionRenderer != null) sectionRenderer.setActive(false);
         if (shimmerRecent != null) shimmerRecent.stopShimmer();
         com.example.anime.data.sync.SyncManager.getInstance(requireContext())
@@ -782,6 +801,7 @@ public static final long NEW_EPISODE_BADGE_TTL_MS = ContinueWatchingHistoryManag
         super.onDestroyView();
         homeTrackingActive = false;
         if (continueRefresh != null) continueRefresh.close();
+        if (recentRefresh != null) recentRefresh.close();
         deferredRecents = null;
         if (recentsLoader != null) recentsLoader.close();
         if (carouselController != null) {
@@ -818,6 +838,10 @@ public static final long NEW_EPISODE_BADGE_TTL_MS = ContinueWatchingHistoryManag
             }
         }
         if (continueRefresh != null) continueRefresh.setVisible(homeTrackingActive);
+        if (recentRefresh != null) {
+            if (homeTrackingActive && !wasActive) refreshRecentCache();
+            recentRefresh.setVisible(homeTrackingActive);
+        }
         if (sectionRenderer != null) sectionRenderer.setActive(homeTrackingActive);
         if (carouselController != null) {
             if (homeTrackingActive) carouselController.resume(); else carouselController.pause();
