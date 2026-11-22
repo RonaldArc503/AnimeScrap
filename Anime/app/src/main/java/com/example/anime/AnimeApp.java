@@ -69,6 +69,8 @@ public class AnimeApp extends Application {
     public void onCreate() {
         super.onCreate();
         configureFirestore();
+        com.example.anime.offline.OfflineDownloads.get(this).observe(() ->
+                mainHandler.post(checkOfflineRunnable));
         com.example.anime.maintenance.MaintenanceMonitor.install(this);
         com.example.anime.auth.AccountModerationMonitor.install(this);
         SyncEngine.getInstance(this).init();
@@ -98,6 +100,7 @@ public class AnimeApp extends Application {
             @Override
             public void onActivityResumed(@NonNull Activity activity) {
                 currentActivityRef = new WeakReference<>(activity);
+                com.example.anime.offline.OfflineDownloads.get(AnimeApp.this).cleanupExpired(null);
                 if (!(activity instanceof NoInternetActivity) && !(activity instanceof AccountRestrictedActivity)
                         && !(activity instanceof com.example.anime.maintenance.MaintenanceActivity)
                         && !(activity instanceof TermsPrivacyActivity)
@@ -173,9 +176,8 @@ public class AnimeApp extends Application {
         mainHandler.postDelayed(checkOfflineRunnable, OFFLINE_DEBOUNCE_MS);
     }
 
+    @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
     private void showNoInternetIfOffline() {
-        if (NetworkUtils.isInternetAvailable(this)) return;
-
         Activity activity = currentActivityRef.get();
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         if (activity instanceof NoInternetActivity || activity instanceof AccountRestrictedActivity
@@ -183,7 +185,34 @@ public class AnimeApp extends Application {
                 || activity instanceof TermsPrivacyActivity
                 || activity instanceof com.example.anime.updates.AppUpdateActivity) return;
 
-        Intent intent = new Intent(activity, NoInternetActivity.class);
+        com.example.anime.offline.OfflineDownloads downloads = com.example.anime.offline.OfflineDownloads.get(this);
+        boolean online = NetworkUtils.isInternetAvailable(this);
+        if (downloads.isReady() && activity instanceof com.example.anime.activities.EpisodeDetailActivity
+                && ((com.example.anime.activities.EpisodeDetailActivity) activity).isOfflinePlayback()) {
+            String id = activity.getIntent().getStringExtra(com.example.anime.offline.OfflineDownloads.EXTRA_DOWNLOAD_ID);
+            if (downloads.playable(id) == null) {
+                android.widget.Toast.makeText(activity, downloads.expired(id) ? R.string.offline_expired_playback
+                        : R.string.offline_playback_error, android.widget.Toast.LENGTH_LONG).show();
+                activity.startActivity(new Intent(activity, online || downloads.hasPlayable()
+                        ? com.example.anime.offline.DownloadsActivity.class : NoInternetActivity.class)
+                        .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+                activity.finish();
+                return;
+            }
+        }
+        if (online) return;
+        if (!downloads.isReady()) {
+            downloads.whenReady(() -> mainHandler.post(checkOfflineRunnable));
+            return;
+        }
+        boolean playable = downloads.hasPlayable();
+        if (playable && activity instanceof com.example.anime.offline.DownloadsActivity) return;
+        if (playable && activity instanceof com.example.anime.activities.EpisodeDetailActivity
+                && ((com.example.anime.activities.EpisodeDetailActivity) activity).isOfflinePlayback()
+                && downloads.playable(activity.getIntent().getStringExtra(
+                        com.example.anime.offline.OfflineDownloads.EXTRA_DOWNLOAD_ID)) != null) return;
+        Intent intent = new Intent(activity, playable
+                ? com.example.anime.offline.DownloadsActivity.class : NoInternetActivity.class);
         if (activity instanceof SplashActivity || activity instanceof BootstrapLoadingActivity) {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
             activity.startActivity(intent);

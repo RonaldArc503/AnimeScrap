@@ -439,17 +439,15 @@ public class FirebaseAuthService {
         return cachedUser;
     }
 
-    public boolean isUserProfileCacheFresh(String uid, long maxAgeMs) {
+    public boolean isUserProfileCacheFresh(String uid, User cachedUser) {
         if (uid == null || uid.trim().isEmpty()) return false;
-        User cachedUser = getCachedUserProfile(uid);
         if (cachedUser != null && !UsernamePolicy.isValid(cachedUser.username)) return false;
         LocalJsonCacheManager cache = LocalJsonCacheManager.getInstance(context);
         if (cache.isFresh(profileLookupKey(uid))) return true;
         com.example.anime.utils.LocalJsonCacheManager.CacheEntry entry =
                 cache.getEntry(LocalJsonCacheManager.profileUserKey(uid));
         if (entry == null || entry.savedAtMs <= 0L || entry.ttlMs <= 0L) return false;
-        long ttlToUse = maxAgeMs > 0L ? maxAgeMs : USER_PROFILE_CACHE_TTL_MS;
-        return (System.currentTimeMillis() - entry.savedAtMs) <= ttlToUse;
+        return (System.currentTimeMillis() - entry.savedAtMs) <= USER_PROFILE_CACHE_TTL_MS;
     }
 
     public void cacheUserProfile(UserProfile profile) {

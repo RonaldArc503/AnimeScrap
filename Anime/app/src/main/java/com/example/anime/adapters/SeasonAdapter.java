@@ -37,6 +37,7 @@ public final class SeasonAdapter {
     private final ConcatAdapter adapter;
     private OnPageChangedListener pageChanged;
     private boolean closed;
+    private EpisodeAdapter.DownloadActions downloadActions;
 
     public SeasonAdapter(Context context, List<Season> seasons, EpisodeAdapter.OnEpisodeClick click,
             EpisodeAdapter.EpisodeWatchedChecker watched, @Nullable String title, @Nullable String poster,
@@ -44,6 +45,7 @@ public final class SeasonAdapter {
         this.context = context;
         episodeFactory = episodes -> {
             EpisodeAdapter result = new EpisodeAdapter(context, episodes, click, watched, title, poster, toggle);
+            result.setDownloadActions(downloadActions);
             result.setHorizontalInsetDp(12); return result;
         };
         adapter = new ConcatAdapter(new ConcatAdapter.Config.Builder().setIsolateViewTypes(false)
@@ -72,6 +74,11 @@ public final class SeasonAdapter {
         for (Group group : groups) refreshPage(group);
     }
     public void refreshEpisodeStatuses() { for (Group group : groups) group.episodes.refreshPlaybackState(); }
+    public void setDownloadActions(EpisodeAdapter.DownloadActions actions) {
+        downloadActions = actions;
+        for (Group group : groups) group.episodes.setDownloadActions(actions);
+        refreshEpisodeStatuses();
+    }
     public boolean updateCatalog(List<Season> seasons) {
         if (closed) return false;
         if (rows != null && rows.hasSameCatalog(seasons)) { refreshEpisodeStatuses(); return false; }

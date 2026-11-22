@@ -20,7 +20,11 @@ public final class ContinueWatchingSelection {
         boolean partial = item.getProgressMs() >= ContinueWatchingManager.MIN_CONTINUE_PROGRESS_MS;
         boolean previousPartial = existing.getProgressMs() >= ContinueWatchingManager.MIN_CONTINUE_PROGRESS_MS;
         boolean replace;
-        if (partial != previousPartial) {
+        if ((item.getReplayStartedAt() > 0L) != (existing.getReplayStartedAt() > 0L)) {
+            replace = item.getReplayStartedAt() > 0L;
+        } else if (item.getReplayStartedAt() > 0L) {
+            replace = item.getLastWatchedAt() > existing.getLastWatchedAt();
+        } else if (partial != previousPartial) {
             replace = partial;
         } else if (episode != previousEpisode) {
             replace = item.getLastWatchedAt() != existing.getLastWatchedAt()

@@ -82,7 +82,7 @@ public class EpisodeSessionTransitionCoordinator {
             Context context = host.getContext();
             DismissedContinueWatchingManager.undismissAnime(context, item.getTitulo(), item.getDetailUrl());
             com.example.anime.data.local.LocalPersistenceManager.getInstance(context)
-                    .recordEpisodeHistory(item, false);
+                    .recordEpisodeHistory(item, item.getReplayStartedAt() > 0L);
             HomeFragment.saveToHistory(context, item);
         }, playbackState, selection, progress);
     }

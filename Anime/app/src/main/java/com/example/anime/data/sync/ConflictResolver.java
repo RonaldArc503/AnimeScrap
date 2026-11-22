@@ -150,7 +150,13 @@ public class ConflictResolver {
         boolean useCloud;
         boolean cloudPartial = cloud.getProgressMs() >= 15_000L;
         boolean localPartial = local.getProgressMs() >= 15_000L;
-        if (cloudPartial != localPartial) {
+        if (local.getReplayStartedAt() > 0L && cloud.getReplayStartedAt() > 0L
+                && local.getEpisodeNumber() == cloud.getEpisodeNumber()
+                && local.getReplayStartedAt() != cloud.getReplayStartedAt()) {
+            useCloud = cloud.getReplayStartedAt() > local.getReplayStartedAt();
+        } else if (local.getReplayStartedAt() > 0L || cloud.getReplayStartedAt() > 0L) {
+            useCloud = cloud.getLastWatchedAt() >= local.getLastWatchedAt();
+        } else if (cloudPartial != localPartial) {
             useCloud = cloudPartial;
         } else if (cloud.getEpisodeNumber() != local.getEpisodeNumber()) {
             useCloud = cloud.getLastWatchedAt() != local.getLastWatchedAt()

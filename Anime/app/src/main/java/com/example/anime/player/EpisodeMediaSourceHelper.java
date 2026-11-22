@@ -142,6 +142,9 @@ public final class EpisodeMediaSourceHelper {
             @NonNull String videoUrl,
             @Nullable AnimeItem animeItem,
             @Nullable String userAgent) {
+        if (com.example.anime.offline.OfflineDownloads.isOfflineUri(videoUrl)) {
+            return com.example.anime.offline.OfflineDownloads.get(context).mediaSource(videoUrl.substring("offline:".length()));
+        }
         OkHttpClient httpClient = TrustAllOkHttpClient.buildMediaClient(context);
         Map<String, String> exoHeaders = buildExoPlayerHeaders(videoUrl, animeItem, userAgent);
         OkHttpDataSource.Factory okHttpDataSourceFactory =

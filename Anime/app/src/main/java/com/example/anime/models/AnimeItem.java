@@ -12,6 +12,10 @@ import java.util.List;
  * Respeta los términos de servicio de jkanime.net.
  */
 public class AnimeItem implements Serializable {
+    private long replayStartedAt;
+
+    public long getReplayStartedAt() { return replayStartedAt; }
+    public void setReplayStartedAt(long replayStartedAt) { this.replayStartedAt = replayStartedAt; }
     // Preserve serialized navigation items from the version before catalog provenance was added.
     private static final long serialVersionUID = -7370284757304459870L;
 

@@ -8,16 +8,17 @@ import static com.example.anime.player.EpisodeProgressSyncCoordinatorTest.item;
 public class EpisodeProgressSnapshotTest {
     @Test public void captureDoesNotKeepMutableAnimeItemReference() {
         AnimeItem item = item(4); item.setProgressMs(123_000); item.setNewEpisode(true);
-        EpisodeProgressSnapshot snapshot = new EpisodeProgressSnapshot(item, 4, 240_000, true);
+        item.setReplayStartedAt(123L);
+        EpisodeProgressSnapshot snapshot = new EpisodeProgressSnapshot(item, 4, 240_000);
         item.setTitulo("modified"); item.setDetailUrl("other"); item.setProgressMs(0);
         assertEquals("Serie 4", snapshot.title); assertEquals(123_000, snapshot.itemProgressMs);
-        assertTrue(snapshot.newEpisode); assertTrue(snapshot.replayFromStart);
+        assertTrue(snapshot.newEpisode); assertEquals(123L, snapshot.replayStartedAt);
         AnimeItem copy = snapshot.toAnimeItem(); copy.setTitulo("modified again");
         assertEquals("Serie 4", snapshot.toAnimeItem().getTitulo());
     }
     @Test public void actualRoomRecordsKeepIdentityFieldsAndProgress() {
         AnimeItem item = item(4); item.setNewEpisode(true);
-        EpisodeProgressSnapshot snapshot = new EpisodeProgressSnapshot(item, 4, 240_000, false);
+        EpisodeProgressSnapshot snapshot = new EpisodeProgressSnapshot(item, 4, 240_000);
         EpisodeProgressSnapshot.Records rows = snapshot.records("canon", 120_000, 240_000, 999);
         assertEquals("canon", rows.history.getAnimeId()); assertEquals("canon", rows.continuing.getAnimeId());
         assertEquals(snapshot.url, rows.history.getLastEpisodeUrl()); assertEquals(snapshot.url, rows.continuing.getEpisodeUrl());
@@ -28,12 +29,12 @@ public class EpisodeProgressSnapshotTest {
         assertTrue(rows.continuing.isHasNewEpisode()); assertEquals(999, rows.history.getWatchedAt());
     }
     @Test public void unknownDurationKeepsDefaultPercentAndNoInventedDuration() {
-        EpisodeProgressSnapshot snapshot = new EpisodeProgressSnapshot(item(1), 1, 0, false);
+        EpisodeProgressSnapshot snapshot = new EpisodeProgressSnapshot(item(1), 1, 0);
         EpisodeProgressSnapshot.Records rows = snapshot.records("canon", 60_000, 0, 999);
         assertEquals(0, rows.history.getDurationMs()); assertEquals(0, rows.continuing.getProgressPercent());
     }
     @Test public void progressPercentageKeepsHundredPercentCap() {
-        EpisodeProgressSnapshot snapshot = new EpisodeProgressSnapshot(item(1), 1, 100_000, false);
+        EpisodeProgressSnapshot snapshot = new EpisodeProgressSnapshot(item(1), 1, 100_000);
         assertEquals(100, snapshot.records("canon", 110_000, 100_000, 999).continuing.getProgressPercent());
     }
     @Test public void preferenceKeysKeepNormalizationAndPrefixes() {
@@ -44,7 +45,7 @@ public class EpisodeProgressSnapshotTest {
 
     @Test public void savingProgressMovesActivityWithoutRenewingOrDroppingTheReleaseDate() {
         AnimeItem item = item(4); item.setNewEpisodeDetectedAt(100);
-        EpisodeProgressSnapshot snapshot = new EpisodeProgressSnapshot(item, 4, 240_000, false);
+        EpisodeProgressSnapshot snapshot = new EpisodeProgressSnapshot(item, 4, 240_000);
         item.setNewEpisodeDetectedAt(500);
         EpisodeProgressSnapshot.Records rows = snapshot.records("canon", 20_000, 240_000, 900);
         assertEquals(100, snapshot.toAnimeItem().getNewEpisodeDetectedAt());

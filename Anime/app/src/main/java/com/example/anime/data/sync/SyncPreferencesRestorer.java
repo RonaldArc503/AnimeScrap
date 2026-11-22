@@ -220,7 +220,7 @@ public class SyncPreferencesRestorer {
             int start = Math.max(0, entries.size() - MAX_CONTINUE_ITEMS);
             for (int i = entries.size() - 1; i >= start; i--) {
                 ContinueWatchingEntity item = entries.get(i);
-                if (item == null || isEmpty(item.getEpisodeUrl())) continue;
+                if (item == null || item.getReplayStartedAt() > 0L || isEmpty(item.getEpisodeUrl())) continue;
                 if (completedAnimeIds.contains(item.getAnimeId())) continue;
                 String cleanEpUrl = WatchedManager.cleanUrl(item.getEpisodeUrl());
                 if (cleanEpUrl.isEmpty()) continue;
@@ -319,8 +319,9 @@ public class SyncPreferencesRestorer {
         }
         if (continueWatching != null) {
             for (ContinueWatchingEntity item : continueWatching) {
-                putProgress(prefs, editor, item != null ? item.getEpisodeUrl() : null, item != null ? item.getProgressMs() : 0L);
-                putProgress(prefs, editor, item != null ? item.getDetailUrl() : null, item != null ? item.getProgressMs() : 0L);
+                if (item == null || item.getReplayStartedAt() > 0L) continue;
+                putProgress(prefs, editor, item.getEpisodeUrl(), item.getProgressMs());
+                putProgress(prefs, editor, item.getDetailUrl(), item.getProgressMs());
             }
         }
         if (episodes != null) {

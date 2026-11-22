@@ -23,7 +23,7 @@ public final class DirectVideoStreamExtractor {
     private static final String USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
     private static final int TIMEOUT_MS = 5000;
 
-    public static final Pattern PATTERN_M3U8_URL = Pattern.compile("(https?://[^\"'\\s\\\\]+\\.m3u8[^\"'\\s\\\\]*)", Pattern.CASE_INSENSITIVE);
+    public static final Pattern PATTERN_M3U8_URL = Pattern.compile("((?:https?:)?//[^\"'\\s\\\\]+\\.m3u8[^\"'\\s\\\\]*)", Pattern.CASE_INSENSITIVE);
     public static final Pattern PATTERN_MP4_URL = Pattern.compile("(https?://[^\"'\\s\\\\]+\\.mp4[^\"'\\s\\\\]*)", Pattern.CASE_INSENSITIVE);
     public static final Pattern PATTERN_JS_MEDIA = Pattern.compile("(?:file|src|source|video_url)\\s*[=:]\\s*['\"]([^'\"]+\\.(?:m3u8|mp4|webm)[^'\"]*)['\"]", Pattern.CASE_INSENSITIVE);
     public static final Pattern PATTERN_FM_1 = Pattern.compile("sources:\\s*\\[\\{\\s*file:\\s*['\"]([^'\"]+)['\"]", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);

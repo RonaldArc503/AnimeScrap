@@ -196,7 +196,7 @@ public class SyncEngine {
         try {
             cwRealtimeRegistration = firestoreService.listenToContinueWatching((snapshots, e) -> {
                 if (!uid.equals(firestoreService.getCurrentUid())) return;
-                if (e != null || snapshots == null || snapshots.isEmpty()) return;
+                if (e != null || snapshots == null) return;
                 if (snapshots.getMetadata().hasPendingWrites()) return;
                 executor.execute(() -> {
                     try {
@@ -211,6 +211,21 @@ public class SyncEngine {
                             }
                         }
                         mergeContinueWatchingEntries(cloudCW, stats);
+                        if (!snapshots.getMetadata().isFromCache() && playbackSyncAllowed()) {
+                            appDatabase.runInTransaction(() -> {
+                                for (com.google.firebase.firestore.DocumentChange change : snapshots.getDocumentChanges()) {
+                                    if (change.getType() != com.google.firebase.firestore.DocumentChange.Type.REMOVED) continue;
+                                    ContinueWatchingEntry removed = change.getDocument().toObject(ContinueWatchingEntry.class);
+                                    if (removed == null || removed.getReplayStartedAt() <= 0L
+                                            || !matchesPlaybackGeneration(removed.getPlaybackGeneration())) continue;
+                                    ContinueWatchingEntity local = appDatabase.continueWatchingDao().getById(removed.getAnimeId());
+                                    if (local != null && local.getReplayStartedAt() == removed.getReplayStartedAt()) {
+                                        appDatabase.continueWatchingDao().deleteById(removed.getAnimeId());
+                                        stats.roomApplied++;
+                                    }
+                                }
+                            });
+                        }
                         projectPlaybackChanges(stats);
                         Log.d(TAG, "Realtime CW synced from snapshot: received=" + stats.downloaded
                                 + ", applied=" + stats.roomApplied);
@@ -635,6 +650,7 @@ public class SyncEngine {
                 entry.setProgressMs(entity.getProgressMs());
                 entry.setDurationMs(entity.getDurationMs());
                 entry.setLastWatchedAt(entity.getLastWatchedAt());
+                entry.setReplayStartedAt(entity.getReplayStartedAt());
                 entry.setHasNewEpisode(entity.isHasNewEpisode());
                 entry.setTrackingStateJson(com.example.anime.tracking.WatchTrackingRepository.get(context).json(entity.getAnimeId()));
                 entry.setPlaybackGeneration(PlaybackResetState.get(context, firestoreService.getCurrentUid()));
@@ -920,26 +936,24 @@ public class SyncEngine {
                 WatchHistoryEntity localHistory = appDatabase.watchHistoryDao().getById(cloudEntry.getAnimeId());
                 String cloudEpisodeUrl = WatchedManager.cleanUrl(cloudEntry.getEpisodeUrl());
 
-                if (!cloudEpisodeUrl.isEmpty() && appDatabase.watchedEpisodeDao().isWatched(cloudEpisodeUrl)) {
-                    appDatabase.continueWatchingDao().deleteById(cloudEntry.getAnimeId());
-                    if (localEntry != null) stats.roomApplied++;
+                if (cloudEntry.getReplayStartedAt() <= 0L
+                        && ((!cloudEpisodeUrl.isEmpty() && appDatabase.watchedEpisodeDao().isWatched(cloudEpisodeUrl))
+                            || com.example.anime.CompletedManager.hasValidatedCompletion(context, localHistory))) {
+                    boolean keepReplay = localEntry != null && localEntry.getReplayStartedAt() > 0L;
+                    if (!keepReplay) {
+                        appDatabase.continueWatchingDao().deleteById(cloudEntry.getAnimeId());
+                        if (localEntry != null) stats.roomApplied++;
+                    }
                     if (enqueueIfNotExists(SyncOperation.TYPE_CONTINUE,
-                            SyncOperation.ACTION_DELETE,
-                            cloudEntry.getAnimeId())) stats.queuedFromMerge++;
-                    continue;
-                }
-
-                if (com.example.anime.CompletedManager.hasValidatedCompletion(context, localHistory)) {
-                    appDatabase.continueWatchingDao().deleteById(cloudEntry.getAnimeId());
-                    if (localEntry != null) stats.roomApplied++;
-                    if (enqueueIfNotExists(SyncOperation.TYPE_CONTINUE,
-                            SyncOperation.ACTION_DELETE,
+                            keepReplay ? SyncOperation.ACTION_SET : SyncOperation.ACTION_DELETE,
                             cloudEntry.getAnimeId())) stats.queuedFromMerge++;
                     continue;
                 }
                 ConflictResolver.MergeResult<ContinueWatchingEntity> result =
                         ConflictResolver.resolveContinueWatching(localEntry, cloudEntry.toEntity());
-                result.resolved.setHasNewEpisode(com.example.anime.tracking.WatchTrackingRepository.get(context).isNew(result.resolved.getTitulo(), result.resolved.getEpisodeUrl(), result.resolved.getProgressMs()));
+                result.resolved.setHasNewEpisode(result.resolved.getReplayStartedAt() <= 0L
+                        && com.example.anime.tracking.WatchTrackingRepository.get(context).isNew(
+                                result.resolved.getTitulo(), result.resolved.getEpisodeUrl(), result.resolved.getProgressMs()));
                 if (result.cloudWins) {
                     if (localEntry != null) {
                         appDatabase.continueWatchingDao().update(result.resolved);

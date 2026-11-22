@@ -11,6 +11,23 @@ import static org.junit.Assert.*;
 
 public class ConflictResolverTest {
 
+    @Test public void newerReplayKeepsItsOwnProgressWhenSyncReceivesThePreviousReplay() {
+        com.example.anime.data.models.ContinueWatchingEntry remote =
+                new com.example.anime.data.models.ContinueWatchingEntry("a", "t", "img", "url", "src");
+        remote.setReplayStartedAt(1000L);
+        remote.setEpisodeNumber(5);
+        remote.setProgressMs(200_000L);
+        remote.setLastWatchedAt(5000L);
+        ContinueWatchingEntity local = new ContinueWatchingEntity("a", "t", "img", "url", "src");
+        local.setReplayStartedAt(3000L);
+        local.setEpisodeNumber(5);
+        local.setProgressMs(8000L);
+        local.setLastWatchedAt(4000L);
+
+        assertEquals(1000L, remote.toEntity().getReplayStartedAt());
+        assertSame(local, ConflictResolver.resolveContinueWatching(local, remote.toEntity()).resolved);
+    }
+
     @Test public void newerRevocationSurvivesOldCompletedFlagAndKeepsHigherProgress() {
         WatchHistoryEntity local = new WatchHistoryEntity("a", "Ao no Hako Season 2", "", "url", "animeav1");
         local.setCompleted(false); local.setCompletionUpdatedAt(2000); local.setEpisodeNumber(3);

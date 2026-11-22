@@ -229,11 +229,33 @@ public class EpisodeProgressSyncCoordinatorTest {
         progress.startProgressAutoSave(8_000); saves.runNext();
         assertTrue(store.values.isEmpty()); assertEquals(0, host.threshold);
     }
-    @Test public void replayFlagIsCapturedForRoomReadWithoutChangingStoredProgress() {
-        host.replay = true; source.position = 0; store.values.put(url(1), 60_000L);
+    @Test public void replayStartsAtZeroThenSavesItsOwnPosition() {
+        host.item.setReplayStartedAt(1L);
+        store.values.put(url(1), 200_000L);
+        assertEquals(0L, progress.getSavedProgressMs());
+        source.position = 8_000L;
         progress.saveCurrentProgressSnapshot();
-        assertTrue(store.lastReplay); assertEquals(url(1), store.lastReadItem.getDetailUrl());
-        assertEquals(Long.valueOf(60_000), store.values.get(url(1)));
+        assertEquals(8_000L, progress.getSavedProgressMs());
+        assertEquals(8_000L, store.rows.get(0).progress);
+        assertEquals(1L, store.rows.get(0).episode.replayStartedAt);
+        assertEquals(Long.valueOf(200_000), store.values.get(url(1)));
+    }
+    @Test public void finishingReplayDoesNotSaveItBackToContinueWatching() {
+        host.item.setReplayStartedAt(1L);
+        source.duration = 240_000;
+        source.position = 230_000;
+        progress.persistProgressAndFinish();
+        assertEquals(1, host.marked);
+        assertTrue(store.rows.isEmpty());
+        assertEquals(1, host.finished);
+    }
+    @Test public void exitingReplayBeforeWatchedThresholdSavesProgress() {
+        host.item.setReplayStartedAt(1L);
+        source.duration = 240_000;
+        source.position = 150_000;
+        progress.persistProgressAndFinish();
+        assertEquals(0, host.marked);
+        assertEquals(150_000L, store.rows.get(0).progress);
     }
     @Test public void nativeExitPreservesLastHundredSecondsWatchedRule() {
         source.position = 140_000; source.duration = 240_000;
@@ -300,11 +322,10 @@ public class EpisodeProgressSyncCoordinatorTest {
         item.setFuente("jkanime"); return item;
     }
     static final class Host implements EpisodeProgressSyncCoordinator.SyncCallback {
-        AnimeItem item = item(1); int number = 1, marked, threshold, finished; boolean replay;
+        AnimeItem item = item(1); int number = 1, marked, threshold, finished;
         @Override public AnimeItem getAnimeItem() { return item; }
         @Override public int getCurrentEpisodeNumber() { return number; }
         @Override public boolean isManagersInitialized() { return true; }
-        @Override public boolean isReplayFromStartRequested() { return replay; }
         @Override public boolean isEpisodeMarkedWatched() { return marked > 0; }
         @Override public void onThreshold5PercentReached() { threshold++; }
         @Override public void onMarkEpisodeWatched() { marked++; }
@@ -334,14 +355,12 @@ public class EpisodeProgressSyncCoordinatorTest {
     }
     static final class Store implements EpisodePlaybackStorageHelper.ProgressStore {
         final Map<String, Long> values = new HashMap<>(); final List<Row> rows = new ArrayList<>();
-        int writes, syncs; boolean failSync, failEnqueue, lastReplay; AnimeItem lastReadItem;
+        int writes, syncs; boolean failSync, failEnqueue;
         @Override public boolean write(long ms, String url) {
             if (Objects.equals(values.get(url), ms)) return false;
             values.put(url, ms); writes++; return true;
         }
-        @Override public long read(String url, boolean replay, AnimeItem item) {
-            lastReplay = replay; lastReadItem = item;
-            if (replay && item != null && url.equals(item.getDetailUrl())) return 0L;
+        @Override public long read(String url, AnimeItem item) {
             return values.getOrDefault(url, 0L);
         }
         @Override public void clear(String url) { values.remove(url); }

@@ -40,6 +40,14 @@ public class NoInternetActivity extends AppCompatActivity {
         super.onResume();
         if (NetworkUtils.isInternetAvailable(this)) {
             onConnectionRestored();
+        } else {
+            com.example.anime.offline.OfflineDownloads downloads = com.example.anime.offline.OfflineDownloads.get(this);
+            downloads.whenReady(() -> {
+                if (isFinishing() || isDestroyed() || !downloads.hasPlayable()) return;
+                startActivity(new Intent(this, com.example.anime.offline.DownloadsActivity.class)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+                finish();
+            });
         }
     }
 

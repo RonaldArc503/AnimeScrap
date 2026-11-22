@@ -55,6 +55,15 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.VH> {
         void onToggleWatched(Episode episode, boolean markAsWatched);
     }
 
+    public interface DownloadActions {
+        String status(Episode episode);
+        boolean canPlay(Episode episode);
+        void download(Episode episode);
+        void play(Episode episode);
+    }
+    @Nullable private DownloadActions downloadActions;
+    public void setDownloadActions(@Nullable DownloadActions actions) { downloadActions = actions; }
+
     private final Context ctx;
     private final LayoutInflater inflater;
     private List<Episode> episodes;
@@ -206,8 +215,15 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.VH> {
         } else {
             popup.getMenu().add(0, 2, 0, "✓ Marcar como visto");
         }
+        if (downloadActions != null) {
+            boolean available = downloadActions.canPlay(episode);
+            if (available) popup.getMenu().add(0, 4, 1, R.string.offline_view);
+            popup.getMenu().add(0, 3, 2, available ? R.string.offline_download_other_language : R.string.offline_download);
+        }
         popup.setOnMenuItemClickListener(menuItem -> {
-            if (watchedToggleListener != null) {
+            if (menuItem.getItemId() == 3 && downloadActions != null) downloadActions.download(episode);
+            else if (menuItem.getItemId() == 4 && downloadActions != null) downloadActions.play(episode);
+            else if (watchedToggleListener != null) {
                 watchedToggleListener.onToggleWatched(episode, !watched);
             }
             return true;
@@ -246,10 +262,21 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.VH> {
     }
 
     private void bindPlaybackState(@NonNull VH holder, @NonNull Episode episode) {
+        String downloadStatus = downloadActions == null ? "" : downloadActions.status(episode);
+        holder.tvDownloadState.setText(downloadStatus);
+        holder.tvDownloadState.setVisibility(downloadStatus.isEmpty() ? View.GONE : View.VISIBLE);
+        holder.tvDownloadState.setTextColor(ctx.getColor(downloadActions != null && downloadActions.canPlay(episode)
+                ? R.color.success : R.color.text_secondary));
         String detailUrl = episode.getDetailUrl();
-        boolean watched = isWatched(detailUrl);
-        long progressMs = ContinueWatchingManager.getSavedProgressMs(ctx, detailUrl);
-        int progressPercent = resolveProgressPercent(watched, progressMs);
+        com.example.anime.data.local.entity.ContinueWatchingEntity replay =
+                ContinueWatchingManager.findActiveReplay(ctx, animeTitle, detailUrl);
+        boolean replaying = replay != null && WatchedManager.normalize(replay.getEpisodeUrl())
+                .equals(WatchedManager.normalize(detailUrl));
+        boolean watched = !replaying && isWatched(detailUrl);
+        long progressMs = replaying ? replay.getProgressMs() : ContinueWatchingManager.getSavedProgressMs(ctx, detailUrl);
+        long durationMs = replaying && replay.getDurationMs() > 0L
+                ? replay.getDurationMs() : ESTIMATED_EPISODE_DURATION_MS;
+        int progressPercent = resolveProgressPercent(watched, replaying || progressMs >= MIN_PROGRESS_MS ? progressMs : 0L, durationMs);
 
         holder.viewWatchedOverlay.setVisibility(watched ? View.VISIBLE : View.GONE);
         holder.ivEpisodeThumb.setAlpha(watched ? 0.72f : 1f);
@@ -267,7 +294,7 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.VH> {
             holder.tvStateBadge.setTextColor(ctx.getColor(R.color.success));
             holder.tvTimeLeft.setVisibility(View.GONE);
             holder.tvProgressBadge.setVisibility(View.GONE);
-        } else if (progressPercent > 0) {
+        } else if (replaying || progressPercent > 0) {
             holder.cardEpisode.setCardBackgroundColor(ctx.getColor(R.color.card_dark));
             holder.cardEpisode.setStrokeColor(ctx.getColor(R.color.purple_primary));
             holder.ivStateIcon.setImageResource(R.drawable.ic_play_arrow_small);
@@ -276,9 +303,9 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.VH> {
             holder.progressBar.setProgress(progressPercent);
             holder.tvEpisodeTitle.setTextColor(ctx.getColor(R.color.text_primary));
             holder.tvEpisodeLabel.setTextColor(ctx.getColor(R.color.text_secondary));
-            holder.tvStateBadge.setText("En progreso");
+            holder.tvStateBadge.setText(replaying ? ctx.getString(R.string.detail_episode_replaying) : "En progreso");
             holder.tvStateBadge.setTextColor(ctx.getColor(R.color.badge_info_text));
-            long remainingMs = Math.max(0L, ESTIMATED_EPISODE_DURATION_MS - Math.max(0L, progressMs));
+            long remainingMs = Math.max(0L, durationMs - Math.max(0L, progressMs));
             holder.tvTimeLeft.setText(ContinueWatchingManager.formatTime(remainingMs) + " restantes");
             holder.tvTimeLeft.setVisibility(View.VISIBLE);
             holder.tvProgressBadge.setText(progressPercent + "%");
@@ -317,11 +344,11 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.VH> {
         return watchedChecker != null && watchedChecker.isWatched(detailUrl);
     }
 
-    private int resolveProgressPercent(boolean watched, long progressMs) {
+    private int resolveProgressPercent(boolean watched, long progressMs, long durationMs) {
         if (watched) return 100;
-        if (progressMs < MIN_PROGRESS_MS) return 0;
+        if (progressMs <= 0L) return 0;
 
-        int estimated = (int) ((progressMs * 100L) / ESTIMATED_EPISODE_DURATION_MS);
+        int estimated = (int) ((progressMs * 100L) / durationMs);
         if (estimated <= 0) return 1;
         return Math.min(estimated, 99);
     }
@@ -373,6 +400,7 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.VH> {
         final TextView tvStateBadge;
         final TextView tvTimeLeft;
         final TextView tvProgressBadge;
+        final TextView tvDownloadState;
         final ImageButton btnEpisodeMore;
 
         VH(@NonNull View itemView) {
@@ -388,6 +416,7 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.VH> {
             tvStateBadge = itemView.findViewById(R.id.tvEpisodeStateBadge);
             tvTimeLeft = itemView.findViewById(R.id.tvEpisodeTimeLeft);
             tvProgressBadge = itemView.findViewById(R.id.tvProgressBadge);
+            tvDownloadState = itemView.findViewById(R.id.tvEpisodeDownloadState);
             btnEpisodeMore = itemView.findViewById(R.id.btnEpisodeMore);
         }
     }

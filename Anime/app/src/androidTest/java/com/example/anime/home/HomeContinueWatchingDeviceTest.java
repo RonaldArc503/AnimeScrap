@@ -87,7 +87,8 @@ public class HomeContinueWatchingDeviceTest {
         for (AnimeItem item : snapshot.items) {
             assertFalse(item.getTitulo().trim().isEmpty());
             assertTrue(WatchedManager.extractEpisodeNumber(item.getDetailUrl()) > 0);
-            assertFalse(WatchedManager.isWatched(original, item.getDetailUrl()));
+            assertTrue(item.getReplayStartedAt() > 0L
+                    || !WatchedManager.isWatched(original, item.getDetailUrl()));
             assertTrue("Duplicate series in Home", identities.add(
                     WatchTrackingRepository.get(original).identity(item.getTitulo(), item.getDetailUrl())));
         }
@@ -101,6 +102,33 @@ public class HomeContinueWatchingDeviceTest {
             } catch (Exception error) { failure.set(error); }
         });
         assertTrue(failure.get() instanceof IllegalStateException);
+    }
+
+    @Test public void watchedEpisodeAppearsOnlyWhileItsReplayHasProgress() {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        long now = System.currentTimeMillis();
+        ContinueWatchingEntity row = activityRow("replay-fixture", now, 0);
+        row.setProgressMs(8_000L);
+        Set<String> originalUrls = WatchedManager.getWatchedUrls(context);
+        Set<String> originalKeys = WatchedManager.getCanonicalWatchedKeys(context);
+        Set<String> watched = new HashSet<>(originalUrls);
+        watched.add(WatchedManager.normalize(row.getEpisodeUrl()));
+        try {
+            WatchedManager.replaceWatchedUrls(context, watched, originalKeys);
+            HomeContinueWatchingRepository repository =
+                    new HomeContinueWatchingRepository(context, () -> java.util.Collections.singletonList(row));
+            assertFalse(repository.prepare().items.stream().anyMatch(item -> row.getEpisodeUrl().equals(item.getDetailUrl())));
+
+            row.setReplayStartedAt(now - 8_000L);
+            AnimeItem replay = repository.prepare().items.stream()
+                    .filter(item -> row.getEpisodeUrl().equals(item.getDetailUrl()))
+                    .findFirst().orElseThrow(AssertionError::new);
+            assertEquals(8_000L, replay.getProgressMs());
+            assertEquals(row.getReplayStartedAt(), replay.getReplayStartedAt());
+            assertTrue(WatchedManager.isWatched(context, replay.getDetailUrl()));
+        } finally {
+            WatchedManager.replaceWatchedUrls(context, originalUrls, originalKeys);
+        }
     }
 
     @Test public void roomProgressBeatsStaleLegacyCopyWithoutWritingEitherSource() {

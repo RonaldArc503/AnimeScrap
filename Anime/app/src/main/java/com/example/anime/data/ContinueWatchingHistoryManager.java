@@ -399,6 +399,7 @@ public final class ContinueWatchingHistoryManager {
             entity.setHasNewEpisode(com.example.anime.tracking.WatchTrackingRepository.get(context).isNew(item.getTitulo(), cleanUrl, progressMs));
             Runnable write = () -> {
                 ContinueWatchingEntity existing = lpm.getContinueWatchingEntry(animeId);
+                if (existing != null && existing.getReplayStartedAt() > 0L) return;
                 String preview = item.getPreviewUrl();
                 String poster = item.getPosterUrl();
                 if ((preview == null || preview.trim().isEmpty() || preview.trim().equalsIgnoreCase("null")) && existing != null) {
@@ -447,6 +448,11 @@ public final class ContinueWatchingHistoryManager {
             LocalPersistenceManager lpm = LocalPersistenceManager.getInstance(context);
             lpm.executeAsync(() -> {
                 if (episodeOnly) {
+                    String trackedId = com.example.anime.tracking.WatchTrackingRepository.get(context)
+                            .identity(animeTitle, cleanUrl);
+                    if (!trackedId.isEmpty() && !trackedId.equals(canonicalId) && !trackedId.equals(legacyId)) {
+                        lpm.removeContinueWatchingForEpisode(trackedId, cleanUrl);
+                    }
                     if (!canonicalId.isEmpty()) lpm.removeContinueWatchingForEpisode(canonicalId, cleanUrl);
                     if (!legacyId.isEmpty() && !legacyId.equals(canonicalId)) {
                         lpm.removeContinueWatchingForEpisode(legacyId, cleanUrl);

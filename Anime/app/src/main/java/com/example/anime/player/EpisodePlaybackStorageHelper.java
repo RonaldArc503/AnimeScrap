@@ -27,7 +27,7 @@ public class EpisodePlaybackStorageHelper {
     /** Limite de E/S del progreso; los contratos de Room y preferencias no cambian. */
     public interface ProgressStore {
         boolean write(long progressMs, String url);
-        long read(String url, boolean replay, AnimeItem item);
+        long read(String url, AnimeItem item);
         void clear(String url);
         void enqueue(EpisodeProgressSnapshot episode, long progressMs, boolean forceCloud, Runnable afterSave);
         void sync();
@@ -41,8 +41,8 @@ public class EpisodePlaybackStorageHelper {
             this.local = local;
         }
         @Override public boolean write(long ms, String url) { return saveProgressMsToPreferences(context, ms, url); }
-        @Override public long read(String url, boolean replay, AnimeItem item) {
-            return getSavedProgressMsForUrl(context, url, replay, item, local);
+        @Override public long read(String url, AnimeItem item) {
+            return getSavedProgressMsForUrl(context, url, item, local);
         }
         @Override public void clear(String url) { clearProgressForUrl(context, url); }
         @Override public void sync() { com.example.anime.data.sync.SyncEngine.getInstance(context).processQueue(); }
@@ -61,15 +61,15 @@ public class EpisodePlaybackStorageHelper {
                     long durationMs = snapshot.durationMs > 0L ? snapshot.durationMs
                             : ContinueWatchingManager.getSavedDurationMs(context, cleanEpisodeUrl);
                     EpisodeProgressSnapshot.Records records = snapshot.records(animeId, progressMs, durationMs, capturedAt);
+                    if (snapshot.replayStartedAt > 0L) {
+                        local.saveContinueWatching(records.continuing, forceCloudSync);
+                        afterSave.run();
+                        return;
+                    }
                     if (durationMs > 0L) ContinueWatchingManager.saveDurationMs(context, cleanEpisodeUrl, durationMs);
-                    boolean alreadyWatched = WatchedManager.isWatched(context, cleanEpisodeUrl);
                     local.saveProgress(records.history, forceCloudSync);
                     local.updateEpisodeHistoryProgress(cleanEpisodeUrl, progressMs);
-                    if (alreadyWatched) {
-                        local.removeContinueWatchingForEpisode(animeId, cleanEpisodeUrl);
-                    } else {
-                        local.saveContinueWatching(records.continuing, forceCloudSync);
-                    }
+                    local.saveContinueWatching(records.continuing, forceCloudSync);
                     afterSave.run();
                 } catch (Exception e) {
                     Log.w(TAG, "Error saving playback snapshot", e);
@@ -244,19 +244,11 @@ public class EpisodePlaybackStorageHelper {
     public static long getSavedProgressMsForUrl(
             Context context,
             @Nullable String episodeUrl,
-            boolean replayFromStartRequested,
             @Nullable AnimeItem animeItem,
             @Nullable LocalPersistenceManager localPersistenceManager) {
         if (context == null || episodeUrl == null) return 0L;
         String detailUrl = WatchedManager.cleanUrl(episodeUrl);
         if (detailUrl.isEmpty()) return 0L;
-
-        if (replayFromStartRequested && animeItem != null) {
-            String currentEpisodeUrl = WatchedManager.cleanUrl(animeItem.getDetailUrl());
-            if (!currentEpisodeUrl.isEmpty() && currentEpisodeUrl.equals(detailUrl)) {
-                return 0L;
-            }
-        }
 
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         String msKey = getProgressMsKey(detailUrl);

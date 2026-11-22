@@ -61,6 +61,20 @@
 
         </LinearLayout>
 
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/settingsDownloads" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:minHeight="48dp"
+            android:layout_marginBottom="12dp" android:text="@string/offline_downloads" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/settingsOfflineRetention" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:minHeight="48dp"
+            android:text="@string/offline_retention_title" />
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginBottom="16dp" android:paddingHorizontal="8dp"
+            android:text="@string/offline_retention_description" android:textColor="@color/text_secondary"
+            android:textSize="12sp" />
+
         <!-- CARD 1: Conexión -->
         <LinearLayout
             android:id="@+id/card_connection"

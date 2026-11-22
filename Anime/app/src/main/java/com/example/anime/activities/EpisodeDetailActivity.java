@@ -188,7 +188,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private ProgressBar progressBar;
     private RecyclerView rvServers;
     private MaterialButton btnExpandPlayer;
-    private MaterialButton btnDownload;
+
+    public boolean isOfflinePlayback() {
+        return getIntent().hasExtra(com.example.anime.offline.OfflineDownloads.EXTRA_DOWNLOAD_ID);
+    }
 
     // Controles personalizados
     private View customControlsContainer;
@@ -281,7 +284,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private WebPlaybackProbeController probeController;
     private long nextExoEndCheckTime = 0;
     private final WebJsExecutionGate webJsExecutionGate = new WebJsExecutionGate();
-    private boolean replayFromStartRequested = false;
     private boolean ultraStableWebViewMode = true;
     private boolean skipOpeningToastShown = false;
 
@@ -336,7 +338,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
                     savedInstanceState.getBoolean("wasExoPlayerPlaying", false)));
             serverSelection.setCurrentServerIndex(savedInstanceState.getInt("currentServerIndex", -1));
             animeItem = (AnimeItem) savedInstanceState.getSerializable("animeItem");
-            replayFromStartRequested = savedInstanceState.getBoolean(ContinueWatchingManager.EXTRA_REPLAY_FROM_START, false);
         }
 
         setContentView(R.layout.activity_episode_detail);
@@ -406,6 +407,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
             languageManager = new PlayerLanguageManager(EpisodeDetailActivity.this);
             languageManager.setOnLanguageChangeListener((newLangCode, needsServerReload) -> {
+                if (isOfflinePlayback()) return;
                 if (needsServerReload && (isAnimeAV1Source() || isCurrentEpisodeAv1Playback())) {
                     reloadServersByLanguage(newLangCode);
                 } else if (!needsServerReload && exoPlayer != null && audioTrackHelper != null) {
@@ -428,19 +430,12 @@ public class EpisodeDetailActivity extends AppCompatActivity
         setupWebView();
         EpisodeUiInitializer.setupCustomControls(this, uiViews, playbackActionCoordinator, navigationCoordinator);
         gestureController = EpisodeUiInitializer.setupGestureDetector(uiViews, playbackActionCoordinator);
+        setupDownloads();
 
         if (animeItem == null) {
             animeItem = (AnimeItem) getIntent().getSerializableExtra("anime_item");
         }
-        replayFromStartRequested = replayFromStartRequested
-                || getIntent().getBooleanExtra(ContinueWatchingManager.EXTRA_REPLAY_FROM_START, false);
-        if (replayFromStartRequested) {
-            playbackState.setRecoveryPositionMs(0L);
-            playbackState.setPlayingBeforePause(false);
-            if (progressCoordinator != null) {
-                progressCoordinator.resetPlaybackPosition();
-            }
-        }
+        if (savedInstanceState == null) ContinueWatchingManager.prepareEpisodeReplay(this, animeItem);
 
         if (animeItem != null) {
             localPersistenceManager.recordEpisodeHistory(animeItem,
@@ -448,13 +443,15 @@ public class EpisodeDetailActivity extends AppCompatActivity
             com.example.anime.DismissedContinueWatchingManager.undismissAnime(this, animeItem.getTitulo(), animeItem.getDetailUrl());
             // No guardar en Continuar viendo si ya fue visto
             String tmpCleanUrl = WatchedManager.cleanUrl(animeItem.getDetailUrl());
-            if (!WatchedManager.isWatched(this, tmpCleanUrl)) {
+            if (animeItem.getReplayStartedAt() <= 0L && !WatchedManager.isWatched(this, tmpCleanUrl)) {
                 HomeFragment.saveToHistory(this, animeItem);
             }
             enterFullscreenOnEpisodeOpen();
             displayAnimeInfo();
             if (watchedCoordinator != null) watchedCoordinator.reset();
-            episodeMarkedWatched = false;
+            episodeMarkedWatched = savedInstanceState != null
+                    && savedInstanceState.getBoolean("episodeMarkedWatched");
+            if (watchedCoordinator != null) watchedCoordinator.setEpisodeMarkedWatched(episodeMarkedWatched);
             mainHandler.post(() -> loadEpisodeData());
         } else {
             Toast.makeText(this, "Error: No se recibieron datos del anime", Toast.LENGTH_SHORT).show();
@@ -552,34 +549,49 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void openAnimeDetail() {
+        if (isOfflinePlayback()) {
+            startActivity(new Intent(this, com.example.anime.offline.DownloadsActivity.class));
+            return;
+        }
         if (sessionTransitionCoordinator != null) {
             sessionTransitionCoordinator.openAnimeDetail();
         }
     }
 
     private void setupEpisodeNavButtons() {
+        if (isOfflinePlayback()) { setupOfflineNavigation(); return; }
         if (navigationCoordinator != null) {
             navigationCoordinator.setupEpisodeNavButtons();
         }
     }
 
     private void checkAndNavigateNext(boolean isAutomatic) {
+        if (isOfflinePlayback()) {
+            if (offlineEpisode(currentEpisodeNumber + 1) != null) {
+                if (isAutomatic) markCurrentEpisodeWatched();
+                navigateToEpisode(currentEpisodeNumber + 1);
+            } else if (!isAutomatic) Toast.makeText(this, R.string.offline_next_missing, Toast.LENGTH_SHORT).show();
+            return;
+        }
         if (navigationCoordinator != null) {
             navigationCoordinator.checkAndNavigateNext(isAutomatic);
         }
     }
 
     private void requestNextEpisodeAvailabilityCheck() {
+        if (isOfflinePlayback()) { setupOfflineNavigation(); return; }
         if (navigationCoordinator != null) {
             navigationCoordinator.requestNextEpisodeAvailabilityCheck();
         }
     }
 
     private boolean isNextEpisodeKnownAvailable() {
+        if (isOfflinePlayback()) return offlineEpisode(currentEpisodeNumber + 1) != null;
         return navigationCoordinator != null && navigationCoordinator.isNextEpisodeKnownAvailable();
     }
 
     private void syncNextEpisodeUi() {
+        if (isOfflinePlayback()) { setupOfflineNavigation(); return; }
         if (navigationCoordinator != null) {
             navigationCoordinator.syncNextEpisodeUi();
         }
@@ -598,6 +610,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     @Nullable
     private Boolean getNextEpisodeAvailable() {
+        if (isOfflinePlayback()) return offlineEpisode(currentEpisodeNumber + 1) != null;
         return navigationCoordinator != null ? navigationCoordinator.getNextEpisodeAvailable() : null;
     }
     private void markCurrentEpisodeWatched() {
@@ -663,6 +676,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void startExoStallMonitor() {
+        if (isOfflinePlayback()) return;
         if (stallMonitor != null) stallMonitor.start();
     }
 
@@ -714,6 +728,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void fallbackToWebView() {
+        if (isOfflinePlayback()) { onServerLoadFailed(); return; }
         if (playbackOrchestrator != null) {
             playbackOrchestrator.fallbackToWebView();
         }
@@ -791,6 +806,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void reloadServersByLanguage(String langCode) {
+        if (isOfflinePlayback()) return;
         if (episodeDataPresenter != null) {
             episodeDataPresenter.reloadServersByLanguage(langCode);
         }
@@ -809,6 +825,14 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void navigateToEpisode(int episodeNumber) {
+        if (isOfflinePlayback()) {
+            androidx.media3.exoplayer.offline.Download download = offlineEpisode(episodeNumber);
+            if (download != null) {
+                startActivity(com.example.anime.offline.OfflineDownloads.playbackIntent(this, download));
+                persistProgressAndFinish();
+            } else Toast.makeText(this, R.string.offline_next_missing, Toast.LENGTH_SHORT).show();
+            return;
+        }
         if (sessionTransitionCoordinator != null) {
             sessionTransitionCoordinator.navigateToEpisode(episodeNumber);
         }
@@ -824,6 +848,43 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private void stopLoadingAnimation() {
         if (visualLoadingHelper != null) visualLoadingHelper.stopLoadingAnimation();
+    }
+
+    private void setupDownloads() {
+        toolbar.getMenu().add(0, R.id.menu_downloads, 0, R.string.offline_downloads)
+                .setIcon(R.drawable.ic_download).setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_IF_ROOM);
+        toolbar.setOnMenuItemClickListener(item -> {
+            if (item.getItemId() != R.id.menu_downloads) return false;
+            startActivity(new Intent(this, com.example.anime.offline.DownloadsActivity.class));
+            return true;
+        });
+    }
+
+    @Nullable private androidx.media3.exoplayer.offline.Download offlineEpisode(int number) {
+        if (number <= 0 || animeBaseUrl == null || animeBaseUrl.isEmpty()) return null;
+        com.example.anime.offline.OfflineDownloads store = com.example.anime.offline.OfflineDownloads.get(this);
+        androidx.media3.exoplayer.offline.Download current = store.playable(
+                getIntent().getStringExtra(com.example.anime.offline.OfflineDownloads.EXTRA_DOWNLOAD_ID));
+        com.example.anime.offline.OfflineEpisode episode = current == null ? null
+                : com.example.anime.offline.OfflineEpisode.decode(current.request.data);
+        return store.findEpisode(buildEpisodeUrl(number), episode == null ? null : episode.language);
+    }
+
+    private void setupOfflineNavigation() {
+        boolean previous = offlineEpisode(currentEpisodeNumber - 1) != null;
+        boolean next = offlineEpisode(currentEpisodeNumber + 1) != null;
+        for (View button : new View[]{btnPrevEpisode, uiViews.btnPlayerPrevEpisode}) {
+            if (button != null) {
+                button.setEnabled(previous); button.setAlpha(previous ? 1f : .4f);
+                button.setOnClickListener(view -> navigateToEpisode(currentEpisodeNumber - 1));
+            }
+        }
+        for (View button : new View[]{btnNextEpisode, uiViews.btnPlayerNextEpisode}) {
+            if (button != null) {
+                button.setEnabled(next); button.setAlpha(next ? 1f : .4f);
+                button.setOnClickListener(view -> checkAndNavigateNext(false));
+            }
+        }
     }
 
     private void setupToolbar() {
@@ -947,6 +1008,21 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void loadEpisodeData() {
+        if (isOfflinePlayback()) {
+            com.example.anime.offline.OfflineDownloads downloads = com.example.anime.offline.OfflineDownloads.get(this);
+            downloads.whenReady(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                String id = getIntent().getStringExtra(com.example.anime.offline.OfflineDownloads.EXTRA_DOWNLOAD_ID);
+                if (downloads.playable(id) == null) { onServerLoadFailed(); return; }
+                rvServers.setVisibility(View.GONE);
+                findViewById(R.id.btnAdditionalJkServers).setVisibility(View.GONE);
+                if (uiViews.btnLanguage != null) uiViews.btnLanguage.setVisibility(View.GONE);
+                if (progressBar != null) progressBar.setVisibility(View.GONE);
+                if (tvCurrentServer != null) tvCurrentServer.setText(R.string.offline_ready);
+                playWithExoPlayer(com.example.anime.offline.OfflineDownloads.playbackUri(id));
+            });
+            return;
+        }
         if (dataLoader != null) {
             final String episodeUrl = animeItem != null ? animeItem.getDetailUrl() : null;
             if (!java.util.Objects.equals(recoveryEpisodeUrl, episodeUrl)) {
@@ -986,6 +1062,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     private void prefetchNextEpisode() {
+        if (isOfflinePlayback()) return;
         if (dataLoader != null) {
             dataLoader.prefetchNextEpisode(currentEpisodeNumber, animeBaseUrl, animeItem);
         }
@@ -1474,7 +1551,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public void resetStallMonitor() { if (EpisodeDetailActivity.this.stallMonitor != null) EpisodeDetailActivity.this.stallMonitor.reset(); }
             @Override public void stopTimeUpdater() { if (playbackTimeCoordinator != null) playbackTimeCoordinator.stopTimeUpdater(); }
             @Override public void startTimeUpdater() { if (playbackTimeCoordinator != null) playbackTimeCoordinator.startTimeUpdater(); }
-            @Override public void startTimeout() { if (playbackOrchestrator != null) playbackOrchestrator.startTimeout(); }
+            @Override public void startTimeout() { if (!isOfflinePlayback() && playbackOrchestrator != null) playbackOrchestrator.startTimeout(); }
             @Override public void cancelTimeout() { EpisodeDetailActivity.this.cancelTimeout(); }
             @Override public void startWebPlaybackProbe() { EpisodeDetailActivity.this.startWebPlaybackProbe(); }
             @Override public void cancelWebPlaybackProbe() { EpisodeDetailActivity.this.cancelWebPlaybackProbe(); }
@@ -1507,8 +1584,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Nullable @Override public AnimeItem getAnimeItem() { return EpisodeDetailActivity.this.animeItem; }
             @Override public void setAnimeItem(@Nullable AnimeItem item) { EpisodeDetailActivity.this.animeItem = item; }
             @Nullable @Override public List<Server> getServerList() { return EpisodeDetailActivity.this.serverList; }
-            @Override public boolean isReplayFromStartRequested() { return EpisodeDetailActivity.this.replayFromStartRequested; }
-            @Override public void setReplayFromStartRequested(boolean requested) { EpisodeDetailActivity.this.replayFromStartRequested = requested; }
             @Override public void stopLoadingAnimation() { EpisodeDetailActivity.this.stopLoadingAnimation(); }
             @Override public void stopTimeUpdater() { if (playbackTimeCoordinator != null) playbackTimeCoordinator.stopTimeUpdater(); }
             @Override public void startTimeUpdater() { if (playbackTimeCoordinator != null) playbackTimeCoordinator.startTimeUpdater(); }
@@ -1559,7 +1634,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public boolean isHostFinishingOrDestroyed() { return EpisodeDetailActivity.this.isFinishing() || EpisodeDetailActivity.this.isDestroyed(); }
 
             @Nullable @Override public AnimeItem getAnimeItem() { return EpisodeDetailActivity.this.animeItem; }
-            @Override public void setAnimeItem(@Nullable AnimeItem item) { EpisodeDetailActivity.this.animeItem = item; }
+            @Override public void setAnimeItem(@Nullable AnimeItem item) {
+                ContinueWatchingManager.prepareEpisodeReplay(EpisodeDetailActivity.this, item);
+                EpisodeDetailActivity.this.animeItem = item;
+            }
             @NonNull @Override public String getAnimeBaseUrl() { return EpisodeDetailActivity.this.animeBaseUrl; }
             @Override public void setAnimeBaseUrl(@NonNull String url) { EpisodeDetailActivity.this.animeBaseUrl = url; }
             @Override public int getCurrentEpisodeNumber() { return EpisodeDetailActivity.this.currentEpisodeNumber; }
@@ -1704,10 +1782,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 }
             }
             @Override public void onStallBuffering() {
-                if (stallMonitor != null) stallMonitor.onBuffering();
+                if (!isOfflinePlayback() && stallMonitor != null) stallMonitor.onBuffering();
             }
             @Override public void onWatchBufferingIntent() {
-                if (stallMonitor != null && pageLoadedSuccessfully) stallMonitor.scheduleLongBufferingCheck();
+                if (!isOfflinePlayback() && stallMonitor != null && pageLoadedSuccessfully) stallMonitor.scheduleLongBufferingCheck();
             }
             @Override public void onStallReady() {
                 if (stallMonitor != null) stallMonitor.onReady();
@@ -1786,11 +1864,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override
             public boolean isManagersInitialized() {
                 return managersInitialized;
-            }
-
-            @Override
-            public boolean isReplayFromStartRequested() {
-                return replayFromStartRequested;
             }
 
             @Override
@@ -1942,6 +2015,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     @Override protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
+        outState.putBoolean("episodeMarkedWatched", isEpisodeMarkedWatched());
         if (lifecycleCoordinator != null) {
             lifecycleCoordinator.onSaveInstanceState(outState);
         }
@@ -2077,6 +2151,13 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     public void onServerLoadFailed() {
+        if (isOfflinePlayback()) {
+            Toast.makeText(this, R.string.offline_playback_error, Toast.LENGTH_LONG).show();
+            com.example.anime.offline.OfflineDownloads.get(this).invalidate(getIntent().getStringExtra(
+                    com.example.anime.offline.OfflineDownloads.EXTRA_DOWNLOAD_ID));
+            persistProgressAndFinish();
+            return;
+        }
         if (serverUiCoordinator != null) {
             serverUiCoordinator.onServerLoadFailed();
         }

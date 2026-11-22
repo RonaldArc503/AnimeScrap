@@ -3,6 +3,9 @@
 
 # Keep data models used via reflection
 -keep class com.example.anime.models.AnimeItem { *; }
+-keep class com.example.anime.offline.OfflineEpisode { *; }
+# Persisted DownloadRequest parcels contain StreamKey's class name.
+-keepnames class androidx.media3.common.StreamKey
 
 # Gson persists these outside models/. Keep names, constructors and List<AnimeItem>'s
 # generic signature: a raw list is restored as LinkedTreeMap and breaks both screens.

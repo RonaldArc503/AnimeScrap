@@ -203,6 +203,12 @@ public final class EpisodeExoPlaybackController {
     }
 
     private void handlePlayerError(@NonNull PlaybackException error) {
+        if (com.example.anime.offline.OfflineDownloads.isOfflineUri(callback.getCurrentExoVideoUrl())) {
+            callback.onStopStallMonitor();
+            callback.onCancelTimeout();
+            callback.onServerLoadFailed();
+            return;
+        }
         cancelBlankVideoWatchdog();
         callback.onStopStallMonitor();
         callback.onCancelLongBufferingCheck();

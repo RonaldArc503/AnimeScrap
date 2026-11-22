@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="64dp"
+    android:orientation="horizontal" android:gravity="center_vertical" android:paddingStart="8dp" android:paddingEnd="0dp">
+    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+        android:orientation="vertical" android:paddingVertical="10dp" android:paddingEnd="8dp">
+        <TextView android:id="@+id/downloadTitle" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:textColor="@color/text_primary"
+            android:textSize="14sp" android:maxLines="1" android:ellipsize="end" />
+        <TextView android:id="@+id/downloadStatus" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:layout_marginTop="4dp"
+            android:textColor="@color/text_secondary" android:textSize="12sp" android:maxLines="2" android:ellipsize="end" />
+    </LinearLayout>
+    <androidx.appcompat.widget.AppCompatImageButton android:id="@+id/downloadAction"
+        android:layout_width="48dp" android:layout_height="48dp" android:padding="12dp"
+        android:background="?attr/selectableItemBackgroundBorderless" app:tint="@color/purple_200" />
+    <androidx.appcompat.widget.AppCompatImageButton android:id="@+id/downloadMore"
+        android:layout_width="48dp" android:layout_height="48dp" android:padding="14dp"
+        android:background="?attr/selectableItemBackgroundBorderless" android:src="@drawable/ic_more_vert"
+        app:tint="@color/text_secondary" />
+</LinearLayout>

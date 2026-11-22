@@ -8,11 +8,13 @@ import android.app.Activity;
 import androidx.annotation.Nullable;
 
 import com.example.anime.activities.EpisodeDetailActivity;
+import com.example.anime.data.ContinueWatchingHistoryManager;
 import com.example.anime.data.local.LocalPersistenceManager;
 import com.example.anime.data.local.entity.ContinueWatchingEntity;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.models.Episode;
 import com.example.anime.models.Season;
+import com.example.anime.tracking.WatchTrackingRepository;
 
 import java.util.List;
 
@@ -37,7 +39,6 @@ public final class ContinueWatchingManager {
     private static final String PREFIX_SEC = "progress_sec_";
     private static final String PREFIX_DURATION = "duration_ms_";
     public static final long MIN_CONTINUE_PROGRESS_MS = 15_000L;
-    public static final String EXTRA_REPLAY_FROM_START = "replay_from_start";
 
     private ContinueWatchingManager() {}
 
@@ -313,6 +314,18 @@ public final class ContinueWatchingManager {
             String fuente,
             @Nullable List<Season> seasons
     ) {
+        ContinueWatchingEntity replay = findActiveReplay(context, animeTitle, animeDetailUrl);
+        if (replay != null) {
+            AnimeItem item = new AnimeItem(replay.getTitulo(), "Episodio " + replay.getEpisodeNumber(),
+                    replay.getEffectiveImageUrl(), replay.getEpisodeUrl(), 0);
+            item.setFuente(replay.getFuente());
+            item.setPreviewUrl(replay.getPreviewUrl());
+            item.setPosterUrl(replay.getPosterUrl());
+            item.setReplayStartedAt(replay.getReplayStartedAt());
+            item.setProgressMs(replay.getProgressMs());
+            item.setDurationMs(replay.getDurationMs());
+            return new ResumeTarget(item, item.getProgressMs(), item.getProgressMs() > 0L, true);
+        }
         AnimeItem historyItem = findHistoryItemForAnime(context, animeDetailUrl);
         if (historyItem != null) {
             long progressMs = getSavedProgressMs(context, historyItem.getDetailUrl());
@@ -324,6 +337,25 @@ public final class ContinueWatchingManager {
         return new ResumeTarget(firstEpisode, 0L, false, false);
     }
 
+    @Nullable
+    public static ContinueWatchingEntity findActiveReplay(
+            Context context, String title, String url) {
+        if (url == null || url.isEmpty()) return null;
+        String animeId = WatchTrackingRepository.get(context).identity(title, url);
+        ContinueWatchingEntity entry =
+                LocalPersistenceManager.getInstance(context).getContinueWatchingEntry(animeId);
+        return entry != null && entry.getReplayStartedAt() > 0L ? entry : null;
+    }
+
+    public static void prepareEpisodeReplay(Context context, AnimeItem item) {
+        if (context == null || item == null || item.getReplayStartedAt() > 0L
+                || !WatchedManager.isWatched(context, item.getDetailUrl(), item.getTitulo())) return;
+        item.setReplayStartedAt(System.currentTimeMillis());
+        item.setProgressMs(0L);
+        item.setNewEpisode(false);
+        ContinueWatchingHistoryManager.removeEpisodeFromHistory(context, item);
+    }
+
     @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
     public static void openEpisode(Context context, AnimeItem item) {
         if (context == null || item == null || item.getDetailUrl() == null) return;
@@ -333,16 +365,10 @@ public final class ContinueWatchingManager {
         item.setDetailUrl(cleanUrl);
         item.setLastWatchedAt(System.currentTimeMillis());
         DismissedContinueWatchingManager.undismissAnime(context, item.getTitulo(), cleanUrl);
-        boolean replayFromStart = WatchedManager.isWatched(context, cleanUrl);
 
         item.setNewEpisode(com.example.anime.tracking.WatchTrackingRepository.get(context).isNew(item.getTitulo(), cleanUrl, getSavedProgressMs(context, cleanUrl)));
 
-        if (replayFromStart) {
-            // Reproducción intencional de episodio ya visto: iniciar en 00:00 y no reinsertar en CW.
-            clearSavedProgress(context, cleanUrl);
-            HomeFragment.removeFromHistory(context, item);
-            android.util.Log.d("ContinueWatchingManager", "Replay from start for watched episode: " + cleanUrl);
-        } else {
+        if (item.getReplayStartedAt() <= 0L && !WatchedManager.isWatched(context, cleanUrl, item.getTitulo())) {
             HomeFragment.saveToHistory(context, item);
 
             // BRIDGE: Registrar automáticamente en WatchHistory (historial parcial)
@@ -359,7 +385,6 @@ public final class ContinueWatchingManager {
 
         Intent intent = new Intent(context, EpisodeDetailActivity.class);
         intent.putExtra("anime_item", item);
-        intent.putExtra(EXTRA_REPLAY_FROM_START, replayFromStart);
         if (!(context instanceof Activity)) {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         }

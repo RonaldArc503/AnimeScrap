@@ -100,6 +100,17 @@ public class SettingsActivity extends AppCompatActivity {
             getSupportActionBar().hide();
         }
         setContentView(R.layout.activity_settings);
+        findViewById(R.id.settingsDownloads).setOnClickListener(view ->
+                startActivity(new Intent(this, com.example.anime.offline.DownloadsActivity.class)));
+        updateOfflineRetention();
+        findViewById(R.id.settingsOfflineRetention).setOnClickListener(view -> {
+            com.example.anime.offline.OfflineDownloads downloads = com.example.anime.offline.OfflineDownloads.get(this);
+            com.example.anime.offline.OfflineRetentionDialog.show(this, downloads.retentionDays(), days -> {
+                downloads.setRetentionDays(days);
+                updateOfflineRetention();
+                Toast.makeText(this, R.string.offline_retention_saved, Toast.LENGTH_LONG).show();
+            });
+        });
 
         // Inicializar Managers
         qualityManager = new VideoQualityManager(this);
@@ -694,6 +705,7 @@ public class SettingsActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        updateOfflineRetention();
         if (appUpdates != null) appUpdates.onResume(false);
         updateConnectionInfo();
         calculateCacheSize();
@@ -704,6 +716,14 @@ public class SettingsActivity extends AppCompatActivity {
                 && !canPostNotifications()) {
             setNotificationsEnabled(false);
         }
+    }
+
+    private void updateOfflineRetention() {
+        android.widget.TextView button = findViewById(R.id.settingsOfflineRetention);
+        if (button == null) return;
+        int days = com.example.anime.offline.OfflineDownloads.get(this).retentionDays();
+        button.setText(getString(R.string.offline_retention_setting,
+                getString(days == 7 ? R.string.offline_one_week : R.string.offline_two_weeks)));
     }
 
     @Override

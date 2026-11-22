@@ -99,6 +99,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
     private LinearLayout llRelatedItems;
     private CardView cardPoster;
     private MaterialButton btnPrimaryAction;
+    private com.example.anime.ui.GlassBackButton btnDownloadSeason;
 
     // ─── Floating bar ─────────────────────────────────────────────
     private MaterialCardView cardFloatingBottomBar;
@@ -145,6 +146,9 @@ public class AnimeDetailActivity extends AppCompatActivity {
 
     private boolean synopsisExpanded = false;
     private static final int SYNOPSIS_MAX_LINES = 4;
+    private final Runnable downloadsChanged = () -> {
+        if (!isFinishing() && !isDestroyed() && seasonAdapter != null) seasonAdapter.refreshEpisodeStatuses();
+    };
 
     private int initialHintedEpisodeNumber = 0;
     private volatile long lastNetworkFetchAtMs = 0L;
@@ -212,6 +216,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
         // Inicializar managers unificados
         localPersistenceManager = LocalPersistenceManager.getInstance(this);
         syncManager = SyncManager.getInstance(this);
+        localPersistenceManager.getContinueWatchingLive().observe(this, rows -> refreshReplayStatus());
 
         // ── Toolbar ──────────────────────────────────────────────
         androidx.appcompat.widget.Toolbar toolbar = detailView(R.id.toolbar);
@@ -228,6 +233,17 @@ public class AnimeDetailActivity extends AppCompatActivity {
                 backTouchSize, backTouchSize, android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL));
         backButton.setBackdrop(detailView(R.id.ivAnimeImage));
         backButton.setOnClickListener(v -> finish());
+        btnDownloadSeason = new com.example.anime.ui.GlassBackButton(this);
+        btnDownloadSeason.setImageResource(R.drawable.ic_download);
+        btnDownloadSeason.setContentDescription(getString(R.string.offline_download_season));
+        androidx.appcompat.widget.TooltipCompat.setTooltipText(btnDownloadSeason, getString(R.string.offline_download_season));
+        btnDownloadSeason.setBackdrop(detailView(R.id.ivAnimeImage));
+        btnDownloadSeason.setEnabled(false);
+        androidx.appcompat.widget.Toolbar.LayoutParams downloadLayout = new androidx.appcompat.widget.Toolbar.LayoutParams(
+                dpToPx(48), dpToPx(48), android.view.Gravity.END | android.view.Gravity.CENTER_VERTICAL);
+        downloadLayout.setMarginEnd(dpToPx(8));
+        toolbar.addView(btnDownloadSeason, downloadLayout);
+        btnDownloadSeason.setOnClickListener(view -> chooseSeasonDownload());
         collapsingToolbar.setTitle("");
 
         // ── Bind views ───────────────────────────────────────────
@@ -1058,6 +1074,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
         detailView(R.id.detailSourceRecoveryActions).setVisibility(View.GONE);
         tvDetailError.setVisibility(View.GONE);
         currentDetail = detail;
+        if (btnDownloadSeason != null) btnDownloadSeason.setEnabled(detail.getSeasons() != null && !detail.getSeasons().isEmpty());
         artworkState.bind(detail);
         boolean migratedArtwork = false;
         if (detail.getPoster() != null && !detail.getPoster().isEmpty()
@@ -1196,18 +1213,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
             // Click en episodio → abrir EpisodeDetailActivity
             episode -> {
                 if (episode == null || episode.getDetailUrl() == null) return;
-                AnimeItem epItem = new AnimeItem(
-                    animeTitle,
-                    episode.getTitle() != null ? episode.getTitle()
-                        : (episode.getEpisodeNumber() != null
-                        ? "Episodio " + episode.getEpisodeNumber() : "Episodio"),
-                    animePoster,
-                    episode.getDetailUrl(),
-                    0);
-                attachEpisodeArtwork(epItem, episode, animePoster);
-                epItem.setFuente(animeFuente != null && !animeFuente.isEmpty()
-                    ? animeFuente : (parentAnimeItem != null && parentAnimeItem.getFuente() != null
-                    ? parentAnimeItem.getFuente() : "jkanime"));
+                AnimeItem epItem = itemForEpisode(episode, animeTitle, animePoster, animeFuente);
                 ContinueWatchingManager.openEpisode(AnimeDetailActivity.this, epItem);
             },
             // Checker de episodio visto → WatchedManager
@@ -1216,6 +1222,18 @@ public class AnimeDetailActivity extends AppCompatActivity {
             animePoster,
             (episode, markAsWatched) -> handleEpisodeWatchedToggle(episode, markAsWatched)
         );
+        seasonAdapter.setDownloadActions(new com.example.anime.adapters.EpisodeAdapter.DownloadActions() {
+            @Override public String status(Episode episode) {
+                return com.example.anime.offline.OfflineDownloads.get(AnimeDetailActivity.this).statusForEpisode(episode.getDetailUrl());
+            }
+            @Override public boolean canPlay(Episode episode) {
+                return com.example.anime.offline.OfflineDownloads.get(AnimeDetailActivity.this).findEpisode(episode.getDetailUrl(), null) != null;
+            }
+            @Override public void download(Episode episode) {
+                chooseEpisodeDownloadLanguage(itemForEpisode(episode, animeTitle, animePoster, animeFuente));
+            }
+            @Override public void play(Episode episode) { playDownloadedEpisode(episode.getDetailUrl(), null); }
+        });
         seasonAdapter.restorePageState(episodePageState);
         SeasonAdapter currentSeasons = seasonAdapter;
         seasonAdapter.setOnPageChangedListener(key -> rvSeasons.post(() -> {
@@ -1244,6 +1262,116 @@ public class AnimeDetailActivity extends AppCompatActivity {
     // ═══════════════════════════════════════════════════════════════
     //  RELACIONADOS — precuela / secuela
     // ═══════════════════════════════════════════════════════════════
+
+    private AnimeItem itemForEpisode(Episode episode, String title, String poster, String source) {
+        AnimeItem item = new AnimeItem(title, episode.getTitle() != null ? episode.getTitle()
+                : (episode.getEpisodeNumber() != null ? "Episodio " + episode.getEpisodeNumber() : "Episodio"),
+                poster, episode.getDetailUrl(), 0);
+        attachEpisodeArtwork(item, episode, poster);
+        item.setFuente(source != null && !source.isEmpty() ? source
+                : (parentAnimeItem != null && parentAnimeItem.getFuente() != null ? parentAnimeItem.getFuente() : "jkanime"));
+        return item;
+    }
+
+    @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
+    private void chooseEpisodeDownloadLanguage(AnimeItem item) {
+        com.example.anime.offline.OfflineDownloads store = com.example.anime.offline.OfflineDownloads.get(this);
+        com.example.anime.offline.OfflineSeasonPackages.Pack pack = findDownloadPackage(item.getDetailUrl());
+        store.whenReady(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            String[] codes = {"es", "ja"};
+            String[] labels = {getString(R.string.offline_language_spanish), getString(R.string.offline_language_japanese)};
+            for (int i = 0; i < codes.length; i++) {
+                androidx.media3.exoplayer.offline.Download existing = store.findDownload(item.getDetailUrl(), codes[i]);
+                if (existing != null) labels[i] += " · " + store.status(existing);
+            }
+            int preferred = new com.example.anime.player.PlayerLanguageManager(this).isSpanish() ? 0 : 1;
+            com.example.anime.offline.OfflineDownloadLanguageDialog.show(this, labels, preferred, selected -> {
+                        if (playDownloadedEpisode(item.getDetailUrl(), codes[selected])) return;
+                        requestDownloadNotifications();
+                        String key = pack == null ? com.example.anime.offline.OfflineSeasonPackages.fallbackKey(item) : pack.key;
+                        store.enqueue(item, key, pack == null ? "" : pack.label, codes[selected], downloadHeight(), error -> {
+                            if (isFinishing() || isDestroyed()) return;
+                            Toast.makeText(this, error == null ? getString(R.string.offline_added) : error, Toast.LENGTH_LONG).show();
+                            downloadsChanged.run();
+                        });
+                    });
+        });
+    }
+
+    private int downloadHeight() {
+        com.example.anime.video.VideoQualityManager.Quality quality = new com.example.anime.video.VideoQualityManager(this).getSelectedQuality();
+        return quality == com.example.anime.video.VideoQualityManager.Quality.QUALITY_AUTO ? 720
+                : quality == com.example.anime.video.VideoQualityManager.Quality.QUALITY_420P ? 480 : quality.height;
+    }
+
+    private void requestDownloadNotifications() {
+        if (android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 2401);
+    }
+
+    private List<com.example.anime.offline.OfflineSeasonPackages.Pack> downloadPackages() {
+        List<com.example.anime.offline.OfflineSeasonPackages.Pack> packs = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        if (currentDetail == null || currentDetail.getSeasons() == null) return packs;
+        for (Season season : currentDetail.getSeasons()) {
+            for (com.example.anime.offline.OfflineSeasonPackages.Pack pack : com.example.anime.offline.OfflineSeasonPackages.split(season)) {
+                if (seen.add(pack.key)) packs.add(pack);
+            }
+        }
+        return packs;
+    }
+
+    private com.example.anime.offline.OfflineSeasonPackages.Pack findDownloadPackage(String episodeUrl) {
+        String normalized = WatchedManager.normalize(episodeUrl);
+        for (com.example.anime.offline.OfflineSeasonPackages.Pack pack : downloadPackages())
+            for (Episode episode : pack.episodes)
+                if (normalized.equals(WatchedManager.normalize(episode.getDetailUrl()))) return pack;
+        return null;
+    }
+
+    private void chooseSeasonDownload() {
+        if (!loadingSeasonUrls.isEmpty()) { Toast.makeText(this, R.string.offline_package_loading, Toast.LENGTH_SHORT).show(); return; }
+        List<com.example.anime.offline.OfflineSeasonPackages.Pack> packs = downloadPackages();
+        if (packs.isEmpty()) { Toast.makeText(this, R.string.offline_package_empty, Toast.LENGTH_SHORT).show(); return; }
+        if (packs.size() == 1) { choosePackageDownloadLanguage(packs.get(0)); return; }
+        String[] labels = new String[packs.size()];
+        for (int i = 0; i < packs.size(); i++) labels[i] = getString(R.string.offline_package_choice, packs.get(i).label, packs.get(i).episodes.size());
+        new androidx.appcompat.app.AlertDialog.Builder(this).setTitle(R.string.offline_choose_package)
+                .setItems(labels, (dialog, which) -> choosePackageDownloadLanguage(packs.get(which)))
+                .setNegativeButton(android.R.string.cancel, null).show();
+    }
+
+    private void choosePackageDownloadLanguage(com.example.anime.offline.OfflineSeasonPackages.Pack pack) {
+        List<AnimeItem> items = new ArrayList<>();
+        for (Episode episode : pack.episodes) items.add(itemForEpisode(episode, currentAnimeTitle, currentAnimePoster, currentAnimeFuente));
+        String[] codes = {"es", "ja"};
+        String[] labels = {getString(R.string.offline_language_spanish), getString(R.string.offline_language_japanese)};
+        int preferred = new com.example.anime.player.PlayerLanguageManager(this).isSpanish() ? 0 : 1;
+        com.example.anime.offline.OfflineDownloadLanguageDialog.show(this,
+                getString(R.string.offline_package_choice, pack.label, items.size()), labels, preferred, selected -> {
+                    requestDownloadNotifications();
+                    com.example.anime.offline.OfflineDownloads.get(this).enqueuePackage(items, pack.key, pack.label, codes[selected], downloadHeight(),
+                            (added, skipped, failed, error) -> {
+                                if (isFinishing() || isDestroyed()) return;
+                                Toast.makeText(this, error == null ? getString(R.string.offline_batch_result, added, skipped, failed) : error, Toast.LENGTH_LONG).show();
+                                downloadsChanged.run();
+                            });
+                });
+    }
+
+    @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
+    private boolean playDownloadedEpisode(String episodeUrl, String language) {
+        com.example.anime.offline.OfflineDownloads store = com.example.anime.offline.OfflineDownloads.get(this);
+        boolean anyLanguage = language == null;
+        if (language == null) language = new com.example.anime.player.PlayerLanguageManager(this).getCurrentLanguage();
+        androidx.media3.exoplayer.offline.Download download = store.findEpisode(episodeUrl, language);
+        if (download == null && anyLanguage) download = store.findEpisode(episodeUrl, null);
+        if (download == null) return false;
+        startActivity(com.example.anime.offline.OfflineDownloads.playbackIntent(this, download));
+        return true;
+    }
 
     private void prepareEpisodesForDisplay(AnimeDetail detail, String animePoster, String animeFuente) {
         if (detail == null || detail.getSeasons() == null) return;
@@ -1867,6 +1995,18 @@ public class AnimeDetailActivity extends AppCompatActivity {
                 .start();
     }
 
+    private com.example.anime.data.local.entity.ContinueWatchingEntity displayedReplay;
+
+    private void refreshReplayStatus() {
+        if (currentDetail == null || currentDetail.getSeasons() == null) return;
+        com.example.anime.data.local.entity.ContinueWatchingEntity replay =
+                ContinueWatchingManager.findActiveReplay(this, currentAnimeTitle, detailUrl);
+        if (displayedReplay == replay) return;
+        displayedReplay = replay;
+        if (seasonAdapter != null) seasonAdapter.refreshEpisodeStatuses();
+        refreshPrimaryAction(currentDetail.getSeasons(), currentAnimeTitle, currentAnimePoster, currentAnimeFuente);
+    }
+
     private final Runnable syncCompleteRefresh = () -> runOnUiThread(() -> {
         if (isDestroyed() || isFinishing()) return;
         if (currentFavItem != null) {
@@ -1892,6 +2032,8 @@ public class AnimeDetailActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        com.example.anime.offline.OfflineDownloads.get(this).observe(downloadsChanged);
+        com.example.anime.offline.OfflineDownloads.get(this).whenReady(downloadsChanged);
         if (detailRecovery != null) detailRecovery.setForeground(true);
         com.facebook.shimmer.ShimmerFrameLayout skeleton = detailView(R.id.detailSourcesSkeleton);
         if (skeleton.getVisibility() == View.VISIBLE) skeleton.startShimmer();
@@ -1945,6 +2087,7 @@ public class AnimeDetailActivity extends AppCompatActivity {
 
     @Override
     protected void onPause() {
+        com.example.anime.offline.OfflineDownloads.get(this).removeObserver(downloadsChanged);
         if (detailRecovery != null) detailRecovery.setForeground(false);
         com.facebook.shimmer.ShimmerFrameLayout skeleton = detailView(R.id.detailSourcesSkeleton);
         skeleton.stopShimmer();

@@ -46,7 +46,7 @@ public class MainActivity extends AppCompatActivity {
     private Fragment searchFragment;
     private Fragment calendarFragment;
     private Fragment mangaFragment;
-    private Fragment profileFragment;
+    private ProfileFragment profileFragment;
     private Fragment activeFragment;
     private BottomNavigationView bottomNav;
 
@@ -103,6 +103,10 @@ public class MainActivity extends AppCompatActivity {
         });
         handleHomeIntent(getIntent());
         WebViewPrewarmer.prewarmOnIdle(this);
+        bottomNav.postOnAnimation(() -> bottomNav.post(() -> {
+            if (isFinishing() || isDestroyed() || activeFragment != homeFragment) return;
+            getOrCreateProfile().preloadHistory(getApplicationContext(), authService.getCurrentUser());
+        }));
     }
 
     @Override
@@ -165,6 +169,9 @@ public class MainActivity extends AppCompatActivity {
     @Override protected void onDestroy() {
         if (feedbackPrompt != null) feedbackPrompt.destroy();
         if (appUpdates != null) appUpdates.destroy();
+        if (profileFragment != null && !profileFragment.isAdded()) {
+            profileFragment.releasePreload(getApplicationContext());
+        }
         super.onDestroy();
     }
 
@@ -173,7 +180,7 @@ public class MainActivity extends AppCompatActivity {
         searchFragment = getSupportFragmentManager().findFragmentByTag(TAG_SEARCH);
         calendarFragment = getSupportFragmentManager().findFragmentByTag(TAG_CALENDAR);
         mangaFragment = getSupportFragmentManager().findFragmentByTag(TAG_MANGA);
-        profileFragment = getSupportFragmentManager().findFragmentByTag(TAG_PROFILE);
+        profileFragment = (ProfileFragment) getSupportFragmentManager().findFragmentByTag(TAG_PROFILE);
 
         if (activeFragment == null) {
             if (homeFragment != null && homeFragment.isVisible()) activeFragment = homeFragment;
@@ -202,10 +209,14 @@ public class MainActivity extends AppCompatActivity {
             return calendarFragment;
         }
         if (itemId == R.id.nav_profile) {
-            if (profileFragment == null) profileFragment = new ProfileFragment();
-            return profileFragment;
+            return getOrCreateProfile();
         }
         return null;
+    }
+
+    private ProfileFragment getOrCreateProfile() {
+        if (profileFragment == null) profileFragment = new ProfileFragment();
+        return profileFragment;
     }
 
     private String getFragmentTag(Fragment fragment) {
@@ -257,6 +268,10 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     public boolean onOptionsItemSelected(MenuItem item) {
+        if (item.getItemId() == R.id.menu_downloads) {
+            startActivity(new Intent(this, com.example.anime.offline.DownloadsActivity.class));
+            return true;
+        }
         if (item.getItemId() == R.id.menu_settings) {
             startActivity(new Intent(this, SettingsActivity.class));
             return true;

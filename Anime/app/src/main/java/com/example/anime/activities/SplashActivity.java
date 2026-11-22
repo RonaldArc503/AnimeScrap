@@ -37,9 +37,8 @@ public class SplashActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         if (com.example.anime.maintenance.MaintenanceMonitor.guard(this)) return;
 
-        if (!NetworkUtils.isInternetAvailable(this)
-                && !FirebaseAuthService.getInstance(this).isLoggedIn()) {
-            navigateToNoInternet();
+        if (!NetworkUtils.isInternetAvailable(this)) {
+            navigateOffline();
             return;
         }
 
@@ -248,8 +247,8 @@ public class SplashActivity extends AppCompatActivity {
         boolean online = NetworkUtils.isInternetAvailable(this);
         FirebaseAuthService authService = FirebaseAuthService.getInstance(this);
         boolean loggedIn = authService.isLoggedIn();
-        if (!online && !loggedIn) {
-            navigateToNoInternet();
+        if (!online) {
+            navigateOffline();
             return;
         }
 
@@ -308,6 +307,20 @@ public class SplashActivity extends AppCompatActivity {
         startActivity(intent);
         overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
         finish();
+    }
+
+    private void navigateOffline() {
+        com.example.anime.offline.OfflineDownloads downloads = com.example.anime.offline.OfflineDownloads.get(this);
+        downloads.whenReady(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (NetworkUtils.isInternetAvailable(this)) { recreate(); return; }
+            if (!com.example.anime.offline.OfflineAccessPolicy.openDownloads(false, downloads.hasPlayable())) {
+                navigateToNoInternet(); return;
+            }
+            startActivity(new Intent(this, com.example.anime.offline.DownloadsActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+            finish();
+        });
     }
 
     @Override

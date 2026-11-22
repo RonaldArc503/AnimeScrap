@@ -842,7 +842,7 @@ public class LocalPersistenceManager {
             entry.imageUpdatedAt = now;
             entry.posterUpdatedAt = now;
         }
-        if (item.getProgressMs() > 0 && item.getProgressMs() != entry.progressMs) {
+        if (item.getReplayStartedAt() <= 0L && item.getProgressMs() > 0 && item.getProgressMs() != entry.progressMs) {
             entry.progressMs = item.getProgressMs();
             entry.positionUpdatedAt = now;
         }
@@ -1142,11 +1142,19 @@ public class LocalPersistenceManager {
         }
         // Reject a late save before it can overwrite the cached successor.
         if (!cleanEpisodeUrl.isEmpty()
+                && entity.getReplayStartedAt() <= 0L
                 && (WatchedManager.isWatched(context, cleanEpisodeUrl) || isEpisodeWatched(cleanEpisodeUrl))) {
-            removeContinueWatchingForEpisode(entity.getAnimeId(), cleanEpisodeUrl);
+            ContinueWatchingEntity current = getContinueWatchingEntry(entity.getAnimeId());
+            if (current == null || current.getReplayStartedAt() <= 0L) {
+                removeContinueWatchingForEpisode(entity.getAnimeId(), cleanEpisodeUrl);
+            }
             Log.d(TAG, "Skip ContinueWatching save for watched episode: " + cleanEpisodeUrl);
             return;
         }
+        ContinueWatchingEntity current = getContinueWatchingEntry(entity.getAnimeId());
+        if (current != null && current.getReplayStartedAt() > 0L
+                && (entity.getLastWatchedAt() < current.getReplayStartedAt()
+                    || (entity.getReplayStartedAt() <= 0L && entity.getProgressMs() <= 0L))) return;
         if (entity.getAnimeId() != null) {
             continueWatchingCache.put(entity.getAnimeId(), entity);
             String ep = entity.getEpisodeUrl();
@@ -1191,7 +1199,8 @@ public class LocalPersistenceManager {
         entity.setHasNewEpisode(com.example.anime.tracking.WatchTrackingRepository.get(context).isNew(entity.getTitulo(), cleanEpisodeUrl, entity.getProgressMs()));
         ContinueWatchingEntity existing = database.continueWatchingDao().getById(entity.getAnimeId());
         WatchHistoryEntity history = database.watchHistoryDao().getById(entity.getAnimeId());
-        if (history != null && history.isCompleted() && !WatchedManager.isWatched(context, cleanEpisodeUrl, entity.getTitulo())) {
+        if (history != null && history.isCompleted() && entity.getReplayStartedAt() <= 0L
+                && !WatchedManager.isWatched(context, cleanEpisodeUrl, entity.getTitulo())) {
             history.setCompleted(false);
             history.setCompletedAt(0L);
             history.setCompletionEvidenceJson(null);
@@ -1603,6 +1612,7 @@ public class LocalPersistenceManager {
         if (previous.getEpisodeNumber() != entity.getEpisodeNumber()) return true;
         if (!sameNormalizedEpisodeUrl(previous.getEpisodeUrl(), entity.getEpisodeUrl())) return true;
         if (previous.isHasNewEpisode() != entity.isHasNewEpisode()) return true;
+        if (previous.getReplayStartedAt() != entity.getReplayStartedAt()) return true;
 
         Long lastAt = lastContinueSyncAtMs.get(animeId);
         Long lastProgress = lastContinueSyncProgressMs.get(animeId);
@@ -1720,7 +1730,8 @@ public class LocalPersistenceManager {
             row.setVersion(row.getVersion() + 1);
             database.watchHistoryDao().insert(row);
             getSyncEngine().enqueueOperation(new SyncOperation(SyncOperation.TYPE_HISTORY, SyncOperation.ACTION_SET, row.getAnimeId(), null, 0));
-            if (completed) {
+            ContinueWatchingEntity continuing = database.continueWatchingDao().getById(row.getAnimeId());
+            if (completed && (continuing == null || continuing.getReplayStartedAt() <= 0L)) {
                 database.continueWatchingDao().deleteById(row.getAnimeId());
                 continueWatchingCache.remove(row.getAnimeId());
                 getSyncEngine().enqueueOperation(new SyncOperation(SyncOperation.TYPE_CONTINUE, SyncOperation.ACTION_DELETE, row.getAnimeId(), null, 0));

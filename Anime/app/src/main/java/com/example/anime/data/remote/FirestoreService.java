@@ -465,6 +465,12 @@ public class FirestoreService {
                     boolean sameGeneration = java.util.Objects.equals(
                             remote.getString("playbackGeneration"), entry.getPlaybackGeneration());
                     if (sameGeneration) {
+                        ContinueWatchingEntry existing = remote.toObject(ContinueWatchingEntry.class);
+                        if (existing != null && (existing.getReplayStartedAt() > 0L || entry.getReplayStartedAt() > 0L)
+                                && (existing.getLastWatchedAt() != entry.getLastWatchedAt()
+                                    || existing.getReplayStartedAt() != entry.getReplayStartedAt())
+                                && com.example.anime.data.sync.ConflictResolver
+                                    .resolveContinueWatching(entry.toEntity(), existing.toEntity()).cloudWins) return null;
                         entry.setTrackingStateJson(mergeTrackingJson(remote.getString("trackingStateJson"), entry.getTrackingStateJson()));
                     }
                     if (java.util.Objects.equals(remoteHistory.getString("playbackGeneration"), entry.getPlaybackGeneration())) {
@@ -472,7 +478,8 @@ public class FirestoreService {
                     }
                     com.example.anime.tracking.WatchTrackingState state =
                             com.example.anime.tracking.WatchTrackingRepository.decode(entry.getTrackingStateJson());
-                    entry.setHasNewEpisode(state.isNew(entry.getEpisodeNumber(), entry.getProgressMs(), false, System.currentTimeMillis()));
+                    entry.setHasNewEpisode(entry.getReplayStartedAt() <= 0L
+                            && state.isNew(entry.getEpisodeNumber(), entry.getProgressMs(), false, System.currentTimeMillis()));
                     if (sameGeneration) transaction.set(reference, entry, SetOptions.merge());
                     else transaction.set(reference, entry);
                     return null;

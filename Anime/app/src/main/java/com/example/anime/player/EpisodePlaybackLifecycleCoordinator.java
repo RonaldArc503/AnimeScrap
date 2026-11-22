@@ -9,7 +9,6 @@ import androidx.annotation.Nullable;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.exoplayer.ExoPlayer;
 
-import com.example.anime.ContinueWatchingManager;
 import com.example.anime.ContinueWatchingTracker;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.models.Server;
@@ -34,8 +33,6 @@ public class EpisodePlaybackLifecycleCoordinator {
         @Nullable AnimeItem getAnimeItem();
         void setAnimeItem(@Nullable AnimeItem item);
         @Nullable List<Server> getServerList();
-        boolean isReplayFromStartRequested();
-        void setReplayFromStartRequested(boolean requested);
         void stopLoadingAnimation();
         void stopTimeUpdater();
         void startTimeUpdater();
@@ -265,7 +262,6 @@ public class EpisodePlaybackLifecycleCoordinator {
         if (animeItem != null) {
             outState.putSerializable("animeItem", animeItem);
         }
-        outState.putBoolean(ContinueWatchingManager.EXTRA_REPLAY_FROM_START, host.isReplayFromStartRequested());
     }
 
     public void onRestoreInstanceState(@Nullable Bundle savedInstanceState) {
@@ -281,7 +277,6 @@ public class EpisodePlaybackLifecycleCoordinator {
         if (saved != null && host.getAnimeItem() == null) {
             host.setAnimeItem(saved);
         }
-        host.setReplayFromStartRequested(savedInstanceState.getBoolean(ContinueWatchingManager.EXTRA_REPLAY_FROM_START, false));
     }
 
     public static boolean isBackgroundSessionExpired(@Nullable Bundle savedState) {

@@ -31,13 +31,19 @@ import com.example.anime.data.sync.SyncQueue;
         SyncOperation.class,
         com.example.anime.data.local.entity.WatchTrackingEntity.class
     },
-    version = 13,
+    version = 14,
     exportSchema = false
 )
 public abstract class AppDatabase extends RoomDatabase {
 
     private static final String DB_NAME = "anime_app_v2.db";
     private static volatile AppDatabase INSTANCE;
+
+    public static final Migration MIGRATION_13_14 = new Migration(13, 14) {
+        @Override public void migrate(SupportSQLiteDatabase database) {
+            database.execSQL("ALTER TABLE `continue_watching` ADD COLUMN `replayStartedAt` INTEGER NOT NULL DEFAULT 0");
+        }
+    };
 
     public static final Migration MIGRATION_12_13 = new Migration(12, 13) {
         @Override public void migrate(SupportSQLiteDatabase database) {
@@ -121,7 +127,7 @@ public abstract class AppDatabase extends RoomDatabase {
                             AppDatabase.class,
                             DB_NAME
                     )
-                    .addMigrations(MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13)
+                    .addMigrations(MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14)
                     .fallbackToDestructiveMigration()
                     .fallbackToDestructiveMigrationOnDowngrade()
                     .build();

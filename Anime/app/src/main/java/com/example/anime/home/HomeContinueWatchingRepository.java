@@ -79,6 +79,7 @@ public final class HomeContinueWatchingRepository {
                 item.setDurationMs(entity.getDurationMs() > 0 ? entity.getDurationMs()
                         : ContinueWatchingManager.readSavedDurationMs(context, url));
                 item.setLastWatchedAt(entity.getLastWatchedAt());
+                item.setReplayStartedAt(entity.getReplayStartedAt());
                 roomEpisodes.put(url, item);
                 add(selected, item, tracking);
             }
@@ -99,6 +100,7 @@ public final class HomeContinueWatchingRepository {
                 // The former renderer copied Room progress into preferences before reading legacy
                 // entries. Preserve that precedence in memory, without writing during presentation.
                 AnimeItem room = roomEpisodes.get(url);
+                if (room != null && room.getReplayStartedAt() > 0L) continue;
                 item.setProgressMs(room != null ? room.getProgressMs() : ContinueWatchingManager.readSavedProgressMs(context, url));
                 item.setDurationMs(room != null ? room.getDurationMs() : ContinueWatchingManager.readSavedDurationMs(context, url));
                 add(selected, item, tracking);
@@ -118,11 +120,12 @@ public final class HomeContinueWatchingRepository {
         String url = item.getDetailUrl();
         if (WatchedManager.extractEpisodeNumber(url) <= 0
                 || DismissedContinueWatchingManager.isDismissed(context, item.getTitulo(), url)
-                || WatchedManager.isWatched(context, url)) return;
+                || (item.getReplayStartedAt() <= 0L && WatchedManager.isWatched(context, url))) return;
         String identity = tracking.identity(item.getTitulo(), url);
         long detectedAt = tracking.detectedAtForIdentity(identity, WatchedManager.extractEpisodeNumber(url));
         if (detectedAt > 0) item.setNewEpisodeDetectedAt(detectedAt);
-        item.setNewEpisode(tracking.isNewForIdentity(identity, item.getTitulo(), url, item.getProgressMs()));
+        item.setNewEpisode(item.getReplayStartedAt() <= 0L
+                && tracking.isNewForIdentity(identity, item.getTitulo(), url, item.getProgressMs()));
         ContinueWatchingSelection.add(selected, identity.isEmpty() ? url : identity, item);
     }
 

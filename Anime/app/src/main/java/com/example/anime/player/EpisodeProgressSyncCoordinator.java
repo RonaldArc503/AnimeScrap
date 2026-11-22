@@ -1,5 +1,7 @@
 package com.example.anime.player;
 
+import com.example.anime.utils.PlaybackConstants;
+
 import android.content.Context;
 import android.os.Trace;
 import android.util.Log;
@@ -40,8 +42,6 @@ public class EpisodeProgressSyncCoordinator {
         int getCurrentEpisodeNumber();
 
         boolean isManagersInitialized();
-
-        boolean isReplayFromStartRequested();
 
         boolean isEpisodeMarkedWatched();
 
@@ -104,13 +104,13 @@ public class EpisodeProgressSyncCoordinator {
         long durationMs = 0L;
         try { durationMs = playback.getVideoDurationMs(); }
         catch (Exception error) { trace.accept(Log.WARN, "Could not capture playback duration: " + error.getMessage()); }
-        return new EpisodeProgressSnapshot(item, callback.getCurrentEpisodeNumber(),
-                durationMs, callback.isReplayFromStartRequested());
+        return new EpisodeProgressSnapshot(item, callback.getCurrentEpisodeNumber(), durationMs);
     }
 
     private boolean isCurrent(EpisodeProgressSnapshot snapshot) {
         AnimeItem item = callback.getAnimeItem();
         return !released && snapshot != null && item != null
+                && snapshot.replayStartedAt == item.getReplayStartedAt()
                 && WatchedManager.cleanUrl(snapshot.url).equals(WatchedManager.cleanUrl(item.getDetailUrl()));
     }
 
@@ -157,12 +157,21 @@ public class EpisodeProgressSyncCoordinator {
         if (released || progressMs < 0) return false;
         String cleanDetailUrl = WatchedManager.cleanUrl(detailUrl != null ? detailUrl : "");
         if (cleanDetailUrl.isEmpty()) return false;
+        if (snapshot != null && snapshot.replayStartedAt > 0L
+                && cleanDetailUrl.equals(WatchedManager.cleanUrl(snapshot.url))) {
+            if (!isCurrent(snapshot) || callback.isEpisodeMarkedWatched()) return false;
+            AnimeItem item = callback.getAnimeItem();
+            if (item.getProgressMs() == progressMs) return false;
+            item.setProgressMs(progressMs);
+            lastSavedPlaybackPositionMs = progressMs;
+            lastSavedEpisodeUrl = cleanDetailUrl;
+            return true;
+        }
         Trace.beginSection("Episode.progress.position");
         try {
             boolean saved = store.write(progressMs, cleanDetailUrl);
             if (!saved) {
-                long previousMs = store.read(cleanDetailUrl, snapshot != null && snapshot.replayFromStart,
-                        snapshot != null ? snapshot.toAnimeItem() : null);
+                long previousMs = store.read(cleanDetailUrl, snapshot != null ? snapshot.toAnimeItem() : null);
                 if (previousMs <= 0L || progressMs != previousMs) return false;
             }
             lastSavedPlaybackPositionMs = progressMs;
@@ -187,7 +196,12 @@ public class EpisodeProgressSyncCoordinator {
      * Obtiene el progreso guardado para una URL de episodio específica.
      */
     public long getSavedProgressMsForUrl(@Nullable String episodeUrl) {
-        return store.read(episodeUrl, callback.isReplayFromStartRequested(), callback.getAnimeItem());
+        AnimeItem item = callback.getAnimeItem();
+        if (item != null && item.getReplayStartedAt() > 0L
+                && WatchedManager.cleanUrl(item.getDetailUrl()).equals(WatchedManager.cleanUrl(episodeUrl))) {
+            return item.getProgressMs();
+        }
+        return store.read(episodeUrl, item);
     }
 
     /**
@@ -242,7 +256,13 @@ public class EpisodeProgressSyncCoordinator {
     private boolean persistSnapshot(EpisodeProgressSnapshot snapshot, boolean forceCloudSync) {
         if (released || snapshot == null || !callback.isManagersInitialized() || snapshot.url == null) return false;
         try {
-            long progressMs = store.read(snapshot.url, snapshot.replayFromStart, snapshot.toAnimeItem());
+            long progressMs;
+            if (snapshot.replayStartedAt > 0L) {
+                if (!isCurrent(snapshot) || callback.isEpisodeMarkedWatched()) return false;
+                progressMs = callback.getAnimeItem().getProgressMs();
+            } else {
+                progressMs = store.read(snapshot.url, snapshot.toAnimeItem());
+            }
             if (progressMs > 0) {
                 store.enqueue(snapshot, progressMs, forceCloudSync, () -> syncCloudPlaybackProgress(forceCloudSync));
                 trace.accept(Log.DEBUG, "Progress snapshot queued for Room: " + snapshot.url + " ms=" + progressMs + " forceCloud=" + forceCloudSync);
@@ -350,7 +370,7 @@ public class EpisodeProgressSyncCoordinator {
                 long durationMs = playback.getExoDuration();
                 if (!episodeMarkedWatched && durationMs > 0
                         && durationMs != C.TIME_UNSET
-                        && (durationMs - pos) <= 100_000L) {
+                        && hasReachedExitThreshold(exitSnapshot, pos, durationMs)) {
                     callback.onMarkEpisodeWatched();
                 }
                 saveProgressForEpisode(pos, exitSnapshot != null ? exitSnapshot.url : null, exitSnapshot);
@@ -390,7 +410,7 @@ public class EpisodeProgressSyncCoordinator {
                                 long durationMs = parts.length > 1 ? Long.parseLong(parts[1]) : 0L;
                                 boolean ended = parts.length > 2 && "1".equals(parts[2]);
                                 if (!callback.isEpisodeMarkedWatched() && (ended
-                                        || (durationMs > 0 && (durationMs - ms) <= 100_000L))) {
+                                        || (durationMs > 0 && hasReachedExitThreshold(snapshot, ms, durationMs)))) {
                                     callback.onMarkEpisodeWatched();
                                 }
                                 if (ms > 0) saveProgressForEpisode(ms, episodeUrl, snapshot);
@@ -402,6 +422,12 @@ public class EpisodeProgressSyncCoordinator {
         }
 
         finishWithSnapshot(exitSnapshot);
+    }
+
+    private boolean hasReachedExitThreshold(EpisodeProgressSnapshot snapshot, long positionMs, long durationMs) {
+        return snapshot != null && snapshot.replayStartedAt > 0L
+                ? positionMs >= durationMs * PlaybackConstants.WATCHED_TRIGGER_PERCENTAGE
+                : durationMs - positionMs <= 100_000L;
     }
 
     private void finishWithSnapshot(EpisodeProgressSnapshot snapshot) {

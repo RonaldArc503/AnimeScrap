@@ -5,11 +5,15 @@
 -->
 <data-extraction-rules>
     <cloud-backup>
+        <exclude domain="database" path="exoplayer_internal.db" />
         <!-- TODO: Use <include> and <exclude> to control what is backed up.
         <include .../>
         <exclude .../>
         -->
     </cloud-backup>
+    <device-transfer>
+        <exclude domain="database" path="exoplayer_internal.db" />
+    </device-transfer>
     <!--
     <device-transfer>
         <include .../>

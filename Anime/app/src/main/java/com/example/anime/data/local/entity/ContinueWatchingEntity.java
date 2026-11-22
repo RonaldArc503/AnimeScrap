@@ -27,6 +27,8 @@ public class ContinueWatchingEntity {
     private long progressMs;
     private long durationMs;
     private long lastWatchedAt;
+    @androidx.room.ColumnInfo(defaultValue = "0")
+    private long replayStartedAt;
     private boolean hasNewEpisode;
     private long newEpisodeDetectedAt;
     private long updatedAt;
@@ -100,6 +102,9 @@ public class ContinueWatchingEntity {
 
     public long getLastWatchedAt() { return lastWatchedAt; }
     public void setLastWatchedAt(long lastWatchedAt) { this.lastWatchedAt = lastWatchedAt; }
+
+    public long getReplayStartedAt() { return replayStartedAt; }
+    public void setReplayStartedAt(long replayStartedAt) { this.replayStartedAt = replayStartedAt; }
 
     public boolean isHasNewEpisode() { return hasNewEpisode; }
     public void setHasNewEpisode(boolean hasNewEpisode) { this.hasNewEpisode = hasNewEpisode; }

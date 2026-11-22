@@ -30,7 +30,6 @@ import com.example.anime.utils.EpisodeImageUrls;
 
 import java.io.File;
 import java.util.List;
-import java.util.ArrayList;
 import java.util.Objects;
 
 /**
@@ -67,7 +66,7 @@ public class WatchedHistoryAdapter extends RecyclerView.Adapter<WatchedHistoryAd
         public final boolean watched;
         public final boolean latino;
 
-        private Card(WatchedHistoryManager.WatchedEntry entry, String episodeTitle,
+        Card(WatchedHistoryManager.WatchedEntry entry, String episodeTitle,
                      String subInfo, String imageUrl, File localPoster,
                      String fallbackUrl, File localFallback, long progressMs,
                      boolean watched, boolean latino) {
@@ -95,7 +94,7 @@ public class WatchedHistoryAdapter extends RecyclerView.Adapter<WatchedHistoryAd
                     || (entry.episode != null && entry.episode.toLowerCase().contains("latino"));
             boolean watched = WatchedManager.isWatched(context, entry.detailUrl, entry.title);
             long progressMs = entry.progressMs > 0 ? entry.progressMs
-                    : ContinueWatchingManager.getSavedProgressMs(context, entry.detailUrl);
+                    : ContinueWatchingManager.readSavedProgressMs(context, entry.detailUrl);
             String previewUrl = EpisodeImageUrls.normalize(entry.thumbnailUrl, entry.detailUrl);
             String posterUrl = EpisodeImageUrls.normalize(entry.posterUrl, entry.detailUrl);
             String legacyUrl = normalizeImageUrl(entry);
@@ -139,10 +138,8 @@ public class WatchedHistoryAdapter extends RecyclerView.Adapter<WatchedHistoryAd
         this.actionListener = listener;
     }
 
-    public void submitCards(List<Card> updated) {
-        List<Card> before = new ArrayList<>(items);
-        List<Card> after = updated == null ? java.util.Collections.emptyList() : updated;
-        DiffUtil.DiffResult diff = DiffUtil.calculateDiff(new DiffUtil.Callback() {
+    public static DiffUtil.DiffResult diffCards(List<Card> before, List<Card> after) {
+        return DiffUtil.calculateDiff(new DiffUtil.Callback() {
             @Override public int getOldListSize() { return before.size(); }
             @Override public int getNewListSize() { return after.size(); }
             @Override public boolean areItemsTheSame(int oldPos, int newPos) {
@@ -152,6 +149,7 @@ public class WatchedHistoryAdapter extends RecyclerView.Adapter<WatchedHistoryAd
                 Card a = before.get(oldPos), b = after.get(newPos);
                 return Objects.equals(a.entry.title, b.entry.title)
                         && Objects.equals(a.episodeTitle, b.episodeTitle)
+                        && Objects.equals(a.subInfo, b.subInfo)
                         && Objects.equals(a.imageUrl, b.imageUrl)
                         && Objects.equals(a.fallbackUrl, b.fallbackUrl)
                         && Objects.equals(a.localPoster, b.localPoster)
@@ -159,8 +157,11 @@ public class WatchedHistoryAdapter extends RecyclerView.Adapter<WatchedHistoryAd
                         && a.progressMs == b.progressMs && a.watched == b.watched;
             }
         });
+    }
+
+    public void submitCards(List<Card> updated, DiffUtil.DiffResult diff) {
         items.clear();
-        items.addAll(after);
+        items.addAll(updated);
         diff.dispatchUpdatesTo(this);
     }
 
