@@ -2,7 +2,6 @@ package com.example.anime.player;
 
 import android.app.Activity;
 import android.content.pm.ActivityInfo;
-import android.content.res.Configuration;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
@@ -12,7 +11,6 @@ import android.view.WindowManager;
 import android.webkit.WebChromeClient;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
-import android.widget.ImageButton;
 import android.widget.ImageView;
 
 import androidx.annotation.NonNull;
@@ -45,7 +43,6 @@ public class EpisodeFullscreenController {
     public static final long FULLSCREEN_REAPPLY_DEBOUNCE_ULTRA_MS = 2500L;
 
     public interface FullscreenCallback {
-        boolean isControlsVisible();
         boolean isUltraStableWebViewMode();
         boolean isWebPlayerVisible();
         boolean isProblematicWebFullscreenServer();
@@ -61,7 +58,6 @@ public class EpisodeFullscreenController {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private boolean isFullscreenMode = false;
-    private boolean autoEnterFullscreenPending = true;
     private boolean lastAppliedWebFullscreenState = false;
     private long lastFullscreenReapplyScheduledAtMs = 0L;
 
@@ -80,7 +76,6 @@ public class EpisodeFullscreenController {
             oldLeft, oldTop, oldRight, oldBottom) -> {
         if (isFullscreenMode && bottom > top) setVideoHeight(bottom - top);
     };
-    @Nullable private ImageButton btnPlayerBack;
     @Nullable private WebView webViewPlayer;
     @Nullable private PlayerView exoPlayerView;
 
@@ -102,7 +97,6 @@ public class EpisodeFullscreenController {
             @Nullable ImageView btnFullscreen,
             @Nullable View toolbar,
             @Nullable NestedScrollView scrollContent,
-            @Nullable ImageButton btnPlayerBack,
             @Nullable WebView webViewPlayer,
             @Nullable PlayerView exoPlayerView) {
         this.playerContainer = playerContainer;
@@ -114,7 +108,6 @@ public class EpisodeFullscreenController {
             episodeDetails = scrollContent == null ? null : scrollContent.findViewById(R.id.episodeDetails);
             if (scrollContent != null) scrollContent.addOnLayoutChangeListener(scrollLayoutListener);
         }
-        this.btnPlayerBack = btnPlayerBack;
         this.webViewPlayer = webViewPlayer;
         this.exoPlayerView = exoPlayerView;
     }
@@ -138,22 +131,6 @@ public class EpisodeFullscreenController {
                 }
             }
         }
-    }
-
-    public boolean isFullscreen() {
-        return isFullscreenMode;
-    }
-
-    public void setFullscreenMode(boolean fullscreen) {
-        this.isFullscreenMode = fullscreen;
-    }
-
-    public boolean isAutoEnterFullscreenPending() {
-        return autoEnterFullscreenPending;
-    }
-
-    public void setAutoEnterFullscreenPending(boolean pending) {
-        this.autoEnterFullscreenPending = pending;
     }
 
     public void resetWebFullscreenState() {
@@ -184,27 +161,25 @@ public class EpisodeFullscreenController {
         }
     }
 
-    public void enterFullscreenOnEpisodeOpen() {
-        isFullscreenMode = true;
-        applyFullscreenLayout();
-        applyWebViewFullscreenStyles(true);
+    public void initializeMode(boolean fullscreen) {
+        isFullscreenMode = fullscreen;
+        applyCurrentModeLayout();
         updateFullscreenButtonIcon();
-        callback.onFullscreenChanged(true);
+        callback.onFullscreenChanged(fullscreen);
     }
 
     public void toggleFullscreen() {
-        if (activity.getResources().getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT) {
-            enterFullscreen();
-        } else {
+        if (isFullscreenMode) {
             exitFullscreen();
+        } else {
+            enterFullscreen();
         }
     }
 
     public void enterFullscreen() {
         isFullscreenMode = true;
         activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
-        applyFullscreenLayout();
-        applyWebViewFullscreenStyles(true);
+        applyCurrentModeLayout();
         triggerWebVideoFullscreenIfPossible();
         if (callback.isWebPlayerVisible()) {
             callback.postWebAudioUnmute(450);
@@ -217,16 +192,7 @@ public class EpisodeFullscreenController {
     public void exitFullscreen() {
         isFullscreenMode = false;
         activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
-        activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
-        activity.getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
-        View tb = getToolbar();
-        if (tb != null) tb.setVisibility(View.VISIBLE);
-        setActionBarVisibility(true);
-        setFullscreenVideoLayout(false);
-        applyWebViewFullscreenStyles(false);
-        if (btnPlayerBack != null && callback.isControlsVisible()) {
-            btnPlayerBack.setVisibility(View.VISIBLE);
-        }
+        applyCurrentModeLayout();
         updateFullscreenButtonIcon();
         callback.onFullscreenChanged(false);
     }
@@ -276,9 +242,6 @@ public class EpisodeFullscreenController {
         if (tb != null) tb.setVisibility(View.GONE);
         setActionBarVisibility(false);
         setFullscreenVideoLayout(true);
-        if (btnPlayerBack != null && callback.isControlsVisible()) {
-            btnPlayerBack.setVisibility(View.VISIBLE);
-        }
     }
 
     private void setFullscreenVideoLayout(boolean fullscreen) {
@@ -359,24 +322,6 @@ public class EpisodeFullscreenController {
         webViewPlayer.evaluateJavascript(js, value -> webJsExecutionGate.release(jsToken));
     }
 
-    public void maybeAutoEnterFullscreen() {
-        if (!autoEnterFullscreenPending) return;
-        autoEnterFullscreenPending = false;
-        if (isFullscreenMode || activity.getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE) {
-            isFullscreenMode = true;
-            applyFullscreenLayout();
-            applyWebViewFullscreenStyles(true);
-            triggerWebVideoFullscreenIfPossible();
-            updateFullscreenButtonIcon();
-            callback.onFullscreenChanged(true);
-            return;
-        }
-        mainHandler.post(() -> {
-            if (callback.isActivityFinishingOrDestroyed()) return;
-            toggleFullscreen();
-        });
-    }
-
     public boolean handleBackPressedCustomView() {
         if (customView != null) {
             if (customViewCallback != null) {
@@ -442,28 +387,18 @@ public class EpisodeFullscreenController {
         setFullscreenVideoLayout(isFullscreenMode);
     }
 
-    public void handleConfigurationChanged(Configuration newConfig) {
-        if (newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE) {
-            isFullscreenMode = true;
+    public void applyCurrentModeLayout() {
+        if (isFullscreenMode) {
             applyFullscreenLayout();
-            applyWebViewFullscreenStyles(true);
-            updateFullscreenButtonIcon();
-            callback.onFullscreenChanged(true);
-        } else if (newConfig.orientation == Configuration.ORIENTATION_PORTRAIT) {
-            isFullscreenMode = false;
+        } else {
             activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
             activity.getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
             View tb = getToolbar();
             if (tb != null) tb.setVisibility(View.VISIBLE);
             setActionBarVisibility(true);
             setFullscreenVideoLayout(false);
-            applyWebViewFullscreenStyles(false);
-            if (btnPlayerBack != null && callback.isControlsVisible()) {
-                btnPlayerBack.setVisibility(View.VISIBLE);
-            }
-            updateFullscreenButtonIcon();
-            callback.onFullscreenChanged(false);
         }
+        applyWebViewFullscreenStyles(isFullscreenMode);
     }
 
     private int dpToPx(int dp) {

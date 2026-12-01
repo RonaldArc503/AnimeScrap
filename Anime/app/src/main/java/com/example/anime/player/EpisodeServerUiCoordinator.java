@@ -37,7 +37,6 @@ public class EpisodeServerUiCoordinator {
         void stopLoadingAnimation();
         void hidePlayerControlsImmediate();
         void startTimeUpdater();
-        void maybeAutoEnterFullscreen();
         void scheduleFullscreenReapply();
         void applyWebViewFullscreenStyles(boolean fullscreen);
         void triggerWebVideoFullscreenIfPossible();
@@ -203,7 +202,6 @@ public class EpisodeServerUiCoordinator {
 
         callback.hidePlayerControlsImmediate();
         callback.startTimeUpdater();
-        callback.maybeAutoEnterFullscreen();
         if (callback.isFullscreenMode()) {
             callback.scheduleFullscreenReapply();
         }

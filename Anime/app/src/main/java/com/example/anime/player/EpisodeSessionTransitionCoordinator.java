@@ -41,7 +41,6 @@ public class EpisodeSessionTransitionCoordinator {
 
         // Banderas de estado de reproducción
         boolean isFullscreenMode();
-        void setAutoEnterFullscreenPending(boolean pending);
         void setPageLoadedSuccessfully(boolean loaded);
         void setEpisodeMarkedWatched(boolean marked);
         void setSkipOpeningToastShown(boolean shown);
@@ -149,7 +148,6 @@ public class EpisodeSessionTransitionCoordinator {
         playbackState.setPlaying(false);
         selection.setRuntimeFallbackAttempted(false);
         host.setPageLoadedSuccessfully(false);
-        host.setAutoEnterFullscreenPending(true);
         host.resetWatchedCoordinator();
         host.setEpisodeMarkedWatched(false);
         host.setSkipOpeningToastShown(false);

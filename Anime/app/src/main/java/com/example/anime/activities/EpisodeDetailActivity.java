@@ -3,6 +3,7 @@ package com.example.anime.activities;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.net.Uri;
@@ -150,6 +151,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
 
     private static final String TAG = "EpisodeDetail";
+    private static final String PLAYBACK_FULLSCREEN = "playback_fullscreen";
     private static final long PLAYBACK_REVEAL_DELAY_MS = 300L;
     private static final long SERVER_PRELOAD_DELAY_MS = 200L;
     private static final String PREF_ULTRA_STABLE_WEBVIEW = "pref_ultra_stable_webview";
@@ -196,7 +198,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
     // Controles personalizados
     private View customControlsContainer;
     private View playerTouchOverlay;
-    private ImageButton btnPlayerBack;
     private ImageButton btnPlayerPrevEpisode;
     private ImageButton btnPlayerNextEpisode;
     // Gestor de idioma de audio
@@ -261,7 +262,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private EpisodePlayerGestureController gestureController;
     private boolean isFullscreenMode = false;
-    private boolean autoEnterFullscreenPending = true;
 
     private EpisodeNavigationCoordinator navigationCoordinator;
     private EpisodeWebTimingCoordinator webTimingCoordinator;
@@ -328,9 +328,11 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 () -> fullscreenController != null && fullscreenController.handleBackPressedCustomView(),
                 this::persistProgressAndFinish));
 
-        isFullscreenMode = true;
-        autoEnterFullscreenPending = false;
-        setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        boolean startFullscreen = getIntent().getBooleanExtra(PLAYBACK_FULLSCREEN, true);
+        isFullscreenMode = savedInstanceState == null
+                ? startFullscreen : savedInstanceState.getBoolean(PLAYBACK_FULLSCREEN, startFullscreen);
+        setRequestedOrientation(isFullscreenMode
+                ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE : ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
 
         if (savedInstanceState != null) {
             playbackState.restoreRecovery(new EpisodePlaybackState.RecoverySnapshot(
@@ -353,7 +355,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 new EpisodeProgressPlaybackSource(uiViews, () -> exoPlayer, () -> webTimingCoordinator,
                         () -> playbackTimeCoordinator, webJsExecutionGate));
         fullscreenController = new EpisodeFullscreenController(this, createFullscreenCallback(), webJsExecutionGate);
-        fullscreenController.bindViews(playerContainer, btnFullscreen, toolbar, scrollContent, btnPlayerBack, webViewPlayer, exoPlayerView);
+        fullscreenController.bindViews(playerContainer, btnFullscreen, toolbar, scrollContent, webViewPlayer, exoPlayerView);
         probeController = new WebPlaybackProbeController(createWebPlaybackProbeCallback(), webJsExecutionGate);
         navigationCoordinator = new EpisodeNavigationCoordinator(this, createNavigationCallback(), uiViews);
         dataLoader = new EpisodeDataLoader(this, createDataLoaderCallback(), crossSourceResolver, av1SourceResolver, executor);
@@ -429,7 +431,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         setupServerRecyclerView();
         commentsSection = new EpisodeCommentsSection(findViewById(R.id.episodeComments));
         setupWebView();
-        EpisodeUiInitializer.setupCustomControls(this, uiViews, playbackActionCoordinator, navigationCoordinator);
+        EpisodeUiInitializer.setupCustomControls(this, uiViews, playbackActionCoordinator);
         gestureController = EpisodeUiInitializer.setupGestureDetector(uiViews, playbackActionCoordinator);
         setupDownloads();
 
@@ -447,7 +449,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             if (animeItem.getReplayStartedAt() <= 0L && !WatchedManager.isWatched(this, tmpCleanUrl)) {
                 HomeFragment.saveToHistory(this, animeItem);
             }
-            enterFullscreenOnEpisodeOpen();
+            fullscreenController.initializeMode(isFullscreenMode);
             displayAnimeInfo();
             if (watchedCoordinator != null) watchedCoordinator.reset();
             episodeMarkedWatched = savedInstanceState != null
@@ -457,12 +459,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
         } else {
             Toast.makeText(this, "Error: No se recibieron datos del anime", Toast.LENGTH_SHORT).show();
             finish();
-        }
-    }
-
-    private void enterFullscreenOnEpisodeOpen() {
-        if (fullscreenController != null) {
-            fullscreenController.enterFullscreenOnEpisodeOpen();
         }
     }
 
@@ -535,7 +531,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
         playerTouchOverlay = v.playerTouchOverlay;
         customControlsContainer = v.customControlsContainer;
         btnPlayPause = v.btnPlayPause;
-        btnPlayerBack = v.btnPlayerBack;
         btnPlayerPrevEpisode = v.btnPlayerPrevEpisode;
         btnPlayerNextEpisode = v.btnPlayerNextEpisode;
         btnSkipOpening = v.btnSkipOpening;
@@ -826,7 +821,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
         if (isOfflinePlayback()) {
             androidx.media3.exoplayer.offline.Download download = offlineEpisode(episodeNumber);
             if (download != null) {
-                startActivity(com.example.anime.offline.OfflineDownloads.playbackIntent(this, download));
+                startActivity(com.example.anime.offline.OfflineDownloads.playbackIntent(this, download)
+                        .putExtra(PLAYBACK_FULLSCREEN, isFullscreenMode));
                 persistProgressAndFinish();
             } else Toast.makeText(this, R.string.offline_next_missing, Toast.LENGTH_SHORT).show();
             return;
@@ -936,7 +932,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             uiViews.exoPlayerView = exoPlayerView;
         }
         fullscreenController.bindViews(playerContainer, btnFullscreen, toolbar, scrollContent,
-                btnPlayerBack, webViewPlayer, exoPlayerView);
+                webViewPlayer, exoPlayerView);
     }
 
     private void ensureWebPlaybackStarts(WebView view) {
@@ -1129,15 +1125,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private void showResumeFeedback(long positionMs) {
         if (visualLoadingHelper != null) visualLoadingHelper.showResumeFeedback(positionMs);
     }
-
-    private void maybeAutoEnterFullscreen() {
-        if (fullscreenController != null) {
-            fullscreenController.maybeAutoEnterFullscreen();
-        }
-    }
-
-
-
 
     public void cancelTimeout() {
         if (timeoutController != null) {
@@ -1426,8 +1413,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
             }
 
             @Override
-            public void updatePlayerNavControlsVisibility() {
-                EpisodeDetailActivity.this.updatePlayerNavControlsVisibility();
+            public void updatePlayerNavButtonsState() {
+                EpisodeDetailActivity.this.updatePlayerNavButtonsState();
             }
 
             @Override public void onLanguageSheetRequested() { showLanguageSheet(); }
@@ -1506,7 +1493,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public void stopLoadingAnimation() { EpisodeDetailActivity.this.stopLoadingAnimation(); }
             @Override public void hidePlayerControlsImmediate() { if (playbackActionCoordinator != null) playbackActionCoordinator.hidePlayerControlsImmediate(); }
             @Override public void startTimeUpdater() { if (playbackTimeCoordinator != null) playbackTimeCoordinator.startTimeUpdater(); }
-            @Override public void maybeAutoEnterFullscreen() { EpisodeDetailActivity.this.maybeAutoEnterFullscreen(); }
             @Override public void scheduleFullscreenReapply() { EpisodeDetailActivity.this.scheduleFullscreenReapply(); }
             @Override public void applyWebViewFullscreenStyles(boolean fullscreen) { EpisodeDetailActivity.this.applyWebViewFullscreenStyles(fullscreen); }
             @Override public void triggerWebVideoFullscreenIfPossible() { EpisodeDetailActivity.this.triggerWebVideoFullscreenIfPossible(); }
@@ -1560,7 +1546,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public void cancelWebPlaybackProbe() { EpisodeDetailActivity.this.cancelWebPlaybackProbe(); }
             @Override public void startProgressAutoSave() { if (progressCoordinator != null) progressCoordinator.startProgressAutoSave(getProgressAutosaveIntervalMs()); }
             @Override public void showResumeFeedback(long positionMs) { EpisodeDetailActivity.this.showResumeFeedback(positionMs); }
-            @Override public void maybeAutoEnterFullscreen() { EpisodeDetailActivity.this.maybeAutoEnterFullscreen(); }
             @Override public void scheduleFullscreenReapply() { EpisodeDetailActivity.this.scheduleFullscreenReapply(); }
             @Override public void hidePlayerControlsImmediate() { if (playbackActionCoordinator != null) playbackActionCoordinator.hidePlayerControlsImmediate(); }
             @Override public void postDelayedRevealPlayback(long delayMs) {
@@ -1649,7 +1634,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public void setAnimeEpisodeUrlSuffix(@NonNull String suffix) { EpisodeDetailActivity.this.animeEpisodeUrlSuffix = suffix; }
 
             @Override public boolean isFullscreenMode() { return EpisodeDetailActivity.this.isFullscreenMode; }
-            @Override public void setAutoEnterFullscreenPending(boolean pending) { EpisodeDetailActivity.this.autoEnterFullscreenPending = pending; }
             @Override public void setPageLoadedSuccessfully(boolean loaded) { EpisodeDetailActivity.this.pageLoadedSuccessfully = loaded; }
             @Override public void setEpisodeMarkedWatched(boolean marked) { EpisodeDetailActivity.this.episodeMarkedWatched = marked; }
             @Override public void setSkipOpeningToastShown(boolean shown) { EpisodeDetailActivity.this.skipOpeningToastShown = shown; }
@@ -1687,7 +1671,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
             }
             @Override public void loadEpisodeData() { EpisodeDetailActivity.this.loadEpisodeData(); }
             @Override public void reapplyFullscreen() {
-                EpisodeDetailActivity.this.isFullscreenMode = true;
                 EpisodeDetailActivity.this.applyFullscreenLayout();
                 EpisodeDetailActivity.this.applyWebViewFullscreenStyles(true);
                 EpisodeDetailActivity.this.updateFullscreenButtonIcon();
@@ -1847,8 +1830,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override
             public void onFullscreenChanged(boolean isFullscreen) {
                 isFullscreenMode = isFullscreen;
+                EpisodeControlsBinder.updateFullscreenControlsVisibility(uiViews, isFullscreen);
             }
-        }, uiViews, () -> playbackActionCoordinator, this::forceWebAudioUnmuteOnce);
+        }, uiViews, this::forceWebAudioUnmuteOnce);
     }
 
     private EpisodeProgressSyncCoordinator.SyncCallback createProgressSyncCallback() {
@@ -2022,6 +2006,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     @Override protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
         outState.putBoolean("episodeMarkedWatched", isEpisodeMarkedWatched());
+        outState.putBoolean(PLAYBACK_FULLSCREEN, isFullscreenMode);
         if (lifecycleCoordinator != null) {
             lifecycleCoordinator.onSaveInstanceState(outState);
         }
@@ -2034,21 +2019,15 @@ public class EpisodeDetailActivity extends AppCompatActivity
         finish();
     }
 
-@Override public void onConfigurationChanged(Configuration newConfig) {
-    super.onConfigurationChanged(newConfig);
-    adjustControlSizesForOrientation();
-    if (fullscreenController != null) {
-        fullscreenController.handleConfigurationChanged(newConfig);
+    @Override public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        adjustControlSizesForOrientation();
+        if (fullscreenController != null) fullscreenController.applyCurrentModeLayout();
     }
-    if (playbackActionCoordinator != null && playbackActionCoordinator.isControlsVisible()) {
-        updatePlayerNavControlsVisibility();
-    }
-}
 
-    private void updatePlayerNavControlsVisibility() {
-        if (btnPlayerBack != null) btnPlayerBack.setVisibility(View.VISIBLE);
-        if (navigationCoordinator != null) {
-            navigationCoordinator.updatePlayerNavControlsVisibility();
+    private void updatePlayerNavButtonsState() {
+        if (!isOfflinePlayback() && navigationCoordinator != null) {
+            navigationCoordinator.updatePlayerNavButtonsState();
         }
     }
 

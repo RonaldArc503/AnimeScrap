@@ -1,10 +1,14 @@
 package com.example.anime.player;
 
+import android.view.View;
+import android.widget.ImageButton;
+import android.widget.TextView;
+
 import org.junit.Test;
 
 import static org.junit.Assert.*;
 
-/** Prueba el cierre real del binder; no instancia vistas ni reproduce video. */
+/** Prueba el cierre de la barra de progreso y la visibilidad de los controles. */
 public class EpisodeControlsBinderTest {
     @Test public void releaseSeeksAndClearsTracking() {
         RecordingCallbacks callbacks = started(120_000);
@@ -84,6 +88,52 @@ public class EpisodeControlsBinderTest {
         }
         assertEquals(0, callbacks.seekCalls);
         assertStopped(callbacks, 1);
+    }
+
+    @Test public void fullscreenOnlyControlsStayHiddenWhenAvailabilityChangesInPortrait() {
+        EpisodeUiInitializer.Views views = new EpisodeUiInitializer.Views();
+        RecordingButton back = new RecordingButton();
+        RecordingButton previous = new RecordingButton();
+        RecordingButton next = new RecordingButton();
+        RecordingTitle title = new RecordingTitle();
+        views.btnPlayerBack = back;
+        views.btnPlayerPrevEpisode = previous;
+        views.btnPlayerNextEpisode = next;
+        views.tvPlayerTitle = title;
+
+        EpisodeControlsBinder.updateFullscreenControlsVisibility(views, true);
+        assertEquals(View.VISIBLE, back.visibility);
+        assertEquals(View.VISIBLE, previous.visibility);
+        assertEquals(View.VISIBLE, next.visibility);
+        assertEquals(View.VISIBLE, title.visibility);
+
+        EpisodeControlsBinder.updateFullscreenControlsVisibility(views, false);
+        EpisodeControlsBinder.updateNavButtonsState(previous, null, next, null, 2, true);
+        assertEquals(View.GONE, back.visibility);
+        assertEquals(View.GONE, previous.visibility);
+        assertEquals(View.GONE, next.visibility);
+        assertEquals(View.GONE, title.visibility);
+        assertTrue(previous.enabled);
+        assertTrue(next.enabled);
+
+        EpisodeControlsBinder.updateFullscreenControlsVisibility(views, true);
+        assertEquals(View.VISIBLE, next.visibility);
+    }
+
+    private static final class RecordingButton extends ImageButton {
+        int visibility = View.INVISIBLE;
+        boolean enabled;
+
+        RecordingButton() { super(null); }
+        @Override public void setVisibility(int visibility) { this.visibility = visibility; }
+        @Override public void setEnabled(boolean enabled) { this.enabled = enabled; }
+    }
+
+    private static final class RecordingTitle extends TextView {
+        int visibility = View.INVISIBLE;
+
+        RecordingTitle() { super(null); }
+        @Override public void setVisibility(int visibility) { this.visibility = visibility; }
     }
 
     private static RecordingCallbacks started(long duration) {

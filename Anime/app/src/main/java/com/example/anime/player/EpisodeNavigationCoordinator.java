@@ -273,29 +273,15 @@ public class EpisodeNavigationCoordinator {
             if (views.btnNextEpisode != null) {
                 views.btnNextEpisode.setVisibility(View.VISIBLE);
             }
-            if (views.btnPlayerNextEpisode != null) {
-                views.btnPlayerNextEpisode.setVisibility(View.VISIBLE);
-            }
             if (Boolean.FALSE.equals(nextEpisodeAvailable)) {
                 callback.hideNextEpisodeOverlay();
             }
         });
     }
 
-    public void updatePlayerNavControlsVisibility() {
-        int currentEpisodeNumber = callback.getCurrentEpisodeNumber();
-        if (views.btnPlayerPrevEpisode != null) {
-            views.btnPlayerPrevEpisode.setVisibility(View.VISIBLE);
-            boolean hasPrev = currentEpisodeNumber > 1;
-            views.btnPlayerPrevEpisode.setEnabled(hasPrev);
-            views.btnPlayerPrevEpisode.setAlpha(hasPrev ? 1.0f : 0.4f);
-        }
-        if (views.btnPlayerNextEpisode != null) {
-            views.btnPlayerNextEpisode.setVisibility(View.VISIBLE);
-            boolean showNext = isNextEpisodeKnownAvailable();
-            views.btnPlayerNextEpisode.setEnabled(showNext);
-            views.btnPlayerNextEpisode.setAlpha(showNext ? 1.0f : 0.4f);
-        }
+    public void updatePlayerNavButtonsState() {
+        EpisodeControlsBinder.updateNavButtonsState(views.btnPlayerPrevEpisode, null,
+                views.btnPlayerNextEpisode, null, callback.getCurrentEpisodeNumber(), isNextEpisodeKnownAvailable());
     }
 
     @Nullable

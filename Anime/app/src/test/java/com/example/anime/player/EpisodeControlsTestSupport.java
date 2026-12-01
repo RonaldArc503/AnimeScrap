@@ -108,7 +108,7 @@ final class EpisodeControlsTestSupport {
         @Override public void simulateUserTapOnWebViewCenter(boolean oneShot) {
             throw new AssertionError("Unexpected web tap");
         }
-        @Override public void updatePlayerNavControlsVisibility() { events.add("navigation"); }
+        @Override public void updatePlayerNavButtonsState() { events.add("navigation"); }
         @Override public void runOnUiThread(Runnable task) { task.run(); }
         @Override public int getCurrentEpisodeNumber() { return 3; }
         @Override public String getAnimeBaseUrl() { return "https://example.test/serie"; }

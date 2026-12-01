@@ -63,7 +63,7 @@ public class EpisodeSessionTransitionCoordinatorTest {
 
         for (String reset : Arrays.asList("cancelTimeout", "invalidateWebTiming", "stopEndChecker",
                 "cancelCountdown", "hideOverlay",
-                 "loaded:false", "autoFullscreen:true",
+                "loaded:false",
                 "resetWatched", "marked:false", "openingToast:false", "resetNavigation",
                 "releaseExo", "resetWebView", "clearServers", "notifyServers")) {
             assertBefore(reset, "load");
@@ -80,13 +80,17 @@ public class EpisodeSessionTransitionCoordinatorTest {
     }
 
     @Test
-    public void fullscreenIsReappliedAfterLoadingWhenAlreadyActive() {
+    public void fullscreenIsReappliedInBothDirectionsWhenAlreadyActive() {
         host.fullscreen = true;
 
-        coordinator.navigateToEpisode(5);
-
-        assertBefore("load", "fullscreen");
-        assertBefore("fullscreen", "scrollTop");
+        for (int target : new int[]{5, 4}) {
+            host.events.clear();
+            coordinator.navigateToEpisode(target);
+            assertEquals(target, host.number);
+            assertTrue(host.fullscreen);
+            assertBefore("load", "fullscreen");
+            assertBefore("fullscreen", "scrollTop");
+        }
     }
 
     @Test
@@ -105,11 +109,15 @@ public class EpisodeSessionTransitionCoordinatorTest {
     }
 
     @Test
-    public void windowedTransitionDoesNotForceFullscreenImmediately() {
-        coordinator.navigateToEpisode(5);
-
-        assertFalse(host.events.contains("fullscreen"));
-        assertTrue(host.events.contains("scrollTop"));
+    public void windowedNavigationKeepsTheModeInBothDirections() {
+        for (int target : new int[]{5, 4}) {
+            host.events.clear();
+            coordinator.navigateToEpisode(target);
+            assertEquals(target, host.number);
+            assertFalse(host.fullscreen);
+            assertFalse(host.events.contains("fullscreen"));
+            assertTrue(host.events.contains("scrollTop"));
+        }
     }
 
     @Test
@@ -231,7 +239,6 @@ public class EpisodeSessionTransitionCoordinatorTest {
         @Override public String getAnimeEpisodeUrlSuffix() { return suffix; }
         @Override public void setAnimeEpisodeUrlSuffix(String suffix) { this.suffix = suffix; }
         @Override public boolean isFullscreenMode() { return fullscreen; }
-        @Override public void setAutoEnterFullscreenPending(boolean pending) { events.add("autoFullscreen:" + pending); }
         @Override public void setPageLoadedSuccessfully(boolean loaded) { events.add("loaded:" + loaded); }
         @Override public void setEpisodeMarkedWatched(boolean marked) { events.add("marked:" + marked); }
         @Override public void setSkipOpeningToastShown(boolean shown) { events.add("openingToast:" + shown); }
