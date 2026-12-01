@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
+import android.graphics.Rect;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -356,6 +357,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         setContentView(R.layout.activity_episode_detail);
         initViews();
         setupToolbar();
+        setupCommentViewport();
 
         // Inicializar managers unificados AHORA (no en handler diferido) para
         // que saveProgressToLocalPersistence funcione desde el primer momento.
@@ -920,6 +922,35 @@ public class EpisodeDetailActivity extends AppCompatActivity
             });
             ViewCompat.requestApplyInsets(toolbar);
         }
+    }
+
+    private void setupCommentViewport() {
+        View input = findViewById(R.id.episodeCommentInput);
+        int baseBottomMargin = ((ViewGroup.MarginLayoutParams) scrollContent.getLayoutParams()).bottomMargin;
+        ViewCompat.setOnApplyWindowInsetsListener(scrollContent, (view, windowInsets) -> {
+            int bottomInset = isFullscreenMode ? 0 : windowInsets.getInsets(
+                    WindowInsetsCompat.Type.navigationBars() | WindowInsetsCompat.Type.ime()
+            ).bottom;
+            ViewGroup.MarginLayoutParams params = (ViewGroup.MarginLayoutParams) view.getLayoutParams();
+            int bottomMargin = baseBottomMargin + bottomInset;
+            if (params.bottomMargin != bottomMargin) {
+                params.bottomMargin = bottomMargin;
+                view.setLayoutParams(params);
+            }
+            return windowInsets;
+        });
+        scrollContent.addOnLayoutChangeListener((view, left, top, right, bottom,
+                oldLeft, oldTop, oldRight, oldBottom) -> {
+            int viewportHeight = bottom - top;
+            if (viewportHeight >= oldBottom - oldTop || !input.isShown() || !input.hasFocus()) return;
+            Rect visibleArea = new Rect();
+            if (input.getHeight() <= viewportHeight) {
+                input.getDrawingRect(visibleArea);
+            } else {
+                input.getFocusedRect(visibleArea);
+            }
+            input.requestRectangleOnScreen(visibleArea, true);
+        });
     }
 
     private void setupServerRecyclerView() {
@@ -1845,6 +1876,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override
             public void onFullscreenChanged(boolean isFullscreen) {
                 isFullscreenMode = isFullscreen;
+                ViewCompat.requestApplyInsets(scrollContent);
                 EpisodeControlsBinder.updateFullscreenControlsVisibility(uiViews, isFullscreen);
             }
         }, uiViews, this::forceWebAudioUnmuteOnce);

@@ -105,6 +105,7 @@
             android:name="com.example.anime.activities.EpisodeDetailActivity"
             android:theme="@style/Theme.Anime.Player"
             android:parentActivityName=".AnimeDetailActivity"
+            android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden" />
 
         <activity
