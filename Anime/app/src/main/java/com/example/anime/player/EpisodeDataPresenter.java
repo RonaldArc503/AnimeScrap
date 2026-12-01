@@ -66,9 +66,6 @@ public class EpisodeDataPresenter {
         this.selection = selection;
         this.views = views;
         this.context = host.getContext();
-        if (views.btnAdditionalJkServers != null) {
-            views.btnAdditionalJkServers.setOnClickListener(v -> orchestrator.requestAdditionalJkServers());
-        }
     }
 
     public void displayAnimeInfo() {
@@ -137,7 +134,6 @@ public class EpisodeDataPresenter {
             tvLatinoBadgeEpisode.setVisibility(View.GONE);
         }
 
-        TextView tvServersLabel = views.tvServersLabel;
         TextView tvLoadingStatus = views.tvLoadingStatus;
         if (data.servers == null || data.servers.isEmpty()) {
             host.onSourcesUnavailable();
@@ -146,7 +142,7 @@ public class EpisodeDataPresenter {
 
         orchestrator.onEpisodeDataApplied(data.servers);
         List<Server> sorted = orchestrator.sortServersByPriority(data.servers);
-        Log.d(TAG, "Showing all servers in row: " + sorted.size() + " total");
+        Log.d(TAG, "Loaded " + sorted.size() + " servers");
 
         selection.clearAttemptedAutoServerIndexes();
         List<Server> serverList = host.getServerList();
@@ -158,10 +154,6 @@ public class EpisodeDataPresenter {
         if (serverAdapter != null) {
             serverAdapter.setSourceLabelProvider(orchestrator::getServerSourceLabel);
             serverAdapter.notifyDataSetChanged();
-        }
-
-        if (tvServersLabel != null && serverList != null) {
-            tvServersLabel.setText(context.getString(R.string.servers_available) + " (" + serverList.size() + ")");
         }
 
         orchestrator.playInitialServer();
@@ -193,7 +185,7 @@ public class EpisodeDataPresenter {
         serverList.clear();
         serverList.addAll(filtered);
         ServerAdapter serverAdapter = host.getServerAdapter();
-        if (serverAdapter != null) serverAdapter.notifyDataSetChanged();
+        if (serverAdapter != null) serverAdapter.resetStates();
 
         if (!serverList.isEmpty()) orchestrator.playServer(0);
     }

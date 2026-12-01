@@ -1,32 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!--
-  Chip de servidor estilo Crunchyroll.
-  Horizontal, compacto, con estado seleccionado/activo.
--->
 <com.google.android.material.card.MaterialCardView
     xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/cardServer"
-    android:layout_width="wrap_content"
-    android:layout_height="wrap_content"
-    android:layout_marginEnd="8dp"
-    android:layout_marginBottom="6dp"
+    android:layout_width="match_parent"
+    android:layout_height="48dp"
+    android:layout_marginHorizontal="4dp"
+    android:layout_marginBottom="8dp"
     android:clickable="true"
     android:focusable="true"
-    app:cardBackgroundColor="@color/card_dark"
-    app:cardCornerRadius="20dp"
-    app:cardElevation="2dp"
-    app:strokeColor="@color/divider"
+    app:cardBackgroundColor="@color/episode_detail_surface"
+    app:cardCornerRadius="11dp"
+    app:cardElevation="0dp"
+    app:strokeColor="@color/episode_detail_border"
     app:strokeWidth="1dp">
 
     <LinearLayout
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
-        android:gravity="center_vertical"
-        android:paddingStart="14dp"
-        android:paddingEnd="14dp"
+        android:gravity="center"
+        android:layout_gravity="center"
+        android:paddingStart="4dp"
+        android:paddingEnd="4dp"
         android:paddingTop="8dp"
         android:paddingBottom="8dp">
 
@@ -35,7 +32,7 @@
             android:id="@+id/viewStatus"
             android:layout_width="8dp"
             android:layout_height="8dp"
-            android:layout_marginEnd="8dp"
+            android:layout_marginHorizontal="4dp"
             android:background="@drawable/circle_indicator"
             android:visibility="gone" />
 
@@ -46,6 +43,9 @@
             android:layout_height="wrap_content"
             android:textColor="@color/white"
             android:textSize="13sp"
+            android:maxLines="2"
+            android:ellipsize="end"
+            android:gravity="center"
             android:textStyle="bold"
             tools:text="Streamwish" />
 

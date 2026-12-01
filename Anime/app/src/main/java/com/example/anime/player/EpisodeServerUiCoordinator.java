@@ -78,24 +78,7 @@ public class EpisodeServerUiCoordinator {
     }
 
     public void setAdditionalJkState(AdditionalJkState state) {
-        if (views.btnAdditionalJkServers == null) return;
-        views.btnAdditionalJkServers.setVisibility(state == AdditionalJkState.HIDDEN ? View.GONE : View.VISIBLE);
-        views.btnAdditionalJkServers.setEnabled(state != AdditionalJkState.LOADING && state != AdditionalJkState.ADDED);
-        int label = state == AdditionalJkState.LOADING ? R.string.loading_jkanime_servers
-                : state == AdditionalJkState.ADDED ? R.string.added_jkanime_servers
-                : state == AdditionalJkState.RETRY ? R.string.retry_jkanime_servers : R.string.add_jkanime_servers;
-        views.btnAdditionalJkServers.setText(label);
-    }
-
-    public void onAdditionalServersAppended(int start, int count) {
-        ServerAdapter adapter = callback.getServerAdapter();
-        if (adapter != null) adapter.notifyItemRangeInserted(start, count);
-        List<Server> servers = callback.getServerList();
-        Context context = callback.getContext();
-        if (views.tvServersLabel != null && servers != null && context != null) {
-            views.tvServersLabel.setText(context.getString(R.string.servers_available) + " (" + servers.size() + ")");
-        }
-        setAdditionalJkState(AdditionalJkState.ADDED);
+        if (views.serverSection != null) views.serverSection.setAdditionalState(state);
     }
 
     public void showTryingServerUi(int position, @NonNull String serverName) {

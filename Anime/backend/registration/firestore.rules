@@ -47,11 +47,68 @@ service cloud.firestore {
       allow read: if true;
       allow write: if !unavailable(uid);
     }
+    function canUseComments() {
+      return request.auth != null && request.auth.token.firebase.sign_in_provider != 'anonymous'
+        && !unavailable(request.auth.uid);
+    }
+
+    function commentAuthorName() {
+      let profile = /databases/$(database)/documents/users/$(request.auth.uid);
+      let username = exists(profile) ? get(profile).data.get('username', '') : '';
+      return username is string && username.size() > 0 ? username : 'Usuario';
+    }
+
+    function validComment(data) {
+      return data.authorId == request.auth.uid && data.authorName == commentAuthorName()
+        && data.text is string && data.text.size() > 0 && data.text.size() <= 1000
+        && data.spoiler is bool && data.createdAt == request.time;
+    }
+
+    match /episodeComments/{episode}/comments/{comment} {
+      function commentPath() {
+        return /databases/$(database)/documents/episodeComments/$(episode)/comments/$(comment);
+      }
+
+      function validVoteCount() {
+        let vote = /databases/$(database)/documents/episodeComments/$(episode)/comments/$(comment)/likes/$(request.auth.uid);
+        let previous = resource.data.likes;
+        let next = request.resource.data.likes;
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likes'])
+          && previous is int && next is int && next >= 0
+          && ((next == previous + 1 && !exists(vote) && existsAfter(vote))
+            || (next == previous - 1 && exists(vote) && !existsAfter(vote)));
+      }
+
+      allow read: if canUseComments();
+      allow create: if canUseComments() && episode.matches('canon_[a-z0-9_]+#ep_(0|[1-9][0-9]*)')
+        && request.resource.data.keys().hasOnly(['authorId', 'authorName', 'text', 'spoiler', 'createdAt', 'likes'])
+        && validComment(request.resource.data) && request.resource.data.likes is int
+        && request.resource.data.likes == 0;
+      allow update: if canUseComments() && validVoteCount();
+
+      match /replies/{reply} {
+        allow read: if canUseComments();
+        allow create: if canUseComments() && exists(commentPath())
+          && request.resource.data.keys().hasOnly(['authorId', 'authorName', 'text', 'spoiler', 'createdAt'])
+          && validComment(request.resource.data);
+      }
+
+      match /likes/{uid} {
+        allow get: if canUseComments() && request.auth.uid == uid;
+        allow create: if canUseComments() && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(['createdAt'])
+          && request.resource.data.createdAt == request.time
+          && getAfter(commentPath()).data.likes == get(commentPath()).data.likes + 1;
+        allow delete: if canUseComments() && request.auth.uid == uid
+          && getAfter(commentPath()).data.likes == get(commentPath()).data.likes - 1;
+      }
+    }
+
     // Preserve the app's existing access behavior outside the new admin namespaces.
     // This is deliberately NOT a complete security audit of the Android app.
     match /{collection}/{document=**} {
       allow read, write: if !(collection in [
-        'adminConfig', 'adminRuntime', 'adminAdmissions', 'adminModeration', 'adminUsernames', 'users', 'appFeedback', 'appFeedbackState'
+        'adminConfig', 'adminRuntime', 'adminAdmissions', 'adminModeration', 'adminUsernames', 'users', 'appFeedback', 'appFeedbackState', 'episodeComments'
       ]);
     }
   }

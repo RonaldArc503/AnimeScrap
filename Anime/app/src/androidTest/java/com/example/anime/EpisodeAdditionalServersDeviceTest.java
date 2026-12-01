@@ -5,7 +5,8 @@ import android.os.SystemClock;
 import android.util.Log;
 import android.view.View;
 import android.webkit.WebView;
-import androidx.core.widget.NestedScrollView;
+import androidx.recyclerview.widget.GridLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -58,10 +59,12 @@ public class EpisodeAdditionalServersDeviceTest {
                 List<Server> servers = field(activity, "serverList");
                 originalCount.set(servers.size());
                 originalSelection.set(((EpisodePlaybackOrchestrator.Selection) field(activity, "serverSelection")).getCurrentServerIndex());
-                View button = activity.findViewById(R.id.btnAdditionalJkServers);
+                View button = activity.findViewById(R.id.episodeSourceF2);
                 assertEquals(View.VISIBLE, button.getVisibility());
                 assertTrue(button.isEnabled());
                 button.performClick();
+                assertTrue(button.isSelected());
+                assertEquals(View.VISIBLE, activity.findViewById(R.id.episodeSourceSkeleton).getVisibility());
             });
             Log.i(TAG, "AV1_ADVANCING; requested JK metadata while keeping the selected engine");
             long deadline = SystemClock.elapsedRealtime() + 60000;
@@ -82,7 +85,7 @@ public class EpisodeAdditionalServersDeviceTest {
                 StringBuilder names = new StringBuilder();
                 for (Server server : servers) names.append(server.getNombre()).append(" [JK=")
                         .append(orchestrator.isAdditionalJkServer(server)).append("]; ");
-                evidence("Servers: " + names + " Button: " + ((android.widget.TextView) activity.findViewById(R.id.btnAdditionalJkServers)).getText());
+                evidence("Servers: " + names + " Button: " + ((android.widget.TextView) activity.findViewById(R.id.episodeSourceF2)).getText());
             });
             assertTrue("No matching JKAnime Desu entry arrived", jkIndex.get() >= 0);
             scenario.onActivity(activity -> {
@@ -90,7 +93,14 @@ public class EpisodeAdditionalServersDeviceTest {
                 assertTrue(servers.size() > originalCount.get());
                 assertTrue((Boolean) field(activity, "currentEpisodeUsesAv1Data"));
                 assertEquals(originalSelection.get(), ((EpisodePlaybackOrchestrator.Selection) field(activity, "serverSelection")).getCurrentServerIndex());
-                ((NestedScrollView) activity.findViewById(R.id.scrollContent)).fullScroll(View.FOCUS_DOWN);
+                RecyclerView grid = activity.findViewById(R.id.rvServers);
+                assertEquals(4, ((GridLayoutManager) grid.getLayoutManager()).getSpanCount());
+                assertEquals(servers.size() - originalCount.get(), grid.getAdapter().getItemCount());
+                assertEquals(View.GONE, activity.findViewById(R.id.episodeSourceSkeleton).getVisibility());
+                activity.findViewById(R.id.episodeSourceF1).performClick();
+                assertEquals(originalCount.get(), grid.getAdapter().getItemCount());
+                activity.findViewById(R.id.episodeSourceF2).performClick();
+                assertEquals(servers.size() - originalCount.get(), grid.getAdapter().getItemCount());
             });
             Sample after = awaitAdvancing(scenario, true);
             assertSame("Adding entries replaced the active engine", before.engine, after.engine);

@@ -43,3 +43,87 @@ assert.equal(await request('adminModeration/alice', 'PATCH', { banned: true, del
 assert.equal(await request('adminModeration/alice', 'GET'), 200);
 assert.equal(await request('users/alice/data/favorites/items/resurrected', 'PATCH', { title: 'Old queued write' }, token('alice')), 403);
 console.log('Passed 23 Firestore rule checks (local emulator).');
+
+const thread = 'episodeComments/canon_demo#ep_1/comments/';
+const comment = thread + 'first';
+const reply = comment + '/replies/first';
+const vote = comment + '/likes/bob';
+const uid = 'commenter';
+const fullName = `projects/${project}/databases/(default)/documents/`;
+const commentFields = (authorId, authorName, text, spoiler = false) =>
+  fields({ authorId, authorName, text, spoiler });
+const createdAt = [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }];
+const likes = integerValue => ({ integerValue: String(integerValue) });
+const create = (path, data) => ({
+  update: { name: fullName + path, fields: data },
+  updateTransforms: createdAt,
+  currentDocument: { exists: false }
+});
+const countUpdate = count => ({
+  update: { name: fullName + comment, fields: { likes: likes(count) } },
+  updateMask: { fieldPaths: ['likes'] }
+});
+async function commit(writes, bearer) {
+  const url = base.replace(/documents\/$/, 'documents:commit');
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(bearer ? { Authorization: 'Bearer ' + bearer } : {}) },
+    body: JSON.stringify({ writes })
+  });
+  const body = await response.text();
+  if (response.status !== 200 && response.status !== 403) throw new Error(body);
+  return response.status;
+}
+
+async function query(path, operation, body, bearer) {
+  const response = await fetch(base + path.replace('#', '%23') + ':' + operation, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + bearer },
+    body: JSON.stringify(body)
+  });
+  const result = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(result));
+  return result;
+}
+
+assert.equal(await request('users/' + uid, 'PATCH', { username: 'Comentario123' }, 'owner'), 200);
+const entry = { ...commentFields(uid, 'Comentario123', 'Episode discussion'), likes: likes(0) };
+assert.equal(await commit([create(comment, entry)]), 403);
+assert.equal(await commit([create(comment, { ...entry, authorName: { stringValue: 'FalseName' } })], token(uid)), 403);
+assert.equal(await commit([create(comment, { ...entry, likes: likes(99) })], token(uid)), 403);
+assert.equal(await commit([create(comment, entry)], token(uid)), 200);
+assert.equal(await request(comment.replace('#', '%23'), 'GET'), 403);
+assert.equal(await request(comment.replace('#', '%23'), 'GET', undefined, token('bob')), 200);
+assert.equal(await commit([create(reply, commentFields('bob', 'Usuario', 'A spoiler', true))], token('bob')), 200);
+assert.equal(await commit([create(thread + 'missing/replies/nope', commentFields('bob', 'Usuario', 'Orphan'))], token('bob')), 403);
+assert.equal(await commit([countUpdate(1)], token('bob')), 403);
+assert.equal(await commit([create(vote, {})], token('bob')), 403);
+assert.equal(await commit([countUpdate(1), create(vote, {})], token(uid)), 403);
+assert.equal(await commit([countUpdate(1), create(vote, {})], token('bob')), 200);
+assert.equal(await commit([countUpdate(2)], token('bob')), 403);
+assert.equal(await commit([{ delete: fullName + vote }], token('bob')), 403);
+assert.equal(await commit([countUpdate(0), { delete: fullName + vote }], token('bob')), 200);
+assert.equal(await commit([create(thread + 'second', { ...commentFields('alice', 'Alice123', 'Blocked'), likes: likes(0) })], token('alice')), 403);
+const episode = 'episodeComments/canon_demo#ep_1';
+const otherEpisode = 'episodeComments/canon_demo#ep_2';
+assert.equal(await commit([create(thread + 'newer', entry)], token(uid)), 200);
+assert.equal(await commit([create(otherEpisode + '/comments/first', entry)], token(uid)), 200);
+assert.equal(await commit([create('episodeComments/canon_demo#ep_0/comments/first', entry)], token(uid)), 200);
+assert.equal(await commit([countUpdate(1), create(vote, {})], token('bob')), 200);
+
+const commentsFrom = [{ collectionId: 'comments' }];
+const firstCommentOrderedBy = fieldPath => ({
+  structuredQuery: { from: commentsFrom, orderBy: [{ field: { fieldPath }, direction: 'DESCENDING' }], limit: 1 }
+});
+const [mostRecent] = await query(episode, 'runQuery', firstCommentOrderedBy('createdAt'), token(uid));
+assert.equal(mostRecent.document.name, fullName + thread + 'newer');
+const [mostPopular] = await query(episode, 'runQuery', firstCommentOrderedBy('likes'), token(uid));
+assert.equal(mostPopular.document.name, fullName + comment);
+const countComments = {
+  structuredAggregationQuery: { structuredQuery: { from: commentsFrom }, aggregations: [{ alias: 'total', count: {} }] }
+};
+const [firstCount] = await query(episode, 'runAggregationQuery', countComments, token(uid));
+const [secondCount] = await query(otherEpisode, 'runAggregationQuery', countComments, token(uid));
+assert.equal(firstCount.result.aggregateFields.total.integerValue, '2');
+assert.equal(secondCount.result.aggregateFields.total.integerValue, '1');
+console.log('Passed Firestore checks for publishing, replies, voting, sorting and separate episode threads.');

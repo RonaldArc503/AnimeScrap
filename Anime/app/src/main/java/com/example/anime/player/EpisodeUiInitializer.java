@@ -16,7 +16,7 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.example.anime.R;
@@ -55,8 +55,7 @@ public class EpisodeUiInitializer {
         public TextView tvEpisode;
         public TextView tvSubtitle;
         public TextView tvCurrentServer;
-        public TextView tvServersLabel;
-        public MaterialButton btnAdditionalJkServers;
+        public EpisodeServerSection serverSection;
         public TextView tvLatinoBadgeEpisode;
         public ProgressBar progressBar;
         public RecyclerView rvServers;
@@ -106,8 +105,6 @@ public class EpisodeUiInitializer {
         views.tvEpisode = activity.findViewById(R.id.tvEpisode);
         views.tvSubtitle = activity.findViewById(R.id.tvSubtitle);
         views.tvCurrentServer = activity.findViewById(R.id.tvCurrentServer);
-        views.tvServersLabel = activity.findViewById(R.id.tvServersLabel);
-        views.btnAdditionalJkServers = activity.findViewById(R.id.btnAdditionalJkServers);
         views.tvLatinoBadgeEpisode = activity.findViewById(R.id.tvLatinoBadgeEpisode);
         views.progressBar = activity.findViewById(R.id.progressBar);
         views.rvServers = activity.findViewById(R.id.rvServers);
@@ -181,7 +178,7 @@ public class EpisodeUiInitializer {
             @NonNull List<Server> serverList,
             @NonNull ServerAdapter.OnServerClickListener listener) {
         ServerAdapter serverAdapter = new ServerAdapter(context, serverList, listener);
-        rvServers.setLayoutManager(new LinearLayoutManager(context, LinearLayoutManager.HORIZONTAL, false));
+        rvServers.setLayoutManager(new GridLayoutManager(context, 4));
         rvServers.setAdapter(serverAdapter);
         return serverAdapter;
     }

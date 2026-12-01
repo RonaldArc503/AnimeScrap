@@ -45,6 +45,7 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.bumptech.glide.Glide;
+import com.example.anime.comments.EpisodeCommentsSection;
 import com.example.anime.AnimeDetailActivity;
 import com.example.anime.ContinueWatchingManager;
 import com.example.anime.HomeFragment;
@@ -65,6 +66,7 @@ import com.example.anime.player.EpisodeWatchedCallback;
 import com.example.anime.player.EpisodePlaybackActionCoordinator;
 import com.example.anime.player.EpisodePlaybackState;
 import com.example.anime.player.EpisodePlaybackTimeCoordinator;
+import com.example.anime.player.EpisodeServerSection;
 import com.example.anime.player.EpisodeServerUiCoordinator;
 import com.example.anime.player.EpisodePlaybackEngineCoordinator;
 import com.example.anime.player.EpisodePlaybackLifecycleCoordinator;
@@ -183,7 +185,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private TextView tvSubtitle;
     private TextView tvCurrentServer;
     private TextView tvSynopsis;
-    private TextView tvServersLabel;
+    private EpisodeCommentsSection commentsSection;
     private TextView tvLatinoBadgeEpisode;
     private ProgressBar progressBar;
     private RecyclerView rvServers;
@@ -427,6 +429,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         evictExpiredDiskCache();
 
         setupServerRecyclerView();
+        commentsSection = new EpisodeCommentsSection(findViewById(R.id.episodeComments));
         setupWebView();
         EpisodeUiInitializer.setupCustomControls(this, uiViews, playbackActionCoordinator, navigationCoordinator);
         gestureController = EpisodeUiInitializer.setupGestureDetector(uiViews, playbackActionCoordinator);
@@ -528,7 +531,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
         tvEpisode = v.tvEpisode;
         tvSubtitle = v.tvSubtitle;
         tvCurrentServer = v.tvCurrentServer;
-        tvServersLabel = v.tvServersLabel;
         tvLatinoBadgeEpisode = v.tvLatinoBadgeEpisode;
         progressBar = v.progressBar;
         rvServers = v.rvServers;
@@ -914,6 +916,8 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private void setupServerRecyclerView() {
         serverList = new ArrayList<>();
         serverAdapter = EpisodeUiInitializer.setupServerRecyclerView(this, rvServers, serverList, this);
+        uiViews.serverSection = new EpisodeServerSection(findViewById(R.id.episodeServers),
+                serverAdapter, serverList, playbackOrchestrator);
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -984,6 +988,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
         if (episodeDataPresenter != null) {
             episodeDataPresenter.displayAnimeInfo();
         }
+        if (commentsSection != null && animeItem != null) {
+            commentsSection.showEpisode(animeItem.getTitulo(), animeItem.getDetailUrl(), currentEpisodeNumber);
+        }
     }
 
     public static void prewarmAV1EpisodeCache(
@@ -1014,8 +1021,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 if (isFinishing() || isDestroyed()) return;
                 String id = getIntent().getStringExtra(com.example.anime.offline.OfflineDownloads.EXTRA_DOWNLOAD_ID);
                 if (downloads.playable(id) == null) { onServerLoadFailed(); return; }
-                rvServers.setVisibility(View.GONE);
-                findViewById(R.id.btnAdditionalJkServers).setVisibility(View.GONE);
+                findViewById(R.id.episodeServers).setVisibility(View.GONE);
                 if (uiViews.btnLanguage != null) uiViews.btnLanguage.setVisibility(View.GONE);
                 if (progressBar != null) progressBar.setVisibility(View.GONE);
                 if (tvCurrentServer != null) tvCurrentServer.setText(R.string.offline_ready);
@@ -1330,8 +1336,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
             @Override public void onBackupServersReady(@NonNull List<Server> backupServers, long resumeMs) {
                 serverList.clear();
                 serverList.addAll(backupServers);
-                serverAdapter.notifyDataSetChanged();
-                tvServersLabel.setText(getString(R.string.servers_available) + " (" + serverList.size() + ")");
+                serverAdapter.resetStates();
                 if (resumeMs > 0) {
                     playbackState.setRecoveryPositionMs(resumeMs);
                     if (webTimingCoordinator != null) {
@@ -1969,6 +1974,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 serverSelection.setRuntimeFallbackAttempted(false);
                 serverSelection.setCurrentServerIndex(-1);
                 serverList.clear();
+                if (uiViews.serverSection != null) uiViews.serverSection.setAdditionalState(EpisodeServerUiCoordinator.AdditionalJkState.HIDDEN);
                 if (serverAdapter != null) serverAdapter.resetStates();
                 findViewById(R.id.sourceRecoveryActions).setVisibility(View.GONE);
             }
@@ -2069,6 +2075,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     @Override protected void onDestroy() {
+        if (commentsSection != null) commentsSection.close();
         if (lifecycleCoordinator != null) lifecycleCoordinator.close();
         if (sourceRecovery != null) sourceRecovery.release();
         if (dataLoader != null) dataLoader.release();
