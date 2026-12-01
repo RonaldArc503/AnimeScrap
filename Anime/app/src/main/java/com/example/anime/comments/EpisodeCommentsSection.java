@@ -8,6 +8,7 @@ import android.text.TextWatcher;
 import android.text.format.DateUtils;
 import android.view.LayoutInflater;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.CheckBox;
@@ -18,6 +19,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.appcompat.app.AlertDialog;
+import androidx.appcompat.widget.PopupMenu;
 import androidx.core.content.ContextCompat;
 
 import com.bumptech.glide.Glide;
@@ -47,6 +49,7 @@ public final class EpisodeCommentsSection {
     private final View composer;
     private final LinearLayout list;
     private final TextView count;
+    private final View sortOptions;
     private final TextView recent;
     private final TextView popular;
     private final TextView message;
@@ -99,6 +102,7 @@ public final class EpisodeCommentsSection {
         composer = root.findViewById(R.id.episodeCommentComposer);
         list = root.findViewById(R.id.episodeCommentsList);
         count = root.findViewById(R.id.episodeCommentCount);
+        sortOptions = root.findViewById(R.id.episodeCommentsSort);
         recent = root.findViewById(R.id.episodeCommentsRecent);
         popular = root.findViewById(R.id.episodeCommentsPopular);
         message = root.findViewById(R.id.episodeCommentsMessage);
@@ -203,8 +207,7 @@ public final class EpisodeCommentsSection {
         clearResults();
         boolean canRead = !episodeKey.isEmpty() && uid != null;
         root.setVisibility(episodeKey.isEmpty() ? View.GONE : View.VISIBLE);
-        recent.setVisibility(canRead ? View.VISIBLE : View.GONE);
-        popular.setVisibility(canRead ? View.VISIBLE : View.GONE);
+        sortOptions.setVisibility(canRead ? View.VISIBLE : View.GONE);
         composer.setVisibility(canRead ? View.VISIBLE : View.GONE);
         setMessage(canRead ? 0 : R.string.episode_comment_login);
         root.removeCallbacks(loadVisibleThread);
@@ -291,9 +294,15 @@ public final class EpisodeCommentsSection {
         if (parent == null) {
             repliesByParent.put(comment.id, new Replies(row, comment.id));
         } else {
-            row.setBackgroundResource(R.drawable.episode_reply);
-            int padding = Math.round(12 * root.getResources().getDisplayMetrics().density);
-            row.setPadding(padding, padding, padding, padding);
+            View avatar = row.findViewById(R.id.commentAvatarFrame);
+            ViewGroup.LayoutParams avatarSize = avatar.getLayoutParams();
+            avatarSize.width = root.getResources().getDimensionPixelSize(R.dimen.episode_comment_reply_avatar);
+            avatarSize.height = avatarSize.width;
+            avatar.setLayoutParams(avatarSize);
+
+            ViewGroup.MarginLayoutParams rowLayout = (ViewGroup.MarginLayoutParams) row.getLayoutParams();
+            rowLayout.topMargin = root.getResources().getDimensionPixelSize(R.dimen.episode_comment_reply_spacing);
+            row.setLayoutParams(rowLayout);
         }
 
         String name = comment.authorName == null || comment.authorName.trim().isEmpty()
@@ -310,7 +319,7 @@ public final class EpisodeCommentsSection {
         body.setText(comment.text);
         if (comment.spoiler) {
             body.setVisibility(View.GONE);
-            reveal.setVisibility(View.VISIBLE);
+            row.findViewById(R.id.commentSpoilerBanner).setVisibility(View.VISIBLE);
             reveal.setOnClickListener(view -> {
                 boolean hidden = body.getVisibility() != View.VISIBLE;
                 body.setVisibility(hidden ? View.VISIBLE : View.GONE);
@@ -318,11 +327,11 @@ public final class EpisodeCommentsSection {
             });
         }
 
-        View delete = row.findViewById(R.id.commentDelete);
+        View menu = row.findViewById(R.id.commentMenu);
         boolean own = uid != null && uid.equals(comment.authorId);
         if (own) {
-            delete.setVisibility(View.VISIBLE);
-            delete.setOnClickListener(view -> confirmDelete(parent, comment.id, delete));
+            menu.setVisibility(View.VISIBLE);
+            menu.setOnClickListener(anchor -> showCommentMenu(anchor, parent, comment.id));
         }
         TextView like = row.findViewById(R.id.commentLike);
         View reply = row.findViewById(R.id.commentReply);
@@ -348,6 +357,15 @@ public final class EpisodeCommentsSection {
             Glide.with(image).load(avatar.getOptimizedUrl()).circleCrop()
                     .diskCacheStrategy(DiskCacheStrategy.RESOURCE).into(image);
         }
+    }
+
+    private void showCommentMenu(View anchor, String parent, String id) {
+        PopupMenu popup = new PopupMenu(anchor.getContext(), anchor);
+        popup.getMenu().add(R.string.episode_comment_delete).setOnMenuItemClickListener(item -> {
+            confirmDelete(parent, id, anchor);
+            return true;
+        });
+        popup.show();
     }
 
     private void confirmDelete(String parent, String id, View action) {
@@ -454,7 +472,7 @@ public final class EpisodeCommentsSection {
         input.setEnabled(!sending);
         spoiler.setEnabled(!sending);
         send.setEnabled(!sending && !input.getText().toString().trim().isEmpty());
-        send.setAlpha(send.isEnabled() ? 1f : 0.65f);
+        send.setAlpha(send.isEnabled() ? 1f : 0.82f);
     }
 
     private void setMessage(int text) {
@@ -476,8 +494,9 @@ public final class EpisodeCommentsSection {
     }
 
     private static int avatarColor(String author) {
-        int[] colors = { R.color.episode_detail_accent, R.color.episode_detail_pink,
-                R.color.episode_detail_green, R.color.episode_detail_muted };
+        int[] colors = { R.color.episode_comment_avatar_lavender, R.color.episode_comment_avatar_plum,
+                R.color.episode_comment_avatar_teal, R.color.episode_comment_avatar_blue,
+                R.color.episode_comment_avatar_gold };
         return colors[Math.floorMod(author == null ? 0 : author.hashCode(), colors.length)];
     }
 
@@ -531,7 +550,7 @@ public final class EpisodeCommentsSection {
             int label = liked == null ? R.string.episode_comment_toggle_like
                     : (selected ? R.string.episode_comment_unlike : R.string.episode_comment_like);
             button.setContentDescription(root.getResources().getString(label, count));
-            int tint = color(selected ? R.color.episode_detail_accent : R.color.episode_detail_muted);
+            int tint = color(selected ? R.color.episode_comment_accent : R.color.episode_detail_muted);
             button.setTextColor(tint);
             button.setCompoundDrawableTintList(ColorStateList.valueOf(tint));
         }
@@ -541,6 +560,7 @@ public final class EpisodeCommentsSection {
         private final int generation = viewGeneration;
         private final String parent;
         private final LinearLayout container;
+        private final TextView openReplies;
         private final TextView moreReplies;
         private final Map<String, View> rows = new HashMap<>();
         private DocumentSnapshot after;
@@ -548,10 +568,11 @@ public final class EpisodeCommentsSection {
         Replies(View row, String parent) {
             this.parent = parent;
             container = row.findViewById(R.id.commentReplies);
+            openReplies = row.findViewById(R.id.commentOpenReplies);
             moreReplies = row.findViewById(R.id.commentMoreReplies);
-            moreReplies.setText(R.string.episode_replies_open);
-            moreReplies.setVisibility(View.VISIBLE);
-            moreReplies.setOnClickListener(view -> load());
+            openReplies.setVisibility(View.VISIBLE);
+            openReplies.setOnClickListener(view -> load(openReplies));
+            moreReplies.setOnClickListener(view -> load(moreReplies));
         }
 
         void add(EpisodeComment reply, boolean prepend) {
@@ -565,14 +586,14 @@ public final class EpisodeCommentsSection {
             if (row != null) container.removeView(row);
         }
 
-        void load() {
+        void load(TextView trigger) {
             expandedReplies = true;
-            moreReplies.setVisibility(View.GONE);
+            trigger.setVisibility(View.GONE);
             repository.loadReplies(episodeKey, parent, after).addOnCompleteListener(task -> {
                 if (generation != viewGeneration || removedComments.contains(parent)) return;
                 if (!task.isSuccessful()) {
-                    moreReplies.setText(R.string.episode_comment_retry_replies);
-                    moreReplies.setVisibility(View.VISIBLE);
+                    trigger.setText(R.string.episode_comment_retry_replies);
+                    trigger.setVisibility(View.VISIBLE);
                     return;
                 }
                 List<DocumentSnapshot> documents = task.getResult().getDocuments();

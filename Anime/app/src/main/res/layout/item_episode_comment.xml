@@ -1,15 +1,23 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginTop="16dp"
+    android:layout_marginTop="20dp"
     android:orientation="horizontal">
 
     <FrameLayout
-        android:layout_width="38dp"
-        android:layout_height="38dp"
+        android:id="@+id/commentAvatarFrame"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
         android:importantForAccessibility="noHideDescendants">
 
-        <TextView android:id="@+id/commentAvatar" style="@style/EpisodeDetail.Avatar" />
+        <TextView
+            android:id="@+id/commentAvatar"
+            style="@style/EpisodeDetail.Avatar"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            tools:text="KU" />
 
         <ImageView
             android:id="@+id/commentAvatarImage"
@@ -21,75 +29,135 @@
     <LinearLayout
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_marginStart="11dp"
+        android:layout_marginStart="12dp"
         android:layout_weight="1"
         android:orientation="vertical">
 
-        <LinearLayout
+        <androidx.constraintlayout.widget.ConstraintLayout
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
+            android:layout_height="wrap_content">
 
             <TextView
                 android:id="@+id/commentAuthor"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
                 android:textColor="@color/episode_detail_text"
-                android:textSize="15sp"
-                android:textStyle="bold" />
+                android:textSize="14sp"
+                android:textStyle="bold"
+                app:layout_constrainedWidth="true"
+                app:layout_constraintEnd_toStartOf="@id/commentTime"
+                app:layout_constraintHorizontal_bias="0"
+                app:layout_constraintHorizontal_chainStyle="packed"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toTopOf="parent"
+                tools:text="kuroneko_09" />
 
             <TextView
                 android:id="@+id/commentTime"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="@color/episode_detail_muted"
+                android:textSize="12sp"
+                app:layout_constraintBaseline_toBaselineOf="@id/commentAuthor"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintStart_toEndOf="@id/commentAuthor"
+                tools:text="Hace 12 min" />
+        </androidx.constraintlayout.widget.ConstraintLayout>
+
+        <LinearLayout
+            android:id="@+id/commentSpoilerBanner"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="5dp"
+            android:background="@drawable/episode_comment_spoiler_banner"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="14dp"
+            android:paddingEnd="6dp"
+            android:visibility="gone">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="@string/episode_comment_contains_spoiler"
                 android:textColor="@color/episode_detail_muted"
                 android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/commentReveal"
+                style="@style/EpisodeDetail.CommentAction"
+                android:text="@string/episode_comment_reveal"
+                android:textColor="@color/episode_comment_accent"
+                android:textStyle="bold" />
         </LinearLayout>
 
         <TextView
             android:id="@+id/commentBody"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:lineSpacingExtra="3dp"
+            android:layout_marginTop="3dp"
+            android:lineSpacingExtra="2dp"
             android:textColor="@color/episode_detail_text"
-            android:textSize="15sp" />
-
-        <TextView
-            android:id="@+id/commentReveal"
-            style="@style/EpisodeDetail.CommentAction"
-            android:text="@string/episode_comment_reveal"
-            android:visibility="gone" />
+            android:textSize="15sp"
+            tools:text="El final del episodio me dejó sin palabras, ¡qué manera de cerrar!" />
 
         <LinearLayout
             android:id="@+id/commentActions"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
+            android:layout_marginTop="3dp"
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
             <TextView
                 android:id="@+id/commentLike"
                 style="@style/EpisodeDetail.CommentAction"
-                android:drawableStart="@drawable/ic_episode_comment_like"
-                android:drawablePadding="6dp"
-                android:textColor="@color/episode_detail_muted" />
+                android:minWidth="44dp"
+                android:drawableStart="@drawable/episode_comment_like_state"
+                android:drawablePadding="7dp"
+                android:paddingStart="0dp"
+                android:paddingEnd="5dp"
+                android:gravity="center_vertical|start"
+                tools:text="12" />
 
             <TextView
                 android:id="@+id/commentReply"
                 style="@style/EpisodeDetail.CommentAction"
-                android:layout_marginStart="10dp"
+                android:layout_marginStart="5dp"
+                android:paddingHorizontal="5dp"
                 android:text="@string/episode_comment_reply" />
-            <TextView
-                android:id="@+id/commentDelete"
-                style="@style/EpisodeDetail.CommentAction"
-                android:layout_marginStart="6dp"
-                android:text="@string/episode_comment_delete"
-                android:textColor="@color/episode_detail_pink"
-                android:visibility="gone" />
+
+            <FrameLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1">
+
+                <TextView
+                    android:id="@+id/commentOpenReplies"
+                    style="@style/EpisodeDetail.CommentAction"
+                    android:layout_width="match_parent"
+                    android:gravity="center"
+                    android:paddingHorizontal="2dp"
+                    android:text="@string/episode_replies_open"
+                    android:textColor="@color/episode_comment_accent"
+                    android:visibility="gone" />
+            </FrameLayout>
+
+            <ImageButton
+                android:id="@+id/commentMenu"
+                android:layout_width="40dp"
+                android:layout_height="44dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/episode_comment_options"
+                android:src="@drawable/ic_episode_comment_menu"
+                android:visibility="gone"
+                app:tint="@color/episode_detail_muted" />
         </LinearLayout>
 
         <LinearLayout
@@ -101,7 +169,9 @@
         <TextView
             android:id="@+id/commentMoreReplies"
             style="@style/EpisodeDetail.CommentAction"
+            android:paddingStart="0dp"
             android:text="@string/episode_replies_more"
+            android:textColor="@color/episode_comment_accent"
             android:visibility="gone" />
 
     </LinearLayout>
