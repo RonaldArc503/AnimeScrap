@@ -7,7 +7,7 @@ import type { Firestore } from 'firebase-admin/firestore';
 import { deleteAccount, requireRecentLogin, updateAccount, usernameAvailable } from './account.ts';
 import { deleteEpisodeThread } from './episode-comments.ts';
 
-const VERSION = 'supabase-gateway-v6-episode-threads';
+const VERSION = 'supabase-gateway-v7-episode-threads';
 const GOOGLE_AUDIENCE = '29170251041-4gai79vradfc815fbhqauaotvk172e71.apps.googleusercontent.com';
 const googleKeys = createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'));
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), {

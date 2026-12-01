@@ -42,7 +42,7 @@ Deno.test({
     const deletion = db.doc('adminRuntime/episodeCommentDeletion/episodes/' + episode + '/threads/' + comment);
     try {
       await Promise.all([
-        thread.set({ authorId: 'alice', authorName: 'Alice', text: 'Parent', createdAt: new Date(), likes: 1 }),
+        thread.set({ authorId: 'alice', authorName: 'Alice', text: 'Legacy parent without createdAt', likes: 1 }),
         other.set({ authorId: 'bob', text: 'Untouched' }),
         reply.set({ authorId: 'bob', text: 'Reply' }),
         nested.set({ authorId: 'cara', text: 'Nested reply' }),
@@ -58,6 +58,8 @@ Deno.test({
       const interrupted = new Proxy(db, {
         get(target, property) {
           if (property === 'recursiveDelete') return async () => {
+            const tombstone = await thread.get();
+            assert(tombstone.get('deleted') === true && tombstone.get('createdAt'), 'Legacy parent must be hidden');
             await thread.delete();
             throw new Error('Simulated interruption after removing the parent');
           };

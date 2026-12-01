@@ -19,7 +19,8 @@ export async function deleteEpisodeThread(db: Firestore, uid: string, input: Rec
     if (!job.exists) {
       // Hide the thread and freeze replies and votes before deleting descendants.
       tx.set(deletion, { ownerId: uid, complete: false });
-      tx.set(thread, { createdAt: entry.get('createdAt'), likes: 0, deleted: true });
+      const createdAt = entry.get('createdAt') ?? entry.createTime;
+      tx.set(thread, { createdAt, likes: 0, deleted: true });
     }
     return true;
   });

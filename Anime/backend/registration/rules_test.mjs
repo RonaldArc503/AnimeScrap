@@ -202,6 +202,15 @@ assert.equal(await commit([{ delete: fullName + notifiedReply }], token('bob')),
 assert.equal(await commit([{ delete: fullName + noticePath }, { delete: fullName + notifiedReply }], token('bob')), 200);
 assert.equal(await request(noticeUrl, 'GET', undefined, token(uid)), 404);
 
+assert.equal(await commit([create(notifiedReply, replyData), create(noticePath, noticeData)], token('bob')), 200);
+assert.equal(await commit([{ delete: fullName + noticePath }], 'owner'), 200);
+const missingNoticeDeletion = [{ delete: fullName + noticePath }, { delete: fullName + notifiedReply }];
+assert.equal(await commit(missingNoticeDeletion, token('cara')), 403);
+assert.equal(await commit([{ delete: fullName + noticePath.replace(`/${uid}/`, '/cara/') },
+  { delete: fullName + notifiedReply }], token('bob')), 403);
+assert.equal(await commit(missingNoticeDeletion, token('bob')), 200);
+assert.equal(await request(notifiedReply.replace('#', '%23'), 'GET', undefined, token(uid)), 404);
+
 const spoilerId = 'notice-spoiler';
 const spoilerPath = 'episodeReplyNotifications/' + uid + '/items/' + threadKey + '|' + spoilerId;
 const spoilerReply = targetThread + '/replies/' + spoilerId;

@@ -144,6 +144,13 @@ service cloud.firestore {
           && data.createdAt == request.time;
       }
 
+      function deletesOwnReply(parts) {
+        let path = /databases/$(database)/documents/episodeComments/$(parts[0])/comments/$(parts[1])/replies/$(parts[2]);
+        let reply = get(path).data;
+        return reply.authorId == request.auth.uid && reply.get('noticeOwner', null) == owner
+          && !existsAfter(path);
+      }
+
       allow read: if canUseComments() && request.auth.uid == owner;
       allow create: if canUseComments() && request.auth.uid != owner
         && request.resource.data.keys().hasOnly(['episode', 'thread', 'reply', 'threadKey', 'title', 'url', 'number',
@@ -159,8 +166,9 @@ service cloud.firestore {
         && (request.resource.data.url == ''
           || request.resource.data.url.matches('https://(animeav1[.]com/media/[A-Za-z0-9_-]+/|jkanime[.]net/[A-Za-z0-9_-]+/|animev1[.]com/ver/[A-Za-z0-9_-]+-|latinoyt[.]com/anime/[A-Za-z0-9_-]+-(capitulo|episodio)-)[0-9]{1,10}/?'))
         && matchesNewReply(request.resource.data);
-      allow delete: if canUseComments() && resource.data.authorId == request.auth.uid
-        && exists(replyPath(resource.data)) && !existsAfter(replyPath(resource.data));
+      // The reply is the ownership source even when its inbox item is already absent.
+      allow delete: if canUseComments() && id.matches('[^|]+[|][^|]+[|][^|]+')
+        && deletesOwnReply(id.split('[|]'));
     }
 
     // Preserve the app's existing access behavior outside the new admin namespaces.
