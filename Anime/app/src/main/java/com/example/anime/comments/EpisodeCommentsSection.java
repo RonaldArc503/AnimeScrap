@@ -31,10 +31,13 @@ import com.example.anime.R;
 import com.example.anime.data.repository.ProfileMediaRepository;
 import com.example.anime.models.ProfileMediaItem;
 import com.example.anime.utils.CanonicalAnimeUtil;
+import com.google.android.gms.tasks.Task;
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseUser;
 import com.google.firebase.firestore.DocumentSnapshot;
+import com.google.firebase.firestore.QuerySnapshot;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -90,12 +93,14 @@ public final class EpisodeCommentsSection {
     private int viewGeneration;
     private int episodeGeneration;
     private boolean sortByLikes;
+    private boolean requestedSortByLikes;
     private boolean sending;
     private DocumentSnapshot cursor;
+    private Task<QuerySnapshot> pageRequest;
+    private List<EpisodeComment> postsDuringReplacement;
     private boolean foreground;
     private boolean visible;
     private boolean closed;
-    private boolean loading;
     private boolean hasMore;
     private boolean expandedReplies;
     private int pages;
@@ -124,7 +129,9 @@ public final class EpisodeCommentsSection {
 
         recent.setOnClickListener(view -> sort(false));
         popular.setOnClickListener(view -> sort(true));
-        more.setOnClickListener(view -> loadPage());
+        more.setOnClickListener(view -> {
+            if (pageRequest == null) loadPage(sortByLikes, pages == 0);
+        });
         refreshAction.setOnClickListener(view -> refresh());
         replyTarget.setOnClickListener(view -> finishReply());
         send.setOnClickListener(view -> post());
@@ -233,6 +240,8 @@ public final class EpisodeCommentsSection {
             observer.removeOnGlobalLayoutListener(layoutObserver);
         }
         auth.removeAuthStateListener(authListener);
+        pageRequest = null;
+        postsDuringReplacement = null;
         viewGeneration++;
         episodeGeneration++;
     }
@@ -248,7 +257,7 @@ public final class EpisodeCommentsSection {
     }
 
     private void loadWhenVisible() {
-        if (!visible || uid == null || episodeKey.isEmpty() || loading) return;
+        if (!visible || uid == null || episodeKey.isEmpty() || pageRequest != null) return;
         if (lastRequestAt < 0 || (pages <= 1 && !expandedReplies && replyTo == null && !sending
                 && SystemClock.elapsedRealtime() - lastRequestAt >= REFRESH_AFTER_MS)) {
             refresh();
@@ -276,7 +285,13 @@ public final class EpisodeCommentsSection {
         removedReplies.clear();
         knownVotes.clear();
         lastRequestAt = -1;
-        clearResults();
+        pageRequest = null;
+        postsDuringReplacement = null;
+        clearRows();
+        count.setVisibility(View.GONE);
+        more.setVisibility(View.GONE);
+        refreshAction.setVisibility(View.GONE);
+        selectSort(sortByLikes);
         boolean canRead = !episodeKey.isEmpty() && uid != null;
         root.setVisibility(episodeKey.isEmpty() ? View.GONE : View.VISIBLE);
         sortOptions.setVisibility(canRead ? View.VISIBLE : View.GONE);
@@ -288,51 +303,63 @@ public final class EpisodeCommentsSection {
     }
 
     private void sort(boolean byLikes) {
-        if (sortByLikes == byLikes) return;
-        sortByLikes = byLikes;
-        refresh();
+        if (byLikes == (pageRequest == null ? sortByLikes : requestedSortByLikes)) return;
+        loadPage(byLikes, true);
     }
 
-    private void clearResults() {
+    private void clearRows() {
         viewGeneration++;
         cursor = null;
         pages = 0;
         hasMore = false;
-        loading = false;
         expandedReplies = false;
         list.removeAllViews();
         commentRows.clear();
         repliesByParent.clear();
-        count.setVisibility(View.GONE);
-        more.setVisibility(View.GONE);
-        refreshAction.setVisibility(View.GONE);
-        recent.setSelected(!sortByLikes);
-        popular.setSelected(sortByLikes);
+    }
+
+    private void selectSort(boolean byLikes) {
+        recent.setSelected(!byLikes);
+        popular.setSelected(byLikes);
     }
 
     private void refresh() {
-        if (!visible || uid == null || episodeKey.isEmpty()) return;
-        clearResults();
-        loadPage();
+        if (pageRequest == null) loadPage(sortByLikes, true);
     }
 
-    private void loadPage() {
-        if (loading || !visible || uid == null) return;
-        loading = true;
+    private void loadPage(boolean byLikes, boolean replace) {
+        if (!visible || uid == null || episodeKey.isEmpty()) return;
+        requestedSortByLikes = byLikes;
+        selectSort(byLikes);
         lastRequestAt = SystemClock.elapsedRealtime();
-        int generation = viewGeneration;
-        if (cursor == null) setMessage(R.string.episode_comments_loading);
-        more.setVisibility(View.GONE);
-        refreshAction.setVisibility(View.GONE);
-        repository.loadComments(episodeKey, sortByLikes, cursor).addOnCompleteListener(task -> {
-            if (generation != viewGeneration) return;
-            loading = false;
+        DocumentSnapshot after = replace ? null : cursor;
+        boolean keepResults = pages > 0 || !commentRows.isEmpty();
+        if (!keepResults) {
+            if (after == null) setMessage(R.string.episode_comments_loading);
+            more.setVisibility(View.GONE);
+            refreshAction.setVisibility(View.GONE);
+        }
+        List<EpisodeComment> localPosts = replace ? new ArrayList<>() : null;
+        postsDuringReplacement = localPosts;
+        pageRequest = repository.loadComments(episodeKey, byLikes, after);
+        pageRequest.addOnCompleteListener(task -> {
+            if (task != pageRequest) return;
+            pageRequest = null;
+            postsDuringReplacement = null;
             if (!task.isSuccessful()) {
+                if (keepResults || !commentRows.isEmpty()) {
+                    selectSort(sortByLikes);
+                    toast(R.string.episode_comments_error);
+                    return;
+                }
+                sortByLikes = byLikes;
                 setMessage(R.string.episode_comments_error);
                 showMore(R.string.episode_comment_retry);
                 return;
             }
 
+            if (replace) clearRows();
+            sortByLikes = byLikes;
             pages++;
             List<DocumentSnapshot> documents = task.getResult().getDocuments();
             int shown = Math.min(documents.size(), EpisodeCommentRepository.COMMENTS_PER_PAGE);
@@ -340,10 +367,14 @@ public final class EpisodeCommentsSection {
                 cursor = documents.get(i);
                 addTopComment(EpisodeComment.from(cursor), false);
             }
+            if (localPosts != null) {
+                for (EpisodeComment posted : localPosts) addTopComment(posted, !byLikes);
+            }
             hasMore = documents.size() > shown;
             updateCount();
             setMessage(commentRows.isEmpty() && !hasMore ? R.string.episode_comments_empty : 0);
             if (hasMore) showMore(R.string.episode_comments_more);
+            else more.setVisibility(View.GONE);
             refreshAction.setVisibility(View.VISIBLE);
             openRequestedThread();
         });
@@ -530,6 +561,7 @@ public final class EpisodeCommentsSection {
             } else {
                 input.setText("");
                 spoiler.setChecked(false);
+                if (postsDuringReplacement != null) postsDuringReplacement.add(posted);
                 addTopComment(posted, !sortByLikes);
                 updateCount();
                 setMessage(0);

@@ -1,5 +1,4 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/episodeComments"
     android:layout_width="match_parent"
@@ -10,72 +9,54 @@
     android:paddingTop="28dp"
     android:paddingBottom="36dp">
 
-    <androidx.constraintlayout.widget.ConstraintLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content">
+    <LinearLayout
+        android:id="@+id/episodeCommentsHeading"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:baselineAligned="true"
+        android:gravity="center_vertical">
 
-        <LinearLayout
-            android:id="@+id/episodeCommentsHeading"
+        <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:baselineAligned="true"
-            android:gravity="center_vertical">
+            android:accessibilityHeading="true"
+            android:text="@string/episode_comments_title"
+            android:textColor="@color/episode_detail_text"
+            android:textSize="20sp"
+            android:textStyle="bold" />
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:accessibilityHeading="true"
-                android:text="@string/episode_comments_title"
-                android:textColor="@color/episode_detail_text"
-                android:textSize="20sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/episodeCommentCount"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="7dp"
-                android:textColor="@color/episode_detail_muted"
-                android:textSize="13sp"
-                android:visibility="gone"
-                tools:text="14"
-                tools:visibility="visible" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:id="@+id/episodeCommentsSort"
+        <TextView
+            android:id="@+id/episodeCommentCount"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:background="@drawable/episode_comment_sort_track"
-            android:orientation="horizontal"
-            android:padding="2dp">
+            android:layout_marginStart="7dp"
+            android:textColor="@color/episode_detail_muted"
+            android:textSize="13sp"
+            android:visibility="gone"
+            tools:text="14"
+            tools:visibility="visible" />
+    </LinearLayout>
 
-            <TextView
-                android:id="@+id/episodeCommentsRecent"
-                style="@style/EpisodeDetail.Sort"
-                android:text="@string/episode_comments_recent" />
+    <LinearLayout
+        android:id="@+id/episodeCommentsSort"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center_horizontal"
+        android:layout_marginTop="8dp"
+        android:background="@drawable/episode_comment_sort_track"
+        android:orientation="horizontal"
+        android:padding="2dp">
 
-            <TextView
-                android:id="@+id/episodeCommentsPopular"
-                style="@style/EpisodeDetail.Sort"
-                android:text="@string/episode_comments_popular" />
-        </LinearLayout>
+        <TextView
+            android:id="@+id/episodeCommentsRecent"
+            style="@style/EpisodeDetail.Sort"
+            android:text="@string/episode_comments_recent" />
 
-        <androidx.constraintlayout.helper.widget.Flow
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            app:constraint_referenced_ids="episodeCommentsHeading,episodeCommentsSort"
-            app:flow_firstHorizontalStyle="spread_inside"
-            app:flow_horizontalGap="8dp"
-            app:flow_horizontalStyle="spread_inside"
-            app:flow_verticalAlign="center"
-            app:flow_verticalGap="8dp"
-            app:flow_wrapMode="chain"
-            app:layout_constraintBottom_toBottomOf="parent"
-            app:layout_constraintEnd_toEndOf="parent"
-            app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toTopOf="parent" />
-    </androidx.constraintlayout.widget.ConstraintLayout>
+        <TextView
+            android:id="@+id/episodeCommentsPopular"
+            style="@style/EpisodeDetail.Sort"
+            android:text="@string/episode_comments_popular" />
+    </LinearLayout>
 
     <LinearLayout
         android:id="@+id/episodeCommentComposer"
@@ -158,6 +139,7 @@
     </LinearLayout>
 
     <View
+        android:id="@+id/episodeCommentDivider"
         android:layout_width="match_parent"
         android:layout_height="1dp"
         android:layout_marginTop="20dp"

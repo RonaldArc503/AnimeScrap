@@ -926,6 +926,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private void setupCommentViewport() {
         View input = findViewById(R.id.episodeCommentInput);
+        View composer = findViewById(R.id.episodeCommentComposer);
+        View divider = findViewById(R.id.episodeCommentDivider);
+        // A resize-triggered focus animation would override the divider alignment.
+        input.setOnFocusChangeListener((view, focused) -> scrollContent.setSmoothScrollingEnabled(!focused));
         int baseBottomMargin = ((ViewGroup.MarginLayoutParams) scrollContent.getLayoutParams()).bottomMargin;
         ViewCompat.setOnApplyWindowInsetsListener(scrollContent, (view, windowInsets) -> {
             int bottomInset = isFullscreenMode ? 0 : windowInsets.getInsets(
@@ -943,7 +947,19 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 oldLeft, oldTop, oldRight, oldBottom) -> {
             int viewportHeight = bottom - top;
             if (viewportHeight >= oldBottom - oldTop || !input.isShown() || !input.hasFocus()) return;
+            WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(view);
+            if (insets == null || !insets.isVisible(WindowInsetsCompat.Type.ime())) return;
+
             Rect visibleArea = new Rect();
+            composer.getDrawingRect(visibleArea);
+            scrollContent.offsetDescendantRectToMyCoords(composer, visibleArea);
+            int composerTop = visibleArea.top;
+            divider.getDrawingRect(visibleArea);
+            scrollContent.offsetDescendantRectToMyCoords(divider, visibleArea);
+            if (visibleArea.bottom - composerTop <= viewportHeight) {
+                scrollContent.scrollTo(scrollContent.getScrollX(), visibleArea.bottom - viewportHeight);
+                return;
+            }
             if (input.getHeight() <= viewportHeight) {
                 input.getDrawingRect(visibleArea);
             } else {
