@@ -4,6 +4,7 @@ import android.content.Context;
 
 import com.example.anime.auth.SupabaseRegistrationGateway;
 import com.example.anime.data.repository.ProfileMediaRepository;
+import com.example.anime.ui.notifications.HomeInboxStore;
 import com.google.android.gms.tasks.Task;
 import com.google.android.gms.tasks.TaskCompletionSource;
 import com.google.android.gms.tasks.Tasks;
@@ -55,13 +56,18 @@ final class EpisodeCommentRepository {
         return query.limit(COMMENTS_PER_PAGE + 1L).get(Source.SERVER);
     }
 
+    Task<DocumentSnapshot> loadThread(String episode, String thread) {
+        return comment(episode, thread).get(Source.SERVER);
+    }
+
     Task<QuerySnapshot> loadReplies(String episode, String parent, DocumentSnapshot after) {
         Query query = replies(episode, parent).orderBy("createdAt", Query.Direction.DESCENDING);
         if (after != null) query = query.startAfter(after);
         return query.limit(REPLIES_PER_PAGE + 1L).get(Source.SERVER);
     }
 
-    Task<EpisodeComment> post(String episode, String parent, String uid, String text, boolean spoiler) {
+    Task<EpisodeComment> post(String episode, String parent, String uid, String text, boolean spoiler,
+            String episodeTitle, String episodeUrl, int episodeNumber) {
         boolean isReply = parent != null;
         DocumentReference destination = (isReply ? replies(episode, parent) : comments(episode)).document();
         return db.collection("users").document(uid).get(Source.SERVER).onSuccessTask(profile -> {
@@ -79,6 +85,32 @@ final class EpisodeCommentRepository {
             data.put("createdAt", FieldValue.serverTimestamp());
             if (!isReply) data.put("likes", 0);
             return db.runTransaction(transaction -> {
+                if (isReply) {
+                    DocumentSnapshot thread = transaction.get(comment(episode, parent));
+                    String owner = thread.getString("authorId");
+                    if (!thread.exists() || Boolean.TRUE.equals(thread.getBoolean("deleted"))) {
+                        throw new IllegalStateException("Comment no longer exists");
+                    }
+                    if (owner != null && !uid.equals(owner)) {
+                        data.put("noticeOwner", owner);
+                        Map<String, Object> notice = new HashMap<>();
+                        notice.put("episode", episode);
+                        notice.put("thread", parent);
+                        notice.put("reply", destination.getId());
+                        notice.put("threadKey", episode + "|" + parent);
+                        notice.put("title", episodeTitle.substring(0, Math.min(episodeTitle.length(), 200)));
+                        notice.put("url", HomeInboxStore.safeEpisodeUrl(episodeUrl, episodeNumber));
+                        notice.put("number", episodeNumber);
+                        notice.put("authorId", uid);
+                        notice.put("authorName", name);
+                        if (publicAvatar != null) notice.put("authorAvatarUrl", publicAvatar);
+                        notice.put("spoiler", spoiler);
+                        notice.put("preview", spoiler ? "" : text);
+                        notice.put("createdAt", FieldValue.serverTimestamp());
+                        transaction.set(HomeInboxStore.replyInbox(db, owner)
+                                .document(HomeInboxStore.replyId(episode, parent, destination.getId())), notice);
+                    }
+                }
                 transaction.set(destination, data);
                 return new EpisodeComment(destination.getId(), uid, name, publicAvatar, text,
                         new Date(), spoiler, 0, false);
@@ -89,7 +121,13 @@ final class EpisodeCommentRepository {
     Task<Void> delete(String episode, String parent, String id, String uid) {
         if (parent != null) {
             return db.runTransaction(transaction -> {
-                transaction.delete(replies(episode, parent).document(id));
+                DocumentReference reference = replies(episode, parent).document(id);
+                DocumentSnapshot reply = transaction.get(reference);
+                if (!reply.exists()) return null;
+                String owner = reply.getString("noticeOwner");
+                if (owner != null) transaction.delete(HomeInboxStore.replyInbox(db, owner)
+                        .document(HomeInboxStore.replyId(episode, parent, id)));
+                transaction.delete(reference);
                 return null;
             });
         }

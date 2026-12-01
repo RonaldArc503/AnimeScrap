@@ -35,6 +35,10 @@ Deno.test({
     const reply = thread.collection('replies').doc('reply');
     const nested = reply.collection('replies').doc('nested');
     const vote = thread.collection('likes').doc('bob');
+    const inbox = db.collection('episodeReplyNotifications').doc('alice').collection('items');
+    const notice = inbox.doc('delete-with-thread');
+    const otherNotice = inbox.doc('keep');
+
     const deletion = db.doc('adminRuntime/episodeCommentDeletion/episodes/' + episode + '/threads/' + comment);
     try {
       await Promise.all([
@@ -43,6 +47,8 @@ Deno.test({
         reply.set({ authorId: 'bob', text: 'Reply' }),
         nested.set({ authorId: 'cara', text: 'Nested reply' }),
         vote.set({ createdAt: new Date() }),
+        notice.set({ threadKey: episode + '|' + comment }),
+        otherNotice.set({ threadKey: episode + '|other' }),
       ]);
 
       await rejects(deleteEpisodeThread(db, 'bob', input), 'FORBIDDEN');
@@ -66,8 +72,8 @@ Deno.test({
 
       await deleteEpisodeThread(db, 'alice', input);
       await deleteEpisodeThread(db, 'alice', input);
-      for (const removed of [thread, reply, nested, vote]) assert(!(await removed.get()).exists, removed.path);
-      assert((await other.get()).exists, 'Other threads must be preserved');
+      for (const removed of [thread, reply, nested, vote, notice]) assert(!(await removed.get()).exists, removed.path);
+      assert((await other.get()).exists && (await otherNotice.get()).exists, 'Other threads must be preserved');
       const marker = await deletion.get();
       assert(marker.get('complete') === true && !marker.get('ownerId'), 'Completed marker must contain no user data');
     } finally {

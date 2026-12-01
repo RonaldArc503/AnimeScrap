@@ -21,6 +21,7 @@ import android.widget.Toast;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.widget.PopupMenu;
 import androidx.core.content.ContextCompat;
+import androidx.core.view.OneShotPreDrawListener;
 
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.engine.DiskCacheStrategy;
@@ -76,7 +77,11 @@ public final class EpisodeCommentsSection {
 
     private String uid;
     private String episodeKey = "";
+    private String episodeTitle = "";
+    private String episodeUrl;
     private String replyTo;
+    private String requestedThread;
+    private boolean respondToRequestedThread;
     private String mainDraft = "";
     private boolean mainSpoiler;
     private int episodeNumber;
@@ -142,9 +147,58 @@ public final class EpisodeCommentsSection {
         }
         if (key.equals(episodeKey)) return;
         episodeKey = key;
+        episodeTitle = title == null ? "" : title;
+        episodeUrl = url;
+        requestedThread = null;
         episodeNumber = number;
         sortByLikes = false;
         resetThread();
+    }
+
+    public void openThread(String thread, boolean respond) {
+        if (!thread.matches("[A-Za-z0-9_-]{1,128}") || episodeKey.isEmpty()) return;
+        requestedThread = thread;
+        respondToRequestedThread = respond;
+        OneShotPreDrawListener.add(root, () -> scrollTo(root));
+    }
+
+    private void scrollTo(View target) {
+        int height = Math.min(target.getHeight(),
+                Math.round(112 * target.getResources().getDisplayMetrics().density));
+        target.requestRectangleOnScreen(new Rect(0, 0, target.getWidth(), height), true);
+    }
+
+    private void openRequestedThread() {
+        if (requestedThread == null) return;
+        String thread = requestedThread;
+        boolean respond = respondToRequestedThread;
+        requestedThread = null;
+        int generation = viewGeneration;
+        View existing = commentRows.get(thread);
+        if (existing != null) {
+            showRequestedThread(thread, existing, respond);
+            return;
+        }
+        repository.loadThread(episodeKey, thread).addOnSuccessListener(document -> {
+            if (generation != viewGeneration) return;
+            if (document.exists()) addTopComment(EpisodeComment.from(document), true);
+            View row = commentRows.get(thread);
+            if (row != null) showRequestedThread(thread, row, respond);
+            else toast(R.string.home_inbox_unavailable_thread);
+        }).addOnFailureListener(error -> {
+            if (generation == viewGeneration) toast(R.string.home_inbox_unavailable_thread);
+        });
+    }
+
+    private void showRequestedThread(String thread, View row, boolean respond) {
+        if (respond) {
+            TextView author = row.findViewById(R.id.commentAuthor);
+            beginReply(thread, author.getText().toString());
+        } else {
+            Replies replies = repliesByParent.get(thread);
+            if (replies != null) replies.openReplies.performClick();
+            OneShotPreDrawListener.add(row, () -> scrollTo(row));
+        }
     }
 
     public void setForeground(boolean foreground) {
@@ -273,6 +327,7 @@ public final class EpisodeCommentsSection {
             setMessage(commentRows.isEmpty() && !hasMore ? R.string.episode_comments_empty : 0);
             if (hasMore) showMore(R.string.episode_comments_more);
             refreshAction.setVisibility(View.VISIBLE);
+            openRequestedThread();
         });
     }
 
@@ -440,7 +495,8 @@ public final class EpisodeCommentsSection {
         String parent = replyTo;
         sending = true;
         updateComposer();
-        repository.post(episodeKey, parent, uid, text, spoiler.isChecked()).addOnCompleteListener(task -> {
+        repository.post(episodeKey, parent, uid, text, spoiler.isChecked(), episodeTitle, episodeUrl, episodeNumber)
+                .addOnCompleteListener(task -> {
             if (generation != episodeGeneration) return;
             sending = false;
             if (!task.isSuccessful()) {

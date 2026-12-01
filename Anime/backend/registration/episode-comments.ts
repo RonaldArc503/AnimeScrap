@@ -25,6 +25,15 @@ export async function deleteEpisodeThread(db: Firestore, uid: string, input: Rec
   });
   if (!mustDelete) return;
 
+  const notices = db.collection('episodeReplyNotifications').doc(uid).collection('items')
+    .where('threadKey', '==', episode + '|' + comment);
+  while (true) {
+    const page = await notices.limit(200).get();
+    if (page.empty) break;
+    const batch = db.batch();
+    page.docs.forEach(doc => batch.delete(doc.ref));
+    await batch.commit();
+  }
   await db.recursiveDelete(thread);
   // Reserve the ID without storing any user details. Concurrent retries must not delete a reused ID.
   await deletion.set({ complete: true });

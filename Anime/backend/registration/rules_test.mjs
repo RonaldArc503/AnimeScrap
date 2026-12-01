@@ -168,3 +168,46 @@ assert.equal(await commit([{ delete: fullName + comment }], 'owner'), 200);
 assert.equal(await commit([create(comment, entry)], token(uid)), 403);
 assert.equal(await request(reply.replace('#', '%23'), 'GET', undefined, token(uid)), 403);
 console.log('Passed avatar, reply ownership and protected cascade checks.');
+
+const targetThread = thread + 'newer';
+const threadKey = 'canon_demo#ep_1|newer';
+const noticePath = 'episodeReplyNotifications/' + uid + '/items/' + threadKey + '|notification1';
+const notifiedReply = targetThread + '/replies/notification1';
+const replyData = { ...commentFields('bob', 'Usuario', 'Sent to the comment author'), noticeOwner: { stringValue: uid } };
+const noticeData = {
+  ...fields({ episode: 'canon_demo#ep_1', thread: 'newer', reply: 'notification1', threadKey,
+    title: 'Demo', url: 'https://jkanime.net/demo/1/', authorId: 'bob', authorName: 'Usuario',
+    spoiler: false, preview: 'Sent to the comment author' }),
+  number: likes(1)
+};
+const noticeUrl = noticePath.split('/').map(encodeURIComponent).join('/');
+assert.equal(await commit([create(noticePath, noticeData)], token('bob')), 403);
+assert.equal(await commit([create(notifiedReply, replyData)], token('bob')), 403);
+assert.equal(await commit([create(notifiedReply, replyData), create(noticePath, {
+  ...noticeData, preview: { stringValue: 'Forged preview' }
+})], token('bob')), 403);
+assert.equal(await commit([create(notifiedReply, replyData), create(noticePath, {
+  ...noticeData, url: { stringValue: 'https://example.org/1/' }
+})], token('bob')), 403);
+assert.equal(await commit([create(notifiedReply, replyData), create(noticePath, noticeData)], token('bob')), 200);
+assert.equal(await request(noticeUrl, 'GET', undefined, token(uid)), 200);
+const noticeQuery = { structuredQuery: { from: [{ collectionId: 'items' }],
+  orderBy: [{field:{fieldPath:'createdAt'}, direction:'DESCENDING'}], limit: 40 } };
+const [inboxNotice] = await query('episodeReplyNotifications/' + uid, 'runQuery', noticeQuery, token(uid));
+assert.equal(inboxNotice.document.name, fullName + noticePath);
+assert.equal(await request(noticeUrl, 'GET', undefined, token('bob')), 403);
+assert.equal(await request(noticeUrl, 'GET', undefined, token('cara')), 403);
+assert.equal(await commit([{ delete: fullName + noticePath }], token('bob')), 403);
+assert.equal(await commit([{ delete: fullName + notifiedReply }], token('bob')), 403);
+assert.equal(await commit([{ delete: fullName + noticePath }, { delete: fullName + notifiedReply }], token('bob')), 200);
+assert.equal(await request(noticeUrl, 'GET', undefined, token(uid)), 404);
+
+const spoilerId = 'notice-spoiler';
+const spoilerPath = 'episodeReplyNotifications/' + uid + '/items/' + threadKey + '|' + spoilerId;
+const spoilerReply = targetThread + '/replies/' + spoilerId;
+const spoilerData = { ...commentFields('bob', 'Usuario', 'Secret ending', true), noticeOwner: { stringValue: uid } };
+const spoilerNotice = { ...noticeData, ...fields({ reply: spoilerId, spoiler: true, preview: '' }) };
+assert.equal(await commit([create(spoilerReply, spoilerData),
+  create(spoilerPath, { ...spoilerNotice, preview: { stringValue: 'Secret ending' } })], token('bob')), 403);
+assert.equal(await commit([create(spoilerReply, spoilerData), create(spoilerPath, spoilerNotice)], token('bob')), 200);
+console.log('Passed private reply notification checks, including spoofing, spoilers and atomic deletion.');

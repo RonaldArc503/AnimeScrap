@@ -1,0 +1,46 @@
+<resources>
+    <color name="home_inbox_background">#0F111F</color>
+    <color name="home_inbox_surface">#17192F</color>
+    <color name="home_inbox_icon_background">#22224B</color>
+    <color name="home_inbox_accent">#9395FC</color>
+    <color name="home_inbox_badge_color">#FF7296</color>
+    <color name="home_inbox_outline">#37395C</color>
+
+    <string name="home_inbox_title">Notificaciones</string>
+    <string name="home_inbox_mark">Marcar leídas</string>
+    <string name="home_inbox_all">Todas</string>
+    <string name="home_inbox_replies">Respuestas</string>
+    <string name="home_inbox_news">Novedades</string>
+    <string name="home_inbox_new">Nuevas</string>
+    <string name="home_inbox_earlier">Anteriores</string>
+    <string name="home_inbox_episode_fallback">Serie</string>
+    <string name="home_inbox_user">Usuario</string>
+    <string name="home_inbox_reply_title">%1$s respondió a tu comentario</string>
+    <string name="home_inbox_reply_context">%1$s · Ep. %2$d · %3$s</string>
+    <string name="home_inbox_episode_title">%1$s: el episodio %2$d ya está disponible</string>
+    <string name="home_inbox_episode">Episodio %1$d</string>
+    <string name="home_inbox_unavailable_episode">Este episodio ya no se puede abrir desde la notificación.</string>
+    <string name="home_inbox_unavailable_thread">Este comentario ya no está disponible.</string>
+    <string name="home_inbox_empty">Todavía no hay notificaciones.</string>
+    <string name="home_inbox_loading">Cargando notificaciones…</string>
+    <string name="home_inbox_reply_error">No se pudieron cargar las respuestas.</string>
+    <string name="home_inbox_count_limit">99+</string>
+    <plurals name="home_inbox_unread">
+        <item quantity="one">%d notificación sin leer</item>
+        <item quantity="other">%d notificaciones sin leer</item>
+    </plurals>
+
+    <style name="HomeInboxTab">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:minHeight">42dp</item>
+        <item name="android:gravity">center</item>
+        <item name="android:paddingHorizontal">14dp</item>
+        <item name="android:background">@drawable/home_inbox_tab</item>
+        <item name="android:foreground">?attr/selectableItemBackground</item>
+        <item name="android:textColor">@color/episode_tab_text</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:focusable">true</item>
+    </style>
+</resources>

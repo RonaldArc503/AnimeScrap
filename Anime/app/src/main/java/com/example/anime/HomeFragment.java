@@ -180,9 +180,12 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         return inflater.inflate(R.layout.fragment_home, container, false);
     }
 
+    private com.example.anime.ui.notifications.HomeNotificationsButton notificationsButton;
+
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
+        notificationsButton = new com.example.anime.ui.notifications.HomeNotificationsButton(view);
         localJsonCache = LocalJsonCacheManager.getInstance(requireContext());
         recentsRepository = new HomeRecentsRepository(requireContext(), localJsonCache);
         recentsLoader = new HomeDataLoader<>(HomeIo.cache(), executor, mainHandler::post);
@@ -783,6 +786,7 @@ public static final long NEW_EPISODE_BADGE_TTL_MS = ContinueWatchingHistoryManag
     @Override
     public void onPause() {
         super.onPause();
+        if (notificationsButton != null) notificationsButton.setVisible(false);
         if (carouselController != null) carouselController.pause();
         homeTrackingActive = false;
         mainHandler.removeCallbacks(recentsRefreshCheck);
@@ -799,6 +803,10 @@ public static final long NEW_EPISODE_BADGE_TTL_MS = ContinueWatchingHistoryManag
 
     @Override public void onDestroyView() {
         super.onDestroyView();
+        if (notificationsButton != null) {
+            notificationsButton.setVisible(false);
+            notificationsButton = null;
+        }
         homeTrackingActive = false;
         if (continueRefresh != null) continueRefresh.close();
         if (recentRefresh != null) recentRefresh.close();
@@ -821,6 +829,7 @@ public static final long NEW_EPISODE_BADGE_TTL_MS = ContinueWatchingHistoryManag
     private void updateHomeVisibility() {
         boolean wasActive = homeTrackingActive;
         homeTrackingActive = isResumed() && !isHidden() && getView() != null;
+        if (notificationsButton != null) notificationsButton.setVisible(homeTrackingActive);
         if (wasActive != homeTrackingActive && isAdded()) {
             if (homeTrackingActive) {
                 loadContinueWatching();

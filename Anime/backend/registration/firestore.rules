@@ -97,9 +97,12 @@ service cloud.firestore {
         allow read: if canUseComments() && liveThread();
         allow create: if canUseComments() && existsAfter(commentPath())
           && !getAfter(commentPath()).data.get('deleted', false)
-          && request.resource.data.keys().hasOnly(['authorId', 'authorName', 'authorAvatarUrl', 'text', 'spoiler', 'createdAt'])
-          && validComment(request.resource.data);
-        allow delete: if canUseComments() && liveThread() && resource.data.authorId == request.auth.uid;
+          && request.resource.data.keys().hasOnly(['authorId', 'authorName', 'authorAvatarUrl', 'text', 'spoiler', 'createdAt', 'noticeOwner'])
+          && validComment(request.resource.data)
+          && validReplyNoticeOwner(episode, comment, reply, request.resource.data, getAfter(commentPath()).data.authorId);
+        allow delete: if canUseComments() && liveThread() && resource.data.authorId == request.auth.uid
+          && (resource.data.get('noticeOwner', null) == null
+            || !existsAfter(replyNoticePath(resource.data.noticeOwner, episode + '|' + comment + '|' + reply)));
       }
 
       match /likes/{uid} {
@@ -115,11 +118,56 @@ service cloud.firestore {
       }
     }
 
+    function replyNoticePath(uid, id) {
+      return /databases/$(database)/documents/episodeReplyNotifications/$(uid)/items/$(id);
+    }
+
+    function validReplyNoticeOwner(episode, comment, reply, data, owner) {
+      return data.get('noticeOwner', null) == null || (data.noticeOwner == owner
+        && owner != request.auth.uid
+        && existsAfter(replyNoticePath(owner, episode + '|' + comment + '|' + reply)));
+    }
+
+    match /episodeReplyNotifications/{owner}/items/{id} {
+      function replyPath(notice) {
+        return /databases/$(database)/documents/episodeComments/$(notice.episode)/comments/$(notice.thread)/replies/$(notice.reply);
+      }
+
+      function matchesNewReply(data) {
+        let path = replyPath(data);
+        let reply = getAfter(path).data;
+        return !exists(path) && existsAfter(path)
+          && reply.noticeOwner == owner && reply.authorId == request.auth.uid
+          && data.authorId == reply.authorId && data.authorName == reply.authorName
+          && data.get('authorAvatarUrl', null) == reply.get('authorAvatarUrl', null)
+          && data.spoiler == reply.spoiler && data.preview == (reply.spoiler ? '' : reply.text)
+          && data.createdAt == request.time;
+      }
+
+      allow read: if canUseComments() && request.auth.uid == owner;
+      allow create: if canUseComments() && request.auth.uid != owner
+        && request.resource.data.keys().hasOnly(['episode', 'thread', 'reply', 'threadKey', 'title', 'url', 'number',
+          'authorId', 'authorName', 'authorAvatarUrl', 'spoiler', 'preview', 'createdAt'])
+        && request.resource.data.episode.matches('canon_[a-z0-9_]{1,100}#ep_(0|[1-9][0-9]{0,9})')
+        && request.resource.data.thread.matches('[A-Za-z0-9_-]{1,128}')
+        && request.resource.data.reply.matches('[A-Za-z0-9_-]{1,128}')
+        && request.resource.data.threadKey == request.resource.data.episode + '|' + request.resource.data.thread
+        && id == request.resource.data.threadKey + '|' + request.resource.data.reply
+        && request.resource.data.title is string && request.resource.data.title.size() <= 200
+        && request.resource.data.number is int && request.resource.data.number >= 0
+        && request.resource.data.url is string && request.resource.data.url.size() <= 520
+        && (request.resource.data.url == ''
+          || request.resource.data.url.matches('https://(animeav1[.]com/media/[A-Za-z0-9_-]+/|jkanime[.]net/[A-Za-z0-9_-]+/|animev1[.]com/ver/[A-Za-z0-9_-]+-|latinoyt[.]com/anime/[A-Za-z0-9_-]+-(capitulo|episodio)-)[0-9]{1,10}/?'))
+        && matchesNewReply(request.resource.data);
+      allow delete: if canUseComments() && resource.data.authorId == request.auth.uid
+        && exists(replyPath(resource.data)) && !existsAfter(replyPath(resource.data));
+    }
+
     // Preserve the app's existing access behavior outside the new admin namespaces.
     // This is deliberately NOT a complete security audit of the Android app.
     match /{collection}/{document=**} {
       allow read, write: if !(collection in [
-        'adminConfig', 'adminRuntime', 'adminAdmissions', 'adminModeration', 'adminUsernames', 'users', 'appFeedback', 'appFeedbackState', 'episodeComments'
+        'adminConfig', 'adminRuntime', 'adminAdmissions', 'adminModeration', 'adminUsernames', 'users', 'appFeedback', 'appFeedbackState', 'episodeComments', 'episodeReplyNotifications'
       ]);
     }
   }

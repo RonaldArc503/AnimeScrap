@@ -152,6 +152,17 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private static final String TAG = "EpisodeDetail";
     private static final String PLAYBACK_FULLSCREEN = "playback_fullscreen";
+    private static final String COMMENT_THREAD = "comment_thread";
+    private static final String REPLY_TO_THREAD = "reply_to_thread";
+
+    public static Intent openCommentIntent(Context context, AnimeItem episode, String thread, boolean respond) {
+        return new Intent(context, EpisodeDetailActivity.class)
+                .putExtra("anime_item", episode)
+                .putExtra(PLAYBACK_FULLSCREEN, false)
+                .putExtra(COMMENT_THREAD, thread)
+                .putExtra(REPLY_TO_THREAD, respond);
+    }
+
     private static final long PLAYBACK_REVEAL_DELAY_MS = 300L;
     private static final long SERVER_PRELOAD_DELAY_MS = 200L;
     private static final String PREF_ULTRA_STABLE_WEBVIEW = "pref_ultra_stable_webview";
@@ -451,6 +462,10 @@ public class EpisodeDetailActivity extends AppCompatActivity
             }
             fullscreenController.initializeMode(isFullscreenMode);
             displayAnimeInfo();
+            if (savedInstanceState == null) {
+                String thread = getIntent().getStringExtra(COMMENT_THREAD);
+                if (thread != null) commentsSection.openThread(thread, getIntent().getBooleanExtra(REPLY_TO_THREAD, false));
+            }
             if (watchedCoordinator != null) watchedCoordinator.reset();
             episodeMarkedWatched = savedInstanceState != null
                     && savedInstanceState.getBoolean("episodeMarkedWatched");
