@@ -31,7 +31,12 @@ public final class HomeNotificationsButton {
             }
             return insets;
         });
-        ViewCompat.requestApplyInsets(dock);
+        dock.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View view) {
+                ViewCompat.requestApplyInsets(view);
+            }
+            @Override public void onViewDetachedFromWindow(View view) { }
+        });
 
         session = new HomeInboxSession(root.getContext(), (entries, failed, loading) -> {
             int unread = 0;

@@ -1,6 +1,7 @@
 package com.example.anime.network;
 
 import android.util.Log;
+import java.io.IOException;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
@@ -732,6 +733,18 @@ public class LatinoYTScraper {
             .replaceAll("(?i)\\s*Part\\s*\\d+.*$", "")
             .trim();
         return base.isEmpty() ? title : base;
+    }
+
+    public static String fetchPoster(String seriesUrl) throws IOException {
+        Document doc = connect(seriesUrl).get();
+        Element image = doc.selectFirst(".anime-poster img, .poster img, .thumb img, .post-thumbnail img");
+        if (image != null) {
+            String url = image.absUrl("data-src");
+            if (url.isEmpty()) url = image.absUrl("src");
+            if (!url.isEmpty()) return url;
+        }
+        Element meta = doc.selectFirst("meta[property=og:image], meta[name=twitter:image]");
+        return meta == null ? "" : meta.absUrl("content");
     }
 
     /**

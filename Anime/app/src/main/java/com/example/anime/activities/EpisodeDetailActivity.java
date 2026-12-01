@@ -442,7 +442,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         evictExpiredDiskCache();
 
         setupServerRecyclerView();
-        commentsSection = new EpisodeCommentsSection(findViewById(R.id.episodeComments));
+        commentsSection = new EpisodeCommentsSection(scrollContent);
         setupWebView();
         EpisodeUiInitializer.setupCustomControls(this, uiViews, playbackActionCoordinator);
         gestureController = EpisodeUiInitializer.setupGestureDetector(uiViews, playbackActionCoordinator);
@@ -1026,7 +1026,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private void displayAnimeInfo() {
         if (episodeDataPresenter != null) {
-            episodeDataPresenter.displayAnimeInfo();
+            episodeDataPresenter.displayAnimeInfo(!isOfflinePlayback());
         }
         if (commentsSection != null && animeItem != null) {
             commentsSection.showEpisode(animeItem.getTitulo(), animeItem.getDetailUrl(), currentEpisodeNumber);
@@ -1642,7 +1642,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private EpisodeDataPresenter.Host createDataPresenterHost() {
         return new EpisodeDataPresenter.Host() {
             @Override public void onSourcesUnavailable() { waitForSources(); }
-            @NonNull @Override public Context getContext() { return EpisodeDetailActivity.this; }
             @Override public boolean isHostFinishingOrDestroyed() { return EpisodeDetailActivity.this.isFinishing() || EpisodeDetailActivity.this.isDestroyed(); }
             @Nullable @Override public ActionBar getSupportActionBar() { return EpisodeDetailActivity.this.getSupportActionBar(); }
             @Nullable @Override public AnimeItem getAnimeItem() { return EpisodeDetailActivity.this.animeItem; }

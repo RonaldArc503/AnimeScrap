@@ -12,6 +12,7 @@ import com.example.anime.AnimeDetailActivity;
 import com.example.anime.DismissedContinueWatchingManager;
 import com.example.anime.HomeFragment;
 import com.example.anime.models.AnimeItem;
+import com.example.anime.utils.DetailArtworkState;
 
 import java.util.function.Consumer;
 
@@ -123,17 +124,16 @@ public class EpisodeSessionTransitionCoordinator {
         host.invalidatePlaybackTiming();
         progress.saveCurrentProgressSnapshot();
 
+        String poster = DetailArtworkState.posterFor(sourceItem);
         AnimeItem newItem = new AnimeItem(
                 sourceItem.getTitulo(),
                 "Episodio " + episodeNumber,
-                sourceItem.getAnimePosterUrl() != null && !sourceItem.getAnimePosterUrl().isEmpty()
-                        ? sourceItem.getAnimePosterUrl() : sourceItem.getImagenUrl(),
+                poster.isEmpty() ? sourceItem.getImagenUrl() : poster,
                 newUrl,
                 sourceItem.getDayOfWeek()
         );
         newItem.setFuente(sourceItem.getFuente());
-        newItem.setAnimePosterUrl(sourceItem.getAnimePosterUrl() != null
-                ? sourceItem.getAnimePosterUrl() : sourceItem.getImagenUrl());
+        if (!poster.isEmpty()) newItem.setAnimePosterUrl(poster);
 
         boolean wasFullscreen = host.isFullscreenMode();
         host.cancelTimeout();

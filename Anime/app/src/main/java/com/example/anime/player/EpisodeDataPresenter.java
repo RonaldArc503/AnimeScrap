@@ -1,9 +1,7 @@
 package com.example.anime.player;
 
-import android.content.Context;
 import android.util.Log;
 import android.view.View;
-import android.widget.ImageView;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 
@@ -11,7 +9,6 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.ActionBar;
 
-import com.bumptech.glide.Glide;
 import com.example.anime.R;
 import com.example.anime.adapters.ServerAdapter;
 import com.example.anime.models.AnimeItem;
@@ -32,7 +29,6 @@ public class EpisodeDataPresenter {
     private static final String TAG = "EpisodeDataPresenter";
 
     public interface Host {
-        @NonNull Context getContext();
         boolean isHostFinishingOrDestroyed();
         @Nullable ActionBar getSupportActionBar();
         @Nullable AnimeItem getAnimeItem();
@@ -56,7 +52,7 @@ public class EpisodeDataPresenter {
     private final EpisodePlaybackOrchestrator orchestrator;
     private final EpisodePlaybackOrchestrator.Selection selection;
     private final EpisodeUiInitializer.Views views;
-    private final Context context;
+    @Nullable private final EpisodePoster poster;
 
     public EpisodeDataPresenter(@NonNull Host host, @NonNull EpisodeUiInitializer.Views views,
             EpisodePlaybackOrchestrator orchestrator, EpisodePlaybackOrchestrator.Selection selection) {
@@ -64,10 +60,11 @@ public class EpisodeDataPresenter {
         this.orchestrator = orchestrator;
         this.selection = selection;
         this.views = views;
-        this.context = host.getContext();
+        this.poster = views.ivThumbnail == null ? null
+                : new EpisodePoster(views.ivThumbnail, host::isHostFinishingOrDestroyed);
     }
 
-    public void displayAnimeInfo() {
+    public void displayAnimeInfo(boolean online) {
         if (host.isHostFinishingOrDestroyed()) return;
         AnimeItem animeItem = host.getAnimeItem();
         if (animeItem == null) return;
@@ -87,15 +84,7 @@ public class EpisodeDataPresenter {
         ActionBar actionBar = host.getSupportActionBar();
         if (actionBar != null) actionBar.setTitle(animeItem.getTitulo());
 
-        ImageView ivThumbnail = views.ivThumbnail;
-        if (ivThumbnail != null) {
-            Glide.with(context)
-                    .load(animeItem.getImagenUrl())
-                    .placeholder(R.drawable.episode_poster_placeholder)
-                    .fallback(R.drawable.episode_poster_placeholder)
-                    .error(R.drawable.episode_poster_placeholder)
-                    .into(ivThumbnail);
-        }
+        if (poster != null) poster.bind(animeItem, online);
 
         showEpisodeLanguage(views, EpisodeUrlHelper.isLatinoYTSource(animeItem));
         if (views.tvCurrentServer != null) views.tvCurrentServer.setVisibility(View.GONE);

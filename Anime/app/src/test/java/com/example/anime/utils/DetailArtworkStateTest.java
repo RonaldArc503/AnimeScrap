@@ -76,6 +76,16 @@ public class DetailArtworkStateTest {
         assertEquals("", DetailArtworkState.posterFor(item));
         item.setImagenUrl(SECOND); item.setEpisodeThumbnailUrl(SECOND);
         assertEquals("", DetailArtworkState.posterFor(item));
+        item.setAnimePosterUrl(SECOND);
+        assertEquals("", DetailArtworkState.posterFor(item));
+    }
+
+    @Test public void aLegacyJkEpisodePreviewIsNeverAValidPoster() {
+        String preview = "https://cdn.jkdesa.com/assets/images/animes/video/image_thumb/episode.jpg";
+        AnimeItem item = new AnimeItem("Anime", "Episodio 1", preview, "", 0);
+        assertEquals("", DetailArtworkState.posterFor(item));
+        item.setAnimePosterUrl(preview);
+        assertEquals("", DetailArtworkState.posterFor(item));
     }
 
     @Test public void changingTheRequestOrBoundDetailInvalidatesOldEnrichmentButKeepsThePoster() {

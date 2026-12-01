@@ -84,9 +84,11 @@ public final class DetailArtworkState {
 
     public static String posterFor(AnimeItem item) {
         if (item == null) return "";
-        if (isPosterUrl(item.getAnimePosterUrl())) return clean(item.getAnimePosterUrl());
+        String preview = clean(item.getEpisodeThumbnailUrl());
+        String poster = clean(item.getAnimePosterUrl());
+        if (!poster.equals(preview) && isPosterUrl(poster)) return poster;
         String image = clean(item.getImagenUrl());
-        if (image.equals(clean(item.getEpisodeThumbnailUrl()))) return "";
+        if (image.equals(preview)) return "";
         return isPosterUrl(image) ? image : "";
     }
 
@@ -94,7 +96,7 @@ public final class DetailArtworkState {
         String url = clean(value).toLowerCase(Locale.ROOT);
         return isImageUrl(url) && !url.contains("/cover_image/") && !url.contains("/banner/")
                 && !url.contains("/backdrops/") && !url.contains("/screenshots/")
-                && !url.contains("/thumbnails/");
+                && !url.contains("/thumbnails/") && !url.contains("/image_thumb/");
     }
 
     public static boolean isPortrait(int width, int height) {

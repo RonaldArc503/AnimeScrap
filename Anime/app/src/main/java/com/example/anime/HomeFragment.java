@@ -185,7 +185,6 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
-        notificationsButton = new com.example.anime.ui.notifications.HomeNotificationsButton(view);
         localJsonCache = LocalJsonCacheManager.getInstance(requireContext());
         recentsRepository = new HomeRecentsRepository(requireContext(), localJsonCache);
         recentsLoader = new HomeDataLoader<>(HomeIo.cache(), executor, mainHandler::post);
@@ -231,6 +230,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         homeRows.setLayoutManager(new LinearLayoutManager(requireContext()));
         homeRows.setItemAnimator(null);
         ViewGroup primary = (ViewGroup) getLayoutInflater().inflate(R.layout.home_primary_rows, homeRows, false);
+        notificationsButton = new com.example.anime.ui.notifications.HomeNotificationsButton(primary);
         progressBar             = primary.findViewById(R.id.progressBar);
         swipeRefresh            = view.findViewById(R.id.swipeRefresh);
         fabScrollTop            = view.findViewById(R.id.fabScrollTop);

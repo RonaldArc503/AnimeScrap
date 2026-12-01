@@ -22,6 +22,7 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.widget.PopupMenu;
 import androidx.core.content.ContextCompat;
 import androidx.core.view.OneShotPreDrawListener;
+import androidx.core.widget.NestedScrollView;
 
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.engine.DiskCacheStrategy;
@@ -46,6 +47,7 @@ import java.util.Set;
 public final class EpisodeCommentsSection {
     private static final long REFRESH_AFTER_MS = 120_000L;
     private static final long VISIBILITY_DELAY_MS = 250L;
+    private final NestedScrollView scroll;
     private final View root;
     private final View composer;
     private final LinearLayout list;
@@ -99,8 +101,9 @@ public final class EpisodeCommentsSection {
     private int pages;
     private long lastRequestAt = -1;
 
-    public EpisodeCommentsSection(View root) {
-        this.root = root;
+    public EpisodeCommentsSection(NestedScrollView scroll) {
+        this.scroll = scroll;
+        root = scroll.findViewById(R.id.episodeComments);
         repository = new EpisodeCommentRepository(root.getContext());
         profileMedia = ProfileMediaRepository.getInstance(root.getContext());
         inflater = LayoutInflater.from(root.getContext());
@@ -150,6 +153,7 @@ public final class EpisodeCommentsSection {
         episodeTitle = title == null ? "" : title;
         episodeUrl = url;
         requestedThread = null;
+        root.setMinimumHeight(0);
         episodeNumber = number;
         sortByLikes = false;
         resetThread();
@@ -159,13 +163,24 @@ public final class EpisodeCommentsSection {
         if (!thread.matches("[A-Za-z0-9_-]{1,128}") || episodeKey.isEmpty()) return;
         requestedThread = thread;
         respondToRequestedThread = respond;
-        OneShotPreDrawListener.add(root, () -> scrollTo(root));
+        String episode = episodeKey;
+        OneShotPreDrawListener.add(root, () -> {
+            if (closed || !episode.equals(episodeKey) || !root.isShown()) return;
+            scrollTo(root);
+            if (root.getHeight() < scroll.getHeight()) {
+                // Give a short thread enough scroll range to place Comments at the top.
+                root.setMinimumHeight(scroll.getHeight());
+                OneShotPreDrawListener.add(root, () -> {
+                    if (!closed && episode.equals(episodeKey) && root.isShown()) scrollTo(root);
+                });
+            }
+        });
     }
 
     private void scrollTo(View target) {
-        int height = Math.min(target.getHeight(),
-                Math.round(112 * target.getResources().getDisplayMetrics().density));
-        target.requestRectangleOnScreen(new Rect(0, 0, target.getWidth(), height), true);
+        Rect position = new Rect();
+        scroll.offsetDescendantRectToMyCoords(target, position);
+        scroll.scrollTo(0, position.top);
     }
 
     private void openRequestedThread() {
@@ -197,7 +212,10 @@ public final class EpisodeCommentsSection {
         } else {
             Replies replies = repliesByParent.get(thread);
             if (replies != null) replies.openReplies.performClick();
-            OneShotPreDrawListener.add(row, () -> scrollTo(row));
+            int generation = viewGeneration;
+            OneShotPreDrawListener.add(row, () -> {
+                if (generation == viewGeneration && row.isShown()) scrollTo(row);
+            });
         }
     }
 
