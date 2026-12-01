@@ -127,3 +127,35 @@ const [secondCount] = await query(otherEpisode, 'runAggregationQuery', countComm
 assert.equal(firstCount.result.aggregateFields.total.integerValue, '2');
 assert.equal(secondCount.result.aggregateFields.total.integerValue, '1');
 console.log('Passed Firestore checks for publishing, replies, voting, sorting and separate episode threads.');
+
+const avatarUrl = 'https://res.cloudinary.com/anime/image/upload/avatar.png';
+const avatarFields = { authorAvatarUrl: { stringValue: avatarUrl } };
+assert.equal(await request('users/' + uid, 'PATCH', { username: 'Comentario123', profileImageUrl: avatarUrl }, 'owner'), 200);
+assert.equal(await commit([create(thread + 'avatar', { ...entry, ...avatarFields })], token(uid)), 200);
+assert.equal(await commit([create(thread + 'wrong-avatar', { ...entry,
+  authorAvatarUrl: { stringValue: 'https://res.cloudinary.com/anime/image/upload/other.png' }
+})], token(uid)), 403);
+
+const scrubFields = ['authorId', 'authorName', 'authorAvatarUrl', 'text', 'spoiler', 'likes', 'deleted'];
+const scrub = {
+  update: { name: fullName + comment, fields: { likes: likes(0), deleted: { booleanValue: true } } },
+  updateMask: { fieldPaths: scrubFields }
+};
+const readComment = () => fetch(base + comment.replace('#', '%23'),
+  { headers: { Authorization: 'Bearer ' + token('bob') } });
+assert.equal(await commit([scrub], token('bob')), 403);
+assert.equal(await commit([{ ...scrub,
+  updateMask: { fieldPaths: ['likes', 'deleted'] }
+}], token(uid)), 403);
+assert.equal(await commit([scrub], token(uid)), 200);
+const deleted = await (await readComment()).json();
+assert.deepEqual(Object.keys(deleted.fields).sort(), ['createdAt', 'deleted', 'likes']);
+assert.equal(deleted.fields.deleted.booleanValue, true);
+assert.equal(await request(reply.replace('#', '%23'), 'GET', undefined, token(uid)), 200);
+assert.equal(await commit([create(comment + '/replies/after-delete',
+  commentFields('bob', 'Usuario', 'Late reply'))], token('bob')), 403);
+assert.equal(await commit([countUpdate(1), create(comment + '/likes/' + uid, {})], token(uid)), 403);
+assert.equal(await commit([{ delete: fullName + reply }], token(uid)), 403);
+assert.equal(await commit([{ delete: fullName + reply }], token('bob')), 200);
+assert.equal(await request(reply.replace('#', '%23'), 'GET', undefined, token(uid)), 404);
+console.log('Passed avatar ownership, comment deletion and reply retention checks.');

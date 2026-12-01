@@ -66,4 +66,14 @@
     <string name="episode_comment_like">Me gusta, %1$d</string>
     <string name="episode_comment_unlike">Quitar me gusta, %1$d</string>
     <string name="episode_comment_retry_replies">Reintentar respuestas</string>
+    <string name="episode_comment_delete">Eliminar</string>
+    <string name="episode_comment_delete_confirm">¿Eliminar tu comentario?</string>
+    <string name="episode_reply_delete_confirm">¿Eliminar tu respuesta?</string>
+    <string name="episode_comment_deleted">Comentario eliminado</string>
+    <string name="episode_comment_delete_error">No se pudo eliminar. Inténtalo de nuevo.</string>
+    <string name="episode_comments_refresh">Actualizar comentarios</string>
+    <string name="episode_comments_partial_count">%1$d+</string>
+    <string name="episode_replies_open">Ver respuestas</string>
+    <string name="episode_replies_empty">Todavía no hay respuestas.</string>
+    <string name="episode_comment_toggle_like">Cambiar me gusta, %1$d</string>
 </resources>

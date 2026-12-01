@@ -1,7 +1,9 @@
 package com.example.anime.comments;
 
+import android.content.Context;
+
+import com.example.anime.data.repository.ProfileMediaRepository;
 import com.google.android.gms.tasks.Task;
-import com.google.firebase.firestore.AggregateSource;
 import com.google.firebase.firestore.CollectionReference;
 import com.google.firebase.firestore.DocumentReference;
 import com.google.firebase.firestore.DocumentSnapshot;
@@ -11,6 +13,8 @@ import com.google.firebase.firestore.Query;
 import com.google.firebase.firestore.QuerySnapshot;
 import com.google.firebase.firestore.Source;
 
+import java.util.Collections;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -19,13 +23,22 @@ final class EpisodeCommentRepository {
     static final int REPLIES_PER_PAGE = 3;
     static final String GUEST_NAME = "Usuario";
     private final FirebaseFirestore db = FirebaseFirestore.getInstance();
+    private final ProfileMediaRepository profileMedia;
+
+    EpisodeCommentRepository(Context context) {
+        profileMedia = ProfileMediaRepository.getInstance(context);
+    }
 
     private CollectionReference comments(String episode) {
         return db.collection("episodeComments").document(episode).collection("comments");
     }
 
+    private DocumentReference comment(String episode, String id) {
+        return comments(episode).document(id);
+    }
+
     private CollectionReference replies(String episode, String parent) {
-        return comments(episode).document(parent).collection("replies");
+        return comment(episode, parent).collection("replies");
     }
 
     Task<QuerySnapshot> loadComments(String episode, boolean popular, DocumentSnapshot after) {
@@ -35,54 +48,89 @@ final class EpisodeCommentRepository {
     }
 
     Task<QuerySnapshot> loadReplies(String episode, String parent, DocumentSnapshot after) {
-        Query query = replies(episode, parent).orderBy("createdAt");
+        Query query = replies(episode, parent).orderBy("createdAt", Query.Direction.DESCENDING);
         if (after != null) query = query.startAfter(after);
         return query.limit(REPLIES_PER_PAGE + 1L).get(Source.SERVER);
     }
 
-    Task<Long> count(String episode) {
-        return comments(episode).count().get(AggregateSource.SERVER).onSuccessTask(result ->
-                com.google.android.gms.tasks.Tasks.forResult(result.getCount()));
-    }
-
-    Task<Void> post(String episode, String parent, String uid, String text, boolean spoiler) {
+    Task<EpisodeComment> post(String episode, String parent, String uid, String text, boolean spoiler) {
         boolean isReply = parent != null;
         DocumentReference destination = (isReply ? replies(episode, parent) : comments(episode)).document();
         return db.collection("users").document(uid).get(Source.SERVER).onSuccessTask(profile -> {
-            String name = profile.getString("username");
+            String username = profile.getString("username");
+            String name = username == null || username.isEmpty() ? GUEST_NAME : username;
+            String avatar = profile.getString("profileImageUrl");
+            String publicAvatar = avatar != null && avatar.startsWith("https://res.cloudinary.com/")
+                    && profileMedia.findAvatarById(avatar) != null ? avatar : null;
             Map<String, Object> data = new HashMap<>();
             data.put("authorId", uid);
-            data.put("authorName", name == null || name.isEmpty() ? GUEST_NAME : name);
+            data.put("authorName", name);
+            if (publicAvatar != null) data.put("authorAvatarUrl", publicAvatar);
             data.put("text", text);
             data.put("spoiler", spoiler);
             data.put("createdAt", FieldValue.serverTimestamp());
             if (!isReply) data.put("likes", 0);
-            // Transactions require a server connection and will not queue a second post after retry.
             return db.runTransaction(transaction -> {
                 transaction.set(destination, data);
-                return null;
+                return new EpisodeComment(destination.getId(), uid, name, publicAvatar, text,
+                        new Date(), spoiler, 0, false);
             });
         });
     }
 
-    Task<Boolean> isLiked(String episode, String commentId, String uid) {
-        return comments(episode).document(commentId).collection("likes").document(uid).get(Source.SERVER)
-                .continueWith(task -> task.getResult().exists());
+    Task<Void> delete(String episode, String parent, String id) {
+        return db.runTransaction(transaction -> {
+            if (parent != null) {
+                transaction.delete(replies(episode, parent).document(id));
+            } else {
+                DocumentReference reference = comment(episode, id);
+                // Keep the thread address and sorting keys so replies by other users remain available.
+                Map<String, Object> fields = new HashMap<>();
+                for (String field : new String[]{"authorId", "authorName", "authorAvatarUrl", "text", "spoiler"}) {
+                    fields.put(field, FieldValue.delete());
+                }
+                fields.put("likes", 0);
+                fields.put("deleted", true);
+                transaction.update(reference, fields);
+            }
+            return null;
+        });
     }
 
-    Task<Long> setLiked(String episode, String commentId, String uid, boolean value) {
-        DocumentReference comment = comments(episode).document(commentId);
-        DocumentReference vote = comment.collection("likes").document(uid);
+    private DocumentReference vote(String episode, String commentId, String uid) {
+        return comment(episode, commentId).collection("likes").document(uid);
+    }
+
+    Task<DocumentSnapshot> cachedVote(String episode, String commentId, String uid) {
+        return vote(episode, commentId, uid).get(Source.CACHE);
+    }
+
+    Task<VoteResult> toggleLike(String episode, String commentId, String uid) {
+        DocumentReference comment = comment(episode, commentId);
+        DocumentReference vote = vote(episode, commentId, uid);
         return db.runTransaction(transaction -> {
-            Long count = transaction.get(comment).getLong("likes");
-            boolean alreadyLiked = transaction.get(vote).exists();
-            if (count == null) throw new IllegalStateException("Comment no longer exists");
-            if (alreadyLiked == value) return count;
-            long newCount = count + (value ? 1 : -1);
+            DocumentSnapshot entry = transaction.get(comment);
+            if (!entry.exists() || Boolean.TRUE.equals(entry.getBoolean("deleted"))) {
+                throw new IllegalStateException("Comment no longer exists");
+            }
+            boolean liked = !transaction.get(vote).exists();
+            Long count = entry.getLong("likes");
+            if (count == null) throw new IllegalStateException("Comment has no vote count");
+            long newCount = count + (liked ? 1 : -1);
             transaction.update(comment, "likes", newCount);
-            if (value) transaction.set(vote, java.util.Collections.singletonMap("createdAt", FieldValue.serverTimestamp()));
+            if (liked) transaction.set(vote, Collections.singletonMap("createdAt", FieldValue.serverTimestamp()));
             else transaction.delete(vote);
-            return newCount;
+            return new VoteResult(newCount, liked);
         });
+    }
+
+    static final class VoteResult {
+        final long count;
+        final boolean liked;
+
+        VoteResult(long count, boolean liked) {
+            this.count = count;
+            this.liked = liked;
+        }
     }
 }

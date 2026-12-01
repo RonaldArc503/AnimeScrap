@@ -26,170 +26,7 @@
         app:titleTextColor="@color/white"
         app:navigationIconTint="@color/white" />
 
-    <!-- ===== REPRODUCTOR DE VIDEO (16:9 arriba) ===== -->
-    <!-- ===== REPRODUCTOR DE VIDEO (16:9 arriba) ===== -->
-    <FrameLayout
-        android:id="@+id/playerContainer"
-        android:layout_width="match_parent"
-        android:layout_height="220dp"
-        android:background="@color/black"
-        android:foreground="@null">  <!-- Quitar cualquier foreground -->
-
-        <!-- PlayerView de ExoPlayer - CONFIGURADO PARA CUBRIR TODO -->
-        <ViewStub
-            android:id="@+id/exoPlayerStub"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:layout="@layout/episode_native_surface" />
-
-        <!-- WebView del reproductor - CONFIGURADO PARA CUBRIR TODO -->
-        <ViewStub
-            android:id="@+id/webPlayerStub"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:layout="@layout/episode_web_surface" />
-
-        <!-- Overlay para capturar toques deterministas del reproductor -->
-        <View
-            android:id="@+id/playerTouchOverlay"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:background="@android:color/transparent"
-            android:clickable="true"
-            android:focusable="true"
-            android:elevation="5dp" />
-
-        <!-- ===== CONTROLES PERSONALIZADOS ===== -->
-        <include
-            android:id="@+id/customControlsContainer"
-            layout="@layout/custom_player_controls"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent" 
-            android:visibility="invisible"
-            android:elevation="10dp" />
-
-        <!-- Overlay de carga -->
-        <LinearLayout
-            android:id="@+id/loadingOverlay"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:orientation="vertical"
-            android:gravity="center"
-            android:clickable="true"
-            android:focusable="true"
-            android:elevation="15dp"
-            android:visibility="gone">  <!-- Por defecto gone, se muestra cuando carga -->
-
-            <ProgressBar
-                android:id="@+id/progressPlayer"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:indeterminateTint="@color/purple_primary" />
-
-            <TextView
-                android:id="@+id/tvLoadingStatus"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/loading"
-                android:textColor="@color/text_secondary"
-                android:textSize="13sp"
-                android:layout_marginTop="12dp" />
-
-            <LinearLayout
-                android:id="@+id/sourceRecoveryActions"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:orientation="horizontal"
-                android:visibility="gone">
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnRetrySources"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/sources_retry" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnBackSources"
-                    style="@style/Widget.MaterialComponents.Button.TextButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="12dp"
-                    android:text="@string/sources_back" />
-            </LinearLayout>
-
-        </LinearLayout>
-
-        <!-- Netflix-style "Siguiente episodio" overlay -->
-        <LinearLayout
-            android:id="@+id/layoutNextEpisodeOverlay"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="end|bottom"
-            android:layout_marginEnd="12dp"
-            android:layout_marginBottom="52dp"
-            android:orientation="horizontal"
-            android:gravity="center_vertical"
-            android:background="@drawable/next_episode_overlay_bg"
-            android:paddingHorizontal="16dp"
-            android:paddingVertical="10dp"
-            android:visibility="gone"
-            android:clickable="true"
-            android:focusable="true"
-            android:elevation="12dp">
-
-            <TextView
-                android:id="@+id/tvNextEpisodeLabel"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Siguiente episodio"
-                android:textColor="#FFFFFF"
-                android:textSize="13sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/tvNextEpisodeCountdown"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="30"
-                android:textColor="#B0FFFFFF"
-                android:textSize="12sp"
-                android:layout_marginStart="8dp" />
-
-        </LinearLayout>
-
-        <!-- Feedback de doble toque para seek (sin mostrar controles) -->
-        <ImageView
-            android:id="@+id/ivSeekFeedbackLeft"
-            android:layout_width="64dp"
-            android:layout_height="64dp"
-            android:layout_gravity="center"
-            android:background="@drawable/btn_player_circle_ghost"
-            android:padding="14dp"
-            android:src="@drawable/ic_replay_10"
-            app:tint="@color/white"
-            android:visibility="gone"
-            android:elevation="12dp"
-            android:alpha="0"
-            android:translationX="-96dp" />
-
-        <ImageView
-            android:id="@+id/ivSeekFeedbackRight"
-            android:layout_width="64dp"
-            android:layout_height="64dp"
-            android:layout_gravity="center"
-            android:background="@drawable/btn_player_circle_ghost"
-            android:padding="14dp"
-            android:src="@drawable/ic_forward_10"
-            app:tint="@color/white"
-            android:visibility="gone"
-            android:elevation="12dp"
-            android:alpha="0"
-            android:translationX="96dp" />
-
-    </FrameLayout>
-
-    <!-- ===== CONTENIDO SCROLLEABLE DEBAJO DEL REPRODUCTOR ===== -->
+    <!-- ===== REPRODUCTOR Y DETALLES DESPLAZABLES ===== -->
     <com.example.anime.ui.scroll.NaturalNestedScrollView
         android:id="@+id/scrollContent"
         android:layout_width="match_parent"
@@ -202,11 +39,181 @@
             android:layout_height="wrap_content"
             android:orientation="vertical">
 
-            <include layout="@layout/episode_info_section" />
+            <!-- ===== REPRODUCTOR DE VIDEO (16:9 arriba) ===== -->
+            <FrameLayout
+                android:id="@+id/playerContainer"
+                android:layout_width="match_parent"
+                android:layout_height="220dp"
+                android:background="@color/black"
+                android:foreground="@null">  <!-- Quitar cualquier foreground -->
 
-            <include layout="@layout/episode_server_section" />
+                <!-- PlayerView de ExoPlayer - CONFIGURADO PARA CUBRIR TODO -->
+                <ViewStub
+                    android:id="@+id/exoPlayerStub"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:layout="@layout/episode_native_surface" />
 
-            <include layout="@layout/episode_comments_section" />
+                <!-- WebView del reproductor - CONFIGURADO PARA CUBRIR TODO -->
+                <ViewStub
+                    android:id="@+id/webPlayerStub"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:layout="@layout/episode_web_surface" />
+
+                <!-- Overlay para capturar toques deterministas del reproductor -->
+                <View
+                    android:id="@+id/playerTouchOverlay"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="@android:color/transparent"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:elevation="5dp" />
+
+                <!-- ===== CONTROLES PERSONALIZADOS ===== -->
+                <include
+                    android:id="@+id/customControlsContainer"
+                    layout="@layout/custom_player_controls"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:visibility="invisible"
+                    android:elevation="10dp" />
+
+                <!-- Overlay de carga -->
+                <LinearLayout
+                    android:id="@+id/loadingOverlay"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:orientation="vertical"
+                    android:gravity="center"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:elevation="15dp"
+                    android:visibility="gone">  <!-- Por defecto gone, se muestra cuando carga -->
+
+                    <ProgressBar
+                        android:id="@+id/progressPlayer"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
+                        android:indeterminateTint="@color/purple_primary" />
+
+                    <TextView
+                        android:id="@+id/tvLoadingStatus"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/loading"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="13sp"
+                        android:layout_marginTop="12dp" />
+
+                    <LinearLayout
+                        android:id="@+id/sourceRecoveryActions"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:orientation="horizontal"
+                        android:visibility="gone">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnRetrySources"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/sources_retry" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnBackSources"
+                            style="@style/Widget.MaterialComponents.Button.TextButton"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="12dp"
+                            android:text="@string/sources_back" />
+                    </LinearLayout>
+
+                </LinearLayout>
+
+                <!-- Netflix-style "Siguiente episodio" overlay -->
+                <LinearLayout
+                    android:id="@+id/layoutNextEpisodeOverlay"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="end|bottom"
+                    android:layout_marginEnd="12dp"
+                    android:layout_marginBottom="52dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:background="@drawable/next_episode_overlay_bg"
+                    android:paddingHorizontal="16dp"
+                    android:paddingVertical="10dp"
+                    android:visibility="gone"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:elevation="12dp">
+
+                    <TextView
+                        android:id="@+id/tvNextEpisodeLabel"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Siguiente episodio"
+                        android:textColor="#FFFFFF"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvNextEpisodeCountdown"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="30"
+                        android:textColor="#B0FFFFFF"
+                        android:textSize="12sp"
+                        android:layout_marginStart="8dp" />
+
+                </LinearLayout>
+
+                <!-- Feedback de doble toque para seek (sin mostrar controles) -->
+                <ImageView
+                    android:id="@+id/ivSeekFeedbackLeft"
+                    android:layout_width="64dp"
+                    android:layout_height="64dp"
+                    android:layout_gravity="center"
+                    android:background="@drawable/btn_player_circle_ghost"
+                    android:padding="14dp"
+                    android:src="@drawable/ic_replay_10"
+                    app:tint="@color/white"
+                    android:visibility="gone"
+                    android:elevation="12dp"
+                    android:alpha="0"
+                    android:translationX="-96dp" />
+
+                <ImageView
+                    android:id="@+id/ivSeekFeedbackRight"
+                    android:layout_width="64dp"
+                    android:layout_height="64dp"
+                    android:layout_gravity="center"
+                    android:background="@drawable/btn_player_circle_ghost"
+                    android:padding="14dp"
+                    android:src="@drawable/ic_forward_10"
+                    app:tint="@color/white"
+                    android:visibility="gone"
+                    android:elevation="12dp"
+                    android:alpha="0"
+                    android:translationX="96dp" />
+
+            </FrameLayout>
+
+            <LinearLayout
+                android:id="@+id/episodeDetails"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <include layout="@layout/episode_info_section" />
+
+                <include layout="@layout/episode_server_section" />
+
+                <include layout="@layout/episode_comments_section" />
+
+            </LinearLayout>
 
         </LinearLayout>
 

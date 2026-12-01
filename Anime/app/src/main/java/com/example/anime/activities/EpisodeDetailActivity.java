@@ -1994,6 +1994,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     }
 
     @Override protected void onPause() {
+        if (commentsSection != null) commentsSection.setForeground(false);
         if (playbackOrchestrator != null) playbackOrchestrator.setForeground(false);
         if (sourceRecovery != null) sourceRecovery.setForeground(false);
         if (dataLoader != null) dataLoader.setForeground(false);
@@ -2009,6 +2010,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
     @Override protected void onResume() {
         super.onResume();
         if (isFinishing()) return;
+        if (commentsSection != null) commentsSection.setForeground(true);
         if (lifecycleCoordinator != null) {
             lifecycleCoordinator.onResume();
         }

@@ -4,6 +4,8 @@ import android.content.Intent;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.View;
+import android.view.ViewGroup;
+import androidx.core.widget.NestedScrollView;
 import android.webkit.WebView;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -52,6 +54,7 @@ public class EpisodeAdditionalServersDeviceTest {
                 if ((Boolean) field(activity, "isFullscreenMode")) activity.findViewById(R.id.btnFullscreen).performClick();
             });
             Sample before = awaitAdvancing(scenario, true);
+            verifyPlaybackWhileScrolled(scenario, before);
             evidence("AV1 video advancing for " + qaTitle);
             AtomicInteger originalCount = new AtomicInteger();
             AtomicInteger originalSelection = new AtomicInteger();
@@ -114,6 +117,35 @@ public class EpisodeAdditionalServersDeviceTest {
             evidence("AV1 video advancing after returning from JKAnime");
             Log.i(TAG, "AV1_RETURN_ADVANCING; original source selected and video time advances");
         }
+    }
+
+    private void verifyPlaybackWhileScrolled(ActivityScenario<EpisodeDetailActivity> scenario, Sample before)
+            throws Exception {
+        AtomicReference<View> spacer = new AtomicReference<>();
+        scenario.onActivity(activity -> {
+            NestedScrollView scroll = activity.findViewById(R.id.scrollContent);
+            ViewGroup details = activity.findViewById(R.id.episodeDetails);
+            View additionalContent = new View(activity);
+            spacer.set(additionalContent);
+            details.addView(additionalContent, new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, scroll.getHeight()));
+        });
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+        scenario.onActivity(activity -> {
+            NestedScrollView scroll = activity.findViewById(R.id.scrollContent);
+            View player = activity.findViewById(R.id.playerContainer);
+            assertSame(scroll.getChildAt(0), player.getParent());
+            scroll.scrollTo(0, player.getBottom());
+            android.graphics.Rect visible = new android.graphics.Rect();
+            assertFalse("The player should scroll out of view", player.getGlobalVisibleRect(visible));
+        });
+        assertSame("Scrolling replaced the active engine", before.engine, awaitAdvancing(scenario, true).engine);
+        scenario.onActivity(activity -> {
+            NestedScrollView scroll = activity.findViewById(R.id.scrollContent);
+            ViewGroup details = activity.findViewById(R.id.episodeDetails);
+            details.removeView(spacer.get());
+            scroll.scrollTo(0, 0);
+        });
     }
 
     private static void evidence(String text) {

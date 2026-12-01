@@ -19,6 +19,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.ActionBar;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.widget.NestedScrollView;
 import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.PlayerView;
 
@@ -73,7 +74,12 @@ public class EpisodeFullscreenController {
     @Nullable private FrameLayout playerContainer;
     @Nullable private ImageView btnFullscreen;
     @Nullable private View toolbar;
-    @Nullable private View scrollContent;
+    @Nullable private NestedScrollView scrollContent;
+    @Nullable private View episodeDetails;
+    private final View.OnLayoutChangeListener scrollLayoutListener = (view, left, top, right, bottom,
+            oldLeft, oldTop, oldRight, oldBottom) -> {
+        if (isFullscreenMode && bottom > top) setVideoHeight(bottom - top);
+    };
     @Nullable private ImageButton btnPlayerBack;
     @Nullable private WebView webViewPlayer;
     @Nullable private PlayerView exoPlayerView;
@@ -95,14 +101,19 @@ public class EpisodeFullscreenController {
             @Nullable FrameLayout playerContainer,
             @Nullable ImageView btnFullscreen,
             @Nullable View toolbar,
-            @Nullable View scrollContent,
+            @Nullable NestedScrollView scrollContent,
             @Nullable ImageButton btnPlayerBack,
             @Nullable WebView webViewPlayer,
             @Nullable PlayerView exoPlayerView) {
         this.playerContainer = playerContainer;
         this.btnFullscreen = btnFullscreen;
         this.toolbar = toolbar;
-        this.scrollContent = scrollContent;
+        if (this.scrollContent != scrollContent) {
+            if (this.scrollContent != null) this.scrollContent.removeOnLayoutChangeListener(scrollLayoutListener);
+            this.scrollContent = scrollContent;
+            episodeDetails = scrollContent == null ? null : scrollContent.findViewById(R.id.episodeDetails);
+            if (scrollContent != null) scrollContent.addOnLayoutChangeListener(scrollLayoutListener);
+        }
         this.btnPlayerBack = btnPlayerBack;
         this.webViewPlayer = webViewPlayer;
         this.exoPlayerView = exoPlayerView;
@@ -211,11 +222,7 @@ public class EpisodeFullscreenController {
         View tb = getToolbar();
         if (tb != null) tb.setVisibility(View.VISIBLE);
         setActionBarVisibility(true);
-        if (scrollContent != null) scrollContent.setVisibility(View.VISIBLE);
-        if (playerContainer != null) {
-            playerContainer.getLayoutParams().height = dpToPx(220);
-            playerContainer.requestLayout();
-        }
+        setFullscreenVideoLayout(false);
         applyWebViewFullscreenStyles(false);
         if (btnPlayerBack != null && callback.isControlsVisible()) {
             btnPlayerBack.setVisibility(View.VISIBLE);
@@ -268,16 +275,31 @@ public class EpisodeFullscreenController {
         View tb = getToolbar();
         if (tb != null) tb.setVisibility(View.GONE);
         setActionBarVisibility(false);
-        if (scrollContent != null) scrollContent.setVisibility(View.GONE);
-        if (playerContainer != null) {
-            ViewGroup.LayoutParams lp = playerContainer.getLayoutParams();
-            lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
-            lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
-            playerContainer.setLayoutParams(lp);
-            playerContainer.requestLayout();
-        }
+        setFullscreenVideoLayout(true);
         if (btnPlayerBack != null && callback.isControlsVisible()) {
             btnPlayerBack.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void setFullscreenVideoLayout(boolean fullscreen) {
+        if (episodeDetails != null) {
+            boolean entering = fullscreen && episodeDetails.getVisibility() == View.VISIBLE;
+            episodeDetails.setVisibility(fullscreen ? View.GONE : View.VISIBLE);
+            if (entering && scrollContent != null) scrollContent.scrollTo(0, 0);
+        }
+        if (scrollContent != null) scrollContent.setVisibility(customView == null ? View.VISIBLE : View.GONE);
+        int viewportHeight = scrollContent == null ? 0 : scrollContent.getHeight();
+        setVideoHeight(fullscreen
+                ? (viewportHeight > 0 ? viewportHeight : ViewGroup.LayoutParams.MATCH_PARENT)
+                : dpToPx(220));
+    }
+
+    private void setVideoHeight(int height) {
+        if (playerContainer == null) return;
+        ViewGroup.LayoutParams params = playerContainer.getLayoutParams();
+        if (params != null && params.height != height) {
+            params.height = height;
+            playerContainer.setLayoutParams(params);
         }
     }
 
@@ -366,10 +388,7 @@ public class EpisodeFullscreenController {
             customView = null;
             customViewCallback = null;
             if (webViewPlayer != null) webViewPlayer.setVisibility(View.VISIBLE);
-            View tb = getToolbar();
-            if (tb != null) tb.setVisibility(View.VISIBLE);
-            setActionBarVisibility(true);
-            if (scrollContent != null) scrollContent.setVisibility(View.VISIBLE);
+            restoreAfterCustomView();
             return true;
         }
         return false;
@@ -404,10 +423,6 @@ public class EpisodeFullscreenController {
 
     public void exitWebViewFullscreen() {
         if (customView == null) return;
-        View tb = getToolbar();
-        if (tb != null) tb.setVisibility(View.VISIBLE);
-        setActionBarVisibility(true);
-        if (scrollContent != null) scrollContent.setVisibility(View.VISIBLE);
         ((FrameLayout) activity.getWindow().getDecorView()).removeView(customView);
         customView = null;
         if (customViewCallback != null) {
@@ -416,7 +431,15 @@ public class EpisodeFullscreenController {
             } catch (Exception ignored) {}
             customViewCallback = null;
         }
+        restoreAfterCustomView();
         if (webViewPlayer != null) webViewPlayer.setVisibility(View.VISIBLE);
+    }
+
+    private void restoreAfterCustomView() {
+        View tb = getToolbar();
+        if (tb != null) tb.setVisibility(isFullscreenMode ? View.GONE : View.VISIBLE);
+        setActionBarVisibility(!isFullscreenMode);
+        setFullscreenVideoLayout(isFullscreenMode);
     }
 
     public void handleConfigurationChanged(Configuration newConfig) {
@@ -433,11 +456,7 @@ public class EpisodeFullscreenController {
             View tb = getToolbar();
             if (tb != null) tb.setVisibility(View.VISIBLE);
             setActionBarVisibility(true);
-            if (scrollContent != null) scrollContent.setVisibility(View.VISIBLE);
-            if (playerContainer != null) {
-                playerContainer.getLayoutParams().height = dpToPx(220);
-                playerContainer.requestLayout();
-            }
+            setFullscreenVideoLayout(false);
             applyWebViewFullscreenStyles(false);
             if (btnPlayerBack != null && callback.isControlsVisible()) {
                 btnPlayerBack.setVisibility(View.VISIBLE);
@@ -452,6 +471,7 @@ public class EpisodeFullscreenController {
     }
 
     public void release() {
+        if (scrollContent != null) scrollContent.removeOnLayoutChangeListener(scrollLayoutListener);
         mainHandler.removeCallbacksAndMessages(null);
         if (customView != null) {
             exitWebViewFullscreen();

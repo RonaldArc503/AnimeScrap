@@ -4,7 +4,20 @@
     android:layout_marginTop="16dp"
     android:orientation="horizontal">
 
-    <TextView android:id="@+id/commentAvatar" style="@style/EpisodeDetail.Avatar" />
+    <FrameLayout
+        android:id="@+id/commentAvatarContainer"
+        android:layout_width="38dp"
+        android:layout_height="38dp"
+        android:importantForAccessibility="noHideDescendants">
+
+        <TextView android:id="@+id/commentAvatar" style="@style/EpisodeDetail.Avatar" />
+
+        <ImageView
+            android:id="@+id/commentAvatarImage"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+
+    </FrameLayout>
 
     <LinearLayout
         android:layout_width="0dp"
@@ -71,6 +84,13 @@
                 style="@style/EpisodeDetail.CommentAction"
                 android:layout_marginStart="10dp"
                 android:text="@string/episode_comment_reply" />
+            <TextView
+                android:id="@+id/commentDelete"
+                style="@style/EpisodeDetail.CommentAction"
+                android:layout_marginStart="6dp"
+                android:text="@string/episode_comment_delete"
+                android:textColor="@color/episode_detail_pink"
+                android:visibility="gone" />
         </LinearLayout>
 
         <LinearLayout
