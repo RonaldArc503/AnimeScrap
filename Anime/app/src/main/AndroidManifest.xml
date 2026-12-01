@@ -32,6 +32,11 @@
 
         <activity android:name=".offline.DownloadsActivity" android:exported="false" />
         <activity android:name=".ui.notifications.HomeInboxActivity" android:exported="false" />
+        <activity
+            android:name=".ui.notifications.EpisodeThreadActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Anime.Player"
+            android:windowSoftInputMode="adjustResize" />
         <service android:name=".offline.EpisodeDownloadService" android:exported="false"
             android:foregroundServiceType="dataSync">
             <intent-filter>

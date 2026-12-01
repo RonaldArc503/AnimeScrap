@@ -60,6 +60,10 @@ final class EpisodeCommentRepository {
         return comment(episode, thread).get(Source.SERVER);
     }
 
+    Task<DocumentSnapshot> loadReply(String episode, String parent, String reply) {
+        return replies(episode, parent).document(reply).get(Source.SERVER);
+    }
+
     Task<QuerySnapshot> loadReplies(String episode, String parent, DocumentSnapshot after) {
         Query query = replies(episode, parent).orderBy("createdAt", Query.Direction.DESCENDING);
         if (after != null) query = query.startAfter(after);

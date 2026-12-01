@@ -56,6 +56,11 @@
     <string name="episode_comment_hint">Comenta el episodio %1$d…</string>
     <string name="episode_comment_reply_hint">Escribe una respuesta…</string>
     <string name="episode_comment_reply_to">Respondiendo a %1$s</string>
+    <string name="episode_thread_replying">Respondiendo al hilo</string>
+    <string name="episode_thread_play">Ver episodio</string>
+    <string name="episode_thread_rewatch">Volver a ver</string>
+    <string name="episode_thread_rewatch_warning">Al volver a ver este episodio, puede aparecer en «Continuar viendo».</string>
+    <string name="episode_thread_stay">Seguir en comentarios</string>
     <string name="episode_comment_cancel_reply">Cancelar respuesta</string>
     <string name="episode_comment_spoiler">Spoiler</string>
     <string name="episode_comment_send">Enviar</string>

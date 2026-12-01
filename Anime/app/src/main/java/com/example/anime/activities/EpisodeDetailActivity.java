@@ -6,7 +6,6 @@ import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
-import android.graphics.Rect;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -153,16 +152,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
 
     private static final String TAG = "EpisodeDetail";
     private static final String PLAYBACK_FULLSCREEN = "playback_fullscreen";
-    private static final String COMMENT_THREAD = "comment_thread";
-    private static final String REPLY_TO_THREAD = "reply_to_thread";
-
-    public static Intent openCommentIntent(Context context, AnimeItem episode, String thread, boolean respond) {
-        return new Intent(context, EpisodeDetailActivity.class)
-                .putExtra("anime_item", episode)
-                .putExtra(PLAYBACK_FULLSCREEN, false)
-                .putExtra(COMMENT_THREAD, thread)
-                .putExtra(REPLY_TO_THREAD, respond);
-    }
 
     private static final long PLAYBACK_REVEAL_DELAY_MS = 300L;
     private static final long SERVER_PRELOAD_DELAY_MS = 200L;
@@ -357,7 +346,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         setContentView(R.layout.activity_episode_detail);
         initViews();
         setupToolbar();
-        setupCommentViewport();
+        setupScrollInsets();
 
         // Inicializar managers unificados AHORA (no en handler diferido) para
         // que saveProgressToLocalPersistence funcione desde el primer momento.
@@ -464,10 +453,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
             }
             fullscreenController.initializeMode(isFullscreenMode);
             displayAnimeInfo();
-            if (savedInstanceState == null) {
-                String thread = getIntent().getStringExtra(COMMENT_THREAD);
-                if (thread != null) commentsSection.openThread(thread, getIntent().getBooleanExtra(REPLY_TO_THREAD, false));
-            }
             if (watchedCoordinator != null) watchedCoordinator.reset();
             episodeMarkedWatched = savedInstanceState != null
                     && savedInstanceState.getBoolean("episodeMarkedWatched");
@@ -924,12 +909,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         }
     }
 
-    private void setupCommentViewport() {
-        View input = findViewById(R.id.episodeCommentInput);
-        View composer = findViewById(R.id.episodeCommentComposer);
-        View divider = findViewById(R.id.episodeCommentDivider);
-        // A resize-triggered focus animation would override the divider alignment.
-        input.setOnFocusChangeListener((view, focused) -> scrollContent.setSmoothScrollingEnabled(!focused));
+    private void setupScrollInsets() {
         int baseBottomMargin = ((ViewGroup.MarginLayoutParams) scrollContent.getLayoutParams()).bottomMargin;
         ViewCompat.setOnApplyWindowInsetsListener(scrollContent, (view, windowInsets) -> {
             int bottomInset = isFullscreenMode ? 0 : windowInsets.getInsets(
@@ -942,30 +922,6 @@ public class EpisodeDetailActivity extends AppCompatActivity
                 view.setLayoutParams(params);
             }
             return windowInsets;
-        });
-        scrollContent.addOnLayoutChangeListener((view, left, top, right, bottom,
-                oldLeft, oldTop, oldRight, oldBottom) -> {
-            int viewportHeight = bottom - top;
-            if (viewportHeight >= oldBottom - oldTop || !input.isShown() || !input.hasFocus()) return;
-            WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(view);
-            if (insets == null || !insets.isVisible(WindowInsetsCompat.Type.ime())) return;
-
-            Rect visibleArea = new Rect();
-            composer.getDrawingRect(visibleArea);
-            scrollContent.offsetDescendantRectToMyCoords(composer, visibleArea);
-            int composerTop = visibleArea.top;
-            divider.getDrawingRect(visibleArea);
-            scrollContent.offsetDescendantRectToMyCoords(divider, visibleArea);
-            if (visibleArea.bottom - composerTop <= viewportHeight) {
-                scrollContent.scrollTo(scrollContent.getScrollX(), visibleArea.bottom - viewportHeight);
-                return;
-            }
-            if (input.getHeight() <= viewportHeight) {
-                input.getDrawingRect(visibleArea);
-            } else {
-                input.getFocusedRect(visibleArea);
-            }
-            input.requestRectangleOnScreen(visibleArea, true);
         });
     }
 

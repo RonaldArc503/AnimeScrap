@@ -18,10 +18,13 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.widget.PopupMenu;
 import androidx.core.content.ContextCompat;
 import androidx.core.view.OneShotPreDrawListener;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.core.widget.NestedScrollView;
 
 import com.bumptech.glide.Glide;
@@ -68,6 +71,8 @@ public final class EpisodeCommentsSection {
     private final LayoutInflater inflater;
     private final EpisodeCommentRepository repository;
     private final ProfileMediaRepository profileMedia;
+    private final String threadId;
+    private final String notifiedReply;
     private final FirebaseAuth auth = FirebaseAuth.getInstance();
     private final FirebaseAuth.AuthStateListener authListener = this::onAuthChanged;
     private final Map<String, View> commentRows = new HashMap<>();
@@ -85,8 +90,7 @@ public final class EpisodeCommentsSection {
     private String episodeTitle = "";
     private String episodeUrl;
     private String replyTo;
-    private String requestedThread;
-    private boolean respondToRequestedThread;
+    private boolean openReplyEditor;
     private String mainDraft = "";
     private boolean mainSpoiler;
     private int episodeNumber;
@@ -96,7 +100,7 @@ public final class EpisodeCommentsSection {
     private boolean requestedSortByLikes;
     private boolean sending;
     private DocumentSnapshot cursor;
-    private Task<QuerySnapshot> pageRequest;
+    private Task<?> pageRequest;
     private List<EpisodeComment> postsDuringReplacement;
     private boolean foreground;
     private boolean visible;
@@ -107,7 +111,15 @@ public final class EpisodeCommentsSection {
     private long lastRequestAt = -1;
 
     public EpisodeCommentsSection(NestedScrollView scroll) {
+        this(scroll, null, null, false, null);
+    }
+
+    public EpisodeCommentsSection(NestedScrollView scroll, @Nullable String threadId,
+                                  @Nullable String notifiedReply, boolean respond, @Nullable ViewGroup replyFooter) {
         this.scroll = scroll;
+        this.threadId = threadId;
+        this.notifiedReply = notifiedReply;
+        openReplyEditor = respond;
         root = scroll.findViewById(R.id.episodeComments);
         repository = new EpisodeCommentRepository(root.getContext());
         profileMedia = ProfileMediaRepository.getInstance(root.getContext());
@@ -126,11 +138,18 @@ public final class EpisodeCommentsSection {
         input = root.findViewById(R.id.episodeCommentInput);
         spoiler = root.findViewById(R.id.episodeCommentSpoiler);
         input.setSaveEnabled(false);
+        if (replyFooter == null) {
+            alignComposerWithKeyboard();
+        } else {
+            ((ViewGroup) composer.getParent()).removeView(composer);
+            replyFooter.addView(composer);
+        }
 
         recent.setOnClickListener(view -> sort(false));
         popular.setOnClickListener(view -> sort(true));
         more.setOnClickListener(view -> {
-            if (pageRequest == null) loadPage(sortByLikes, pages == 0);
+            if (threadId != null) refresh();
+            else if (pageRequest == null) loadPage(sortByLikes, pages == 0);
         });
         refreshAction.setOnClickListener(view -> refresh());
         replyTarget.setOnClickListener(view -> finishReply());
@@ -155,80 +174,50 @@ public final class EpisodeCommentsSection {
         if (!anime.isEmpty() && number >= 0) {
             key = number == 0 ? anime + "#ep_0" : CanonicalAnimeUtil.getCanonicalEpisodeKey(anime, number);
         }
+        showEpisodeByKey(key, title, url, number);
+    }
+
+    public void showEpisodeByKey(String key, String title, String url, int number) {
         if (key.equals(episodeKey)) return;
         episodeKey = key;
         episodeTitle = title == null ? "" : title;
         episodeUrl = url;
-        requestedThread = null;
-        root.setMinimumHeight(0);
         episodeNumber = number;
         sortByLikes = false;
         resetThread();
     }
 
-    public void openThread(String thread, boolean respond) {
-        if (!thread.matches("[A-Za-z0-9_-]{1,128}") || episodeKey.isEmpty()) return;
-        requestedThread = thread;
-        respondToRequestedThread = respond;
-        String episode = episodeKey;
-        OneShotPreDrawListener.add(root, () -> {
-            if (closed || !episode.equals(episodeKey) || !root.isShown()) return;
-            scrollTo(root);
-            if (root.getHeight() < scroll.getHeight()) {
-                // Give a short thread enough scroll range to place Comments at the top.
-                root.setMinimumHeight(scroll.getHeight());
-                OneShotPreDrawListener.add(root, () -> {
-                    if (!closed && episode.equals(episodeKey) && root.isShown()) scrollTo(root);
-                });
+    private void alignComposerWithKeyboard() {
+        View divider = root.findViewById(R.id.episodeCommentDivider);
+        // A resize-triggered focus animation would override the divider alignment.
+        input.setOnFocusChangeListener((view, focused) -> scroll.setSmoothScrollingEnabled(!focused));
+        scroll.addOnLayoutChangeListener((view, left, top, right, bottom,
+                oldLeft, oldTop, oldRight, oldBottom) -> {
+            int viewportHeight = bottom - top;
+            if (viewportHeight >= oldBottom - oldTop || !input.isShown() || !input.hasFocus()) return;
+            WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(view);
+            if (insets == null || !insets.isVisible(WindowInsetsCompat.Type.ime())) return;
+
+            Rect visibleArea = new Rect();
+            composer.getDrawingRect(visibleArea);
+            scroll.offsetDescendantRectToMyCoords(composer, visibleArea);
+            int composerTop = visibleArea.top;
+            divider.getDrawingRect(visibleArea);
+            scroll.offsetDescendantRectToMyCoords(divider, visibleArea);
+            if (visibleArea.bottom - composerTop <= viewportHeight) {
+                scroll.scrollTo(scroll.getScrollX(), visibleArea.bottom - viewportHeight);
+                return;
             }
+            if (input.getHeight() <= viewportHeight) input.getDrawingRect(visibleArea);
+            else input.getFocusedRect(visibleArea);
+            input.requestRectangleOnScreen(visibleArea, true);
         });
-    }
-
-    private void scrollTo(View target) {
-        Rect position = new Rect();
-        scroll.offsetDescendantRectToMyCoords(target, position);
-        scroll.scrollTo(0, position.top);
-    }
-
-    private void openRequestedThread() {
-        if (requestedThread == null) return;
-        String thread = requestedThread;
-        boolean respond = respondToRequestedThread;
-        requestedThread = null;
-        int generation = viewGeneration;
-        View existing = commentRows.get(thread);
-        if (existing != null) {
-            showRequestedThread(thread, existing, respond);
-            return;
-        }
-        repository.loadThread(episodeKey, thread).addOnSuccessListener(document -> {
-            if (generation != viewGeneration) return;
-            if (document.exists()) addTopComment(EpisodeComment.from(document), true);
-            View row = commentRows.get(thread);
-            if (row != null) showRequestedThread(thread, row, respond);
-            else toast(R.string.home_inbox_unavailable_thread);
-        }).addOnFailureListener(error -> {
-            if (generation == viewGeneration) toast(R.string.home_inbox_unavailable_thread);
-        });
-    }
-
-    private void showRequestedThread(String thread, View row, boolean respond) {
-        if (respond) {
-            TextView author = row.findViewById(R.id.commentAuthor);
-            beginReply(thread, author.getText().toString());
-        } else {
-            Replies replies = repliesByParent.get(thread);
-            if (replies != null) replies.openReplies.performClick();
-            int generation = viewGeneration;
-            OneShotPreDrawListener.add(row, () -> {
-                if (generation == viewGeneration && row.isShown()) scrollTo(row);
-            });
-        }
     }
 
     public void setForeground(boolean foreground) {
         this.foreground = foreground;
         updateVisibility();
+        showPendingReplyEditor();
     }
 
     public void close() {
@@ -294,8 +283,8 @@ public final class EpisodeCommentsSection {
         selectSort(sortByLikes);
         boolean canRead = !episodeKey.isEmpty() && uid != null;
         root.setVisibility(episodeKey.isEmpty() ? View.GONE : View.VISIBLE);
-        sortOptions.setVisibility(canRead ? View.VISIBLE : View.GONE);
-        composer.setVisibility(canRead ? View.VISIBLE : View.GONE);
+        sortOptions.setVisibility(canRead && threadId == null ? View.VISIBLE : View.GONE);
+        composer.setVisibility(canRead && threadId == null ? View.VISIBLE : View.GONE);
         setMessage(canRead ? 0 : R.string.episode_comment_login);
         root.removeCallbacks(loadVisibleThread);
         visible = false;
@@ -324,7 +313,41 @@ public final class EpisodeCommentsSection {
     }
 
     private void refresh() {
-        if (pageRequest == null) loadPage(sortByLikes, true);
+        if (pageRequest != null || !visible || uid == null || episodeKey.isEmpty()) return;
+        if (threadId == null) loadPage(sortByLikes, true);
+        else loadNotifiedThread();
+    }
+
+    private void loadNotifiedThread() {
+        lastRequestAt = SystemClock.elapsedRealtime();
+        setMessage(R.string.episode_comments_loading);
+        more.setVisibility(View.GONE);
+        Task<DocumentSnapshot> request = repository.loadThread(episodeKey, threadId);
+        pageRequest = request;
+        request.addOnCompleteListener(task -> {
+            if (task != pageRequest) return;
+            pageRequest = null;
+            if (!task.isSuccessful()) {
+                setMessage(R.string.episode_comments_error);
+                showMore(R.string.episode_comment_retry);
+                return;
+            }
+            if (task.getResult().exists()) addTopComment(EpisodeComment.from(task.getResult()), false);
+            View row = commentRows.get(threadId);
+            if (row == null) {
+                setMessage(R.string.home_inbox_unavailable_thread);
+                return;
+            }
+            setMessage(0);
+            showPendingReplyEditor();
+            repliesByParent.get(threadId).openNotification();
+        });
+    }
+
+    private void showPendingReplyEditor() {
+        if (!foreground || !openReplyEditor || !commentRows.containsKey(threadId)) return;
+        openReplyEditor = false;
+        beginReply(threadId, null);
     }
 
     private void loadPage(boolean byLikes, boolean replace) {
@@ -341,8 +364,9 @@ public final class EpisodeCommentsSection {
         }
         List<EpisodeComment> localPosts = replace ? new ArrayList<>() : null;
         postsDuringReplacement = localPosts;
-        pageRequest = repository.loadComments(episodeKey, byLikes, after);
-        pageRequest.addOnCompleteListener(task -> {
+        Task<QuerySnapshot> request = repository.loadComments(episodeKey, byLikes, after);
+        pageRequest = request;
+        request.addOnCompleteListener(task -> {
             if (task != pageRequest) return;
             pageRequest = null;
             postsDuringReplacement = null;
@@ -376,11 +400,11 @@ public final class EpisodeCommentsSection {
             if (hasMore) showMore(R.string.episode_comments_more);
             else more.setVisibility(View.GONE);
             refreshAction.setVisibility(View.VISIBLE);
-            openRequestedThread();
         });
     }
 
     private void updateCount() {
+        if (threadId != null) return;
         int loaded = commentRows.size();
         count.setText(hasMore ? root.getResources().getString(R.string.episode_comments_partial_count, loaded)
                 : Integer.toString(loaded));
@@ -505,7 +529,7 @@ public final class EpisodeCommentsSection {
                 }).show();
     }
 
-    private void beginReply(String parent, String name) {
+    private void beginReply(String parent, @Nullable String name) {
         if (sending || uid == null) return;
         if (replyTo == null) {
             mainDraft = input.getText().toString();
@@ -516,7 +540,12 @@ public final class EpisodeCommentsSection {
             input.setText("");
             spoiler.setChecked(false);
         }
-        replyTarget.setText(root.getResources().getString(R.string.episode_comment_reply_to, name));
+        composer.setVisibility(View.VISIBLE);
+        if (threadId == null) {
+            replyTarget.setText(root.getResources().getString(R.string.episode_comment_reply_to, name));
+        } else {
+            replyTarget.setText(R.string.episode_thread_replying);
+        }
         updateComposer();
         input.requestFocus();
         input.post(() -> {
@@ -535,6 +564,12 @@ public final class EpisodeCommentsSection {
         mainDraft = "";
         mainSpoiler = false;
         updateComposer();
+        if (threadId != null) {
+            input.clearFocus();
+            composer.setVisibility(View.GONE);
+            input.getContext().getSystemService(InputMethodManager.class)
+                    .hideSoftInputFromWindow(input.getWindowToken(), 0);
+        }
     }
 
     private void post() {
@@ -684,12 +719,39 @@ public final class EpisodeCommentsSection {
         void add(EpisodeComment reply, boolean prepend) {
             if (removedReplies.contains(reply.id) || rows.containsKey(reply.id)) return;
             expandedReplies = true;
-            rows.put(reply.id, addComment(reply, container, parent, prepend));
+            View row = addComment(reply, container, parent, prepend);
+            rows.put(reply.id, row);
+            if (reply.id.equals(notifiedReply)) {
+                row.setBackgroundResource(R.drawable.episode_panel);
+                OneShotPreDrawListener.add(row, () -> {
+                    if (foreground && !input.hasFocus() && generation == viewGeneration) {
+                        Rect bounds = new Rect();
+                        row.getDrawingRect(bounds);
+                        row.requestRectangleOnScreen(bounds, true);
+                    }
+                });
+            }
         }
 
         void remove(String id) {
             View row = rows.remove(id);
             if (row != null) container.removeView(row);
+        }
+
+        void openNotification() {
+            expandedReplies = true;
+            if (notifiedReply == null) {
+                load(openReplies);
+                return;
+            }
+            openReplies.setVisibility(View.GONE);
+            repository.loadReply(episodeKey, parent, notifiedReply).addOnCompleteListener(task -> {
+                if (generation != viewGeneration || removedComments.contains(parent)) return;
+                if (task.isSuccessful() && task.getResult().exists()) {
+                    add(EpisodeComment.from(task.getResult()), true);
+                }
+                load(openReplies);
+            });
         }
 
         void load(TextView trigger) {

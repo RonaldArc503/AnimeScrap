@@ -69,7 +69,7 @@ public final class HomeInboxStore {
             String url = safeEpisodeUrl(anime.getDetailUrl(), number);
             if (number < 0 || url.isEmpty()) continue;
             entries.put(item.getKey(), new Entry(item.getKey(), anime.getTitulo(), number, url,
-                    anime.getImagenUrl(), now, null, null, null, null, false));
+                    anime.getImagenUrl(), now, null, null, null, null, null, null, false));
         }
         List<Entry> ordered = new ArrayList<>(entries.values());
         ordered.sort(Comparator.comparingLong((Entry e) -> e.at).reversed());
@@ -96,7 +96,7 @@ public final class HomeInboxStore {
                 if (row == null) continue;
                 result.add(new Entry(row.getString("id"), row.optString("title"), row.getInt("number"),
                         row.getString("url"), row.optString("image"), row.getLong("at"),
-                        null, null, null, null, false));
+                        null, null, null, null, null, null, false));
             }
         } catch (org.json.JSONException ignored) { }
         return result;
@@ -122,12 +122,15 @@ public final class HomeInboxStore {
         final long at;
         @Nullable final String actor;
         @Nullable final String avatar;
+        @Nullable final String episodeKey;
         @Nullable final String thread;
+        @Nullable final String reply;
         @Nullable final String preview;
         final boolean spoiler;
 
         Entry(String id, String title, int number, String url, String image, long at, @Nullable String actor,
-                @Nullable String avatar, @Nullable String thread, @Nullable String preview, boolean spoiler) {
+                @Nullable String avatar, @Nullable String episodeKey, @Nullable String thread,
+                @Nullable String reply, @Nullable String preview, boolean spoiler) {
             this.id = id;
             this.title = title == null ? "" : title;
             this.number = number;
@@ -136,7 +139,9 @@ public final class HomeInboxStore {
             this.at = at;
             this.actor = actor;
             this.avatar = avatar;
+            this.episodeKey = episodeKey;
             this.thread = thread;
+            this.reply = reply;
             this.preview = preview;
             this.spoiler = spoiler;
         }
@@ -154,11 +159,12 @@ public final class HomeInboxStore {
             String anime = CanonicalAnimeUtil.getCanonicalAnimeId(title, url);
             String episodeKey = episode == 0 && !anime.isEmpty() ? anime + "#ep_0"
                     : CanonicalAnimeUtil.getCanonicalEpisodeKey(anime, episode);
-            if (!episodeKey.equals(doc.getString("episode"))) url = "";
+            String notifiedEpisode = doc.getString("episode");
+            if (!episodeKey.equals(notifiedEpisode)) url = "";
             return new Entry(doc.getId(), title, episode, url,
                     "", time == null ? 0 : time.toDate().getTime(), doc.getString("authorName"),
-                    doc.getString("authorAvatarUrl"), doc.getString("thread"), doc.getString("preview"),
-                    Boolean.TRUE.equals(doc.getBoolean("spoiler")));
+                    doc.getString("authorAvatarUrl"), notifiedEpisode, doc.getString("thread"),
+                    doc.getString("reply"), doc.getString("preview"), Boolean.TRUE.equals(doc.getBoolean("spoiler")));
         }
     }
 }
