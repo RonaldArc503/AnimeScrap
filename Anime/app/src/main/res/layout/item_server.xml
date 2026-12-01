@@ -24,15 +24,15 @@
         android:layout_gravity="center"
         android:paddingStart="4dp"
         android:paddingEnd="4dp"
-        android:paddingTop="8dp"
-        android:paddingBottom="8dp">
+        android:paddingTop="4dp"
+        android:paddingBottom="4dp">
 
         <!-- Indicador de estado (punto verde = activo, invisible = inactivo) -->
         <View
             android:id="@+id/viewStatus"
-            android:layout_width="8dp"
-            android:layout_height="8dp"
-            android:layout_marginHorizontal="4dp"
+            android:layout_width="6dp"
+            android:layout_height="6dp"
+            android:layout_marginHorizontal="3dp"
             android:background="@drawable/circle_indicator"
             android:visibility="gone" />
 
@@ -42,12 +42,13 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:textColor="@color/white"
-            android:textSize="13sp"
+            android:textSize="12sp"
+            android:includeFontPadding="false"
             android:maxLines="2"
             android:ellipsize="end"
             android:gravity="center"
             android:textStyle="bold"
-            tools:text="Streamwish" />
+            tools:text="HLS (Lat)" />
 
     </LinearLayout>
 

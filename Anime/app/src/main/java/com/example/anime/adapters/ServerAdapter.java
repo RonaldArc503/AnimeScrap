@@ -18,12 +18,22 @@ import com.google.android.material.card.MaterialCardView;
 import java.util.List;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.regex.Pattern;
 
 /**
  * Adapter para servidores de video.
  * Mantiene los estados de reproducción al filtrar la cuadrícula por fuente.
  */
 public class ServerAdapter extends RecyclerView.Adapter<ServerAdapter.ServerViewHolder> {
+
+    private static final String LATINO_LABEL =
+            "(?:(?:espa[nñ]ol\\s+)?latino(?:\\s*\\(doblado\\))?|lat|dub|doblado)";
+    private static final String SUBTITLE_LABEL =
+            "(?:(?:japon[eé]s\\s+)?sub(?:titulado)?|sub\\.?\\s+espa[nñ]ol|japon[eé]s\\s*\\(subtitulado\\))";
+    private static final Pattern LATINO_SUFFIX = languageSuffix(LATINO_LABEL);
+    private static final Pattern SUBTITLE_SUFFIX = languageSuffix(SUBTITLE_LABEL);
+    private static final Pattern MIXED_SUFFIX = languageSuffix(
+            LATINO_LABEL + "\\s*/\\s*" + SUBTITLE_LABEL + "|" + SUBTITLE_LABEL + "\\s*/\\s*" + LATINO_LABEL);
 
     /** Estados posibles de un servidor */
     public enum ServerState {
@@ -95,6 +105,16 @@ public class ServerAdapter extends RecyclerView.Adapter<ServerAdapter.ServerView
         this.listener = (server, position) -> legacyListener.onWatchClick(server);
     }
 
+    private static Pattern languageSuffix(String label) {
+        return Pattern.compile("\\s*\\((?:" + label + ")\\)\\s*$", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+    }
+
+    static String compactServerName(String name) {
+        String compact = MIXED_SUFFIX.matcher(name).replaceFirst(" (Lat/Sub)");
+        compact = LATINO_SUFFIX.matcher(compact).replaceFirst(" (Lat)");
+        return SUBTITLE_SUFFIX.matcher(compact).replaceFirst(" (Sub)");
+    }
+
     @NonNull
     @Override
     public ServerViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
@@ -110,6 +130,7 @@ public class ServerAdapter extends RecyclerView.Adapter<ServerAdapter.ServerView
         // Nombre del servidor
         String name = server.getNombre() != null && !server.getNombre().trim().isEmpty()
                 ? server.getNombre() : context.getString(R.string.episode_server_number, position + 1);
+        name = compactServerName(name);
         String source = displayFilter == null ? sourceLabelProvider.apply(server) : "";
         holder.tvServerName.setText(source.isEmpty() ? name : source + " · " + name);
 
