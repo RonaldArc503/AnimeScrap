@@ -13,6 +13,21 @@
     <color name="episode_detail_shimmer">#242744</color>
     <color name="episode_detail_ink">#101127</color>
 
+    <color name="episode_detail_nav_enabled">#1B2141</color>
+    <color name="episode_detail_nav_disabled">#11152A</color>
+    <color name="episode_detail_nav_disabled_border">#181B33</color>
+    <color name="episode_detail_nav_disabled_text">#757892</color>
+    <color name="episode_detail_poster_start">#372A31</color>
+    <color name="episode_detail_poster_end">#1C1427</color>
+
+    <string name="episode_detail_poster">Carátula del anime</string>
+    <string name="episode_detail_previous">Anterior</string>
+    <string name="episode_detail_next">Siguiente</string>
+    <string name="episode_detail_audio_japanese">Japonés</string>
+    <string name="episode_detail_audio_spanish">Español</string>
+    <string name="episode_detail_subtitles_es">Sub. Español</string>
+    <string name="episode_detail_dub_latino">Latino</string>
+
     <string name="episode_servers_title">Servidores</string>
     <string name="episode_server_number">Servidor %1$d</string>
     <string name="episode_short_f1">F1</string>

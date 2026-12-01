@@ -180,11 +180,14 @@ public class EpisodeServerUiCoordinator {
         ServerAdapter serverAdapter = callback.getServerAdapter();
         if (serverAdapter != null) serverAdapter.setActive(currentServerIndex);
 
+        Server server = serverList.get(currentServerIndex);
+        EpisodeDataPresenter.showEpisodeLanguage(views, EpisodeUrlHelper.isLatinoYTSource(callback.getAnimeItem())
+                || (server.getLanguage() != null && "es".equals(server.getLanguage().getCode())));
         TextView tvCurrentServer = views.tvCurrentServer;
         Context context = callback.getContext();
         if (tvCurrentServer != null && context != null) {
-            tvCurrentServer.setText(String.format(context.getString(R.string.playing_server), serverList.get(currentServerIndex).getNombre()));
-            tvCurrentServer.setTextColor(ContextCompat.getColor(context, R.color.success));
+            tvCurrentServer.setText(context.getString(R.string.playing_server, server.getNombre()));
+            tvCurrentServer.setTextColor(ContextCompat.getColor(context, R.color.episode_detail_green));
             tvCurrentServer.setVisibility(View.VISIBLE);
         }
 

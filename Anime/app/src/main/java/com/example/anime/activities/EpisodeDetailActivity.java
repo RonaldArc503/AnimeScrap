@@ -182,11 +182,9 @@ public class EpisodeDetailActivity extends AppCompatActivity
     private ImageView ivThumbnail;
     private TextView tvTitle;
     private TextView tvEpisode;
-    private TextView tvSubtitle;
     private TextView tvCurrentServer;
     private TextView tvSynopsis;
     private EpisodeCommentsSection commentsSection;
-    private TextView tvLatinoBadgeEpisode;
     private ProgressBar progressBar;
     private RecyclerView rvServers;
     private MaterialButton btnExpandPlayer;
@@ -529,9 +527,7 @@ public class EpisodeDetailActivity extends AppCompatActivity
         ivThumbnail = v.ivThumbnail;
         tvTitle = v.tvTitle;
         tvEpisode = v.tvEpisode;
-        tvSubtitle = v.tvSubtitle;
         tvCurrentServer = v.tvCurrentServer;
-        tvLatinoBadgeEpisode = v.tvLatinoBadgeEpisode;
         progressBar = v.progressBar;
         rvServers = v.rvServers;
         ivSeekFeedbackLeft = v.ivSeekFeedbackLeft;
@@ -877,13 +873,15 @@ public class EpisodeDetailActivity extends AppCompatActivity
         boolean next = offlineEpisode(currentEpisodeNumber + 1) != null;
         for (View button : new View[]{btnPrevEpisode, uiViews.btnPlayerPrevEpisode}) {
             if (button != null) {
-                button.setEnabled(previous); button.setAlpha(previous ? 1f : .4f);
+                button.setEnabled(previous);
+                if (button == uiViews.btnPlayerPrevEpisode) button.setAlpha(previous ? 1f : .4f);
                 button.setOnClickListener(view -> navigateToEpisode(currentEpisodeNumber - 1));
             }
         }
         for (View button : new View[]{btnNextEpisode, uiViews.btnPlayerNextEpisode}) {
             if (button != null) {
-                button.setEnabled(next); button.setAlpha(next ? 1f : .4f);
+                button.setEnabled(next);
+                if (button == uiViews.btnPlayerNextEpisode) button.setAlpha(next ? 1f : .4f);
                 button.setOnClickListener(view -> checkAndNavigateNext(false));
             }
         }

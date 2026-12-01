@@ -56,7 +56,7 @@ public class EpisodeUiInitializer {
         public TextView tvSubtitle;
         public TextView tvCurrentServer;
         public EpisodeServerSection serverSection;
-        public TextView tvLatinoBadgeEpisode;
+        public TextView tvEpisodeAudio;
         public ProgressBar progressBar;
         public RecyclerView rvServers;
         public View customControlsContainer;
@@ -105,7 +105,7 @@ public class EpisodeUiInitializer {
         views.tvEpisode = activity.findViewById(R.id.tvEpisode);
         views.tvSubtitle = activity.findViewById(R.id.tvSubtitle);
         views.tvCurrentServer = activity.findViewById(R.id.tvCurrentServer);
-        views.tvLatinoBadgeEpisode = activity.findViewById(R.id.tvLatinoBadgeEpisode);
+        views.tvEpisodeAudio = activity.findViewById(R.id.tvEpisodeAudio);
         views.progressBar = activity.findViewById(R.id.progressBar);
         views.rvServers = activity.findViewById(R.id.rvServers);
 

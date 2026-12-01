@@ -15,7 +15,6 @@ import com.bumptech.glide.Glide;
 import com.example.anime.R;
 import com.example.anime.adapters.ServerAdapter;
 import com.example.anime.models.AnimeItem;
-import com.example.anime.models.AudioLanguage;
 import com.example.anime.models.Server;
 import com.example.anime.network.JKAnimeScraper;
 
@@ -89,13 +88,17 @@ public class EpisodeDataPresenter {
         if (actionBar != null) actionBar.setTitle(animeItem.getTitulo());
 
         ImageView ivThumbnail = views.ivThumbnail;
-        if (ivThumbnail != null && animeItem.getImagenUrl() != null && !animeItem.getImagenUrl().isEmpty()) {
+        if (ivThumbnail != null) {
             Glide.with(context)
                     .load(animeItem.getImagenUrl())
-                    .placeholder(R.drawable.ic_launcher_foreground)
-                    .error(R.drawable.ic_launcher_foreground)
+                    .placeholder(R.drawable.episode_poster_placeholder)
+                    .fallback(R.drawable.episode_poster_placeholder)
+                    .error(R.drawable.episode_poster_placeholder)
                     .into(ivThumbnail);
         }
+
+        showEpisodeLanguage(views, EpisodeUrlHelper.isLatinoYTSource(animeItem));
+        if (views.tvCurrentServer != null) views.tvCurrentServer.setVisibility(View.GONE);
 
         host.parseEpisodeUrl();
         host.setupEpisodeNavButtons();
@@ -114,27 +117,6 @@ public class EpisodeDataPresenter {
             }
         }
 
-        TextView tvLatinoBadgeEpisode = views.tvLatinoBadgeEpisode;
-        TextView tvSubtitle = views.tvSubtitle;
-        if (data.availableLanguages != null && !data.availableLanguages.isEmpty()) {
-            boolean hasLatino = false;
-            for (AudioLanguage al : data.availableLanguages) {
-                if ("es".equals(al.getCode())) {
-                    hasLatino = true;
-                    break;
-                }
-            }
-            if (hasLatino && tvLatinoBadgeEpisode != null) {
-                tvLatinoBadgeEpisode.setVisibility(View.VISIBLE);
-                if (tvSubtitle != null) tvSubtitle.setText("Espanol Latino");
-            } else if (tvLatinoBadgeEpisode != null) {
-                tvLatinoBadgeEpisode.setVisibility(View.GONE);
-            }
-        } else if (tvLatinoBadgeEpisode != null) {
-            tvLatinoBadgeEpisode.setVisibility(View.GONE);
-        }
-
-        TextView tvLoadingStatus = views.tvLoadingStatus;
         if (data.servers == null || data.servers.isEmpty()) {
             host.onSourcesUnavailable();
             return;
@@ -157,6 +139,17 @@ public class EpisodeDataPresenter {
         }
 
         orchestrator.playInitialServer();
+    }
+
+    static void showEpisodeLanguage(@NonNull EpisodeUiInitializer.Views views, boolean latino) {
+        if (views.tvEpisodeAudio != null) {
+            views.tvEpisodeAudio.setText(latino ? R.string.episode_detail_audio_spanish
+                    : R.string.episode_detail_audio_japanese);
+        }
+        if (views.tvSubtitle != null) {
+            views.tvSubtitle.setText(latino ? R.string.episode_detail_dub_latino
+                    : R.string.episode_detail_subtitles_es);
+        }
     }
 
     public void reloadServersByLanguage(@NonNull String langCode) {

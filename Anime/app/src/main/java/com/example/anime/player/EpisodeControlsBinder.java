@@ -206,7 +206,6 @@ public class EpisodeControlsBinder {
         }
         if (btnPrevEpisode != null) {
             btnPrevEpisode.setEnabled(hasPrev);
-            btnPrevEpisode.setAlpha(hasPrev ? 1.0f : 0.4f);
         }
 
         if (btnPlayerNextEpisode != null) {
@@ -215,7 +214,6 @@ public class EpisodeControlsBinder {
         }
         if (btnNextEpisode != null) {
             btnNextEpisode.setEnabled(isNextAvailable);
-            btnNextEpisode.setAlpha(isNextAvailable ? 1.0f : 0.4f);
         }
     }
 
