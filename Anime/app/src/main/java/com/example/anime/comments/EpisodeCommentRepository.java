@@ -2,8 +2,13 @@ package com.example.anime.comments;
 
 import android.content.Context;
 
+import com.example.anime.auth.SupabaseRegistrationGateway;
 import com.example.anime.data.repository.ProfileMediaRepository;
 import com.google.android.gms.tasks.Task;
+import com.google.android.gms.tasks.TaskCompletionSource;
+import com.google.android.gms.tasks.Tasks;
+import com.google.firebase.auth.FirebaseAuth;
+import com.google.firebase.auth.FirebaseUser;
 import com.google.firebase.firestore.CollectionReference;
 import com.google.firebase.firestore.DocumentReference;
 import com.google.firebase.firestore.DocumentSnapshot;
@@ -13,6 +18,7 @@ import com.google.firebase.firestore.Query;
 import com.google.firebase.firestore.QuerySnapshot;
 import com.google.firebase.firestore.Source;
 
+import java.io.IOException;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
@@ -24,9 +30,11 @@ final class EpisodeCommentRepository {
     static final String GUEST_NAME = "Usuario";
     private final FirebaseFirestore db = FirebaseFirestore.getInstance();
     private final ProfileMediaRepository profileMedia;
+    private final SupabaseRegistrationGateway gateway;
 
     EpisodeCommentRepository(Context context) {
         profileMedia = ProfileMediaRepository.getInstance(context);
+        gateway = new SupabaseRegistrationGateway(context);
     }
 
     private CollectionReference comments(String episode) {
@@ -78,22 +86,27 @@ final class EpisodeCommentRepository {
         });
     }
 
-    Task<Void> delete(String episode, String parent, String id) {
-        return db.runTransaction(transaction -> {
-            if (parent != null) {
+    Task<Void> delete(String episode, String parent, String id, String uid) {
+        if (parent != null) {
+            return db.runTransaction(transaction -> {
                 transaction.delete(replies(episode, parent).document(id));
-            } else {
-                DocumentReference reference = comment(episode, id);
-                // Keep the thread address and sorting keys so replies by other users remain available.
-                Map<String, Object> fields = new HashMap<>();
-                for (String field : new String[]{"authorId", "authorName", "authorAvatarUrl", "text", "spoiler"}) {
-                    fields.put(field, FieldValue.delete());
-                }
-                fields.put("likes", 0);
-                fields.put("deleted", true);
-                transaction.update(reference, fields);
-            }
-            return null;
+                return null;
+            });
+        }
+
+        FirebaseUser user = FirebaseAuth.getInstance().getCurrentUser();
+        if (user == null || !user.getUid().equals(uid)) {
+            return Tasks.forException(new IllegalStateException("Comment author must be signed in"));
+        }
+        return user.getIdToken(false).onSuccessTask(result -> {
+            String token = result.getToken();
+            if (token == null) return Tasks.forException(new IllegalStateException("Missing Firebase session"));
+            TaskCompletionSource<Void> deletion = new TaskCompletionSource<>();
+            gateway.deleteEpisodeThread(token, episode, id, new SupabaseRegistrationGateway.Result() {
+                @Override public void onReady(String unused) { deletion.setResult(null); }
+                @Override public void onError(String message) { deletion.setException(new IOException(message)); }
+            });
+            return deletion.getTask();
         });
     }
 

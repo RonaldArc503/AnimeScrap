@@ -54,6 +54,18 @@ public final class SupabaseRegistrationGateway {
         } catch (Exception error) { result.onError("No se pudo preparar la operación de cuenta."); }
     }
 
+    public void deleteEpisodeThread(String idToken, String episode, String comment, Result result) {
+        try {
+            JSONObject body = new JSONObject();
+            body.put("idToken", idToken);
+            body.put("episode", episode);
+            body.put("comment", comment);
+            post("delete-episode-thread", body, result);
+        } catch (Exception ignored) {
+            result.onError("No se pudo preparar la eliminación del comentario.");
+        }
+    }
+
     public void suggestUsername(String exclude, Result result) {
         try {
             JSONObject body = new JSONObject();

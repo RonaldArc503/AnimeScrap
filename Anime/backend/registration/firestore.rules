@@ -81,33 +81,29 @@ service cloud.firestore {
             || (next == previous - 1 && exists(vote) && !existsAfter(vote)));
       }
 
-      function removesOwnComment() {
-        let data = request.resource.data;
-        return resource.data.get('authorId', '') == request.auth.uid
-          && data.keys().hasOnly(['createdAt', 'likes', 'deleted'])
-          && data.createdAt == resource.data.createdAt && data.likes is int && data.likes == 0
-          && data.deleted == true;
+      function liveThread() {
+        return exists(commentPath()) && !get(commentPath()).data.get('deleted', false);
       }
 
       allow read: if canUseComments();
       allow create: if canUseComments() && episode.matches('canon_[a-z0-9_]+#ep_(0|[1-9][0-9]*)')
+        && !exists(/databases/$(database)/documents/adminRuntime/episodeCommentDeletion/episodes/$(episode)/threads/$(comment))
         && request.resource.data.keys().hasOnly(['authorId', 'authorName', 'authorAvatarUrl', 'text', 'spoiler', 'createdAt', 'likes'])
         && validComment(request.resource.data) && request.resource.data.likes is int
         && request.resource.data.likes == 0;
-      allow update: if canUseComments() && (removesOwnComment()
-        || (!resource.data.get('deleted', false) && validVoteCount()));
+      allow update: if canUseComments() && !resource.data.get('deleted', false) && validVoteCount();
 
       match /replies/{reply} {
-        allow read: if canUseComments();
+        allow read: if canUseComments() && liveThread();
         allow create: if canUseComments() && existsAfter(commentPath())
           && !getAfter(commentPath()).data.get('deleted', false)
           && request.resource.data.keys().hasOnly(['authorId', 'authorName', 'authorAvatarUrl', 'text', 'spoiler', 'createdAt'])
           && validComment(request.resource.data);
-        allow delete: if canUseComments() && resource.data.authorId == request.auth.uid;
+        allow delete: if canUseComments() && liveThread() && resource.data.authorId == request.auth.uid;
       }
 
       match /likes/{uid} {
-        allow get: if canUseComments() && request.auth.uid == uid;
+        allow get: if canUseComments() && liveThread() && request.auth.uid == uid;
         allow create: if canUseComments() && request.auth.uid == uid
           && request.resource.data.keys().hasOnly(['createdAt'])
           && request.resource.data.createdAt == request.time

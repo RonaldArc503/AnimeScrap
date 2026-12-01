@@ -21,7 +21,6 @@ public final class EpisodeServerSection {
     private final TextView f1;
     private final TextView f2;
     private final TextView total;
-    private final TextView inUse;
     private final ShimmerFrameLayout skeleton;
     private final ServerAdapter adapter;
     private final List<Server> catalog;
@@ -42,7 +41,6 @@ public final class EpisodeServerSection {
         f1 = root.findViewById(R.id.episodeSourceF1);
         f2 = root.findViewById(R.id.episodeSourceF2);
         total = root.findViewById(R.id.episodeServerCount);
-        inUse = root.findViewById(R.id.episodeServerInUse);
         skeleton = root.findViewById(R.id.episodeSourceSkeleton);
         f1.setOnClickListener(view -> showSource(false));
         f2.setOnClickListener(view -> {
@@ -106,29 +104,6 @@ public final class EpisodeServerSection {
         else if (!loading && skeleton.isShimmerStarted()) skeleton.stopShimmer();
         retry.setVisibility(failed ? View.VISIBLE : View.GONE);
         grid.setVisibility(!loading && !failed && adapter.getItemCount() > 0 ? View.VISIBLE : View.GONE);
-
-        int active = adapter.getActivePosition();
-        Server server = active >= 0 && active < catalog.size() ? catalog.get(active) : null;
-        if (server == null || adapter.isSelectingServer()) {
-            inUse.setVisibility(View.GONE);
-            return;
-        }
-        String source = playback.getServerSourceLabel(server);
-        String label = server.getNombre();
-        if (label == null || label.trim().isEmpty()) {
-            label = root.getResources().getString(R.string.episode_server_number, active + 1);
-        }
-        if (!source.isEmpty()) {
-            int sourceId = playback.isAdditionalJkServer(server) ? R.string.episode_short_f2 : R.string.episode_short_f1;
-            label = root.getResources().getString(R.string.episode_server_with_source,
-                    root.getResources().getString(sourceId), label);
-        }
-        if (server.getLanguage() != null && server.getLanguage().getDisplayName() != null) {
-            label = root.getResources().getString(R.string.episode_server_with_language,
-                    label, server.getLanguage().getDisplayName());
-        }
-        inUse.setText(root.getResources().getString(R.string.episode_server_in_use, label));
-        inUse.setVisibility(View.VISIBLE);
     }
 
     private String tabLabel(int label, int count) {

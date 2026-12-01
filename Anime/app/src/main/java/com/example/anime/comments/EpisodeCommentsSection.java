@@ -63,7 +63,6 @@ public final class EpisodeCommentsSection {
     private final FirebaseAuth.AuthStateListener authListener = this::onAuthChanged;
     private final Map<String, View> commentRows = new HashMap<>();
     private final Map<String, Replies> repliesByParent = new HashMap<>();
-    private final Set<String> liveComments = new HashSet<>();
     private final Set<String> removedComments = new HashSet<>();
     private final Set<String> removedReplies = new HashSet<>();
     private final Map<String, Boolean> knownVotes = new HashMap<>();
@@ -229,7 +228,6 @@ public final class EpisodeCommentsSection {
         list.removeAllViews();
         commentRows.clear();
         repliesByParent.clear();
-        liveComments.clear();
         count.setVisibility(View.GONE);
         more.setVisibility(View.GONE);
         refreshAction.setVisibility(View.GONE);
@@ -269,24 +267,22 @@ public final class EpisodeCommentsSection {
             }
             hasMore = documents.size() > shown;
             updateCount();
-            setMessage(commentRows.isEmpty() ? R.string.episode_comments_empty : 0);
+            setMessage(commentRows.isEmpty() && !hasMore ? R.string.episode_comments_empty : 0);
             if (hasMore) showMore(R.string.episode_comments_more);
             refreshAction.setVisibility(View.VISIBLE);
         });
     }
 
     private void updateCount() {
-        int loaded = liveComments.size();
+        int loaded = commentRows.size();
         count.setText(hasMore ? root.getResources().getString(R.string.episode_comments_partial_count, loaded)
                 : Integer.toString(loaded));
         count.setVisibility(View.VISIBLE);
     }
 
     private void addTopComment(EpisodeComment comment, boolean prepend) {
-        if (commentRows.containsKey(comment.id)) return;
-        View row = addComment(comment, list, null, prepend);
-        commentRows.put(comment.id, row);
-        if (!comment.deleted && !removedComments.contains(comment.id)) liveComments.add(comment.id);
+        if (comment.deleted || removedComments.contains(comment.id) || commentRows.containsKey(comment.id)) return;
+        commentRows.put(comment.id, addComment(comment, list, null, prepend));
     }
 
     private View addComment(EpisodeComment comment, LinearLayout container, String parent, boolean prepend) {
@@ -294,10 +290,6 @@ public final class EpisodeCommentsSection {
         container.addView(row, prepend ? 0 : container.getChildCount());
         if (parent == null) {
             repliesByParent.put(comment.id, new Replies(row, comment.id));
-            if (comment.deleted || removedComments.contains(comment.id)) {
-                showDeleted(row);
-                return row;
-            }
         } else {
             row.setBackgroundResource(R.drawable.episode_reply);
             int padding = Math.round(12 * root.getResources().getDisplayMetrics().density);
@@ -366,7 +358,7 @@ public final class EpisodeCommentsSection {
                 .setPositiveButton(R.string.episode_comment_delete, (dialog, choice) -> {
                     if (generation != episodeGeneration) return;
                     action.setEnabled(false);
-                    repository.delete(episodeKey, parent, id).addOnCompleteListener(task -> {
+                    repository.delete(episodeKey, parent, id, uid).addOnCompleteListener(task -> {
                         if (generation != episodeGeneration) return;
                         if (!task.isSuccessful()) {
                             action.setEnabled(true);
@@ -375,11 +367,13 @@ public final class EpisodeCommentsSection {
                         }
                         if (parent == null) {
                             removedComments.add(id);
-                            liveComments.remove(id);
-                            View row = commentRows.get(id);
-                            if (row != null) showDeleted(row);
+                            View row = commentRows.remove(id);
+                            if (row != null) list.removeView(row);
+                            repliesByParent.remove(id);
+                            knownVotes.remove(id);
                             if (id.equals(replyTo)) finishReply();
                             updateCount();
+                            setMessage(commentRows.isEmpty() && !hasMore ? R.string.episode_comments_empty : 0);
                         } else {
                             removedReplies.add(id);
                             Replies replies = repliesByParent.get(parent);
@@ -387,20 +381,6 @@ public final class EpisodeCommentsSection {
                         }
                     });
                 }).show();
-    }
-
-    private void showDeleted(View row) {
-        TextView body = row.findViewById(R.id.commentBody);
-        body.setText(R.string.episode_comment_deleted);
-        body.setTextColor(color(R.color.episode_detail_muted));
-        body.setVisibility(View.VISIBLE);
-        row.findViewById(R.id.commentReveal).setVisibility(View.GONE);
-        row.findViewById(R.id.commentActions).setVisibility(View.GONE);
-        row.findViewById(R.id.commentAvatarContainer).setVisibility(View.INVISIBLE);
-        row.findViewById(R.id.commentAuthor).setVisibility(View.GONE);
-        row.findViewById(R.id.commentTime).setVisibility(View.GONE);
-        ImageView image = row.findViewById(R.id.commentAvatarImage);
-        Glide.with(image).clear(image);
     }
 
     private void beginReply(String parent, String name) {
@@ -589,7 +569,7 @@ public final class EpisodeCommentsSection {
             expandedReplies = true;
             moreReplies.setVisibility(View.GONE);
             repository.loadReplies(episodeKey, parent, after).addOnCompleteListener(task -> {
-                if (generation != viewGeneration) return;
+                if (generation != viewGeneration || removedComments.contains(parent)) return;
                 if (!task.isSuccessful()) {
                     moreReplies.setText(R.string.episode_comment_retry_replies);
                     moreReplies.setVisibility(View.VISIBLE);

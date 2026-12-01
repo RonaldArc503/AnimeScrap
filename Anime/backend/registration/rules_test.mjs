@@ -141,21 +141,30 @@ const scrub = {
   update: { name: fullName + comment, fields: { likes: likes(0), deleted: { booleanValue: true } } },
   updateMask: { fieldPaths: scrubFields }
 };
-const readComment = () => fetch(base + comment.replace('#', '%23'),
-  { headers: { Authorization: 'Bearer ' + token('bob') } });
+const marker = 'adminRuntime/episodeCommentDeletion/episodes/canon_demo#ep_1/threads/first';
+const pending = { update: { name: fullName + marker, fields: fields({ ownerId: uid, complete: false }) } };
+const repliesQuery = { structuredQuery: { from: [{ collectionId: 'replies' }], limit: 4 } };
+const [existingReply] = await query(comment, 'runQuery', repliesQuery, token(uid));
+assert.equal(existingReply.document.name, fullName + reply);
 assert.equal(await commit([scrub], token('bob')), 403);
-assert.equal(await commit([{ ...scrub,
-  updateMask: { fieldPaths: ['likes', 'deleted'] }
-}], token(uid)), 403);
-assert.equal(await commit([scrub], token(uid)), 200);
-const deleted = await (await readComment()).json();
-assert.deepEqual(Object.keys(deleted.fields).sort(), ['createdAt', 'deleted', 'likes']);
-assert.equal(deleted.fields.deleted.booleanValue, true);
-assert.equal(await request(reply.replace('#', '%23'), 'GET', undefined, token(uid)), 200);
+assert.equal(await commit([scrub], token(uid)), 403);
+assert.equal(await commit([{ delete: fullName + comment }], token(uid)), 403);
+assert.equal(await commit([pending], token(uid)), 403);
+assert.equal(await commit([{ delete: fullName + reply }], token(uid)), 403);
+
+const ownReply = comment + '/replies/to-delete';
+assert.equal(await commit([create(ownReply, commentFields('bob', 'Usuario', 'Own reply'))], token('bob')), 200);
+assert.equal(await commit([{ delete: fullName + ownReply }], token('bob')), 200);
+assert.equal(await request(ownReply.replace('#', '%23'), 'GET', undefined, token(uid)), 404);
+
+assert.equal(await commit([scrub, pending], 'owner'), 200);
+assert.equal(await request(reply.replace('#', '%23'), 'GET', undefined, token(uid)), 403);
+assert.equal(await request(vote.replace('#', '%23'), 'GET', undefined, token('bob')), 403);
+assert.equal(await request(marker.replace('#', '%23'), 'GET', undefined, token(uid)), 403);
 assert.equal(await commit([create(comment + '/replies/after-delete',
   commentFields('bob', 'Usuario', 'Late reply'))], token('bob')), 403);
 assert.equal(await commit([countUpdate(1), create(comment + '/likes/' + uid, {})], token(uid)), 403);
-assert.equal(await commit([{ delete: fullName + reply }], token(uid)), 403);
-assert.equal(await commit([{ delete: fullName + reply }], token('bob')), 200);
-assert.equal(await request(reply.replace('#', '%23'), 'GET', undefined, token(uid)), 404);
-console.log('Passed avatar ownership, comment deletion and reply retention checks.');
+assert.equal(await commit([{ delete: fullName + comment }], 'owner'), 200);
+assert.equal(await commit([create(comment, entry)], token(uid)), 403);
+assert.equal(await request(reply.replace('#', '%23'), 'GET', undefined, token(uid)), 403);
+console.log('Passed avatar, reply ownership and protected cascade checks.');

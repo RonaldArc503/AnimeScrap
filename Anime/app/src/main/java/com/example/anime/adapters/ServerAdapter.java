@@ -235,14 +235,6 @@ public class ServerAdapter extends RecyclerView.Adapter<ServerAdapter.ServerView
         notifyDataSetChanged();
     }
 
-    public boolean isSelectingServer() {
-        return selectedPosition >= 0;
-    }
-
-    public int getActivePosition() {
-        return activePosition;
-    }
-
     @Override
     public int getItemCount() {
         if (displayFilter == null) return serverList.size();

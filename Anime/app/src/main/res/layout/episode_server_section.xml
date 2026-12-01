@@ -104,15 +104,4 @@
             android:visibility="visible" />
     </LinearLayout>
 
-    <TextView
-        android:id="@+id/episodeServerInUse"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:accessibilityLiveRegion="polite"
-        android:textColor="@color/episode_detail_green"
-        android:textSize="14sp"
-        android:textStyle="bold"
-        android:visibility="gone" />
-
 </LinearLayout>

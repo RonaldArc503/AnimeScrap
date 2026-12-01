@@ -48,7 +48,7 @@
                 android:includeFontPadding="false"
                 android:maxLines="2"
                 android:textColor="@color/episode_detail_text"
-                android:textSize="23sp"
+                android:textSize="21sp"
                 android:textStyle="bold"
                 tools:text="Dark Summoner to Dekiteiru" />
 
@@ -59,7 +59,7 @@
                 android:layout_marginTop="9dp"
                 android:includeFontPadding="false"
                 android:textColor="@color/episode_detail_pink"
-                android:textSize="18sp"
+                android:textSize="16sp"
                 android:textStyle="bold"
                 tools:text="Episodio 9" />
 
@@ -90,7 +90,7 @@
                 android:layout_marginTop="8dp"
                 android:includeFontPadding="false"
                 android:textColor="@color/episode_detail_green"
-                android:textSize="14sp"
+                android:textSize="13sp"
                 android:textStyle="bold"
                 android:visibility="gone"
                 tools:text="▶ Reproduciendo: HLS"

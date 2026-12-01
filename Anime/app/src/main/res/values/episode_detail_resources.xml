@@ -30,14 +30,9 @@
 
     <string name="episode_servers_title">Servidores</string>
     <string name="episode_server_number">Servidor %1$d</string>
-    <string name="episode_short_f1">F1</string>
-    <string name="episode_short_f2">F2</string>
     <string name="episode_source_f1">Fuente F1</string>
     <string name="episode_source_f2">Fuente F2</string>
     <string name="episode_source_count">%1$s · %2$d</string>
-    <string name="episode_server_in_use">● En uso: %1$s</string>
-    <string name="episode_server_with_source">%1$s · %2$s</string>
-    <string name="episode_server_with_language">%1$s (%2$s)</string>
     <string name="episode_source_retry">Reintentar carga de F2</string>
     <string name="episode_source_error">No se pudieron cargar los servidores de F2.</string>
     <string name="episode_comments_title">Comentarios</string>
@@ -67,9 +62,8 @@
     <string name="episode_comment_unlike">Quitar me gusta, %1$d</string>
     <string name="episode_comment_retry_replies">Reintentar respuestas</string>
     <string name="episode_comment_delete">Eliminar</string>
-    <string name="episode_comment_delete_confirm">¿Eliminar tu comentario?</string>
+    <string name="episode_comment_delete_confirm">¿Eliminar tu comentario y todas sus respuestas?</string>
     <string name="episode_reply_delete_confirm">¿Eliminar tu respuesta?</string>
-    <string name="episode_comment_deleted">Comentario eliminado</string>
     <string name="episode_comment_delete_error">No se pudo eliminar. Inténtalo de nuevo.</string>
     <string name="episode_comments_refresh">Actualizar comentarios</string>
     <string name="episode_comments_partial_count">%1$d+</string>
