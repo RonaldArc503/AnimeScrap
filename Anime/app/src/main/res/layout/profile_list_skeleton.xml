@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.facebook.shimmer.ShimmerFrameLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:accessibilityLiveRegion="polite"
+    android:contentDescription="@string/profile_list_loading"
+    android:importantForAccessibility="yes"
+    app:shimmer_auto_start="false"
+    app:shimmer_base_alpha="0.55"
+    app:shimmer_highlight_alpha="0.95"
+    app:shimmer_duration="1100">
+
+    <LinearLayout
+        android:id="@+id/profileSkeletonRows"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:importantForAccessibility="noHideDescendants"
+        android:orientation="vertical"
+        android:paddingHorizontal="16dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <include layout="@layout/item_profile_skeleton_card" />
+            <include layout="@layout/item_profile_skeleton_card" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <include layout="@layout/item_profile_skeleton_card" />
+            <include layout="@layout/item_profile_skeleton_card" />
+        </LinearLayout>
+    </LinearLayout>
+</com.facebook.shimmer.ShimmerFrameLayout>

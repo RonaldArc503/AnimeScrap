@@ -12,6 +12,7 @@ import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewStub;
 import android.view.animation.LinearInterpolator;
 import android.widget.Button;
 import android.widget.ImageButton;
@@ -21,6 +22,7 @@ import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.constraintlayout.widget.ConstraintLayout;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
@@ -45,6 +47,7 @@ import com.example.anime.repository.CacheRepository;
 import com.example.anime.ui.settings.SettingsActivity;
 import com.example.anime.utils.ProfilePosterStore;
 import com.example.anime.utils.UnifiedCacheManager;
+import com.facebook.shimmer.ShimmerFrameLayout;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.firebase.auth.FirebaseUser;
 import android.widget.FrameLayout;
@@ -83,6 +86,7 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
     private static final int SECTION_TERMINADOS = 2;
     private static final long LOAD_DEBOUNCE_MS = 100L;
     private static final int HISTORY_PAGE_SIZE = 24;
+    private static final int POSTER_PREFETCH_CARDS = 4;
     private static final String PERF_TAG = "ProfilePerf";
 
     // ─── Authentication ───
@@ -117,6 +121,9 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
     private TextView tvClearHistory;
     private RecyclerView profileItemsRecycler;
     private View emptyFavorites, emptyHistory, emptyFinished;
+    private ViewStub profileSkeletonStub;
+    private ShimmerFrameLayout profileSkeleton;
+    private View profileListError;
     private LinearLayout sectionHistorial, sectionFavoritos, sectionTerminados;
     private int activeSection = SECTION_HISTORIAL;
 
@@ -125,13 +132,17 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
     private final List<WatchedHistoryAdapter.Card> watchedHistoryList = new ArrayList<>();
     private final List<AnimeItem> finishedList  = new ArrayList<>();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final Runnable refreshActiveSection = this::loadActiveSection;
+    private final Runnable refreshPendingSections = this::loadPendingSections;
     private final long[] sectionVersions = new long[3];
     private final boolean[] dirtySections = {true, true, true};
     private final long[] sectionJobs = {-1, -1, -1};
     private final boolean[] loadedSections = new boolean[3];
+    private final boolean[] failedSections = new boolean[3];
+    private final int[] posterPrefetchEnds = new int[3];
+    private Context applicationContext;
     private String dataUid;
-    private Runnable preloadedHistory;
+    private Map<String, File> favoritesPosters = Collections.emptyMap();
+    private Map<String, File> finishedPosters = Collections.emptyMap();
     private List<WatchedHistoryManager.WatchedEntry> historyEntries = Collections.emptyList();
     private int historyOffset;
     private boolean loadingMoreHistory;
@@ -156,6 +167,7 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         super.onViewCreated(view, savedInstanceState);
 
         authService = FirebaseAuthService.getInstance(requireContext());
+        applicationContext = requireContext().getApplicationContext();
 
         // ── Ajuste de margen superior seguro (Status Bar / Recorte de cámara) ──
         View layoutProfileHeader = view.findViewById(R.id.layoutProfileHeader);
@@ -245,6 +257,13 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         emptyFavorites   = view.findViewById(R.id.emptyFavorites);
         emptyHistory     = view.findViewById(R.id.emptyHistory);
         emptyFinished    = view.findViewById(R.id.emptyFinished);
+        profileSkeletonStub = view.findViewById(R.id.profileSkeletonStub);
+        profileListError = view.findViewById(R.id.profileListError);
+        view.findViewById(R.id.profileRetryList).setOnClickListener(v -> {
+            failedSections[activeSection] = false;
+            updateActiveListVisibility();
+            loadPendingSections();
+        });
 
         sectionHistorial   = view.findViewById(R.id.sectionHistorial);
         sectionFavoritos   = view.findViewById(R.id.sectionFavoritos);
@@ -262,6 +281,7 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
 
         // One bounded RecyclerView recycles cards across all three sections.
         favoritesAdapter = new FavoritesAdapter(requireContext(), favoritesList, this);
+        favoritesAdapter.setLocalPosters(favoritesPosters);
 
         // ─── Historial de vistos (grilla 2 columnas estilo Crunchyroll) ───
         watchedHistoryAdapter = new WatchedHistoryAdapter(requireContext(), watchedHistoryList);
@@ -280,7 +300,6 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
                     LocalPersistenceManager.getInstance(requireContext()).hideEpisodeHistory(entry.detailUrl, entry.title);
                     watchedHistoryList.remove(position);
                     watchedHistoryAdapter.notifyItemRemoved(position);
-                    emptyHistory.setVisibility(watchedHistoryList.isEmpty() ? View.VISIBLE : View.GONE);
                     updateActiveListVisibility();
                     android.widget.Toast.makeText(requireContext(), "Episodio quitado del historial", android.widget.Toast.LENGTH_SHORT).show();
                 }
@@ -292,6 +311,7 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         profileItemsRecycler.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
                 if (dy >= 0) maybeLoadNextHistoryPage();
+                prefetchVisiblePosters();
             }
         });
 
@@ -306,10 +326,11 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
             }
             @Override public void onRemove(AnimeItem item, int position) { }
         }, FavoritesAdapter.Mode.COMPLETED);
+        finishedAdapter.setLocalPosters(finishedPosters);
 
         // Limpiar historial
         tvClearHistory.setOnClickListener(v -> clearHistory());
-        observeProfileChanges(requireContext().getApplicationContext());
+        observeProfileChanges(applicationContext);
     }
 
     @Override
@@ -324,9 +345,11 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
             updateAuthenticationUI();
         }
         updateProfileGradientAnimation();
+        updateSkeletonAnimation();
     }
 
     @Override public void onPause() {
+        if (profileSkeleton != null) profileSkeleton.stopShimmer();
         if (profileGradientAnimator != null && profileGradientAnimator.isStarted()) {
             profileGradientAnimator.pause();
         }
@@ -337,6 +360,14 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
     public void onDestroyView() {
         releasePreload(requireContext().getApplicationContext());
         resetProfileDataViews();
+        if (profileSkeleton != null) profileSkeleton.stopShimmer();
+        profileSkeleton = null;
+        profileSkeletonStub = null;
+        profileListError = null;
+        profileItemsRecycler = null;
+        watchedHistoryAdapter = null;
+        favoritesAdapter = null;
+        finishedAdapter = null;
         currentAvatarUrl = null;
         currentBannerUrl = null;
         if (profileGradientAnimator != null) {
@@ -674,11 +705,12 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
                 .show();
     }
 
-    void preloadHistory(Context context, @Nullable FirebaseUser user) {
+    void preloadSections(Context context, @Nullable FirebaseUser user) {
         if (user == null || getView() != null || dataUid != null) return;
+        applicationContext = context;
         dataUid = user.getUid();
         observeProfileChanges(context);
-        loadSection(context, SECTION_HISTORIAL);
+        loadPendingSections();
     }
 
     private void observeProfileChanges(Context context) {
@@ -711,12 +743,13 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
     }
 
     private void clearSectionState(@Nullable String uid) {
-        mainHandler.removeCallbacks(refreshActiveSection);
+        mainHandler.removeCallbacks(refreshPendingSections);
         for (int section = 0; section < sectionVersions.length; section++) sectionVersions[section]++;
         Arrays.fill(sectionJobs, -1L);
         Arrays.fill(dirtySections, true);
         Arrays.fill(loadedSections, false);
-        preloadedHistory = null;
+        Arrays.fill(failedSections, false);
+        Arrays.fill(posterPrefetchEnds, 0);
         historyEntries = Collections.emptyList();
         historyOffset = 0;
         loadingMoreHistory = false;
@@ -727,30 +760,35 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
     private void invalidateSection(int section) {
         sectionVersions[section]++;
         dirtySections[section] = true;
-        if (section == SECTION_HISTORIAL) {
-            preloadedHistory = null;
-            loadingMoreHistory = false;
+        failedSections[section] = false;
+        if (section == SECTION_HISTORIAL) loadingMoreHistory = false;
+        if (!loadedSections[section] || (activeSection == section && isResumed() && !isHidden())) {
+            scheduleRefresh();
         }
-        if (activeSection == section) scheduleRefresh();
     }
 
     private void scheduleRefresh() {
-        if (getView() == null || isHidden() || dataUid == null) return;
-        mainHandler.removeCallbacks(refreshActiveSection);
-        mainHandler.postDelayed(refreshActiveSection, LOAD_DEBOUNCE_MS);
+        if (dataUid == null) return;
+        mainHandler.removeCallbacks(refreshPendingSections);
+        mainHandler.postDelayed(refreshPendingSections, LOAD_DEBOUNCE_MS);
     }
 
-    private void loadActiveSection() {
-        if (getView() == null || isHidden() || dataUid == null) return;
-        Context context = requireContext().getApplicationContext();
-        if (!isCurrentAccount(context, dataUid)) return;
-        if (activeSection == SECTION_HISTORIAL && preloadedHistory != null) {
-            Runnable cached = preloadedHistory;
-            preloadedHistory = null;
-            cached.run();
-            return;
+    private void loadPendingSections() {
+        if (dataUid == null || !isCurrentAccount(applicationContext, dataUid)) return;
+        for (long job : sectionJobs) {
+            if (job >= 0) return;
         }
-        if (dirtySections[activeSection]) loadSection(context, activeSection);
+        int visibleSection = isResumed() && !isHidden() ? activeSection : -1;
+        int section = nextSectionToLoad(visibleSection, dirtySections, loadedSections, failedSections);
+        if (section >= 0) loadSection(applicationContext, section);
+    }
+
+    static int nextSectionToLoad(int visibleSection, boolean[] dirty, boolean[] loaded, boolean[] failed) {
+        if (visibleSection >= 0 && dirty[visibleSection] && !failed[visibleSection]) return visibleSection;
+        for (int section = 0; section < dirty.length; section++) {
+            if (dirty[section] && !loaded[section] && !failed[section]) return section;
+        }
+        return -1;
     }
 
     private static boolean isCurrentAccount(Context context, String uid) {
@@ -759,7 +797,6 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
     }
 
     private void loadSection(Context context, int section) {
-        if (sectionJobs[section] >= 0) return;
         String uid = dataUid;
         long version = sectionVersions[section];
         int historyLimit = Math.max(HISTORY_PAGE_SIZE, historyOffset);
@@ -779,27 +816,19 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
                         HistoryPage page = prepareHistoryPage(context, posters, readHistory(context, persistence),
                                 0, historyLimit);
                         DiffUtil.DiffResult diff = WatchedHistoryAdapter.diffCards(displayedHistory, page.cards);
-                        apply = () -> {
-                            if (getView() == null) preloadedHistory = () -> applyHistoryPage(page, diff);
-                            else applyHistoryPage(page, diff);
-                        };
+                        apply = () -> applyHistoryPage(page, diff);
                     } else {
                         List<AnimeItem> items = section == SECTION_FAVORITOS
                                 ? readFavorites(persistence) : readFinished(context, persistence);
                         Map<String, File> localPosters = new HashMap<>();
-                        Set<String> missingPosters = new LinkedHashSet<>();
+                        Set<String> checkedPosters = new LinkedHashSet<>();
                         for (AnimeItem item : items) {
                             String url = item.getImagenUrl();
-                            if (url == null || url.isEmpty() || localPosters.containsKey(url)
-                                    || missingPosters.contains(url)) continue;
+                            if (url == null || url.isEmpty() || !checkedPosters.add(url)) continue;
                             File file = posters.find(url);
                             if (file != null) localPosters.put(url, file);
-                            else missingPosters.add(url);
                         }
-                        apply = () -> {
-                            applyAnimeSection(section, items, localPosters);
-                            posters.prefetch(context, new ArrayList<>(missingPosters));
-                        };
+                        apply = () -> applyAnimeSection(section, items, localPosters);
                     }
                 }
             } catch (RuntimeException e) {
@@ -814,21 +843,28 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
                 sectionJobs[section] = -1;
                 if (!uid.equals(dataUid) || !isCurrentAccount(context, uid)) return;
                 if (version != sectionVersions[section]) {
-                    if (activeSection == section) scheduleRefresh();
+                    scheduleRefresh();
                     return;
                 }
-                if (result == null) return;
-                dirtySections[section] = false;
-                Trace.beginSection("Profile.apply");
-                long applyStartedAt = SystemClock.uptimeMillis();
-                try {
-                    result.run();
-                } finally {
-                    Trace.endSection();
+                failedSections[section] = result == null;
+                if (result != null) {
+                    dirtySections[section] = false;
+                    Trace.beginSection("Profile.apply");
+                    long applyStartedAt = SystemClock.uptimeMillis();
+                    try {
+                        result.run();
+                        posterPrefetchEnds[section] = 0;
+                        prefetchSectionPosters(section, 0, POSTER_PREFETCH_CARDS);
+                    } finally {
+                        Trace.endSection();
+                    }
+                    Log.d(PERF_TAG, "section=" + section + " queue=" + (startedAt - requestedAt)
+                            + "ms prepare=" + (preparedAt - startedAt)
+                            + "ms apply=" + (SystemClock.uptimeMillis() - applyStartedAt) + "ms");
                 }
-                Log.d(PERF_TAG, "section=" + section + " queue=" + (startedAt - requestedAt)
-                        + "ms prepare=" + (preparedAt - startedAt)
-                        + "ms apply=" + (SystemClock.uptimeMillis() - applyStartedAt) + "ms");
+                updateActiveListVisibility();
+                loadPendingSections();
+                if (activeSection == section) runSectionMaintenance();
             });
         });
     }
@@ -863,7 +899,7 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
     }
 
     private void maybeLoadNextHistoryPage() {
-        if (getView() == null || isHidden() || activeSection != SECTION_HISTORIAL) return;
+        if (profileItemsRecycler == null || isHidden() || activeSection != SECTION_HISTORIAL) return;
         GridLayoutManager layout = (GridLayoutManager) profileItemsRecycler.getLayoutManager();
         if (layout != null && layout.findLastVisibleItemPosition() >= watchedHistoryList.size() - 8) {
             loadMoreHistory();
@@ -1020,14 +1056,12 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         final List<WatchedHistoryManager.WatchedEntry> entries;
         final List<WatchedHistoryAdapter.Card> cards;
         final int end;
-        final ProfilePosterStore posters;
 
         HistoryPage(List<WatchedHistoryManager.WatchedEntry> entries, List<WatchedHistoryAdapter.Card> cards,
-                    int end, ProfilePosterStore posters) {
+                    int end) {
             this.entries = entries;
             this.cards = cards;
             this.end = end;
-            this.posters = posters;
         }
     }
 
@@ -1038,60 +1072,97 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
         for (int i = offset; i < end; i++) {
             cards.add(WatchedHistoryAdapter.Card.prepare(context, entries.get(i), posters));
         }
-        return new HistoryPage(entries, cards, end, posters);
+        return new HistoryPage(entries, cards, end);
     }
 
     private void applyHistoryPage(HistoryPage page, @Nullable DiffUtil.DiffResult diff) {
         historyEntries = page.entries;
         historyOffset = page.end;
         if (diff != null) {
-            watchedHistoryAdapter.submitCards(page.cards, diff);
+            if (watchedHistoryAdapter == null) {
+                watchedHistoryList.clear();
+                watchedHistoryList.addAll(page.cards);
+            } else {
+                watchedHistoryAdapter.submitCards(page.cards, diff);
+                profileItemsRecycler.post(this::maybeLoadNextHistoryPage);
+            }
         } else {
             int start = watchedHistoryList.size();
             watchedHistoryList.addAll(page.cards);
             watchedHistoryAdapter.notifyItemRangeInserted(start, page.cards.size());
         }
         loadedSections[SECTION_HISTORIAL] = true;
-        updateActiveListVisibility();
-        if (diff != null) profileItemsRecycler.post(this::maybeLoadNextHistoryPage);
+    }
 
-        Set<String> urls = new LinkedHashSet<>();
-        for (WatchedHistoryAdapter.Card card : page.cards) {
-            if (card.localPoster == null) urls.add(card.imageUrl);
-            if (card.localFallback == null) urls.add(card.fallbackUrl);
+    private void prefetchVisiblePosters() {
+        if (profileItemsRecycler == null || isHidden() || !loadedSections[activeSection]) return;
+        GridLayoutManager layout = (GridLayoutManager) profileItemsRecycler.getLayoutManager();
+        int firstVisible = layout.findFirstVisibleItemPosition();
+        if (firstVisible == RecyclerView.NO_POSITION) return;
+        prefetchSectionPosters(activeSection, firstVisible,
+                layout.findLastVisibleItemPosition() + 1 + POSTER_PREFETCH_CARDS);
+    }
+
+    private void prefetchSectionPosters(int section, int start, int limit) {
+        if (dataUid == null) return;
+        boolean history = section == SECTION_HISTORIAL;
+        boolean favorites = section == SECTION_FAVORITOS;
+        List<AnimeItem> items = favorites ? favoritesList : finishedList;
+        Map<String, File> localPosters = favorites ? favoritesPosters : finishedPosters;
+        int end = Math.min(limit, history ? watchedHistoryList.size() : items.size());
+        start = Math.max(start, posterPrefetchEnds[section]);
+        if (start >= end) return;
+        posterPrefetchEnds[section] = end;
+        List<String> urls = new ArrayList<>();
+        for (int index = start; index < end; index++) {
+            if (history) {
+                WatchedHistoryAdapter.Card card = watchedHistoryList.get(index);
+                if (card.localPoster == null) urls.add(card.imageUrl);
+                if (card.localFallback == null) urls.add(card.fallbackUrl);
+            } else {
+                String url = items.get(index).getImagenUrl();
+                if (url != null && !localPosters.containsKey(url)) urls.add(url);
+            }
         }
-        page.posters.prefetch(requireContext(), new ArrayList<>(urls));
-        if (!Objects.equals(migrationUid, dataUid)) {
+        if (!urls.isEmpty()) new ProfilePosterStore(applicationContext, dataUid).prefetch(applicationContext, urls);
+    }
+
+    private void runSectionMaintenance() {
+        if (!isResumed() || isHidden() || !loadedSections[activeSection]) return;
+        if (activeSection == SECTION_HISTORIAL && !Objects.equals(migrationUid, dataUid)) {
             migrationUid = dataUid;
-            Context context = requireContext().getApplicationContext();
+            Context context = applicationContext;
             String uid = dataUid;
             LocalPersistenceManager persistence = LocalPersistenceManager.getInstance(context);
             persistence.executeAsync(() -> {
                 if (isCurrentAccount(context, uid)) persistence.migrateLegacyEpisodeHistory(uid);
             });
+        } else if (activeSection == SECTION_TERMINADOS && !requestedCompletionRefresh) {
+            requestedCompletionRefresh = true;
+            CompletedManager.refreshCandidates(applicationContext);
         }
     }
 
     private void applyAnimeSection(int section, List<AnimeItem> items, Map<String, File> localPosters) {
-        if (getView() == null) return;
         boolean favorites = section == SECTION_FAVORITOS;
+        if (favorites) favoritesPosters = localPosters;
+        else finishedPosters = localPosters;
         List<AnimeItem> list = favorites ? favoritesList : finishedList;
         FavoritesAdapter adapter = favorites ? favoritesAdapter : finishedAdapter;
-        adapter.setLocalPosters(localPosters);
         list.clear();
         list.addAll(items);
-        adapter.notifyDataSetChanged();
-        loadedSections[section] = true;
-        updateActiveListVisibility();
-        if (!favorites && !requestedCompletionRefresh) {
-            requestedCompletionRefresh = true;
-            CompletedManager.refreshCandidates(requireContext());
+        if (adapter != null) {
+            adapter.setLocalPosters(localPosters);
+            adapter.notifyDataSetChanged();
         }
+        loadedSections[section] = true;
     }
 
     private void resetProfileDataViews() {
-        if (favoritesAdapter != null) favoritesAdapter.setLocalPosters(Collections.emptyMap());
-        if (finishedAdapter != null) finishedAdapter.setLocalPosters(Collections.emptyMap());
+        favoritesPosters = Collections.emptyMap();
+        finishedPosters = Collections.emptyMap();
+        if (favoritesAdapter != null) favoritesAdapter.setLocalPosters(favoritesPosters);
+        if (finishedAdapter != null) finishedAdapter.setLocalPosters(finishedPosters);
         favoritesList.clear();
         watchedHistoryList.clear();
         finishedList.clear();
@@ -1183,22 +1254,63 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
             profileItemsRecycler.scrollToPosition(0);
         }
         updateActiveListVisibility();
-        loadActiveSection();
+        if (loadedSections[section]) failedSections[section] = false;
+        loadPendingSections();
+        runSectionMaintenance();
     }
 
     private void updateActiveListVisibility() {
         if (profileItemsRecycler == null || authService == null) return;
-        emptyHistory.setVisibility(loadedSections[SECTION_HISTORIAL] && watchedHistoryList.isEmpty()
+        boolean signedIn = dataUid != null && isCurrentAccount(applicationContext, dataUid);
+        emptyHistory.setVisibility(signedIn && loadedSections[SECTION_HISTORIAL] && watchedHistoryList.isEmpty()
                 ? View.VISIBLE : View.GONE);
-        emptyFavorites.setVisibility(loadedSections[SECTION_FAVORITOS] && favoritesList.isEmpty()
+        emptyFavorites.setVisibility(signedIn && loadedSections[SECTION_FAVORITOS] && favoritesList.isEmpty()
                 ? View.VISIBLE : View.GONE);
-        emptyFinished.setVisibility(loadedSections[SECTION_TERMINADOS] && finishedList.isEmpty()
+        emptyFinished.setVisibility(signedIn && loadedSections[SECTION_TERMINADOS] && finishedList.isEmpty()
                 ? View.VISIBLE : View.GONE);
         int count = activeSection == SECTION_FAVORITOS ? favoritesList.size()
                 : activeSection == SECTION_TERMINADOS ? finishedList.size()
                 : watchedHistoryList.size();
-        profileItemsRecycler.setVisibility(authService.isLoggedIn() && count > 0
-                ? View.VISIBLE : View.GONE);
+        profileItemsRecycler.setVisibility(signedIn && count > 0 ? View.VISIBLE : View.GONE);
+        boolean awaitingFirstResult = signedIn && !loadedSections[activeSection];
+        profileListError.setVisibility(awaitingFirstResult && failedSections[activeSection] ? View.VISIBLE : View.GONE);
+        showSkeleton(awaitingFirstResult && !failedSections[activeSection] && !isHidden());
+    }
+
+    private void showSkeleton(boolean visible) {
+        if (visible) {
+            if (profileSkeleton == null) profileSkeleton = (ShimmerFrameLayout) profileSkeletonStub.inflate();
+            LinearLayout rows = profileSkeleton.findViewById(R.id.profileSkeletonRows);
+            int coverHeight = activeSection == SECTION_HISTORIAL ? 0
+                    : getResources().getDimensionPixelSize(R.dimen.profile_anime_cover_height);
+            for (int rowIndex = 0; rowIndex < rows.getChildCount(); rowIndex++) {
+                LinearLayout row = (LinearLayout) rows.getChildAt(rowIndex);
+                for (int column = 0; column < row.getChildCount(); column++) {
+                    View card = row.getChildAt(column);
+                    View cover = card.findViewById(R.id.profileSkeletonCover);
+                    ConstraintLayout.LayoutParams params = (ConstraintLayout.LayoutParams) cover.getLayoutParams();
+                    if (params.height != coverHeight) {
+                        params.height = coverHeight;
+                        cover.setLayoutParams(params);
+                    }
+                    card.findViewById(R.id.profileSkeletonEpisodeInfo)
+                            .setVisibility(coverHeight == 0 ? View.VISIBLE : View.GONE);
+                }
+            }
+        }
+        if (profileSkeleton == null) return;
+        profileSkeleton.setVisibility(visible ? View.VISIBLE : View.GONE);
+        updateSkeletonAnimation();
+    }
+
+    private void updateSkeletonAnimation() {
+        if (profileSkeleton == null) return;
+        if (profileSkeleton.getVisibility() == View.VISIBLE && isResumed() && !isHidden()
+                && ValueAnimator.areAnimatorsEnabled()) {
+            profileSkeleton.startShimmer();
+        } else {
+            profileSkeleton.stopShimmer();
+        }
     }
 
 }

@@ -45,7 +45,7 @@ public final class AppUpdateActivity extends AppCompatActivity {
         catch (RuntimeException invalid) { finish(); return; }
         setContentView(R.layout.activity_app_update);
         ((TextView) findViewById(R.id.updateRelease)).setText("Otaku Verso " + release.version + " · compilación " + release.versionCode);
-        ((TextView) findViewById(R.id.updateNotes)).setText(release.releaseNotes);
+        ((TextView) findViewById(R.id.updateNotes)).setText(UpdateNotes.render(this, release.releaseNotes));
         action = findViewById(R.id.updateAction);
         status = findViewById(R.id.updateStatus);
         progress = findViewById(R.id.updateProgress);

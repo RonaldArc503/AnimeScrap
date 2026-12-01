@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="profile_anime_cover_height">160dp</dimen>
+    <string name="profile_list_loading">Cargando lista del perfil</string>
+    <string name="profile_list_load_error">No se pudo cargar esta lista.</string>
+    <string name="profile_list_retry">Reintentar</string>
+</resources>

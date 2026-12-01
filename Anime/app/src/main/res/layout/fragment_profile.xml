@@ -556,14 +556,51 @@
         </LinearLayout>
     </LinearLayout>
 
-    <com.example.anime.ui.scroll.NaturalRecyclerView
-        android:id="@+id/profileItemsRecycler"
+    <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1"
-        android:paddingStart="16dp"
-        android:paddingEnd="16dp"
-        android:paddingBottom="88dp"
-        android:clipToPadding="false"
-        android:visibility="gone" />
+        android:layout_weight="1">
+
+        <com.example.anime.ui.scroll.NaturalRecyclerView
+            android:id="@+id/profileItemsRecycler"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="88dp"
+            android:clipToPadding="false"
+            android:visibility="gone" />
+
+        <ViewStub
+            android:id="@+id/profileSkeletonStub"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:layout="@layout/profile_list_skeleton" />
+
+        <LinearLayout
+            android:id="@+id/profileListError"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:padding="16dp"
+            android:visibility="gone">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:accessibilityLiveRegion="polite"
+                android:gravity="center"
+                android:text="@string/profile_list_load_error"
+                android:textColor="@color/text_secondary"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/profileRetryList"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="@string/profile_list_retry" />
+        </LinearLayout>
+    </FrameLayout>
 </LinearLayout>

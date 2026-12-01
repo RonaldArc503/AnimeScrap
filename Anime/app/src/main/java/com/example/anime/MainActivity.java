@@ -105,7 +105,7 @@ public class MainActivity extends AppCompatActivity {
         WebViewPrewarmer.prewarmOnIdle(this);
         bottomNav.postOnAnimation(() -> bottomNav.post(() -> {
             if (isFinishing() || isDestroyed() || activeFragment != homeFragment) return;
-            getOrCreateProfile().preloadHistory(getApplicationContext(), authService.getCurrentUser());
+            getOrCreateProfile().preloadSections(getApplicationContext(), authService.getCurrentUser());
         }));
     }
 

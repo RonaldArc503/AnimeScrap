@@ -6,6 +6,7 @@ import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.text.TextUtils;
 import android.util.Log;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.lifecycle.Lifecycle;
@@ -154,8 +155,10 @@ public final class AppUpdateController {
         if (dialog != null && dialog.isShowing()) return;
         dialog = new MaterialAlertDialogBuilder(activity)
                 .setTitle("Nueva actualización disponible")
-                .setMessage("Otaku Verso " + release.version + " · compilación " + release.versionCode
-                        + "\n\n" + release.releaseNotes + "\n\nLa actualización es opcional. Puedes seguir usando la app.")
+                .setMessage(TextUtils.concat(
+                        "Otaku Verso " + release.version + " · compilación " + release.versionCode + "\n\n",
+                        UpdateNotes.render(activity, release.releaseNotes),
+                        "\n\nLa actualización es opcional. Puedes seguir usando la app."))
                 .setPositiveButton("Actualizar", (d, w) -> {
                     state.dismiss(release);
                     Intent intent = new Intent(activity, AppUpdateActivity.class);
