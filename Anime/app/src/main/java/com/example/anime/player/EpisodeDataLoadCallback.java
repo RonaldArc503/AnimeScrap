@@ -39,7 +39,6 @@ public final class EpisodeDataLoadCallback implements EpisodeDataLoader.Callback
     @Override
     public void onLoadStarted() {
         views.progressBar.setVisibility(View.VISIBLE);
-        views.tvServersLabel.setText(R.string.loading_servers);
         views.tvLoadingStatus.setText(R.string.loading_servers);
         views.loadingOverlay.setVisibility(View.VISIBLE);
         views.progressPlayer.setVisibility(View.VISIBLE);
@@ -54,7 +53,6 @@ public final class EpisodeDataLoadCallback implements EpisodeDataLoader.Callback
     @Override
     public void onEpisodeDataError(@NonNull Exception error) {
         views.progressBar.setVisibility(View.GONE);
-        views.tvServersLabel.setText(R.string.loading_servers);
         host.onSourcesUnavailable();
     }
 

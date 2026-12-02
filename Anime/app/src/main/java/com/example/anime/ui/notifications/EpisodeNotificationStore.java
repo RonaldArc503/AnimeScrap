@@ -21,17 +21,18 @@ public final class EpisodeNotificationStore {
         if (items.isEmpty()) return publish(context, java.util.Collections.emptySet());
         String uid = FirebaseAuth.getInstance().getUid();
         if (uid == null) return false;
-        Set<String> keys = new LinkedHashSet<>();
+        java.util.Map<String, AnimeItem> entries = new java.util.LinkedHashMap<>();
         for (AnimeItem item : items) {
             String id = WatchTrackingRepository.get(context).identity(item.getTitulo(), item.getDetailUrl());
             int episode = WatchedManager.extractEpisodeNumber(item.getDetailUrl());
-            if (!id.isEmpty() && episode > 0) keys.add(id + "#ep_" + episode);
+            if (!id.isEmpty() && episode > 0) entries.put(id + "#ep_" + episode, item);
         }
         if (!uid.equals(FirebaseAuth.getInstance().getUid())) return false;
         if (!new HomeRecentsRepository(context, LocalJsonCacheManager.getInstance(context))
                 .addPublished(new ArrayList<>(items), System.currentTimeMillis())) return false;
         if (!uid.equals(FirebaseAuth.getInstance().getUid())) return false;
-        return publish(context, keys);
+        HomeInboxStore.recordEpisodes(context, uid, entries);
+        return publish(context, entries.keySet());
     }
 
     public static synchronized boolean publish(Context context, Collection<String> keys) {

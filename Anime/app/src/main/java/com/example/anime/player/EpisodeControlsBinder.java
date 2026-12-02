@@ -191,6 +191,14 @@ public class EpisodeControlsBinder {
         if (btnForward != null) btnForward.requestLayout();
     }
 
+    public static void updateFullscreenControlsVisibility(@NonNull EpisodeUiInitializer.Views views, boolean fullscreen) {
+        int buttonVisibility = fullscreen ? View.VISIBLE : View.GONE;
+        if (views.btnPlayerBack != null) views.btnPlayerBack.setVisibility(buttonVisibility);
+        if (views.btnPlayerPrevEpisode != null) views.btnPlayerPrevEpisode.setVisibility(buttonVisibility);
+        if (views.btnPlayerNextEpisode != null) views.btnPlayerNextEpisode.setVisibility(buttonVisibility);
+        if (views.tvPlayerTitle != null) views.tvPlayerTitle.setVisibility(buttonVisibility);
+    }
+
     public static void updateNavButtonsState(
             @Nullable ImageButton btnPlayerPrevEpisode,
             @Nullable MaterialButton btnPrevEpisode,
@@ -206,7 +214,6 @@ public class EpisodeControlsBinder {
         }
         if (btnPrevEpisode != null) {
             btnPrevEpisode.setEnabled(hasPrev);
-            btnPrevEpisode.setAlpha(hasPrev ? 1.0f : 0.4f);
         }
 
         if (btnPlayerNextEpisode != null) {
@@ -215,7 +222,6 @@ public class EpisodeControlsBinder {
         }
         if (btnNextEpisode != null) {
             btnNextEpisode.setEnabled(isNextAvailable);
-            btnNextEpisode.setAlpha(isNextAvailable ? 1.0f : 0.4f);
         }
     }
 

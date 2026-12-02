@@ -1076,6 +1076,10 @@ public class JKAnimeScraper implements AnimeSource {
         return title.trim();
     }
 
+    public static String fetchPoster(String seriesUrl) throws IOException {
+        return extractPosterUrl(configureConnection(seriesUrl).get());
+    }
+
     private static String extractPosterUrl(Document doc) {
         if (doc == null) return "";
 

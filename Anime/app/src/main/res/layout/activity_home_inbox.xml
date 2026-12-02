@@ -1,0 +1,91 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/homeInboxRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/home_inbox_background"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="62dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="12dp"
+        android:paddingEnd="20dp">
+
+        <ImageButton
+            android:id="@+id/homeInboxBack"
+            android:layout_width="44dp"
+            android:layout_height="48dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/abc_action_bar_up_description"
+            android:src="@drawable/ic_arrow_back"
+            android:tint="@color/episode_detail_text" />
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:paddingStart="3dp"
+            android:accessibilityHeading="true"
+            android:text="@string/home_inbox_title"
+            android:textColor="@color/episode_detail_text"
+            android:textSize="21sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/homeInboxMark"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:gravity="center"
+            android:foreground="?attr/selectableItemBackground"
+            android:text="@string/home_inbox_mark"
+            android:textColor="@color/home_inbox_accent"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <com.example.anime.ui.scroll.NaturalNestedScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:fillViewport="true">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingHorizontal="20dp"
+            android:paddingTop="10dp"
+            android:paddingBottom="24dp">
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/home_inbox_tab_track"
+                android:padding="3dp">
+
+                <TextView android:id="@+id/homeInboxAll" style="@style/HomeInboxTab" android:text="@string/home_inbox_all" />
+                <TextView android:id="@+id/homeInboxReplies" style="@style/HomeInboxTab" android:text="@string/home_inbox_replies" />
+                <TextView android:id="@+id/homeInboxNews" style="@style/HomeInboxTab" android:text="@string/home_inbox_news" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/homeInboxStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="24dp"
+                android:accessibilityLiveRegion="polite"
+                android:textColor="@color/episode_detail_muted"
+                android:textSize="14sp" />
+
+            <LinearLayout
+                android:id="@+id/homeInboxList"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+        </LinearLayout>
+    </com.example.anime.ui.scroll.NaturalNestedScrollView>
+</LinearLayout>

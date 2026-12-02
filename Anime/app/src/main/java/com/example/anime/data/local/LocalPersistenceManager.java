@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 import android.util.Log;
 
 import com.example.anime.WatchedManager;
+import com.example.anime.auth.LocalAccountData;
 import com.example.anime.data.local.entity.ContinueWatchingEntity;
 import com.example.anime.data.local.entity.EpisodeHistoryEntity;
 import com.example.anime.data.local.entity.FavoriteAnimeEntity;
@@ -181,7 +182,15 @@ public class LocalPersistenceManager {
      * entry point rather than relying on Room's temporary main-thread compatibility mode.
      */
     public void executeAsync(Runnable work) {
-        if (work != null) ioExecutor.execute(work);
+        if (work == null) return;
+        long session = LocalAccountData.generation();
+        ioExecutor.execute(() -> {
+            if (LocalAccountData.isCurrent(session)) work.run();
+        });
+    }
+
+    public void afterLocalWrites(Runnable work) {
+        ioExecutor.execute(work);
     }
 
     private boolean isMainThread() {
@@ -1549,15 +1558,6 @@ public class LocalPersistenceManager {
      * Se ejecuta en una transacción atómica.
      */
     public void clearAllUserData() {
-        if (isMainThread()) {
-            executeAsync(this::clearAllUserData);
-            return;
-        }
-        try {
-            getSyncEngine().flushAndSync(30_000L);
-        } catch (Exception e) {
-            Log.w(TAG, "Error flushing sync before clear: " + e.getMessage());
-        }
         List<SyncOperation> pendingPlaybackResets = database.syncQueue().getPendingPlaybackResets();
         database.runInTransaction(() -> {
             database.favoriteAnimeDao().deleteAll();
@@ -1582,7 +1582,7 @@ public class LocalPersistenceManager {
         lastHistorySyncAtMs.clear();
         lastHistorySyncProgressMs.clear();
         lastHistorySyncEpisode.clear();
-        Log.d(TAG, "All user data cleared after flush");
+        Log.d(TAG, "Local library cleared");
     }
 
     // ============================================================

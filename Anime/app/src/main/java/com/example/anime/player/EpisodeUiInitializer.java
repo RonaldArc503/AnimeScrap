@@ -16,7 +16,7 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.example.anime.R;
@@ -55,14 +55,14 @@ public class EpisodeUiInitializer {
         public TextView tvEpisode;
         public TextView tvSubtitle;
         public TextView tvCurrentServer;
-        public TextView tvServersLabel;
-        public MaterialButton btnAdditionalJkServers;
-        public TextView tvLatinoBadgeEpisode;
+        public EpisodeServerSection serverSection;
+        public TextView tvEpisodeAudio;
         public ProgressBar progressBar;
         public RecyclerView rvServers;
         public View customControlsContainer;
         public View playerTouchOverlay;
         public ImageButton btnPlayerBack;
+        public TextView tvPlayerTitle;
         public ImageButton btnPlayerPrevEpisode;
         public ImageButton btnPlayerNextEpisode;
         public ImageButton btnPlayPause;
@@ -106,9 +106,7 @@ public class EpisodeUiInitializer {
         views.tvEpisode = activity.findViewById(R.id.tvEpisode);
         views.tvSubtitle = activity.findViewById(R.id.tvSubtitle);
         views.tvCurrentServer = activity.findViewById(R.id.tvCurrentServer);
-        views.tvServersLabel = activity.findViewById(R.id.tvServersLabel);
-        views.btnAdditionalJkServers = activity.findViewById(R.id.btnAdditionalJkServers);
-        views.tvLatinoBadgeEpisode = activity.findViewById(R.id.tvLatinoBadgeEpisode);
+        views.tvEpisodeAudio = activity.findViewById(R.id.tvEpisodeAudio);
         views.progressBar = activity.findViewById(R.id.progressBar);
         views.rvServers = activity.findViewById(R.id.rvServers);
 
@@ -119,6 +117,7 @@ public class EpisodeUiInitializer {
 
         views.btnPlayPause = activity.findViewById(R.id.btnPlayPause);
         views.btnPlayerBack = activity.findViewById(R.id.btnPlayerBack);
+        views.tvPlayerTitle = activity.findViewById(R.id.tvPlayerTitle);
         views.btnPlayerPrevEpisode = activity.findViewById(R.id.btnPlayerPrevEpisode);
         views.btnPlayerNextEpisode = activity.findViewById(R.id.btnPlayerNextEpisode);
         views.btnSkipOpening = activity.findViewById(R.id.btnSkipOpening);
@@ -181,7 +180,7 @@ public class EpisodeUiInitializer {
             @NonNull List<Server> serverList,
             @NonNull ServerAdapter.OnServerClickListener listener) {
         ServerAdapter serverAdapter = new ServerAdapter(context, serverList, listener);
-        rvServers.setLayoutManager(new LinearLayoutManager(context, LinearLayoutManager.HORIZONTAL, false));
+        rvServers.setLayoutManager(new GridLayoutManager(context, 4));
         rvServers.setAdapter(serverAdapter);
         return serverAdapter;
     }
@@ -189,8 +188,7 @@ public class EpisodeUiInitializer {
     public static void setupCustomControls(
             @NonNull AppCompatActivity activity,
             @NonNull Views views,
-            @NonNull EpisodePlaybackActionCoordinator playbackActionCoordinator,
-            @NonNull EpisodeNavigationCoordinator navigation) {
+            @NonNull EpisodePlaybackActionCoordinator playbackActionCoordinator) {
 
         if (views.customControlsContainer == null) {
             views.customControlsContainer = activity.findViewById(R.id.customControlsContainer);
@@ -206,12 +204,6 @@ public class EpisodeUiInitializer {
             views.seekBar = activity.findViewById(R.id.seekBar);
 
             adjustControlSizesForOrientation(activity, views);
-
-            if (views.btnPlayerBack != null) {
-                views.btnPlayerBack.setVisibility(View.VISIBLE);
-            }
-
-            navigation.syncNextEpisodeUi();
 
             views.btnSettings = activity.findViewById(R.id.btnSettings);
             views.btnLanguage = activity.findViewById(R.id.btnLanguage);

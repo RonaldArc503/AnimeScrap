@@ -1,0 +1,185 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/episodeComments"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@color/episode_comment_background"
+    android:orientation="vertical"
+    android:paddingHorizontal="20dp"
+    android:paddingTop="28dp"
+    android:paddingBottom="36dp">
+
+    <LinearLayout
+        android:id="@+id/episodeCommentsHeading"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:baselineAligned="true"
+        android:gravity="center_vertical">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:accessibilityHeading="true"
+            android:text="@string/episode_comments_title"
+            android:textColor="@color/episode_detail_text"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/episodeCommentCount"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="7dp"
+            android:textColor="@color/episode_detail_muted"
+            android:textSize="13sp"
+            android:visibility="gone"
+            tools:text="14"
+            tools:visibility="visible" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/episodeCommentsSort"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center_horizontal"
+        android:layout_marginTop="8dp"
+        android:background="@drawable/episode_comment_sort_track"
+        android:orientation="horizontal"
+        android:padding="2dp">
+
+        <TextView
+            android:id="@+id/episodeCommentsRecent"
+            style="@style/EpisodeDetail.Sort"
+            android:text="@string/episode_comments_recent" />
+
+        <TextView
+            android:id="@+id/episodeCommentsPopular"
+            style="@style/EpisodeDetail.Sort"
+            android:text="@string/episode_comments_popular" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/episodeCommentComposer"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="21dp"
+        android:orientation="horizontal"
+        android:visibility="gone"
+        tools:visibility="visible">
+
+        <TextView
+            style="@style/EpisodeDetail.Avatar"
+            android:layout_marginEnd="12dp"
+            android:text="@string/episode_comment_you"
+            android:textColor="@color/episode_detail_ink" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/episodeCommentReplyTarget"
+                style="@style/EpisodeDetail.CommentAction"
+                android:layout_width="match_parent"
+                android:contentDescription="@string/episode_comment_cancel_reply"
+                android:drawableEnd="@android:drawable/ic_menu_close_clear_cancel"
+                android:visibility="gone" />
+
+            <EditText
+                android:id="@+id/episodeCommentInput"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/episode_comment_field"
+                android:gravity="center_vertical|start"
+                android:inputType="textCapSentences|textMultiLine"
+                android:maxLength="1000"
+                android:maxLines="6"
+                android:minHeight="44dp"
+                android:paddingHorizontal="14dp"
+                android:paddingVertical="10dp"
+                android:textColor="@color/episode_detail_text"
+                android:textColorHint="@color/episode_detail_muted"
+                android:textSize="15sp"
+                tools:hint="Comenta el episodio 9…" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="7dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <CheckBox
+                    android:id="@+id/episodeCommentSpoiler"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:minHeight="44dp"
+                    android:button="@drawable/episode_spoiler_toggle"
+                    android:buttonTint="@null"
+                    android:paddingStart="5dp"
+                    android:text="@string/episode_comment_spoiler"
+                    android:textColor="@color/episode_detail_muted"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/episodeCommentSend"
+                    style="@style/EpisodeDetail.CommentAction"
+                    android:layout_marginStart="10dp"
+                    android:minWidth="86dp"
+                    android:background="@drawable/episode_comment_send_background"
+                    android:gravity="center"
+                    android:text="@string/episode_comment_send"
+                    android:textColor="@color/episode_detail_ink"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+
+    <View
+        android:id="@+id/episodeCommentDivider"
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginTop="20dp"
+        android:background="@color/episode_comment_divider"
+        android:importantForAccessibility="no" />
+
+    <TextView
+        android:id="@+id/episodeCommentsMessage"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:accessibilityLiveRegion="polite"
+        android:textColor="@color/episode_detail_muted"
+        android:textSize="14sp"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/episodeCommentsList"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical" />
+
+    <TextView
+        android:id="@+id/episodeCommentsMore"
+        style="@style/EpisodeDetail.CommentAction"
+        android:layout_gravity="center_horizontal"
+        android:layout_marginTop="12dp"
+        android:gravity="center"
+        android:text="@string/episode_comments_more"
+        android:textColor="@color/episode_comment_accent" />
+
+    <TextView
+        android:id="@+id/episodeCommentsRefresh"
+        style="@style/EpisodeDetail.CommentAction"
+        android:layout_gravity="center_horizontal"
+        android:layout_marginTop="20dp"
+        android:drawableStart="@drawable/ic_episode_comment_refresh"
+        android:drawablePadding="8dp"
+        android:gravity="center"
+        android:text="@string/episode_comments_refresh"
+        android:visibility="gone" />
+
+</LinearLayout>

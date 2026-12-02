@@ -270,13 +270,12 @@ public final class EpisodePlaybackOrchestrator {
                 }
                 List<Server> servers = callback.getServerList();
                 if (servers == null) return;
-                int start = servers.size();
                 for (Server server : EpisodeServerPriorityManager.sortJkServersByPriority(extra)) {
                     if (serverSources.containsKey(server)) continue;
                     serverSources.put(server, false);
                     servers.add(server);
                 }
-                if (serverUi.get() != null) serverUi.get().onAdditionalServersAppended(start, servers.size() - start);
+                if (serverUi.get() != null) serverUi.get().setAdditionalJkState(EpisodeServerUiCoordinator.AdditionalJkState.ADDED);
             });
         });
         executor.execute(additionalTask);

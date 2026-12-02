@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/episodeThreadRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/episode_comment_background"
+    android:orientation="vertical">
+
+    <com.google.android.material.appbar.MaterialToolbar
+        android:id="@+id/episodeThreadToolbar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="?attr/actionBarSize"
+        android:background="@color/background_dark"
+        app:navigationContentDescription="@string/abc_action_bar_up_description"
+        app:navigationIcon="@drawable/ic_arrow_back"
+        app:navigationIconTint="@color/episode_detail_text"
+        app:subtitleTextColor="@color/episode_detail_muted"
+        app:titleTextColor="@color/episode_detail_text" />
+
+    <com.example.anime.ui.scroll.NaturalNestedScrollView
+        android:id="@+id/episodeThreadScroll"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:fillViewport="true">
+
+        <include layout="@layout/episode_comments_section" />
+
+    </com.example.anime.ui.scroll.NaturalNestedScrollView>
+
+    <LinearLayout
+        android:id="@+id/episodeThreadReplyFooter"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingHorizontal="20dp" />
+</LinearLayout>

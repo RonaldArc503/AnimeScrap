@@ -1,0 +1,107 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/episodeServers"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@color/episode_detail_bg"
+    android:orientation="vertical"
+    android:paddingHorizontal="16dp"
+    android:paddingTop="20dp"
+    android:paddingBottom="16dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:accessibilityHeading="true"
+            android:text="@string/episode_servers_title"
+            android:textColor="@color/episode_detail_text"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/episodeServerCount"
+            style="@style/EpisodeDetail.Badge" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/episodeSourceTabs"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:background="@drawable/episode_panel"
+        android:orientation="horizontal"
+        android:padding="5dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/episodeSourceF1"
+            style="@style/EpisodeDetail.SourceTab"
+            android:text="@string/episode_source_f1" />
+
+        <TextView
+            android:id="@+id/episodeSourceF2"
+            style="@style/EpisodeDetail.SourceTab"
+            android:text="@string/episode_source_f2" />
+    </LinearLayout>
+
+    <ProgressBar
+        android:id="@+id/progressBar"
+        android:layout_width="32dp"
+        android:layout_height="32dp"
+        android:layout_gravity="center"
+        android:layout_marginTop="12dp"
+        android:indeterminateTint="@color/episode_detail_accent"
+        android:visibility="gone" />
+
+    <com.example.anime.ui.scroll.NaturalRecyclerView
+        android:id="@+id/rvServers"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="-4dp"
+        android:layout_marginTop="12dp"
+        android:clipToPadding="false"
+        android:nestedScrollingEnabled="false" />
+
+    <com.facebook.shimmer.ShimmerFrameLayout
+        android:id="@+id/episodeSourceSkeleton"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="-4dp"
+        android:layout_marginTop="12dp"
+        android:importantForAccessibility="noHideDescendants"
+        android:visibility="gone"
+        app:shimmer_auto_start="false">
+        <include layout="@layout/episode_servers_skeleton" />
+    </com.facebook.shimmer.ShimmerFrameLayout>
+
+    <LinearLayout
+        android:id="@+id/episodeSourceError"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="6dp"
+            android:text="@string/episode_source_error"
+            android:textColor="@color/episode_detail_muted"
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/episodeSourceRetry"
+            style="@style/EpisodeDetail.OutlineAction"
+            android:text="@string/episode_source_retry"
+            android:visibility="visible" />
+    </LinearLayout>
+
+</LinearLayout>

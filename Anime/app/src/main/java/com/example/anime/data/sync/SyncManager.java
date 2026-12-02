@@ -1,6 +1,7 @@
 package com.example.anime.data.sync;
 
 import android.content.Context;
+import com.example.anime.auth.LocalAccountData;
 
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
@@ -129,8 +130,14 @@ public class SyncManager {
     }
 
     public void syncOnLogin(Runnable onComplete) {
+        long session = LocalAccountData.generation();
         syncStatusLiveData.postValue(SyncStatus.SYNCING);
         syncEngine.syncOnLogin(() -> {
+            if (!LocalAccountData.isCurrent(session)
+                    || LocalAccountData.currentUid() == null) {
+                if (onComplete != null) onComplete.run();
+                return;
+            }
             syncStatusLiveData.postValue(SyncStatus.SUCCESS);
             // SyncEngine already projected the merged Room data. Repeat only if migration added data.
             if (SyncMigrationHelper.migrateIfNeeded(context)) {

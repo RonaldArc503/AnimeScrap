@@ -47,11 +47,135 @@ service cloud.firestore {
       allow read: if true;
       allow write: if !unavailable(uid);
     }
+    function canUseComments() {
+      return request.auth != null && request.auth.token.firebase.sign_in_provider != 'anonymous'
+        && !unavailable(request.auth.uid);
+    }
+
+    function validComment(data) {
+      let profile = /databases/$(database)/documents/users/$(request.auth.uid);
+      let publicProfile = exists(profile) ? get(profile).data : {};
+      let username = publicProfile.get('username', '');
+      let name = username is string && username.size() > 0 ? username : 'Usuario';
+      let avatar = data.get('authorAvatarUrl', null);
+      return data.authorId == request.auth.uid && data.authorName == name
+        && (avatar == null || (avatar is string && avatar.size() <= 512
+          && avatar.matches('https://res[.]cloudinary[.]com/[^?#]+')
+          && avatar == publicProfile.get('profileImageUrl', '')))
+        && data.text is string && data.text.size() > 0 && data.text.size() <= 1000
+        && data.spoiler is bool && data.createdAt == request.time;
+    }
+
+    match /episodeComments/{episode}/comments/{comment} {
+      function commentPath() {
+        return /databases/$(database)/documents/episodeComments/$(episode)/comments/$(comment);
+      }
+
+      function validVoteCount() {
+        let vote = /databases/$(database)/documents/episodeComments/$(episode)/comments/$(comment)/likes/$(request.auth.uid);
+        let previous = resource.data.likes;
+        let next = request.resource.data.likes;
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likes'])
+          && previous is int && next is int && next >= 0
+          && ((next == previous + 1 && !exists(vote) && existsAfter(vote))
+            || (next == previous - 1 && exists(vote) && !existsAfter(vote)));
+      }
+
+      function liveThread() {
+        return exists(commentPath()) && !get(commentPath()).data.get('deleted', false);
+      }
+
+      allow read: if canUseComments();
+      allow create: if canUseComments() && episode.matches('canon_[a-z0-9_]+#ep_(0|[1-9][0-9]*)')
+        && !exists(/databases/$(database)/documents/adminRuntime/episodeCommentDeletion/episodes/$(episode)/threads/$(comment))
+        && request.resource.data.keys().hasOnly(['authorId', 'authorName', 'authorAvatarUrl', 'text', 'spoiler', 'createdAt', 'likes'])
+        && validComment(request.resource.data) && request.resource.data.likes is int
+        && request.resource.data.likes == 0;
+      allow update: if canUseComments() && !resource.data.get('deleted', false) && validVoteCount();
+
+      match /replies/{reply} {
+        allow read: if canUseComments() && liveThread();
+        allow create: if canUseComments() && existsAfter(commentPath())
+          && !getAfter(commentPath()).data.get('deleted', false)
+          && request.resource.data.keys().hasOnly(['authorId', 'authorName', 'authorAvatarUrl', 'text', 'spoiler', 'createdAt', 'noticeOwner'])
+          && validComment(request.resource.data)
+          && validReplyNoticeOwner(episode, comment, reply, request.resource.data, getAfter(commentPath()).data.authorId);
+        allow delete: if canUseComments() && liveThread() && resource.data.authorId == request.auth.uid
+          && (resource.data.get('noticeOwner', null) == null
+            || !existsAfter(replyNoticePath(resource.data.noticeOwner, episode + '|' + comment + '|' + reply)));
+      }
+
+      match /likes/{uid} {
+        allow get: if canUseComments() && liveThread() && request.auth.uid == uid;
+        allow create: if canUseComments() && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(['createdAt'])
+          && request.resource.data.createdAt == request.time
+          && !getAfter(commentPath()).data.get('deleted', false)
+          && getAfter(commentPath()).data.likes == get(commentPath()).data.likes + 1;
+        allow delete: if canUseComments() && request.auth.uid == uid
+          && !getAfter(commentPath()).data.get('deleted', false)
+          && getAfter(commentPath()).data.likes == get(commentPath()).data.likes - 1;
+      }
+    }
+
+    function replyNoticePath(uid, id) {
+      return /databases/$(database)/documents/episodeReplyNotifications/$(uid)/items/$(id);
+    }
+
+    function validReplyNoticeOwner(episode, comment, reply, data, owner) {
+      return data.get('noticeOwner', null) == null || (data.noticeOwner == owner
+        && owner != request.auth.uid
+        && existsAfter(replyNoticePath(owner, episode + '|' + comment + '|' + reply)));
+    }
+
+    match /episodeReplyNotifications/{owner}/items/{id} {
+      function replyPath(notice) {
+        return /databases/$(database)/documents/episodeComments/$(notice.episode)/comments/$(notice.thread)/replies/$(notice.reply);
+      }
+
+      function matchesNewReply(data) {
+        let path = replyPath(data);
+        let reply = getAfter(path).data;
+        return !exists(path) && existsAfter(path)
+          && reply.noticeOwner == owner && reply.authorId == request.auth.uid
+          && data.authorId == reply.authorId && data.authorName == reply.authorName
+          && data.get('authorAvatarUrl', null) == reply.get('authorAvatarUrl', null)
+          && data.spoiler == reply.spoiler && data.preview == (reply.spoiler ? '' : reply.text)
+          && data.createdAt == request.time;
+      }
+
+      function deletesOwnReply(parts) {
+        let path = /databases/$(database)/documents/episodeComments/$(parts[0])/comments/$(parts[1])/replies/$(parts[2]);
+        let reply = get(path).data;
+        return reply.authorId == request.auth.uid && reply.get('noticeOwner', null) == owner
+          && !existsAfter(path);
+      }
+
+      allow read: if canUseComments() && request.auth.uid == owner;
+      allow create: if canUseComments() && request.auth.uid != owner
+        && request.resource.data.keys().hasOnly(['episode', 'thread', 'reply', 'threadKey', 'title', 'url', 'number',
+          'authorId', 'authorName', 'authorAvatarUrl', 'spoiler', 'preview', 'createdAt'])
+        && request.resource.data.episode.matches('canon_[a-z0-9_]{1,100}#ep_(0|[1-9][0-9]{0,9})')
+        && request.resource.data.thread.matches('[A-Za-z0-9_-]{1,128}')
+        && request.resource.data.reply.matches('[A-Za-z0-9_-]{1,128}')
+        && request.resource.data.threadKey == request.resource.data.episode + '|' + request.resource.data.thread
+        && id == request.resource.data.threadKey + '|' + request.resource.data.reply
+        && request.resource.data.title is string && request.resource.data.title.size() <= 200
+        && request.resource.data.number is int && request.resource.data.number >= 0
+        && request.resource.data.url is string && request.resource.data.url.size() <= 520
+        && (request.resource.data.url == ''
+          || request.resource.data.url.matches('https://(animeav1[.]com/media/[A-Za-z0-9_-]+/|jkanime[.]net/[A-Za-z0-9_-]+/|animev1[.]com/ver/[A-Za-z0-9_-]+-|latinoyt[.]com/anime/[A-Za-z0-9_-]+-(capitulo|episodio)-)[0-9]{1,10}/?'))
+        && matchesNewReply(request.resource.data);
+      // The reply is the ownership source even when its inbox item is already absent.
+      allow delete: if canUseComments() && id.matches('[^|]+[|][^|]+[|][^|]+')
+        && deletesOwnReply(id.split('[|]'));
+    }
+
     // Preserve the app's existing access behavior outside the new admin namespaces.
     // This is deliberately NOT a complete security audit of the Android app.
     match /{collection}/{document=**} {
       allow read, write: if !(collection in [
-        'adminConfig', 'adminRuntime', 'adminAdmissions', 'adminModeration', 'adminUsernames', 'users', 'appFeedback', 'appFeedbackState'
+        'adminConfig', 'adminRuntime', 'adminAdmissions', 'adminModeration', 'adminUsernames', 'users', 'appFeedback', 'appFeedbackState', 'episodeComments', 'episodeReplyNotifications'
       ]);
     }
   }

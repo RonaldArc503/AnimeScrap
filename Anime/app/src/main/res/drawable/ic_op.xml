@@ -1,9 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="48dp"
-    android:height="48dp"
-    android:viewportWidth="960"
-    android:viewportHeight="960">
-  <path
-      android:pathData="M104,720v-480l346,240 -346,240ZM511,720v-480l346,240 -346,240ZM164,480ZM571,480ZM164,605l181,-125 -181,-125v250ZM571,605 L752,480 571,355v250Z"
-      android:fillColor="#FFFFFF"/>
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+
+    <!-- Letra O -->
+    <path
+        android:pathData="M1.7,12 A2.8,3.8 0 1,1 7.3,12 A2.8,3.8 0 1,1 1.7,12 Z"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <!-- Letra P -->
+    <path
+        android:pathData="M10,15.8 V8.2 H12.3 A1.9,1.9 0 0,1 12.3,12 H10"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <!-- Triángulo de saltar -->
+    <path
+        android:pathData="M16,7.5 V16.5 L21.5,12 Z"
+        android:fillColor="#FFFFFF"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <!-- Barra de saltar -->
+    <path
+        android:pathData="M22.8,7.5 V16.5"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2"
+        android:strokeLineCap="round" />
 </vector>

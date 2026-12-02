@@ -1,0 +1,110 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="14dp"
+    android:foreground="?attr/selectableItemBackground"
+    android:gravity="top"
+    android:orientation="horizontal"
+    android:paddingBottom="6dp">
+
+    <FrameLayout
+        android:layout_width="42dp"
+        android:layout_height="42dp"
+        android:importantForAccessibility="noHideDescendants">
+
+        <FrameLayout
+            android:id="@+id/homeInboxAvatarFrame"
+            android:layout_width="42dp"
+            android:layout_height="42dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/homeInboxAvatarInitials"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@drawable/home_inbox_avatar_circle"
+                android:gravity="center"
+                android:textColor="@color/episode_detail_text"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <ImageView
+                android:id="@+id/homeInboxAvatar"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent" />
+
+            <ImageView
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:layout_gravity="bottom|end"
+                android:background="@drawable/home_inbox_reply_chip"
+                android:padding="4dp"
+                android:src="@drawable/ic_home_inbox_reply" />
+        </FrameLayout>
+
+        <ImageView
+            android:id="@+id/homeInboxNewsIcon"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@drawable/home_inbox_news_background"
+            android:padding="11dp"
+            android:src="@drawable/ic_home_inbox_play"
+            android:visibility="gone" />
+    </FrameLayout>
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="12dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/homeInboxItemTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="@color/episode_detail_text"
+            android:textSize="15sp" />
+
+        <TextView
+            android:id="@+id/homeInboxItemPreview"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/episode_detail_muted"
+            android:textSize="14sp"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/homeInboxItemTime"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="3dp"
+            android:textColor="@color/episode_detail_muted"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/homeInboxRespond"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minHeight="42dp"
+            android:gravity="center_vertical"
+            android:foreground="?attr/selectableItemBackground"
+            android:text="@string/episode_comment_reply"
+            android:textColor="@color/home_inbox_accent"
+            android:textSize="14sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <View
+        android:id="@+id/homeInboxUnreadDot"
+        android:layout_width="8dp"
+        android:layout_height="8dp"
+        android:layout_marginStart="8dp"
+        android:layout_marginTop="7dp"
+        android:background="@drawable/home_inbox_unread_dot"
+        android:importantForAccessibility="no" />
+</LinearLayout>

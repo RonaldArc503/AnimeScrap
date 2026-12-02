@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto"
+                    xmlns:tools="http://schemas.android.com/tools"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
@@ -66,6 +67,45 @@
                             android:layout_marginBottom="20dp"
                             android:orientation="horizontal"
                             android:gravity="center" />
+
+                        <FrameLayout
+                            android:id="@+id/homeNotificationsDock"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_gravity="top|end"
+                            android:layout_marginTop="14dp"
+                            android:layout_marginEnd="16dp"
+                            android:elevation="6dp">
+
+                            <ImageButton
+                                android:id="@+id/homeNotificationsButton"
+                                android:layout_width="46dp"
+                                android:layout_height="46dp"
+                                android:background="@drawable/home_inbox_bell_background"
+                                android:contentDescription="@string/home_inbox_title"
+                                android:foreground="?attr/selectableItemBackgroundBorderless"
+                                android:src="@drawable/ic_home_inbox_bell" />
+
+                            <TextView
+                                android:id="@+id/homeNotificationsCount"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_gravity="top|end"
+                                android:background="@drawable/home_inbox_badge"
+                                android:gravity="center"
+                                android:importantForAccessibility="no"
+                                android:includeFontPadding="false"
+                                android:minWidth="19dp"
+                                android:minHeight="17dp"
+                                android:paddingHorizontal="4dp"
+                                android:textColor="@color/episode_detail_ink"
+                                android:textSize="11sp"
+                                android:textStyle="bold"
+                                android:translationX="1dp"
+                                android:translationY="-1dp"
+                                android:visibility="gone"
+                                tools:text="3" />
+                        </FrameLayout>
 
                     </FrameLayout>
 

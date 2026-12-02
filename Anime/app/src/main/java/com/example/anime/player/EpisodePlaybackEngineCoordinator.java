@@ -76,7 +76,6 @@ public class EpisodePlaybackEngineCoordinator {
         void cancelWebPlaybackProbe();
         void startProgressAutoSave();
         void showResumeFeedback(long positionMs);
-        void maybeAutoEnterFullscreen();
         void scheduleFullscreenReapply();
         void hidePlayerControlsImmediate();
         void postDelayedRevealPlayback(long delayMs);
@@ -361,7 +360,6 @@ public class EpisodePlaybackEngineCoordinator {
             }
         }
 
-        host.maybeAutoEnterFullscreen();
         if (host.isFullscreenMode()) host.scheduleFullscreenReapply();
         host.syncPlayPauseIconFromCurrentPlayer();
         mainHandler.postDelayed(host::syncPlayPauseIconFromCurrentPlayer, host.getPlayPauseSyncDelayMs());

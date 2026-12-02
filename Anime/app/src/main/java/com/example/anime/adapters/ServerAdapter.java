@@ -17,12 +17,23 @@ import com.google.android.material.card.MaterialCardView;
 
 import java.util.List;
 import java.util.function.Function;
+import java.util.function.Predicate;
+import java.util.regex.Pattern;
 
 /**
- * Adapter para chips horizontales de servidores de video.
- * Estilo Crunchyroll: chips seleccionables con estado visual (activo/error/normal).
+ * Adapter para servidores de video.
+ * Mantiene los estados de reproducción al filtrar la cuadrícula por fuente.
  */
 public class ServerAdapter extends RecyclerView.Adapter<ServerAdapter.ServerViewHolder> {
+
+    private static final String LATINO_LABEL =
+            "(?:(?:espa[nñ]ol\\s+)?latino(?:\\s*\\(doblado\\))?|lat|dub|doblado)";
+    private static final String SUBTITLE_LABEL =
+            "(?:(?:japon[eé]s\\s+)?sub(?:titulado)?|sub\\.?\\s+espa[nñ]ol|japon[eé]s\\s*\\(subtitulado\\))";
+    private static final Pattern LATINO_SUFFIX = languageSuffix(LATINO_LABEL);
+    private static final Pattern SUBTITLE_SUFFIX = languageSuffix(SUBTITLE_LABEL);
+    private static final Pattern MIXED_SUFFIX = languageSuffix(
+            LATINO_LABEL + "\\s*/\\s*" + SUBTITLE_LABEL + "|" + SUBTITLE_LABEL + "\\s*/\\s*" + LATINO_LABEL);
 
     /** Estados posibles de un servidor */
     public enum ServerState {
@@ -36,6 +47,7 @@ public class ServerAdapter extends RecyclerView.Adapter<ServerAdapter.ServerView
     private final List<Server> serverList;
     private final OnServerClickListener listener;
     private Function<Server, String> sourceLabelProvider = server -> "";
+    private Predicate<Server> displayFilter;
     private int selectedPosition = -1;
     private int activePosition = -1;
     private final java.util.Set<Integer> errorPositions = new java.util.HashSet<>();
@@ -63,11 +75,44 @@ public class ServerAdapter extends RecyclerView.Adapter<ServerAdapter.ServerView
         sourceLabelProvider = provider;
     }
 
+    /** The player and its state always use the unfiltered catalog positions. */
+    public void filterForEpisodeGrid(Predicate<Server> filter) {
+        displayFilter = filter;
+        notifyDataSetChanged();
+    }
+
+    private int catalogPosition(int position) {
+        if (position == RecyclerView.NO_POSITION || displayFilter == null) return position;
+        for (int i = 0; i < serverList.size(); i++) {
+            if (displayFilter.test(serverList.get(i)) && position-- == 0) return i;
+        }
+        return RecyclerView.NO_POSITION;
+    }
+
+    private void notifyStateChanged(int previous, int current) {
+        if (displayFilter != null) {
+            notifyDataSetChanged();
+            return;
+        }
+        if (previous >= 0 && previous < serverList.size() && previous != current) notifyItemChanged(previous);
+        if (current >= 0 && current < serverList.size()) notifyItemChanged(current);
+    }
+
     // Backwards compatible constructor
     public ServerAdapter(Context context, List<Server> serverList, OnServerActionListener legacyListener) {
         this.context = context;
         this.serverList = serverList;
         this.listener = (server, position) -> legacyListener.onWatchClick(server);
+    }
+
+    private static Pattern languageSuffix(String label) {
+        return Pattern.compile("\\s*\\((?:" + label + ")\\)\\s*$", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+    }
+
+    static String compactServerName(String name) {
+        String compact = MIXED_SUFFIX.matcher(name).replaceFirst(" (Lat/Sub)");
+        compact = LATINO_SUFFIX.matcher(compact).replaceFirst(" (Lat)");
+        return SUBTITLE_SUFFIX.matcher(compact).replaceFirst(" (Sub)");
     }
 
     @NonNull
@@ -79,20 +124,23 @@ public class ServerAdapter extends RecyclerView.Adapter<ServerAdapter.ServerView
 
     @Override
     public void onBindViewHolder(@NonNull ServerViewHolder holder, int position) {
-        Server server = serverList.get(position);
+        int catalogIndex = catalogPosition(position);
+        Server server = serverList.get(catalogIndex);
 
         // Nombre del servidor
-        String name = server.getNombre() != null ? server.getNombre() : "Servidor " + (position + 1);
-        String source = sourceLabelProvider.apply(server);
+        String name = server.getNombre() != null && !server.getNombre().trim().isEmpty()
+                ? server.getNombre() : context.getString(R.string.episode_server_number, position + 1);
+        name = compactServerName(name);
+        String source = displayFilter == null ? sourceLabelProvider.apply(server) : "";
         holder.tvServerName.setText(source.isEmpty() ? name : source + " · " + name);
 
         // FIX ERROR 4 & 5: Determinar estado visual - respeta prioridad: ERROR > ACTIVE > SELECTED > NORMAL
         ServerState state;
-        if (errorPositions.contains(position)) {
+        if (errorPositions.contains(catalogIndex)) {
             state = ServerState.ERROR;
-        } else if (position == activePosition) {
+        } else if (catalogIndex == activePosition) {
             state = ServerState.ACTIVE;
-        } else if (position == selectedPosition) {
+        } else if (catalogIndex == selectedPosition) {
             state = ServerState.SELECTED;
         } else {
             state = ServerState.NORMAL;
@@ -103,7 +151,7 @@ public class ServerAdapter extends RecyclerView.Adapter<ServerAdapter.ServerView
 
         // Click → seleccionar servidor
         holder.cardServer.setOnClickListener(v -> {
-            int pos = holder.getAdapterPosition();
+            int pos = catalogPosition(holder.getBindingAdapterPosition());
             if (pos == RecyclerView.NO_POSITION) return;
             if (listener != null) {
                 listener.onServerClick(serverList.get(pos), pos);
@@ -118,15 +166,15 @@ public class ServerAdapter extends RecyclerView.Adapter<ServerAdapter.ServerView
         switch (state) {
             case ACTIVE:
                 holder.cardServer.setCardBackgroundColor(
-                        ContextCompat.getColor(context, R.color.chip_active_bg));
+                        ContextCompat.getColor(context, R.color.episode_detail_active));
                 holder.cardServer.setStrokeColor(
-                        ContextCompat.getColor(context, R.color.chip_active_stroke));
+                        ContextCompat.getColor(context, R.color.episode_detail_active_border));
                 holder.cardServer.setStrokeWidth(dpToPx(2));
                 holder.tvServerName.setTextColor(
-                        ContextCompat.getColor(context, R.color.success));
+                        ContextCompat.getColor(context, R.color.episode_detail_green));
                 holder.viewStatus.setVisibility(View.VISIBLE);
                 holder.viewStatus.setBackgroundTintList(
-                        ColorStateList.valueOf(ContextCompat.getColor(context, R.color.success)));
+                        ColorStateList.valueOf(ContextCompat.getColor(context, R.color.episode_detail_green)));
                 break;
 
             case SELECTED:
@@ -153,9 +201,9 @@ public class ServerAdapter extends RecyclerView.Adapter<ServerAdapter.ServerView
 
             default: // NORMAL
                 holder.cardServer.setCardBackgroundColor(
-                        ContextCompat.getColor(context, R.color.card_dark));
+                        ContextCompat.getColor(context, R.color.episode_detail_surface));
                 holder.cardServer.setStrokeColor(
-                        ContextCompat.getColor(context, R.color.divider));
+                        ContextCompat.getColor(context, R.color.episode_detail_border));
                 holder.cardServer.setStrokeWidth(dpToPx(1));
                 holder.tvServerName.setTextColor(
                         ContextCompat.getColor(context, R.color.white));
@@ -170,19 +218,22 @@ public class ServerAdapter extends RecyclerView.Adapter<ServerAdapter.ServerView
     public void setSelected(int position) {
         int prev = selectedPosition;
         selectedPosition = position;
+        if (displayFilter != null) activePosition = -1;
         // Permitir reintento manual del mismo servidor aunque estuviera en ERROR.
         if (position >= 0) errorPositions.remove(position);
-        if (prev >= 0) notifyItemChanged(prev);
-        if (position >= 0) notifyItemChanged(position);
+        notifyStateChanged(prev, position);
     }
 
     /** Marca un servidor como activo (reproduciendo) */
     public void setActive(int position) {
         int prevActive = activePosition;
         activePosition = position;
-        selectedPosition = -1; // Quitar estado "cargando"
-        if (prevActive >= 0) notifyItemChanged(prevActive);
-        if (position >= 0) notifyItemChanged(position);
+        int previousSelection = selectedPosition;
+        selectedPosition = -1;
+        notifyStateChanged(prevActive, position);
+        if (displayFilter == null && previousSelection != prevActive && previousSelection != position) {
+            notifyStateChanged(-1, previousSelection);
+        }
     }
 
     /** Marca un servidor como fallido - con notificación visual mejorada */
@@ -191,8 +242,8 @@ public class ServerAdapter extends RecyclerView.Adapter<ServerAdapter.ServerView
         errorPositions.add(position);
         if (position == selectedPosition) selectedPosition = -1;
         if (position == activePosition) activePosition = -1;
-        notifyItemChanged(position);
-        
+        notifyStateChanged(-1, position);
+
         // Log para debugging
         android.util.Log.d("ServerAdapter", "Server " + position + " marked as ERROR");
     }
@@ -205,13 +256,12 @@ public class ServerAdapter extends RecyclerView.Adapter<ServerAdapter.ServerView
         notifyDataSetChanged();
     }
 
-    public int getActivePosition() {
-        return activePosition;
-    }
-
     @Override
     public int getItemCount() {
-        return serverList.size();
+        if (displayFilter == null) return serverList.size();
+        int count = 0;
+        for (Server server : serverList) if (displayFilter.test(server)) count++;
+        return count;
     }
 
     private int dpToPx(int dp) {

@@ -6,6 +6,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 
+import com.example.anime.auth.LocalAccountData;
 import com.example.anime.manga.models.MangaProgress;
 import com.example.anime.utils.GsonInstance;
 import com.google.firebase.auth.FirebaseAuth;
@@ -82,6 +83,23 @@ public class MangaProgressManager {
         return instance;
     }
 
+    public synchronized void clearLocalAccountData() {
+        memoryCache.clear();
+        pendingSyncCallbacks.clear();
+        syncInFlight = false;
+        lastFullCloudFetchAtMs = 0L;
+        lastSyncedUid = null;
+        readChaptersCache.clear();
+        lastCloudProgressSyncAtMs.clear();
+        lastCloudProgressChapterId.clear();
+        SharedPreferences.Editor edit = prefs.edit().remove(KEY_PROGRESS_LIST);
+        for (String key : prefs.getAll().keySet()) {
+            if (key.startsWith(PREF_READ_CHAPTERS_PREFIX) || key.startsWith(KEY_LAST_CONTINUE_SYNC_PREFIX)
+                    || key.startsWith(KEY_LAST_READ_SYNC_PREFIX)) edit.remove(key);
+        }
+        edit.apply();
+    }
+
     private synchronized void loadLocalCache() {
         memoryCache.clear();
         String json = prefs.getString(KEY_PROGRESS_LIST, null);
@@ -117,10 +135,14 @@ public class MangaProgressManager {
 
     private synchronized void persistLocalCache() {
         final List<MangaProgress> snapshot = new ArrayList<>(memoryCache.values());
+        long session = LocalAccountData.generation();
         com.example.anime.AnimeApp.APP_IO.execute(() -> {
             try {
                 String json = gson.toJson(snapshot);
-                prefs.edit().putString(KEY_PROGRESS_LIST, json).apply();
+                synchronized (MangaProgressManager.this) {
+                    if (!LocalAccountData.isCurrent(session)) return;
+                    prefs.edit().putString(KEY_PROGRESS_LIST, json).apply();
+                }
             } catch (Exception e) {
                 Log.e(TAG, "Error guardando progreso local", e);
             }
@@ -329,13 +351,13 @@ public class MangaProgressManager {
      * Sincronización incremental desde Cloud Firestore hacia almacenamiento local con TTL y Mutex.
      */
     public void syncFromFirestore(Runnable onComplete) {
-        FirebaseUser user = FirebaseAuth.getInstance().getCurrentUser();
-        if (user == null) {
+        long session = LocalAccountData.generation();
+        String uid = LocalAccountData.currentUid();
+        if (uid == null) {
             if (onComplete != null) mainHandler.post(onComplete);
             return;
         }
 
-        String uid = user.getUid();
         long now = System.currentTimeMillis();
 
         synchronized (this) {
@@ -369,6 +391,7 @@ public class MangaProgressManager {
             // 1. Obtener progreso de lectura incremental (manga_continue_reading)
             continueQuery.get()
                     .addOnSuccessListener(querySnapshot -> {
+                        if (!LocalAccountData.isCurrent(session)) return;
                         long maxContinueTs = lastContinueSync;
                         if (querySnapshot != null && !querySnapshot.isEmpty()) {
                             synchronized (MangaProgressManager.this) {
@@ -412,6 +435,7 @@ public class MangaProgressManager {
 
                         readQuery.get()
                                 .addOnSuccessListener(chSnapshot -> {
+                                    if (!LocalAccountData.isCurrent(session)) return;
                                     long maxReadTs = lastReadSync;
                                     if (chSnapshot != null && !chSnapshot.isEmpty()) {
                                         synchronized (MangaProgressManager.this) {
@@ -440,23 +464,24 @@ public class MangaProgressManager {
                                         }
                                     }
                                     prefs.edit().putLong(readSyncKey, Math.max(maxReadTs, System.currentTimeMillis() - 5000L)).apply();
-                                    finishCloudSync(true);
+                                    finishCloudSync(session, true);
                                 })
-                                .addOnFailureListener(e -> finishCloudSync(false));
+                                .addOnFailureListener(e -> finishCloudSync(session, false));
                     })
                     .addOnFailureListener(e -> {
                         Log.w(TAG, "Error consultando manga_continue_reading de Firestore", e);
-                        finishCloudSync(false);
+                        finishCloudSync(session, false);
                     });
         } catch (Exception e) {
             Log.w(TAG, "Error general sincronizando manga progress", e);
-            finishCloudSync(false);
+            finishCloudSync(session, false);
         }
     }
 
-    private void finishCloudSync(boolean success) {
+    private void finishCloudSync(long session, boolean success) {
         List<Runnable> callbacks;
         synchronized (this) {
+            if (!LocalAccountData.isCurrent(session)) return;
             syncInFlight = false;
             if (success) {
                 lastFullCloudFetchAtMs = System.currentTimeMillis();
@@ -465,7 +490,9 @@ public class MangaProgressManager {
             pendingSyncCallbacks.clear();
         }
         for (Runnable cb : callbacks) {
-            if (cb != null) mainHandler.post(cb);
+            if (cb != null) mainHandler.post(() -> {
+                if (LocalAccountData.isCurrent(session)) cb.run();
+            });
         }
     }
 

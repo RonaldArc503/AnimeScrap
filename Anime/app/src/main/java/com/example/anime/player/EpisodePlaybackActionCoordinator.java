@@ -32,7 +32,7 @@ public final class EpisodePlaybackActionCoordinator implements
         @Nullable String getCurrentExoVideoUrl();
         void retryExoPlayback(@NonNull String videoUrl, long positionMs, boolean playWhenReady);
         void simulateUserTapOnWebViewCenter(boolean oneShot);
-        void updatePlayerNavControlsVisibility();
+        void updatePlayerNavButtonsState();
         void runOnUiThread(@NonNull Runnable r);
         void onOpeningSkipped();
         void onLanguageSheetRequested();
@@ -208,8 +208,7 @@ public final class EpisodePlaybackActionCoordinator implements
             if (destroyed) return;
             if (views.customControlsContainer.getVisibility() != View.VISIBLE) {
                 views.customControlsContainer.setVisibility(View.VISIBLE);
-                if (views.btnPlayerBack != null) views.btnPlayerBack.setVisibility(View.VISIBLE);
-                callback.updatePlayerNavControlsVisibility();
+                callback.updatePlayerNavButtonsState();
             }
             controlsVisible = true;
             time.updateTimeDisplayForCurrentPlayer();

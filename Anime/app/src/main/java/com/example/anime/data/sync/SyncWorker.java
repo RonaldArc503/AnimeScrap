@@ -8,6 +8,7 @@ import androidx.work.Worker;
 import androidx.work.WorkerParameters;
 
 import com.example.anime.ContinueWatchingTracker;
+import com.example.anime.auth.LocalAccountData;
 import com.example.anime.data.local.LocalPersistenceManager;
 import android.os.Handler;
 import android.os.Looper;
@@ -46,9 +47,14 @@ public class SyncWorker extends Worker {
             long now = System.currentTimeMillis();
             if (!playbackActive && now - lastRestorationAt >= RESTORATION_COOLDOWN_MS) {
                 lastRestorationAt = now;
-                SyncPreferencesRestorer.restoreFromRoom(context,
-                        LocalPersistenceManager.getInstance(context));
-                Log.d(TAG, "SharedPreferences restored from Room after periodic sync");
+                long session = LocalAccountData.generation();
+                syncEngine.afterSessionSync(() -> {
+                    if (!LocalAccountData.isCurrent(session)
+                            || LocalAccountData.currentUid() == null) return;
+                    SyncPreferencesRestorer.restoreFromRoom(context,
+                            LocalPersistenceManager.getInstance(context));
+                    Log.d(TAG, "SharedPreferences restored from Room after periodic sync");
+                });
             }
 
             if (!playbackActive) {

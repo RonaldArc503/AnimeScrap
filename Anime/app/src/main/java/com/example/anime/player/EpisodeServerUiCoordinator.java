@@ -37,7 +37,6 @@ public class EpisodeServerUiCoordinator {
         void stopLoadingAnimation();
         void hidePlayerControlsImmediate();
         void startTimeUpdater();
-        void maybeAutoEnterFullscreen();
         void scheduleFullscreenReapply();
         void applyWebViewFullscreenStyles(boolean fullscreen);
         void triggerWebVideoFullscreenIfPossible();
@@ -78,24 +77,7 @@ public class EpisodeServerUiCoordinator {
     }
 
     public void setAdditionalJkState(AdditionalJkState state) {
-        if (views.btnAdditionalJkServers == null) return;
-        views.btnAdditionalJkServers.setVisibility(state == AdditionalJkState.HIDDEN ? View.GONE : View.VISIBLE);
-        views.btnAdditionalJkServers.setEnabled(state != AdditionalJkState.LOADING && state != AdditionalJkState.ADDED);
-        int label = state == AdditionalJkState.LOADING ? R.string.loading_jkanime_servers
-                : state == AdditionalJkState.ADDED ? R.string.added_jkanime_servers
-                : state == AdditionalJkState.RETRY ? R.string.retry_jkanime_servers : R.string.add_jkanime_servers;
-        views.btnAdditionalJkServers.setText(label);
-    }
-
-    public void onAdditionalServersAppended(int start, int count) {
-        ServerAdapter adapter = callback.getServerAdapter();
-        if (adapter != null) adapter.notifyItemRangeInserted(start, count);
-        List<Server> servers = callback.getServerList();
-        Context context = callback.getContext();
-        if (views.tvServersLabel != null && servers != null && context != null) {
-            views.tvServersLabel.setText(context.getString(R.string.servers_available) + " (" + servers.size() + ")");
-        }
-        setAdditionalJkState(AdditionalJkState.ADDED);
+        if (views.serverSection != null) views.serverSection.setAdditionalState(state);
     }
 
     public void showTryingServerUi(int position, @NonNull String serverName) {
@@ -197,11 +179,14 @@ public class EpisodeServerUiCoordinator {
         ServerAdapter serverAdapter = callback.getServerAdapter();
         if (serverAdapter != null) serverAdapter.setActive(currentServerIndex);
 
+        Server server = serverList.get(currentServerIndex);
+        EpisodeDataPresenter.showEpisodeLanguage(views, EpisodeUrlHelper.isLatinoYTSource(callback.getAnimeItem())
+                || (server.getLanguage() != null && "es".equals(server.getLanguage().getCode())));
         TextView tvCurrentServer = views.tvCurrentServer;
         Context context = callback.getContext();
         if (tvCurrentServer != null && context != null) {
-            tvCurrentServer.setText(String.format(context.getString(R.string.playing_server), serverList.get(currentServerIndex).getNombre()));
-            tvCurrentServer.setTextColor(ContextCompat.getColor(context, R.color.success));
+            tvCurrentServer.setText(context.getString(R.string.playing_server, server.getNombre()));
+            tvCurrentServer.setTextColor(ContextCompat.getColor(context, R.color.episode_detail_green));
             tvCurrentServer.setVisibility(View.VISIBLE);
         }
 
@@ -217,7 +202,6 @@ public class EpisodeServerUiCoordinator {
 
         callback.hidePlayerControlsImmediate();
         callback.startTimeUpdater();
-        callback.maybeAutoEnterFullscreen();
         if (callback.isFullscreenMode()) {
             callback.scheduleFullscreenReapply();
         }

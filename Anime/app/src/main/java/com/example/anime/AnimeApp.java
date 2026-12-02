@@ -69,6 +69,7 @@ public class AnimeApp extends Application {
     public void onCreate() {
         super.onCreate();
         configureFirestore();
+        com.example.anime.auth.LocalAccountData.install(this);
         com.example.anime.offline.OfflineDownloads.get(this).observe(() ->
                 mainHandler.post(checkOfflineRunnable));
         com.example.anime.maintenance.MaintenanceMonitor.install(this);

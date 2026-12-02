@@ -18,6 +18,7 @@ import androidx.appcompat.app.AppCompatActivity;
 import com.example.anime.MainActivity;
 import com.example.anime.R;
 import com.example.anime.auth.FirebaseAuthService;
+import com.example.anime.auth.LocalAccountData;
 import com.example.anime.data.sync.SyncManager;
 import com.example.anime.utils.NetworkUtils;
 
@@ -36,7 +37,11 @@ public class SplashActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         if (com.example.anime.maintenance.MaintenanceMonitor.guard(this)) return;
+        LocalAccountData.whenReady(this, this::startSplash);
+    }
 
+    private void startSplash() {
+        if (isFinishing() || isDestroyed()) return;
         if (!NetworkUtils.isInternetAvailable(this)) {
             navigateOffline();
             return;
