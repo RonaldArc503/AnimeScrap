@@ -28,6 +28,7 @@ import androidx.appcompat.app.AppCompatActivity;
 
 import com.example.anime.R;
 import com.example.anime.auth.FirebaseAuthService;
+import com.example.anime.auth.LocalAccountData;
 import com.example.anime.auth.RegistrationPolicyManager;
 import com.example.anime.auth.UsernamePolicy;
 import com.example.anime.auth.SupabaseRegistrationGateway;
@@ -92,8 +93,10 @@ public class LoginActivity extends AppCompatActivity {
 
         initViews();
         setupTabs();
-        setupListeners();
         setupKeyboardFocusInteractions();
+        LocalAccountData.whenReady(this, () -> {
+            if (!isFinishing() && !isDestroyed()) setupListeners();
+        });
         if (savedInstanceState != null) {
             etRegUser.setText(savedInstanceState.getString("registration_username", ""));
         }
@@ -593,8 +596,16 @@ public class LoginActivity extends AppCompatActivity {
     }
 
     private void completeLogin(User user) {
+        com.google.firebase.auth.FirebaseUser authenticated = authService.getCurrentUser();
+        if (authenticated == null) return;
+        String uid = authenticated.getUid();
+        LocalAccountData.whenReady(this, () -> openSignedInApp(user, uid));
+    }
+
+    private void openSignedInApp(User user, String uid) {
         // A moderation event can sign out while the profile request is still completing.
         if (isFinishing() || isDestroyed() || !authService.isLoggedIn()
+                || !uid.equals(LocalAccountData.currentUid())
                 || com.example.anime.auth.AccountModerationMonitor.notice(this).getBoolean("pending", false)) return;
         String name = "Usuario";
         if (user != null && user.displayName != null && !user.displayName.trim().isEmpty()) {

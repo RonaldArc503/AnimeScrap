@@ -28,9 +28,6 @@ public class SyncPreferencesRestorer {
 
     private static final String TAG = "SyncPrefsRestorer";
 
-    private static final String PREFS_FAVORITES = "anime_favorites";
-    private static final String KEY_FAVORITES = "favorites_list";
-
     private static final String PREFS_WATCHED_HISTORY = "watched_history";
     private static final String KEY_WATCHED_HISTORY = "watched_history_json";
 
@@ -88,10 +85,7 @@ public class SyncPreferencesRestorer {
                 arr.put(obj);
             }
         }
-        context.getSharedPreferences(PREFS_FAVORITES, Context.MODE_PRIVATE)
-                .edit()
-                .putString(KEY_FAVORITES, arr.toString())
-                .apply();
+        com.example.anime.FavoritesManager.replaceFavoritesFromJson(context, arr.toString());
     }
 
     private static void restoreWatchHistory(Context context,

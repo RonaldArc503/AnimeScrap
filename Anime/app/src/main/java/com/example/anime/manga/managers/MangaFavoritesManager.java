@@ -6,6 +6,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 
+import com.example.anime.auth.LocalAccountData;
 import com.example.anime.manga.models.MangaFavorite;
 import com.example.anime.utils.GsonInstance;
 import com.google.firebase.auth.FirebaseAuth;
@@ -61,6 +62,15 @@ public class MangaFavoritesManager {
             }
         }
         return instance;
+    }
+
+    public synchronized void clearLocalAccountData() {
+        memoryCache.clear();
+        pendingSyncCallbacks.clear();
+        syncInFlight = false;
+        lastFullCloudFetchAtMs = 0L;
+        lastSyncedUid = null;
+        prefs.edit().clear().apply();
     }
 
     private synchronized void loadLocalCache() {
@@ -186,13 +196,13 @@ public class MangaFavoritesManager {
      * Sincroniza incrementalmente los favoritos desde Cloud Firestore con TTL y Mutex.
      */
     public void syncFromFirestore(Runnable onComplete) {
-        FirebaseUser user = FirebaseAuth.getInstance().getCurrentUser();
-        if (user == null) {
+        long session = LocalAccountData.generation();
+        String uid = LocalAccountData.currentUid();
+        if (uid == null) {
             if (onComplete != null) mainHandler.post(onComplete);
             return;
         }
 
-        String uid = user.getUid();
         long now = System.currentTimeMillis();
 
         synchronized (this) {
@@ -223,6 +233,7 @@ public class MangaFavoritesManager {
 
             query.get()
                     .addOnSuccessListener(querySnapshot -> {
+                        if (!LocalAccountData.isCurrent(session)) return;
                         long maxAddedAt = lastSync;
                         if (querySnapshot != null && !querySnapshot.isEmpty()) {
                             synchronized (MangaFavoritesManager.this) {
@@ -245,21 +256,22 @@ public class MangaFavoritesManager {
                             }
                         }
                         prefs.edit().putLong(syncKey, Math.max(maxAddedAt, System.currentTimeMillis() - 5000L)).apply();
-                        finishCloudSync(true);
+                        finishCloudSync(session, true);
                     })
                     .addOnFailureListener(e -> {
                         Log.w(TAG, "Error al sincronizar favoritos desde Firestore", e);
-                        finishCloudSync(false);
+                        finishCloudSync(session, false);
                     });
         } catch (Exception e) {
             Log.w(TAG, "Fallo al consultar Firestore para favoritos", e);
-            finishCloudSync(false);
+            finishCloudSync(session, false);
         }
     }
 
-    private void finishCloudSync(boolean success) {
+    private void finishCloudSync(long session, boolean success) {
         List<Runnable> callbacks;
         synchronized (this) {
+            if (!LocalAccountData.isCurrent(session)) return;
             syncInFlight = false;
             if (success) {
                 lastFullCloudFetchAtMs = System.currentTimeMillis();
@@ -268,7 +280,9 @@ public class MangaFavoritesManager {
             pendingSyncCallbacks.clear();
         }
         for (Runnable cb : callbacks) {
-            if (cb != null) mainHandler.post(cb);
+            if (cb != null) mainHandler.post(() -> {
+                if (LocalAccountData.isCurrent(session)) cb.run();
+            });
         }
     }
 }

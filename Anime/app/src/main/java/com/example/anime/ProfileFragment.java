@@ -43,10 +43,8 @@ import com.example.anime.data.local.entity.WatchHistoryEntity;
 import com.example.anime.data.local.entity.WatchedEpisodeEntity;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.models.User;
-import com.example.anime.repository.CacheRepository;
 import com.example.anime.ui.settings.SettingsActivity;
 import com.example.anime.utils.ProfilePosterStore;
-import com.example.anime.utils.UnifiedCacheManager;
 import com.facebook.shimmer.ShimmerFrameLayout;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.firebase.auth.FirebaseUser;
@@ -661,46 +659,20 @@ public class ProfileFragment extends Fragment implements FavoritesAdapter.OnFavo
                 .setMessage("Se cerrara tu sesion en este dispositivo.\n\nPuedes volver a entrar cuando quieras.")
                 .setNegativeButton("Cancelar", null)
                 .setPositiveButton("Cerrar sesion", (dialog, which) -> {
-                     clearSectionState(null);
+                    clearSectionState(null);
                     authService.logout();
                     showLoggedOutState();
                     resetProfileDataViews();
 
-                    AnimeApp.APP_IO.execute(() -> {
-                        // 1. Room: user data tables
-                        LocalPersistenceManager.getInstance(appContext).clearAllUserData();
-
-                        // 2. Room: network cache tables
-                        CacheRepository.getInstance(appContext).clearAllCache();
-
-                        // 3. SharedPreferences: all user-specific prefs
-                        String[] prefNames = {
-                            "anime_favorites", "anime_completed", "watched_episodes",
-                            "watched_history", "watch_history", "continue_watching_new_episodes",
-                            "video_progress", "episode_progress", "episode_position",
-                            "watch_progress", "pending_next_episodes", "local_json_cache",
-                            "anime_settings"
-                        };
-                        for (String name : prefNames) {
-                            appContext.getSharedPreferences(name, Context.MODE_PRIVATE)
-                                .edit().clear().apply();
-                        }
-
-                        // 4. In-memory cache
-                        try {
-                            UnifiedCacheManager.getInstance(appContext).clearAllMemoryCache();
-                        } catch (Exception ignored) {}
-
-                        new Handler(Looper.getMainLooper()).post(() -> {
-                            Toast.makeText(appContext, "Sesion cerrada", Toast.LENGTH_SHORT).show();
-                            Intent intent = new Intent(appContext, LoginActivity.class);
-                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
-                            appContext.startActivity(intent);
-                            if (hostActivity != null && !hostActivity.isFinishing()) {
-                                hostActivity.finish();
-                            }
-                        });
-                    });
+                    // Remove the previous account's screens as soon as the session ends.
+                    Intent intent = new Intent(appContext, LoginActivity.class);
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                    appContext.startActivity(intent);
+                    if (hostActivity != null && !hostActivity.isFinishing()) {
+                        hostActivity.finish();
+                    }
+                    com.example.anime.auth.LocalAccountData.whenReady(appContext, () ->
+                            Toast.makeText(appContext, "Sesion cerrada", Toast.LENGTH_SHORT).show());
                 })
                 .show();
     }

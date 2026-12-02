@@ -8,6 +8,7 @@ import androidx.annotation.Nullable;
 
 import com.example.anime.ContinueWatchingManager;
 import com.example.anime.WatchedManager;
+import com.example.anime.auth.LocalAccountData;
 import com.example.anime.data.local.LocalPersistenceManager;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.models.Server;
@@ -36,21 +37,33 @@ public class EpisodePlaybackStorageHelper {
     public static final class AndroidProgressStore implements ProgressStore {
         private final Context context;
         private final LocalPersistenceManager local;
+        private final long librarySession = LocalAccountData.generation();
         public AndroidProgressStore(Context context, LocalPersistenceManager local) {
             this.context = context.getApplicationContext();
             this.local = local;
         }
-        @Override public boolean write(long ms, String url) { return saveProgressMsToPreferences(context, ms, url); }
-        @Override public long read(String url, AnimeItem item) {
-            return getSavedProgressMsForUrl(context, url, item, local);
+        @Override public boolean write(long ms, String url) {
+            return LocalAccountData.isCurrent(librarySession)
+                    && saveProgressMsToPreferences(context, ms, url);
         }
-        @Override public void clear(String url) { clearProgressForUrl(context, url); }
-        @Override public void sync() { com.example.anime.data.sync.SyncEngine.getInstance(context).processQueue(); }
+        @Override public long read(String url, AnimeItem item) {
+            return LocalAccountData.isCurrent(librarySession)
+                    ? getSavedProgressMsForUrl(context, url, item, local) : 0;
+        }
+        @Override public void clear(String url) {
+            if (LocalAccountData.isCurrent(librarySession)) clearProgressForUrl(context, url);
+        }
+        @Override public void sync() {
+            if (LocalAccountData.isCurrent(librarySession)) {
+                com.example.anime.data.sync.SyncEngine.getInstance(context).processQueue();
+            }
+        }
 
         @Override public void enqueue(EpisodeProgressSnapshot snapshot, long progressMs, boolean forceCloudSync, Runnable afterSave) {
-            if (local == null) return;
+            if (local == null || !LocalAccountData.isCurrent(librarySession)) return;
             long capturedAt = System.currentTimeMillis();
             local.executeAsync(() -> {
+                if (!LocalAccountData.isCurrent(librarySession)) return;
                 android.os.Trace.beginSection("Episode.progress.room");
                 try {
                     String cleanEpisodeUrl = WatchedManager.cleanUrl(snapshot.url);

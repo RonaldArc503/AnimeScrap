@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 import android.util.Log;
 
 import com.example.anime.WatchedManager;
+import com.example.anime.auth.LocalAccountData;
 import com.example.anime.models.AnimeItem;
 import com.example.anime.network.HumanRequestExecutor;
 
@@ -103,25 +104,28 @@ public class NextEpisodeValidator {
             return;
         }
 
+        long session = LocalAccountData.generation();
         executor.execute(() -> {
             boolean exists = checkEpisodeExists(nextUrl);
             android.os.Handler mainHandler = new android.os.Handler(android.os.Looper.getMainLooper());
 
-            if (exists) {
-                // ── El episodio ya existe: construir el AnimeItem y notificar ──
-                int nextEpNum = currentEpNumber + 1;
-                AnimeItem nextItem = buildNextItem(currentItem, nextUrl, nextEpNum, false);
-                com.example.anime.ContinueWatchingTracker.reconcileVerifiedEpisode(context, nextItem, false);
-                nextItem.setNewEpisode(com.example.anime.tracking.WatchTrackingRepository.get(context).isNew(nextItem.getTitulo(), nextUrl, 0));
-                // Limpiar cualquier placeholder pendiente de este anime (ya llegó)
-                removePending(context, currentItem.getDetailUrl());
-                mainHandler.post(() -> callback.onResult(nextItem, false));
-            } else {
-                // ── El episodio AÚN NO existe: guardar placeholder pending ──
-                Log.d(TAG, "Episodio siguiente no disponible, guardando pending: " + nextUrl);
-                savePending(context, currentItem, currentEpNumber + 1, nextUrl);
-                mainHandler.post(() -> callback.onResult(null, false));
-            }
+            LocalAccountData.runIfCurrent(session, () -> {
+                final AnimeItem nextItem;
+                if (exists) {
+                    nextItem = buildNextItem(currentItem, nextUrl, currentEpNumber + 1, false);
+                    com.example.anime.ContinueWatchingTracker.reconcileVerifiedEpisode(context, nextItem, false);
+                    nextItem.setNewEpisode(com.example.anime.tracking.WatchTrackingRepository.get(context)
+                            .isNew(nextItem.getTitulo(), nextUrl, 0));
+                    removePending(context, currentItem.getDetailUrl());
+                } else {
+                    Log.d(TAG, "Episodio siguiente no disponible, guardando pending: " + nextUrl);
+                    savePending(context, currentItem, currentEpNumber + 1, nextUrl);
+                    nextItem = null;
+                }
+                mainHandler.post(() -> {
+                    if (LocalAccountData.isCurrent(session)) callback.onResult(nextItem, false);
+                });
+            });
         });
     }
 

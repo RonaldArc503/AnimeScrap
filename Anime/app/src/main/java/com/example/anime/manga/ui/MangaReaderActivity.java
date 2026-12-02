@@ -33,6 +33,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import androidx.viewpager2.widget.ViewPager2;
 
 import com.example.anime.R;
+import com.example.anime.auth.LocalAccountData;
 import com.example.anime.manga.adapters.ChapterSelectionAdapter;
 import com.example.anime.manga.adapters.MangaReaderHorizontalAdapter;
 import com.example.anime.manga.adapters.MangaReaderVerticalAdapter;
@@ -123,6 +124,7 @@ public class MangaReaderActivity extends AppCompatActivity {
     private com.example.anime.manga.network.LectorMangasLatRepository lectorMangasLatRepository;
     private com.example.anime.manga.network.LectorTmoRepository lectorTmoRepository;
     private MangaProgressManager progressManager;
+    private final long librarySession = LocalAccountData.generation();
     private final List<MangaChapter> chapterList = new ArrayList<>();
     private final List<String> pageUrls = new ArrayList<>();
 
@@ -938,7 +940,7 @@ public class MangaReaderActivity extends AppCompatActivity {
         // Si se leyó la última página o más del 80% del capítulo, registrar como leído
         if (totalPages > 0 && (page >= totalPages || (totalPages > 3 && page >= (totalPages - 1)))) {
             if (progressManager != null && mangaId != null && chapterId != null) {
-                progressManager.markChapterRead(mangaId, chapterId, chapterNumber);
+                markCurrentChapterRead();
             }
         }
 
@@ -950,7 +952,8 @@ public class MangaReaderActivity extends AppCompatActivity {
     }
 
     private void saveCurrentProgress(boolean forceCloudSync) {
-        if (mangaId == null || chapterId == null || progressManager == null || !chapterPagesLoaded) return;
+        if (!LocalAccountData.isCurrent(librarySession)
+                || mangaId == null || chapterId == null || progressManager == null || !chapterPagesLoaded) return;
         captureVerticalPosition();
         MangaProgress progress = new MangaProgress(
                 mangaId,
@@ -964,6 +967,12 @@ public class MangaReaderActivity extends AppCompatActivity {
         );
         progress.setVerticalPageOffset(verticalPageOffset);
         progressManager.saveProgress(progress, forceCloudSync);
+    }
+
+    private void markCurrentChapterRead() {
+        if (LocalAccountData.isCurrent(librarySession)) {
+            progressManager.markChapterRead(mangaId, chapterId, chapterNumber);
+        }
     }
 
     private void updateChapterControlsState() {
@@ -1091,7 +1100,7 @@ public class MangaReaderActivity extends AppCompatActivity {
 
                 // Marcar capítulo anterior como leído antes de cambiar
                 if (chapterId != null && !chapterId.isEmpty() && progressManager != null) {
-                    progressManager.markChapterRead(mangaId, chapterId, chapterNumber);
+                    markCurrentChapterRead();
                 }
 
                 saveCurrentProgress(true);
@@ -1221,7 +1230,7 @@ public class MangaReaderActivity extends AppCompatActivity {
 
         // Marcar capítulo anterior como leído antes de avanzar
         if (chapterId != null && !chapterId.isEmpty() && progressManager != null) {
-            progressManager.markChapterRead(mangaId, chapterId, chapterNumber);
+            markCurrentChapterRead();
         }
 
         hideWebtoonOverscrollIndicator();
@@ -1658,7 +1667,7 @@ public class MangaReaderActivity extends AppCompatActivity {
         captureVerticalPosition();
         if (chapterPagesLoaded && totalPages > 0 && (currentPage >= totalPages || (totalPages > 3 && currentPage >= (totalPages - 1)))) {
             if (progressManager != null && mangaId != null && chapterId != null) {
-                progressManager.markChapterRead(mangaId, chapterId, chapterNumber);
+                markCurrentChapterRead();
             }
         }
         saveCurrentProgress(true);

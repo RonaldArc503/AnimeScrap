@@ -2,6 +2,7 @@ package com.example.anime;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import com.example.anime.auth.LocalAccountData;
 
 import com.example.anime.data.local.LocalPersistenceManager;
 import com.example.anime.data.local.entity.FavoriteAnimeEntity;
@@ -269,6 +270,12 @@ public class FavoritesManager {
         return cached != null ? cached.size() : 0;
     }
 
+    public static synchronized void clearLocalAccountData(Context context) {
+        mutations.clear();
+        rebuildMemoryIndex(java.util.Collections.emptyList());
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().clear().apply();
+    }
+
     /** Obtiene el JSON crudo de favoritos para sincronizacion cloud. */
     public static String getFavoritesJson(Context ctx) {
         if (ctx == null) return "[]";
@@ -284,7 +291,7 @@ public class FavoritesManager {
     }
 
     /** Reemplaza favoritos con un JSON externo (ej. Firebase). */
-    public static void replaceFavoritesFromJson(Context ctx, String favoritesJson) {
+    public static synchronized void replaceFavoritesFromJson(Context ctx, String favoritesJson) {
         if (ctx == null) return;
         String safeJson = "[]";
         if (favoritesJson != null && !favoritesJson.trim().isEmpty()) {
@@ -311,6 +318,7 @@ public class FavoritesManager {
         rebuildMemoryIndex(list);
         final List<AnimeItem> snapshot = new ArrayList<>(list);
         final Context appCtx = ctx.getApplicationContext();
+        long session = LocalAccountData.generation();
         AnimeApp.APP_IO.execute(() -> {
             JSONArray arr = new JSONArray();
             for (AnimeItem item : snapshot) {
@@ -324,15 +332,18 @@ public class FavoritesManager {
                     arr.put(obj);
                 } catch (Exception ignored) {}
             }
-            try {
-                JSONObject wrapper = new JSONObject();
-                wrapper.put("_cacheVersion", CACHE_VERSION);
-                wrapper.put("data", arr);
-                appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                        .edit().putString(KEY_FAVORITES, wrapper.toString()).apply();
-            } catch (Exception ignored) {
-                appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                        .edit().putString(KEY_FAVORITES, arr.toString()).apply();
+            synchronized (FavoritesManager.class) {
+                if (!LocalAccountData.isCurrent(session)) return;
+                try {
+                    JSONObject wrapper = new JSONObject();
+                    wrapper.put("_cacheVersion", CACHE_VERSION);
+                    wrapper.put("data", arr);
+                    appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                            .edit().putString(KEY_FAVORITES, wrapper.toString()).apply();
+                } catch (Exception ignored) {
+                    appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                            .edit().putString(KEY_FAVORITES, arr.toString()).apply();
+                }
             }
         });
     }

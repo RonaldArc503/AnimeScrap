@@ -31,4 +31,8 @@ final class FavoriteMutationState {
         // An older write must not clear a newer tap on the same anime.
         pending.remove(mutation.key, mutation);
     }
+
+    void clear() {
+        pending.clear();
+    }
 }
