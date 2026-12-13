@@ -112,3 +112,11 @@ después de verificar el resultado. No sobrescribir reglas remotas que hayan cam
 
 Referencias: [transacciones Firestore](https://firebase.google.com/docs/firestore/manage-data/transactions),
 [verificación de ID tokens](https://firebase.google.com/docs/auth/admin/verify-id-tokens).
+
+## Comunidad
+
+- General lee comentarios raíz desde `/community-comments` con sesión de Firebase. El feed enlaza al hilo original, ordena por fecha y conserva los comentarios anteriores al cambio. Los comentarios nuevos guardan el título y, si está disponible, el enlace del episodio. Para los anteriores, el hilo se abre con su identificador original y el nombre se deriva de la clave del anime.
+- El feed oculta las vistas previas de spoilers y omite hilos eliminados. Las respuestas y los votos se gestionan desde el hilo existente.
+- Recomendaciones usa `communityRecommendations`. Cada cuenta puede recomendar una vez por anime y retirar su propia publicación. La eliminación de cuenta incluye sus recomendaciones.
+
+Para habilitar la versión en producción, aplicar las reglas actualizadas de Firestore y añadir el índice de grupo `comments.createdAt DESC` descrito en `firestore.indexes.json` conservando los demás índices del proyecto. Publicar luego `animerx-registration` con la ruta nueva, verificar la lectura de ambas pestañas y distribuir la app cuando el índice esté activo.

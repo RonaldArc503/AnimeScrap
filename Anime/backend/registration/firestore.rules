@@ -66,6 +66,34 @@ service cloud.firestore {
         && data.spoiler is bool && data.createdAt == request.time;
     }
 
+    function validEpisodeUrl(url) {
+      return url is string && url.size() <= 520 && (url == ''
+        || url.matches('https://(animeav1[.]com/media/[A-Za-z0-9_-]+/|jkanime[.]net/[A-Za-z0-9_-]+/|animev1[.]com/ver/[A-Za-z0-9_-]+-|latinoyt[.]com/anime/[A-Za-z0-9_-]+-(capitulo|episodio)-)[0-9]{1,10}/?'));
+    }
+
+    match /communityRecommendations/{id} {
+      function validRecommendation(data) {
+        let profile = /databases/$(database)/documents/users/$(request.auth.uid);
+        let username = exists(profile) ? get(profile).data.get('username', '') : '';
+        return data.keys().hasOnly(['animeId', 'title', 'url', 'poster', 'authorId', 'authorName', 'text', 'createdAt'])
+          && data.authorId == request.auth.uid && id == data.authorId + '~' + data.animeId
+          && data.animeId is string && data.animeId.matches('canon_[a-z0-9_]{1,200}')
+          && data.authorName == (username is string && username.size() > 0 ? username : 'Usuario')
+          && data.title is string && data.title.size() > 0 && data.title.size() <= 200
+          && data.text is string && data.text.size() <= 500
+          && data.url is string && data.url.size() <= 512
+          && data.url.matches('https://(animeav1[.]com/media/|jkanime[.]net/|animev1[.]com/(anime/)?|latinoyt[.]com/anime/)[A-Za-z0-9_-]+/?')
+          && data.poster is string && data.poster.size() <= 512 && (data.poster == ''
+            || data.poster.matches('https://(animeav1[.]com|cdn[.]animeav1[.]com|jkanime[.]net|cdn[.]jkanime[.]net|cdn[.]jkdesa[.]com|animev1[.]com|cdn[.]pandrama[.]online|latinoyt[.]com|s4[.]anilist[.]co|cdn[.]myanimelist[.]net|media[.]kitsu[.]app)/[^?#]+'))
+          && data.createdAt == request.time;
+      }
+
+      allow get: if canUseComments();
+      allow list: if canUseComments() && request.query.limit <= 25;
+      allow create: if canUseComments() && validRecommendation(request.resource.data);
+      allow delete: if canUseComments() && resource.data.authorId == request.auth.uid;
+    }
+
     match /episodeComments/{episode}/comments/{comment} {
       function commentPath() {
         return /databases/$(database)/documents/episodeComments/$(episode)/comments/$(comment);
@@ -88,7 +116,11 @@ service cloud.firestore {
       allow read: if canUseComments();
       allow create: if canUseComments() && episode.matches('canon_[a-z0-9_]+#ep_(0|[1-9][0-9]*)')
         && !exists(/databases/$(database)/documents/adminRuntime/episodeCommentDeletion/episodes/$(episode)/threads/$(comment))
-        && request.resource.data.keys().hasOnly(['authorId', 'authorName', 'authorAvatarUrl', 'text', 'spoiler', 'createdAt', 'likes'])
+        && request.resource.data.keys().hasOnly(['authorId', 'authorName', 'authorAvatarUrl', 'text', 'spoiler', 'createdAt', 'likes',
+          'episodeTitle', 'episodeUrl'])
+        && request.resource.data.get('episodeTitle', '') is string
+        && request.resource.data.get('episodeTitle', '').size() <= 200
+        && validEpisodeUrl(request.resource.data.get('episodeUrl', ''))
         && validComment(request.resource.data) && request.resource.data.likes is int
         && request.resource.data.likes == 0;
       allow update: if canUseComments() && !resource.data.get('deleted', false) && validVoteCount();
@@ -162,9 +194,7 @@ service cloud.firestore {
         && id == request.resource.data.threadKey + '|' + request.resource.data.reply
         && request.resource.data.title is string && request.resource.data.title.size() <= 200
         && request.resource.data.number is int && request.resource.data.number >= 0
-        && request.resource.data.url is string && request.resource.data.url.size() <= 520
-        && (request.resource.data.url == ''
-          || request.resource.data.url.matches('https://(animeav1[.]com/media/[A-Za-z0-9_-]+/|jkanime[.]net/[A-Za-z0-9_-]+/|animev1[.]com/ver/[A-Za-z0-9_-]+-|latinoyt[.]com/anime/[A-Za-z0-9_-]+-(capitulo|episodio)-)[0-9]{1,10}/?'))
+        && validEpisodeUrl(request.resource.data.url)
         && matchesNewReply(request.resource.data);
       // The reply is the ownership source even when its inbox item is already absent.
       allow delete: if canUseComments() && id.matches('[^|]+[|][^|]+[|][^|]+')
@@ -175,7 +205,7 @@ service cloud.firestore {
     // This is deliberately NOT a complete security audit of the Android app.
     match /{collection}/{document=**} {
       allow read, write: if !(collection in [
-        'adminConfig', 'adminRuntime', 'adminAdmissions', 'adminModeration', 'adminUsernames', 'users', 'appFeedback', 'appFeedbackState', 'episodeComments', 'episodeReplyNotifications'
+        'adminConfig', 'adminRuntime', 'adminAdmissions', 'adminModeration', 'adminUsernames', 'users', 'appFeedback', 'appFeedbackState', 'episodeComments', 'episodeReplyNotifications', 'communityRecommendations'
       ]);
     }
   }

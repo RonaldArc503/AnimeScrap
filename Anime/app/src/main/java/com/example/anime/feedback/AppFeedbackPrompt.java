@@ -5,14 +5,17 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.os.Handler;
 import android.os.Looper;
-import android.text.InputFilter;
-import android.widget.*;
+import android.view.View;
+import android.widget.TextView;
+import android.widget.Toast;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.lifecycle.Lifecycle;
 import com.example.anime.data.local.LocalPersistenceManager;
 import com.example.anime.data.remote.FirestoreService;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.example.anime.R;
+import com.example.anime.ui.VersionDialog;
+import com.google.android.material.button.MaterialButton;
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseUser;
 import com.google.firebase.firestore.FirebaseFirestore;
@@ -105,57 +108,64 @@ public final class AppFeedbackPrompt {
     }
     private void show(FirebaseUser user, boolean first) {
         String uid = user.getUid(), key = uid + ":", draft = key + "draft:" + code;
-        int pad = (int) (activity.getResources().getDisplayMetrics().density * 20);
-        LinearLayout content = new LinearLayout(activity);
-        content.setOrientation(LinearLayout.VERTICAL); content.setPadding(pad, pad / 2, pad, pad / 2);
-        TextView intro = new TextView(activity);
-        intro.setText(first ? "Esta es tu primera valoración. Tu experiencia nos ayuda a mejorar. Puedes enviarla ahora o recordarla más tarde."
-                : "Ya nos has ayudado antes. Valorar esta actualización es opcional.");
-        content.addView(intro);
-        RatingBar rating = new RatingBar(activity);
-        rating.setNumStars(5); rating.setStepSize(1); rating.setRating(prefs.getFloat(draft + ":rating", 0));
-        content.addView(rating, new LinearLayout.LayoutParams(-2, -2));
+        VersionDialog design = new VersionDialog(activity, R.drawable.ic_version_star,
+                "Valora la versión " + version,
+                first ? "Cuéntanos cómo te ha ido con esta versión. Tu opinión nos ayuda a mejorar."
+                        : "¿Cómo te ha ido con esta actualización? Tu valoración es opcional.");
+        MaterialButton send = design.primaryAction("Enviar valoración");
         String[] kinds = {"general", "suggestion", "bug", "playback", "login"};
-        Spinner category = new Spinner(activity);
-        category.setAdapter(new ArrayAdapter<>(activity, android.R.layout.simple_spinner_dropdown_item,
-                new String[]{"Opinión general", "Sugerencia de mejora", "Reportar un fallo", "Problema de reproducción", "Problema de inicio de sesión"}));
-        category.setSelection(Math.max(0, Math.min(4, prefs.getInt(draft + ":category", 0)))); content.addView(category);
-        EditText message = new EditText(activity);
-        message.setHint("Comentario (opcional para opinión general, máximo 2000 caracteres)");
-        message.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        message.setMinLines(3); message.setMaxLines(6); message.setFilters(new InputFilter[]{new InputFilter.LengthFilter(2000)});
-        message.setText(prefs.getString(draft + ":message", "")); content.addView(message);
-        TextView status = new TextView(activity); status.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        content.addView(status); ScrollView scroll = new ScrollView(activity); scroll.addView(content);
-        Runnable saveDraft = () -> prefs.edit().putFloat(draft + ":rating", rating.getRating())
-                .putInt(draft + ":category", category.getSelectedItemPosition())
-                .putString(draft + ":message", message.getText().toString()).apply();
+        TextView status = design.text("", 13, VersionDialog.MUTED);
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        status.setVisibility(View.GONE);
+        FeedbackForm form = new FeedbackForm(activity, design, Math.round(prefs.getFloat(draft + ":rating", 0)),
+                prefs.getInt(draft + ":category", 0), prefs.getString(draft + ":message", ""),
+                () -> send.setEnabled(true));
+        design.add(design.body(), status, 8);
+        send.setEnabled(form.rating() > 0);
+
+        Runnable saveDraft = () -> prefs.edit().putFloat(draft + ":rating", form.rating())
+                .putInt(draft + ":category", form.topic()).putString(draft + ":message", form.comment()).apply();
         Runnable snooze = () -> prefs.edit().putLong(key + "snooze:" + code,
                 System.currentTimeMillis() + FeedbackPolicy.SNOOZE_MS).apply();
-        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(activity)
-                .setTitle("Valora la versión " + version).setView(scroll).setPositiveButton("Enviar", null)
-                .setNegativeButton("Más tarde", (d, w) -> snooze.run()).setOnCancelListener(d -> snooze.run());
-        if (!first) builder.setNeutralButton("Omitir esta versión", (d, w) -> prefs.edit().putLong(key + "skipped", code).apply());
-        final AlertDialog shown = builder.create(); dialog = shown;
+        AlertDialog shown = design.create();
+        design.secondaryAction("Más tarde", () -> {
+            snooze.run();
+            shown.dismiss();
+        });
+        if (!first) design.secondaryAction("Omitir esta versión", () -> {
+            prefs.edit().putLong(key + "skipped", code).apply();
+            shown.dismiss();
+        });
+
+        dialog = shown;
+        shown.setOnCancelListener(d -> snooze.run());
         shown.setOnDismissListener(d -> { saveDraft.run(); if (dialog == shown) dialog = null; });
-        shown.setOnShowListener(d -> shown.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+        send.setOnClickListener(view -> {
             if (!canShow(uid)) { shown.dismiss(); return; }
-            String text = message.getText().toString().trim(); int selected = category.getSelectedItemPosition();
-            if (rating.getRating() < 1) { status.setText("Selecciona de 1 a 5 estrellas."); return; }
-            if (selected > 0 && text.length() < 8) { message.setError("Describe el problema o la mejora (mínimo 8 caracteres)"); return; }
-            saveDraft.run(); v.setEnabled(false); status.setText("Enviando…");
-            FirestoreService.getInstance().submitAppFeedback(uid, Math.round(rating.getRating()), kinds[selected], text,
-                    version, code, user.getDisplayName(), user.getEmail()).addOnCompleteListener(result -> {
-                if (result.isSuccessful()) {
-                    prefs.edit().putLong(key + "answered", code).remove(draft + ":rating")
-                            .remove(draft + ":category").remove(draft + ":message").apply();
-                    shown.setOnDismissListener(dismissed -> { if (dialog == shown) dialog = null; }); shown.dismiss();
-                    if (canShow(uid)) Toast.makeText(activity, "Gracias, recibimos tu comentario", Toast.LENGTH_SHORT).show();
-                } else if (canShow(uid) && shown.isShowing()) {
-                    v.setEnabled(true); status.setText("No se pudo enviar. Tu borrador está guardado. Comprueba tu conexión y reintenta; solo se admite una valoración por versión.");
-                }
-            });
-        }));
-        shown.show();
+            if (!form.validateComment()) return;
+            saveDraft.run();
+            send.setEnabled(false);
+            form.setRatingEnabled(false);
+            send.setText("Enviando…");
+            status.setVisibility(View.GONE);
+            FirestoreService.getInstance().submitAppFeedback(uid, form.rating(), kinds[form.topic()],
+                    form.comment().trim(), version, code, user.getDisplayName(), user.getEmail())
+                    .addOnCompleteListener(result -> {
+                        if (result.isSuccessful()) {
+                            prefs.edit().putLong(key + "answered", code).remove(draft + ":rating")
+                                    .remove(draft + ":category").remove(draft + ":message").apply();
+                            shown.setOnDismissListener(d -> { if (dialog == shown) dialog = null; });
+                            shown.dismiss();
+                            if (canShow(uid)) Toast.makeText(activity, "Gracias, recibimos tu comentario", Toast.LENGTH_SHORT).show();
+                        } else if (canShow(uid) && shown.isShowing()) {
+                            send.setText("Enviar valoración");
+                            send.setEnabled(true);
+                            form.setRatingEnabled(true);
+                            status.setText("No pudimos enviar tu valoración. Tu borrador está guardado. Revisa tu conexión y vuelve a intentarlo.");
+                            status.setVisibility(View.VISIBLE);
+                        }
+                    });
+        });
+        design.show(shown);
     }
 }

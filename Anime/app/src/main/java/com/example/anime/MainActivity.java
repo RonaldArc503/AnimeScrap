@@ -1,6 +1,7 @@
 package com.example.anime;
 
 import android.content.Intent;
+import android.graphics.Color;
 import android.os.Bundle;
 import android.util.Log;
 import android.view.Menu;
@@ -10,9 +11,11 @@ import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.appcompat.app.ActionBar;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentTransaction;
@@ -65,6 +68,8 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
 
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        getWindow().setStatusBarColor(Color.TRANSPARENT);
         setContentView(R.layout.activity_main);
         setupNavigationInsets();
         appUpdates = new com.example.anime.updates.AppUpdateController(this, null);
@@ -94,6 +99,7 @@ public class MainActivity extends AppCompatActivity {
             }
             bottomNav.setSelectedItemId(selectedTab);
         }
+        updateActionBar(activeFragment);
 
         bottomNav.setOnItemSelectedListener(item -> {
             Fragment target = getOrCreateFragment(item.getItemId());
@@ -249,6 +255,15 @@ public class MainActivity extends AppCompatActivity {
 
         tx.commit();
         activeFragment = target;
+        updateActionBar(target);
+    }
+
+    private void updateActionBar(Fragment fragment) {
+        ActionBar toolbar = getSupportActionBar();
+        if (toolbar != null) {
+            if (fragment instanceof HomeFragment) toolbar.hide();
+            else toolbar.show();
+        }
     }
 
     private void redirectToLoginAndClearStack() {

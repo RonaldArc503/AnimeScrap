@@ -306,6 +306,24 @@
 
             </LinearLayout>
 
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/detailRecommendCommunity"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="20dp"
+                android:layout_marginBottom="16dp"
+                android:minHeight="48dp"
+                android:text="@string/community_recommend"
+                android:textAllCaps="false"
+                android:textColor="#C5BCFF"
+                android:visibility="gone"
+                app:backgroundTint="#1D1B31"
+                app:cornerRadius="14dp"
+                app:strokeColor="#7869FF"
+                app:strokeWidth="1dp"
+                tools:visibility="visible" />
+
             <!-- ══════════════════════════════════════
                  SINOPSIS — con "Ver más"
                  ══════════════════════════════════════ -->

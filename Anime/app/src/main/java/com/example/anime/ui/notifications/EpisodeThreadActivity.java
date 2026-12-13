@@ -31,13 +31,17 @@ public final class EpisodeThreadActivity extends AppCompatActivity {
     private EpisodeCommentsSection comments;
 
     static Intent openIntent(Context context, AnimeItem item, HomeInboxStore.Entry notice, boolean respond) {
-        return new Intent(context, EpisodeThreadActivity.class)
-                .putExtra(ANIME_ITEM, item)
-                .putExtra(EPISODE_KEY, notice.episodeKey)
-                .putExtra(EPISODE_NUMBER, notice.number)
-                .putExtra(THREAD, notice.thread)
+        return openIntent(context, item, notice.episodeKey, notice.number, notice.thread)
                 .putExtra(REPLY, notice.reply)
                 .putExtra(RESPOND, respond);
+    }
+
+    public static Intent openIntent(Context context, AnimeItem item, String episodeKey, int number, String thread) {
+        return new Intent(context, EpisodeThreadActivity.class)
+                .putExtra(ANIME_ITEM, item)
+                .putExtra(EPISODE_KEY, episodeKey)
+                .putExtra(EPISODE_NUMBER, number)
+                .putExtra(THREAD, thread);
     }
 
     @Override protected void onCreate(Bundle savedInstanceState) {

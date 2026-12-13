@@ -185,10 +185,7 @@ public final class HomeInboxActivity extends AppCompatActivity {
             return;
         }
         String title = entry.title.isEmpty() ? getString(R.string.home_inbox_episode_fallback) : entry.title;
-        AnimeItem item = new AnimeItem(title, getString(R.string.home_inbox_episode, entry.number), entry.image, url, 0);
-        if (url.contains("animeav1.com")) item.setFuente("animeav1");
-        else if (url.contains("animev1.com")) item.setFuente("animev1");
-        else if (url.contains("latinoyt.com")) item.setFuente("latinoyt");
+        AnimeItem item = HomeInboxStore.episodeItem(title, getString(R.string.home_inbox_episode, entry.number), entry.image, url);
         Intent intent = entry.isReply()
                 ? EpisodeThreadActivity.openIntent(this, item, entry, reply)
                 : new Intent(this, EpisodeDetailActivity.class).putExtra("anime_item", item);

@@ -2,14 +2,21 @@ package com.example.anime.updates;
 
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
-import android.text.TextUtils;
 import android.util.Log;
+import android.view.Gravity;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.lifecycle.Lifecycle;
+import com.example.anime.R;
+import com.example.anime.ui.VersionDialog;
+import com.google.android.material.button.MaterialButton;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -30,7 +37,7 @@ public final class AppUpdateController {
     private boolean allowPrompt;
     private boolean destroyed;
     private String lastMessage;
-    private androidx.appcompat.app.AlertDialog dialog;
+    private AlertDialog dialog;
     private java.util.function.BooleanSupplier promptBlocked = () -> false;
     public void setPromptBlocked(java.util.function.BooleanSupplier blocked) { promptBlocked = blocked; }
     public boolean isPresentingOrChecking() { return state.isChecking() || (dialog != null && dialog.isShowing()); }
@@ -153,21 +160,39 @@ public final class AppUpdateController {
 
     private void showAvailable(UpdateRelease release) {
         if (dialog != null && dialog.isShowing()) return;
-        dialog = new MaterialAlertDialogBuilder(activity)
-                .setTitle("Nueva actualización disponible")
-                .setMessage(TextUtils.concat(
-                        "Otaku Verso " + release.version + " · compilación " + release.versionCode + "\n\n",
-                        UpdateNotes.render(activity, release.releaseNotes),
-                        "\n\nLa actualización es opcional. Puedes seguir usando la app."))
-                .setPositiveButton("Actualizar", (d, w) -> {
-                    state.dismiss(release);
-                    Intent intent = new Intent(activity, AppUpdateActivity.class);
-                    intent.putExtra(AppUpdateActivity.EXTRA_RELEASE, release.toJson());
-                    activity.startActivity(intent);
-                })
-                .setNegativeButton("Más tarde", (d, w) -> snooze(release))
-                .setOnCancelListener(d -> snooze(release)).create();
-        dialog.show();
+        VersionDialog design = new VersionDialog(activity, R.drawable.ic_version_update,
+                "Nueva versión disponible", "Versión " + release.version + " · compilación " + release.versionCode);
+        if (!release.releaseNotes.trim().isEmpty()) {
+            LinearLayout notesPanel = design.insetPanel();
+            TextView heading = design.text("Qué hay de nuevo", 14, VersionDialog.ACCENT);
+            heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            heading.setAccessibilityHeading(true);
+            design.add(notesPanel, heading, 0);
+            TextView notes = design.text(UpdateNotes.render(activity, release.releaseNotes), 14, VersionDialog.TEXT);
+            notes.setLineSpacing(design.dp(2), 1);
+            design.add(notesPanel, notes, 6);
+            design.add(design.body(), notesPanel, 0);
+        }
+        TextView optional = design.text("Puedes actualizar ahora o seguir usando la app.", 13, VersionDialog.MUTED);
+        optional.setGravity(Gravity.CENTER);
+        design.add(design.body(), optional, 8);
+        MaterialButton update = design.primaryAction("Actualizar");
+        AlertDialog shown = design.create();
+        update.setOnClickListener(view -> {
+            state.dismiss(release);
+            shown.dismiss();
+            Intent intent = new Intent(activity, AppUpdateActivity.class);
+            intent.putExtra(AppUpdateActivity.EXTRA_RELEASE, release.toJson());
+            activity.startActivity(intent);
+        });
+        design.secondaryAction("Más tarde", () -> {
+            snooze(release);
+            shown.dismiss();
+        });
+        shown.setOnCancelListener(d -> snooze(release));
+        shown.setOnDismissListener(d -> { if (dialog == shown) dialog = null; });
+        dialog = shown;
+        design.show(shown);
     }
 
     private void snooze(UpdateRelease release) {

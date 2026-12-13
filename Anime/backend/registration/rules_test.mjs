@@ -76,7 +76,8 @@ async function commit(writes, bearer) {
 }
 
 async function query(path, operation, body, bearer) {
-  const response = await fetch(base + path.replace('#', '%23') + ':' + operation, {
+  const parent = path ? base + path.replace('#', '%23') : base.slice(0, -1);
+  const response = await fetch(parent + ':' + operation, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + bearer },
     body: JSON.stringify(body)
@@ -220,3 +221,37 @@ assert.equal(await commit([create(spoilerReply, spoilerData),
   create(spoilerPath, { ...spoilerNotice, preview: { stringValue: 'Secret ending' } })], token('bob')), 403);
 assert.equal(await commit([create(spoilerReply, spoilerData), create(spoilerPath, spoilerNotice)], token('bob')), 200);
 console.log('Passed private reply notification checks, including spoofing, spoilers and atomic deletion.');
+
+const legacyWithRoute = thread + 'with-route';
+assert.equal(await commit([create(legacyWithRoute, { ...entry,
+  ...fields({ episodeTitle: 'Demo', episodeUrl: 'https://animeav1.com/media/demo/1/' })
+})], token(uid)), 200);
+assert.equal(await commit([create(thread + 'bad-route', { ...entry,
+  ...fields({ episodeTitle: 'Demo', episodeUrl: 'https://unrelated.example/1/' })
+})], token(uid)), 403);
+
+const recPath = 'communityRecommendations/' + uid + '~canon_demo';
+const rec = { ...fields({
+  authorId: uid, authorName: 'Comentario123', animeId: 'canon_demo', title: 'Demo',
+  url: 'https://animeav1.com/media/demo/', poster: '', text: 'Una buena historia'
+}) };
+assert.equal(await commit([create(recPath, rec)]), 403);
+assert.equal(await commit([create(recPath, rec)], token('bob')), 403);
+assert.equal(await commit([create(recPath + '_wrong', rec)], token(uid)), 403);
+assert.equal(await commit([create(recPath, { ...rec, url: { stringValue: 'https://unrelated.example/' } })], token(uid)), 403);
+assert.equal(await commit([create(recPath, { ...rec, poster: { stringValue: 'https://unrelated.example/cover.jpg' } })], token(uid)), 403);
+assert.equal(await commit([create(recPath, rec)], token(uid)), 200);
+assert.equal(await request(recPath, 'GET'), 403);
+assert.equal(await request(recPath, 'GET', undefined, token('bob')), 200);
+assert.equal(await request(recPath, 'GET', undefined, token('alice')), 403);
+assert.equal(await commit([{
+  update: { name: fullName + recPath, fields: fields({ text: 'Override' }) },
+  updateMask: { fieldPaths: ['text'] }, currentDocument: { exists: true }
+}], token(uid)), 403);
+const recommendationQuery = { structuredQuery: { from: [{ collectionId: 'communityRecommendations' }],
+  orderBy: [{ field: { fieldPath: 'createdAt' }, direction: 'DESCENDING' }], limit: 21 } };
+const [published] = await query('', 'runQuery', recommendationQuery, token('bob'));
+assert.equal(published.document.name, fullName + recPath);
+assert.equal(await commit([{ delete: fullName + recPath }], token('bob')), 403);
+assert.equal(await commit([{ delete: fullName + recPath }], token(uid)), 200);
+console.log('Passed community checks for compatible comments, publishing, bounded listing and ownership.');

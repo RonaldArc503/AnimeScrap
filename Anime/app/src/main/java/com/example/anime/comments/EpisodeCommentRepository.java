@@ -15,6 +15,7 @@ import com.google.firebase.firestore.DocumentReference;
 import com.google.firebase.firestore.DocumentSnapshot;
 import com.google.firebase.firestore.FieldValue;
 import com.google.firebase.firestore.FirebaseFirestore;
+import com.google.firebase.firestore.FirebaseFirestoreException;
 import com.google.firebase.firestore.Query;
 import com.google.firebase.firestore.QuerySnapshot;
 import com.google.firebase.firestore.Source;
@@ -87,7 +88,22 @@ final class EpisodeCommentRepository {
             data.put("text", text);
             data.put("spoiler", spoiler);
             data.put("createdAt", FieldValue.serverTimestamp());
-            if (!isReply) data.put("likes", 0);
+            if (!isReply) {
+                data.put("likes", 0);
+                Map<String, Object> withEpisode = new HashMap<>(data);
+                withEpisode.put("episodeTitle", episodeTitle.substring(0, Math.min(episodeTitle.length(), 200)));
+                withEpisode.put("episodeUrl", HomeInboxStore.safeEpisodeUrl(episodeUrl, episodeNumber));
+                EpisodeComment created = new EpisodeComment(destination.getId(), uid, name, publicAvatar, text,
+                        new Date(), spoiler, 0, false);
+                return writeThread(destination, withEpisode, created).continueWithTask(task -> {
+                    if (task.getException() instanceof FirebaseFirestoreException
+                            && ((FirebaseFirestoreException) task.getException()).getCode()
+                            == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                        return writeThread(destination, data, created);
+                    }
+                    return task;
+                });
+            }
             return db.runTransaction(transaction -> {
                 if (isReply) {
                     DocumentSnapshot thread = transaction.get(comment(episode, parent));
@@ -119,6 +135,14 @@ final class EpisodeCommentRepository {
                 return new EpisodeComment(destination.getId(), uid, name, publicAvatar, text,
                         new Date(), spoiler, 0, false);
             });
+        });
+    }
+
+    private Task<EpisodeComment> writeThread(DocumentReference destination, Map<String, Object> data,
+                                             EpisodeComment created) {
+        return db.runTransaction(transaction -> {
+            transaction.set(destination, data);
+            return created;
         });
     }
 

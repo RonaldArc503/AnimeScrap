@@ -1,0 +1,32 @@
+<resources>
+    <string name="community_title">Comunidad</string>
+    <string name="community_general">General</string>
+    <string name="community_recommendations">Recomendaciones</string>
+    <string name="community_recommend">Recomendar a la comunidad</string>
+    <string name="community_close">Cerrar Comunidad</string>
+    <string name="community_loading">Cargando…</string>
+    <string name="community_load_more">Cargar más</string>
+    <string name="community_retry">Reintentar</string>
+    <string name="community_signed_out">Inicia sesión para participar en la comunidad.</string>
+    <string name="community_empty_comments">Todavía no hay comentarios de episodios.</string>
+    <string name="community_empty_recommendations">Todavía no hay recomendaciones. Puedes compartir un anime desde su ficha.</string>
+    <string name="community_load_error">No pudimos cargar esta sección. Vuelve a intentarlo.</string>
+    <string name="community_more_error">No pudimos cargar más publicaciones.</string>
+    <string name="community_spoiler">Este comentario contiene un spoiler.</string>
+    <string name="community_episode">Episodio %1$d</string>
+    <string name="community_thread">Ver hilo</string>
+    <string name="community_view_anime">Ver anime</string>
+    <string name="community_likes">%1$d Me gusta</string>
+    <string name="community_comment_hint">¿Por qué lo recomiendas? (opcional)</string>
+    <string name="community_publish">Publicar recomendación</string>
+    <string name="community_publishing">Publicando…</string>
+    <string name="community_published">Recomendación publicada</string>
+    <string name="community_already_recommended">Ya recomendaste este anime.</string>
+    <string name="community_publish_error">No pudimos publicar la recomendación. Vuelve a intentarlo.</string>
+    <string name="community_unsupported_anime">Este anime todavía no está disponible para recomendar.</string>
+    <string name="community_own_post_actions">Opciones de tu recomendación</string>
+    <string name="community_remove">Retirar recomendación</string>
+    <string name="community_remove_message">Se quitará tu recomendación de la comunidad.</string>
+    <string name="community_remove_error">No pudimos retirar la recomendación.</string>
+    <string name="community_cancel">Cancelar</string>
+</resources>

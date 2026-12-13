@@ -6,8 +6,9 @@ import { ensureUsername, reserveUsername, suggestUsername } from './usernames.ts
 import type { Firestore } from 'firebase-admin/firestore';
 import { deleteAccount, requireRecentLogin, updateAccount, usernameAvailable } from './account.ts';
 import { deleteEpisodeThread } from './episode-comments.ts';
+import { readCommunityComments } from './community-comments.ts';
 
-const VERSION = 'supabase-gateway-v7-episode-threads';
+const VERSION = 'supabase-gateway-v8-community';
 const GOOGLE_AUDIENCE = '29170251041-4gai79vradfc815fbhqauaotvk172e71.apps.googleusercontent.com';
 const googleKeys = createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'));
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), {
@@ -31,14 +32,16 @@ async function adminToken(request: Request) {
   if (!check.ok) throw new GatewayError('UNAUTHORIZED', 'La identidad no tiene acceso administrativo al proyecto.', 403);
 }
 
-async function rateLimit(request: Request, db: Firestore) {
+async function rateLimit(request: Request, db: Firestore, uid?: string) {
   const ip = request.headers.get('x-forwarded-for')?.split(',').pop()?.trim() || 'unknown';
   const path = new URL(request.url).pathname;
   const checkingUsername = path.endsWith('/username-available');
   const bucket = checkingUsername ? 'usernameCheckRate_' : path.endsWith('/account') ? 'accountRate_'
     : path.endsWith('/delete-episode-thread') ? 'episodeThreadRate_'
+    : path.endsWith('/community-comments') ? 'communityCommentsRate_'
     : path.endsWith('/suggest-username') ? 'usernameRate_' : 'rate_';
-  const rateRef = db.doc('adminRuntime/' + bucket + (await hash(ip)).slice(0, 32));
+  const identity = path.endsWith('/community-comments') && uid ? uid : ip;
+  const rateRef = db.doc('adminRuntime/' + bucket + (await hash(identity)).slice(0, 32));
   await db.runTransaction(async tx => {
     const rate = (await tx.get(rateRef)).data();
     const window = Math.floor(Date.now() / 60000);
@@ -69,12 +72,13 @@ Deno.serve(async request => {
       await storeCredential(key);
       return response({ ok: true, configured: true, version: VERSION });
     }
-    if (!['email', 'google', 'profile', 'suggest-username', 'account', 'username-available', 'delete-account', 'delete-episode-thread'].includes(path || '')) return response({ error: 'Ruta no encontrada.' }, 404);
+    const authenticated = ['account', 'username-available', 'delete-account', 'delete-episode-thread', 'community-comments'];
+    if (!['email', 'google', 'profile', 'suggest-username', ...authenticated].includes(path || '')) return response({ error: 'Ruta no encontrada.' }, 404);
     const data = await body(request);
     const key = await loadCredential();
     if (!key) throw new GatewayError('NOT_CONFIGURED', 'El registro está en mantenimiento. Inténtalo más tarde.', 503);
     const { auth, db } = services(key);
-    if (['account', 'username-available', 'delete-account', 'delete-episode-thread'].includes(path || '')) {
+    if (authenticated.includes(path || '')) {
       if (typeof data.idToken !== 'string' || data.idToken.length > 12000) throw new GatewayError('UNAUTHORIZED', 'Se requiere iniciar sesión.', 401);
       let token;
       try { token = await auth.verifyIdToken(data.idToken); }
@@ -101,7 +105,12 @@ Deno.serve(async request => {
       }
       await auth.verifyIdToken(data.idToken, true);
       if (moderation?.banned || moderation?.deleted || moderation?.deleting) throw new GatewayError('ACCOUNT_UNAVAILABLE', 'La cuenta no está disponible.', 403);
-      await rateLimit(request, db);
+      await rateLimit(request, db, token.uid);
+      if (path === 'community-comments') {
+        if (token.firebase.sign_in_provider === 'anonymous')
+          throw new GatewayError('UNAUTHORIZED', 'Se requiere iniciar sesión.', 401);
+        return response({ ok: true, ...await readCommunityComments(db, data) });
+      }
       if (path === 'delete-episode-thread') {
         if (token.firebase.sign_in_provider === 'anonymous')
           throw new GatewayError('UNAUTHORIZED', 'Se requiere iniciar sesión.', 401);

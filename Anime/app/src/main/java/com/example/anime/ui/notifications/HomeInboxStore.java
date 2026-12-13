@@ -53,6 +53,14 @@ public final class HomeInboxStore {
                 && EpisodeUrlHelper.parseEpisodeUrl(clean).episodeNumber == number ? clean : "";
     }
 
+    public static AnimeItem episodeItem(String title, String label, String image, String url) {
+        AnimeItem item = new AnimeItem(title, label, image, url, 0);
+        if (url.contains("animeav1.com")) item.setFuente("animeav1");
+        else if (url.contains("animev1.com")) item.setFuente("animev1");
+        else if (url.contains("latinoyt.com")) item.setFuente("latinoyt");
+        return item;
+    }
+
     static SharedPreferences preferences(Context context, String uid) {
         return context.getSharedPreferences("home_inbox_" + Uri.encode(uid), Context.MODE_PRIVATE);
     }

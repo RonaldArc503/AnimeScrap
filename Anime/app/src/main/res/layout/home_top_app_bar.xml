@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/homeTopAppBar"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content">
+
+    <View
+        android:id="@+id/homeStatusBarScrim"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:background="#CC0E0D1C"
+        android:importantForAccessibility="no" />
+
+    <FrameLayout
+        android:id="@+id/homeTopAppBarContent"
+        android:layout_width="match_parent"
+        android:layout_height="64dp"
+        android:background="@drawable/home_top_app_bar_gradient">
+
+        <View
+            android:id="@+id/homeTopAppBarSolid"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:alpha="0"
+            android:background="#0E0D1C"
+            android:importantForAccessibility="no" />
+
+        <LinearLayout
+            android:id="@+id/homeTopAppBarControls"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="16dp">
+
+            <ImageView
+                android:id="@+id/homeTopAppBarLogo"
+                android:layout_width="46dp"
+                android:layout_height="46dp"
+                android:contentDescription="@string/app_name"
+                android:scaleType="fitCenter"
+                android:src="@drawable/emblema_otaku_verso_morado" />
+
+            <Space
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1" />
+
+            <ImageButton
+                android:id="@+id/homeCommunityButton"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_marginEnd="10dp"
+                android:background="@drawable/home_inbox_bell_background"
+                android:clipToOutline="true"
+                android:contentDescription="@string/community_title"
+                android:foreground="?attr/selectableItemBackground"
+                android:scaleType="center"
+                android:src="@drawable/ic_community"
+                android:tint="@android:color/white" />
+
+            <FrameLayout
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:clipChildren="false"
+                android:clipToPadding="false">
+
+                <ImageButton
+                    android:id="@+id/homeNotificationsButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="@drawable/home_inbox_bell_background"
+                    android:clipToOutline="true"
+                    android:contentDescription="@string/home_inbox_title"
+                    android:foreground="?attr/selectableItemBackground"
+                    android:scaleType="center"
+                    android:src="@drawable/ic_home_inbox_bell"
+                    android:tint="@android:color/white" />
+
+                <TextView
+                    android:id="@+id/homeNotificationsCount"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="top|end"
+                    android:background="@drawable/home_inbox_badge"
+                    android:gravity="center"
+                    android:importantForAccessibility="no"
+                    android:includeFontPadding="false"
+                    android:minWidth="19dp"
+                    android:minHeight="17dp"
+                    android:paddingHorizontal="4dp"
+                    android:textColor="@color/episode_detail_ink"
+                    android:textSize="11sp"
+                    android:textStyle="bold"
+                    android:translationX="1dp"
+                    android:translationY="-1dp"
+                    android:visibility="gone"
+                    tools:text="3" />
+            </FrameLayout>
+        </LinearLayout>
+    </FrameLayout>
+</FrameLayout>

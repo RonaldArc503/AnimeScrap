@@ -2,12 +2,7 @@ package com.example.anime.ui.notifications;
 
 import android.content.Intent;
 import android.view.View;
-import android.widget.FrameLayout;
 import android.widget.TextView;
-
-import androidx.core.graphics.Insets;
-import androidx.core.view.ViewCompat;
-import androidx.core.view.WindowInsetsCompat;
 
 import com.example.anime.R;
 
@@ -15,28 +10,10 @@ public final class HomeNotificationsButton {
     private final HomeInboxSession session;
 
     public HomeNotificationsButton(View root) {
-        View dock = root.findViewById(R.id.homeNotificationsDock);
         View button = root.findViewById(R.id.homeNotificationsButton);
         TextView count = root.findViewById(R.id.homeNotificationsCount);
         button.setOnClickListener(view -> view.getContext().startActivity(
                 new Intent(view.getContext(), HomeInboxActivity.class)));
-
-        int top = ((FrameLayout.LayoutParams) dock.getLayoutParams()).topMargin;
-        ViewCompat.setOnApplyWindowInsetsListener(dock, (view, insets) -> {
-            Insets safe = insets.getInsets(WindowInsetsCompat.Type.statusBars() | WindowInsetsCompat.Type.displayCutout());
-            FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) view.getLayoutParams();
-            if (params.topMargin != top + safe.top) {
-                params.topMargin = top + safe.top;
-                view.setLayoutParams(params);
-            }
-            return insets;
-        });
-        dock.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-            @Override public void onViewAttachedToWindow(View view) {
-                ViewCompat.requestApplyInsets(view);
-            }
-            @Override public void onViewDetachedFromWindow(View view) { }
-        });
 
         session = new HomeInboxSession(root.getContext(), (entries, failed, loading) -> {
             int unread = 0;

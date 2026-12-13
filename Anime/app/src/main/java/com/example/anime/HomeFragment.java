@@ -29,6 +29,8 @@ import com.google.android.material.floatingactionbutton.FloatingActionButton;
 import com.facebook.shimmer.ShimmerFrameLayout;
 
 import com.example.anime.adapters.AnimeAdapter;
+import com.example.anime.community.CommunitySheet;
+import com.example.anime.home.HomeTopAppBar;
 import com.example.anime.home.HomeCarouselController;
 import com.example.anime.home.HomeCarouselRepository;
 import com.example.anime.home.HomeSectionsRepository;
@@ -181,6 +183,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
     }
 
     private com.example.anime.ui.notifications.HomeNotificationsButton notificationsButton;
+    private HomeTopAppBar topAppBar;
 
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
@@ -230,7 +233,9 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
         homeRows.setLayoutManager(new LinearLayoutManager(requireContext()));
         homeRows.setItemAnimator(null);
         ViewGroup primary = (ViewGroup) getLayoutInflater().inflate(R.layout.home_primary_rows, homeRows, false);
-        notificationsButton = new com.example.anime.ui.notifications.HomeNotificationsButton(primary);
+        notificationsButton = new com.example.anime.ui.notifications.HomeNotificationsButton(view);
+        topAppBar = new HomeTopAppBar(view, homeRows, primary.findViewById(R.id.homeHero),
+                () -> CommunitySheet.show(getParentFragmentManager(), false));
         progressBar             = primary.findViewById(R.id.progressBar);
         swipeRefresh            = view.findViewById(R.id.swipeRefresh);
         fabScrollTop            = view.findViewById(R.id.fabScrollTop);
@@ -327,6 +332,7 @@ public class HomeFragment extends Fragment implements AnimeAdapter.OnAnimeClickL
 
         homeRows.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override public void onScrolled(@NonNull RecyclerView recycler, int dx, int dy) {
+                if (topAppBar != null) topAppBar.updateScroll();
                 fabScrollTop.setVisibility(((LinearLayoutManager) recycler.getLayoutManager())
                         .findFirstVisibleItemPosition() > 2 ? View.VISIBLE : View.GONE);
             }
@@ -803,6 +809,7 @@ public static final long NEW_EPISODE_BADGE_TTL_MS = ContinueWatchingHistoryManag
 
     @Override public void onDestroyView() {
         super.onDestroyView();
+        topAppBar = null;
         if (notificationsButton != null) {
             notificationsButton.setVisible(false);
             notificationsButton = null;

@@ -1179,6 +1179,10 @@ public class AnimeDetailActivity extends AppCompatActivity {
             tvEpisodeCount.setText("--");
         }
         if (layoutStats != null) layoutStats.setVisibility(View.VISIBLE);
+        View recommend = detailView(R.id.detailRecommendCommunity);
+        recommend.setVisibility(View.VISIBLE);
+        recommend.setOnClickListener(view -> com.example.anime.community.CommunityRecommendation.show(
+                this, animeTitle, detailUrl, animePoster));
 
         if (seasons == null || seasons.isEmpty()) {
             currentDetail = null;

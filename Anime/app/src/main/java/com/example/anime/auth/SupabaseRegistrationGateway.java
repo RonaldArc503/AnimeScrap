@@ -44,6 +44,25 @@ public final class SupabaseRegistrationGateway {
         default void onUsernameTaken() { onError("Este usuario ya está en uso. Elige otro."); }
     }
 
+    public interface JsonResult {
+        void onReady(JSONObject data);
+        void onError(String message);
+    }
+
+    public void loadCommunityComments(String idToken, String cursor, JsonResult result) {
+        try {
+            JSONObject body = new JSONObject().put("idToken", idToken).put("cursor", cursor);
+            request("community-comments", body, new JsonResult() {
+                @Override public void onReady(JSONObject data) { result.onReady(data); }
+                @Override public void onError(String message) {
+                    result.onError("No se pudieron cargar los comentarios de la comunidad.");
+                }
+            });
+        } catch (org.json.JSONException invalid) {
+            result.onError("No se pudieron cargar los comentarios de la comunidad.");
+        }
+    }
+
     public void account(String path, String idToken, String username, String displayName, Result result) {
         try {
             JSONObject body = new JSONObject();
@@ -135,6 +154,29 @@ public final class SupabaseRegistrationGateway {
     }
 
     private void post(String path, JSONObject body, Result result) {
+        request(path, body, new JsonResult() {
+            @Override public void onReady(JSONObject data) {
+                if ("USERNAME_TAKEN".equals(data.optString("code"))) {
+                    result.onUsernameTaken();
+                    return;
+                }
+                if ("username-available".equals(path) && !data.optBoolean("available", false)) {
+                    result.onUsernameTaken();
+                    return;
+                }
+                String username = data.optString("username", "");
+                if ("suggest-username".equals(path) && !UsernamePolicy.isValid(username)) {
+                    result.onError("El servicio de registro no está disponible. Inténtalo más tarde.");
+                    return;
+                }
+                result.onReady(username);
+            }
+
+            @Override public void onError(String message) { result.onError(message); }
+        });
+    }
+
+    private void request(String path, JSONObject body, JsonResult result) {
         Request request = new Request.Builder().url(BASE_URL + path)
                 .header("apikey", PUBLISHABLE_KEY)
                 .post(RequestBody.create(body.toString(), JSON)).build();
@@ -148,21 +190,10 @@ public final class SupabaseRegistrationGateway {
                 try (Response safeResponse = response) {
                     ResponseBody responseBody = safeResponse.body();
                     JSONObject data = new JSONObject(responseBody != null ? responseBody.string() : "{}");
-                    if (safeResponse.isSuccessful() && data.optBoolean("ok", false)) {
-                        if ("username-available".equals(path) && !data.optBoolean("available", false)) {
-                            main.post(result::onUsernameTaken);
-                            return;
-                        }
-                        String username = data.optString("username", "");
-                        if ("suggest-username".equals(path) && !UsernamePolicy.isValid(username)) {
-                            throw new IOException("Invalid username suggestion");
-                        }
-                        main.post(() -> result.onReady(username));
+                    if ((safeResponse.isSuccessful() && data.optBoolean("ok", false))
+                            || "USERNAME_TAKEN".equals(data.optString("code"))) {
+                        main.post(() -> result.onReady(data));
                     } else {
-                        if ("USERNAME_TAKEN".equals(data.optString("code"))) {
-                            main.post(result::onUsernameTaken);
-                            return;
-                        }
                         String message = data.optString("error", "No se pudo completar el registro. Inténtalo más tarde.");
                         main.post(() -> result.onError(message));
                     }

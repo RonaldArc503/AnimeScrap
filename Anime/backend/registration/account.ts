@@ -59,6 +59,7 @@ export async function deleteAccount(db: Firestore, auth: Auth, uid: string) {
   await db.recursiveDelete(db.doc('appFeedbackState/' + uid));
   const reservations = db.collection('adminUsernames').where('uid', '==', uid);
   for (const query of [db.collection('appFeedback').where('userId', '==', uid),
+    db.collection('communityRecommendations').where('authorId', '==', uid),
     db.collection('adminRuntime/episodePush/devices').where('uid', '==', uid), reservations]) {
     // Bound each batch; account deletion must also work for large histories of feedback.
     while (true) {
